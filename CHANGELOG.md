@@ -6,7 +6,8 @@
   passwords, run a password-manager extension and, where Google allows it, use
   Chrome sync. One-time windows are labelled `(one-time)`. The Moodle-only
   compatibility login (`python -m tum_mcp.moodle login`) uses the saved profile
-  from your last `tum-mcp login`.
+  from your last `tum-mcp login`. TUMonline sign-in keeps waiting while a saved
+  profile's earlier session settles instead of stopping with an unexpected response.
 - Start the MCP server, course hooks and `--help` faster by loading command groups
   only when they run.
 - Run `doctor` session, coding-app and GitHub checks at the same time. Setup and

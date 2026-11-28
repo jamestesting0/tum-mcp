@@ -76,7 +76,7 @@ def save_connection(session: ResumedSession, *, attempt: str) -> AccountRef:
 
 
 def connect_context(context: BrowserContext, attempt: str) -> AccountRef | None:
-    """Detect sign-in in the shared temporary browser, then verify a resumed session."""
+    """Detect sign-in in the login browser, then verify a resumed session."""
     from tum_mcp.moodle.auth import Cookie
     from tum_mcp.tumonline.auth import ORIGIN, PROFILE, REFRESH, STUDIES, resume_session
 
@@ -91,7 +91,9 @@ def connect_context(context: BrowserContext, attempt: str) -> AccountRef | None:
         initial, _ = resume_session(cookies)
         verified, _ = resume_session(initial.cookies, expected=initial.account)
     except CampusError as error:
-        if error.code == Code.AUTH_REQUIRED:
+        # A saved profile's earlier TUMonline session and shared TUM sign-in can settle while
+        # the browser refreshes the same session; an unexpected status then means "not yet".
+        if error.code in {Code.AUTH_REQUIRED, Code.INVALID_RESPONSE}:
             return None
         raise
     return save_connection(verified, attempt=attempt)

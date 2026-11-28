@@ -89,7 +89,7 @@ def test_connect_context_waits_for_login_without_writing(
     assert not (tmp_path / "credentials").exists()
 
 
-@pytest.mark.parametrize("pending_status", [200, 204])
+@pytest.mark.parametrize("pending_status", [200, 204, 400])
 def test_anonymous_refresh_waits_then_connects_after_sign_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending_status: int
 ) -> None:
