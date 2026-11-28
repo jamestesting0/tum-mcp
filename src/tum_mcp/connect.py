@@ -3,7 +3,6 @@
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Final, assert_never
 from urllib.parse import urlsplit
 
@@ -20,6 +19,7 @@ from tum_mcp.moodle.browsers import BrowserChoice, BrowserSetupError, discover_b
 from tum_mcp.moodle.config import BASE_URL, Paths
 from tum_mcp.parsing import decode
 from tum_mcp.profile_session import login_context
+from tum_mcp.services import ServiceChoice
 from tum_mcp.settings import ARTEMIS, TUM_LIVE, ZULIP, Account, Provider, preferences, save_account
 from tum_mcp.transport import API, MAX_RESPONSE
 from tum_mcp.tum_live.wire import Identity as LiveIdentity
@@ -42,34 +42,6 @@ def connect_artemis() -> Account:
 
 
 SIGN_IN_MINUTES: Final = 10
-
-
-class ServiceChoice(StrEnum):
-    MOODLE = "moodle"
-    ARTEMIS = "artemis"
-    ZULIP = "zulip"
-    TUMONLINE = "tumonline"
-    TUM_LIVE = "tum_live"
-
-    @property
-    def label(self) -> str:
-        return {
-            ServiceChoice.MOODLE: "Moodle",
-            ServiceChoice.ARTEMIS: "Artemis",
-            ServiceChoice.ZULIP: "Zulip",
-            ServiceChoice.TUMONLINE: "TUMonline",
-            ServiceChoice.TUM_LIVE: "TUM-Live",
-        }[self]
-
-
-def available_services() -> tuple[ServiceChoice, ...]:
-    from tum_mcp.extensions import lecture_enabled
-
-    return tuple(
-        service
-        for service in ServiceChoice
-        if service != ServiceChoice.TUM_LIVE or lecture_enabled()
-    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -96,12 +96,12 @@ def test_login_setup_creates_the_selected_browser_profile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tum_mcp.commands import browser_profiles as command
-    from tum_mcp.commands import choices, ui
+    from tum_mcp.commands import choices, terminal_input
 
     browsers = (BrowserChoice("Chrome", "chrome"), BrowserChoice("Edge", "edge"))
     answers = iter(("3", "2", ""))
     monkeypatch.setenv("TERM", "dumb")
-    for module in (command, choices, ui):
+    for module in (command, choices, terminal_input):
         monkeypatch.setattr(module, "numbered_input", lambda prompt: next(answers))
     selected = command.choose_login_browser(browsers)
     assert selected.executable == "edge"

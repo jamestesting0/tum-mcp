@@ -8,7 +8,6 @@ from typing import Annotated
 import typer
 from pydantic import TypeAdapter, ValidationError
 
-from tum_mcp.course.checks.batch import Batch
 from tum_mcp.course.project.models import Key
 from tum_mcp.course.project.store import private_path, read_bytes
 from tum_mcp.course.workflow import tasks
@@ -32,6 +31,8 @@ def start(
     owner: Annotated[str | None, typer.Option(help="Identity supplied by the host hook.")] = None,
 ) -> None:
     """Track the requested batch or media; add review rounds only when already authorized."""
+    from tum_mcp.course.checks.batch import Batch
+
     root = project.resolve()
     if (batch is None) == (not media):
         raise CampusError(Code.ACTION_REQUIRED, "Pass either --batch or --media.")

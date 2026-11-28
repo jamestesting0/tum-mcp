@@ -17,12 +17,12 @@ from tum_mcp.clients import CLIENTS, client_config_path, read_client_config
 from tum_mcp.clients.hosts import ClientHost, client_home
 from tum_mcp.clients.installs import ClientName
 from tum_mcp.commands.ui import State, client_label, count
-from tum_mcp.connect import ServiceChoice
 from tum_mcp.errors import CampusError
 from tum_mcp.moodle.browsers import BrowserSetupError, discover_browsers, is_wsl
 from tum_mcp.moodle.config import private_write
 from tum_mcp.moodle.errors import MoodleError
 from tum_mcp.moodle.platforms import data_root
+from tum_mcp.services import ServiceChoice
 from tum_mcp.settings import Account, Frozen, Preferences, Provider, config_path, data_path
 from tum_mcp.skills import inspect_skills
 

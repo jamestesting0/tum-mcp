@@ -1,11 +1,13 @@
 """One compact help layout for the campus CLI and all nested commands."""
 
 import re
+from importlib import import_module
 
 import click
 import typer
 from rich.text import Text
 from typer.core import TyperArgument, TyperCommand, TyperGroup, TyperOption
+from typer.models import TyperInfo
 
 from tum_mcp import __version__
 from tum_mcp.commands.ui import detail_rows, section, terminal_console
@@ -71,13 +73,13 @@ def help_rows(
 
 
 def command_groups(
-    command: TyperGroup, context: click.Context
+    command: "TerminalGroup", context: click.Context
 ) -> list[tuple[str, list[tuple[str, str]]]]:
     names = command.list_commands(context)
     visible = {
         name: child
         for name in names
-        if (child := command.get_command(context, name)) is not None and not child.hidden
+        if (child := command.listing(context, name)) is not None and not child.hidden
     }
     if context.parent is None:
         grouped = [
@@ -120,7 +122,7 @@ def command_help(command: TyperCommand | TyperGroup, context: click.Context) -> 
         if rows:
             section(console, title)
             detail_rows(console, rows)
-    if isinstance(command, TyperGroup):
+    if isinstance(command, TerminalGroup):
         for title, rows in command_groups(command, context):
             section(console, title)
             detail_rows(console, rows)
@@ -131,7 +133,7 @@ def command_help(command: TyperCommand | TyperGroup, context: click.Context) -> 
 def launcher_help(app: typer.Typer) -> dict[str, object]:
     """The help the npm launcher prints before the Python runtime exists."""
     group = typer.main.get_command(app)
-    if not isinstance(group, TyperGroup):
+    if not isinstance(group, TerminalGroup):
         raise TypeError("The CLI root must be a command group.")
     commands: dict[str, dict[str, object]] = {}
     with group.context_class(group, info_name="tum-mcp") as context:
@@ -169,10 +171,51 @@ class TerminalGroup(TyperGroup):
     def format_help(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
         command_help(self, ctx)
 
+    def listing(self, ctx: click.Context, name: str) -> click.Command | None:
+        """The subcommand as a help listing shows it."""
+        return self.get_command(ctx, name)
+
+
+def lazy_groups(
+    app: typer.Typer, groups: dict[str, tuple[str, str] | tuple[str, str, str]]
+) -> None:
+    """Add command groups, by module, help text and optional help panel, imported on use.
+
+    They list after the eager groups, in the given order, as if registered last.
+    """
+
+    class LazyGroup(TerminalGroup):
+        def listing(self, ctx: click.Context, name: str) -> click.Command | None:
+            if name in groups and name not in self.commands:
+                _, text, *panel = groups[name]
+                return TyperGroup(name=name, help=text, rich_help_panel=next(iter(panel), None))
+            return super().listing(ctx, name)
+
+        def list_commands(self, ctx: click.Context) -> list[str]:
+            return [*(name for name in super().list_commands(ctx) if name not in groups), *groups]
+
+        def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
+            if cmd_name in groups and cmd_name not in self.commands:
+                module, text, *panel = groups[cmd_name]
+                group: typer.Typer = import_module(module).app
+                configure_help(group)
+                self.commands[cmd_name] = typer.main.get_group_from_info(
+                    TyperInfo(
+                        group, name=cmd_name, help=text, rich_help_panel=next(iter(panel), None)
+                    ),
+                    pretty_exceptions_short=app.pretty_exceptions_short,
+                    rich_markup_mode=app.rich_markup_mode,
+                    suggest_commands=app.suggest_commands,
+                )
+            return super().get_command(ctx, cmd_name)
+
+    app.info.cls = LazyGroup
+
 
 def configure_help(app: typer.Typer) -> None:
     """Keep Typer's parsing; apply presentation after all commands are registered."""
-    app.info.cls = TerminalGroup
+    if not (isinstance(app.info.cls, type) and issubclass(app.info.cls, TerminalGroup)):
+        app.info.cls = TerminalGroup
     app.info.context_settings = {"help_option_names": ["-h", "--help"]}
     # Plain usage errors ("Error: ...") match the CLI's own error lines instead of a boxed panel.
     app.rich_markup_mode = None

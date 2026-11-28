@@ -85,6 +85,43 @@ def test_npm_bootstrap_help_matches_the_python_cli() -> None:
     assert json.loads(shipped.read_text(encoding="utf-8")) == launcher_help(app)
 
 
+def test_course_hook_and_serve_start_without_course_checks_or_prompt_libraries(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    import sys
+
+    probe = (
+        "import json, sys\n"
+        "from typer.testing import CliRunner\n"
+        "from tum_mcp.cli import app\n"
+        "event = json.dumps({'session_id': 's', 'cwd': sys.argv[1], 'hook_event_name': 'Stop'})\n"
+        "result = CliRunner().invoke(app, ['study', 'task', 'hook', '--host', 'claude'], "
+        "input=event)\n"
+        "assert result.exit_code == 0 and json.loads(result.output) == {}, result.output\n"
+        "import tum_mcp.server\n"
+        "print(json.dumps(sorted(sys.modules)))\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", probe, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    loaded = json.loads(done.stdout)
+    heavy = (
+        "tum_mcp.course.checks",
+        "tum_mcp.course.review",
+        "tum_mcp.course.content.study",
+        "tum_mcp.course.content.exam",
+        "tum_mcp.course.app",
+        "questionary",
+        "playwright",
+        "pypdf",
+    )
+    assert not [name for name in loaded if name.startswith(heavy)]
+
+
 def test_removal_without_names_in_a_pipe_cannot_change_extensions() -> None:
     result = CliRunner().invoke(app, ["uninstall"])
     assert isinstance(result.exception, CampusError)

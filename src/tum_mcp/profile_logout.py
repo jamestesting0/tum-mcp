@@ -3,10 +3,11 @@ from urllib.parse import urlsplit
 from playwright.sync_api import BrowserContext, sync_playwright
 
 from tum_mcp.browser_profiles import browser_choices
-from tum_mcp.connect import SERVICE_ORIGINS, ServiceChoice
+from tum_mcp.connect import SERVICE_ORIGINS
 from tum_mcp.moodle.browser_runtime import browser_driver
 from tum_mcp.moodle.browsers import discover_browsers
 from tum_mcp.profile_session import login_context
+from tum_mcp.services import ServiceChoice
 
 
 def clear_campus_signins(context: BrowserContext, services: tuple[ServiceChoice, ...]) -> None:
