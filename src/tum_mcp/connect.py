@@ -42,7 +42,8 @@ def connect_artemis() -> Account:
 
 
 SIGN_IN_MINUTES: Final = 10
-# How long a saved profile's restored TUMonline session may answer refreshes unexpectedly.
+# Seconds, counted from when a saved profile starts opening, during which its restored
+# TUMonline session may answer the first refresh unexpectedly.
 SETTLE_SECONDS: Final = 30
 
 
@@ -99,8 +100,10 @@ def _connect_campus_services(
         attempt = begin_login()
     try:
         with browser_driver(selected_browser), sync_playwright() as playwright:
+            settle_until = (
+                time.monotonic() + SETTLE_SECONDS if selected_browser.profile is not None else None
+            )
             with login_context(playwright.chromium, selected_browser) as context:
-                opened = time.monotonic()
                 pages: dict[ServiceChoice, Page] = {}
                 startup_pages = iter(context.pages)
                 for service in services:
@@ -121,10 +124,7 @@ def _connect_campus_services(
                                 raise CampusError(
                                     Code.STALE_RESULT, "TUMonline login attempt missing."
                                 )
-                            settling = selected_browser.profile is not None and (
-                                time.monotonic() < opened + SETTLE_SECONDS
-                            )
-                            account = connect_context(context, attempt, settling=settling)
+                            account = connect_context(context, attempt, settle_until=settle_until)
                             if account is None:
                                 continue
                             result = ConnectionResult(service, account)
