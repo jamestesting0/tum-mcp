@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 
 from filelock import Timeout
@@ -14,8 +14,14 @@ from tum_mcp.profile_paths import profile_root, protect_directory, windows_drive
 
 @contextmanager
 def login_context(
-    engine: BrowserType, browser: BrowserChoice, *, headless: bool = False
+    engine: BrowserType,
+    browser: BrowserChoice,
+    *,
+    headless: bool = False,
+    on_launch: Callable[[], None] | None = None,
 ) -> Iterator[BrowserContext]:
+    """Open a one-time window or a saved profile; `on_launch` runs once a saved profile has
+    launched, before its campus cookies are restored."""
     profile = browser.profile
     if profile is None:
         instance = engine.launch(executable_path=browser.executable, headless=headless)
@@ -50,6 +56,8 @@ def login_context(
                 ],
             )
             try:
+                if on_launch is not None:
+                    on_launch()
                 restore_cookies(context, profile)
                 try:
                     yield context

@@ -195,41 +195,61 @@ def test_reconnect_preserves_settings_changed_during_sign_in(
     assert "synthetic" not in json.dumps(current.model_dump(mode="json"))
 
 
-def test_saved_profile_settling_deadline_starts_before_the_window_opens(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("launch", [0.0, 28.0])
+def test_slow_saved_profile_launch_keeps_the_full_settling_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launch: float
 ) -> None:
-    from contextlib import contextmanager
-
+    from tum_mcp.tumonline import auth as tumonline_auth
     from tum_mcp.tumonline import onboarding
-    from tum_mcp.tumonline.identity import account_for_subject
 
     monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "campus"))
     now = [1000.0]
-    context = MagicMock()
-    context.pages = []
 
     def advance(seconds: float) -> None:
         now[0] += seconds
 
-    context.new_page.return_value.goto.side_effect = lambda *args, **kwargs: advance(29)
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
+    monkeypatch.setattr(connect, "time", clock)
+    monkeypatch.setattr(onboarding, "time", clock)
+    manager = MagicMock()
+    engine = manager.return_value.__enter__.return_value.chromium
+    context = MagicMock()
+    context.pages = []
+    context.cookies.return_value = [
+        {"name": "session", "value": "synthetic-only", "domain": "campus.tum.de", "secure": True}
+    ]
+    page = context.new_page.return_value
+    page.goto.side_effect = lambda *args, **kwargs: advance(3)
+    page.wait_for_timeout.side_effect = lambda milliseconds: advance(milliseconds / 1000)
 
-    @contextmanager
-    def opened(engine: object, browser: BrowserChoice):
-        assert browser.profile is not None
-        advance(2)  # launching the profile and restoring its cookies
-        yield context
+    def launched(**kwargs: object) -> MagicMock:
+        advance(launch)
+        return context
 
-    seen = []
+    engine.launch_persistent_context.side_effect = launched
+    monkeypatch.setattr(connect, "sync_playwright", manager)
+    refreshes = []
 
-    def connect_tumonline(context, attempt, *, settle_until):
-        seen.append((settle_until, now[0]))
-        return account_for_subject("synthetic")
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            refreshes.append(now[0])
+            if len(refreshes) == 1:
+                return httpx2.Response(400)
+            return httpx2.Response(201, json={"accessToken": "synthetic-token"})
+        return httpx2.Response(
+            200,
+            json={
+                "resource": [{"content": {"desktopProfileLibDto": {"obfuscatedId": "synthetic"}}}]
+            },
+        )
 
-    monkeypatch.setattr(connect, "time", SimpleNamespace(monotonic=lambda: now[0], time=time.time))
-    monkeypatch.setattr(connect, "sync_playwright", MagicMock())
-    monkeypatch.setattr(connect, "login_context", opened)
-    monkeypatch.setattr(onboarding, "begin_login", lambda: "synthetic-attempt")
-    monkeypatch.setattr(onboarding, "connect_context", connect_tumonline)
+    original = tumonline_auth.resume_session
+    monkeypatch.setattr(
+        tumonline_auth,
+        "resume_session",
+        lambda cookies, **kwargs: original(cookies, httpx2.MockTransport(handler), **kwargs),
+    )
     saved = browser_profiles.create_profile(BrowserChoice("Synthetic", "unused"), "TUM")
-    connect.connect_services((ServiceChoice.TUMONLINE,), browser=saved)
-    assert seen == [(1030.0, 1031.0)]
+    (result,) = connect.connect_services((ServiceChoice.TUMONLINE,), browser=saved)
+    assert result.service == ServiceChoice.TUMONLINE and result.account is not None
+    assert refreshes[0] == 1000 + launch + 3

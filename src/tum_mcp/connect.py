@@ -42,8 +42,8 @@ def connect_artemis() -> Account:
 
 
 SIGN_IN_MINUTES: Final = 10
-# Seconds, counted from when a saved profile starts opening, during which its restored
-# TUMonline session may answer the first refresh unexpectedly.
+# Seconds after a saved profile has launched during which its restored TUMonline session
+# may answer the first refresh unexpectedly.
 SETTLE_SECONDS: Final = 30
 
 
@@ -100,10 +100,13 @@ def _connect_campus_services(
         attempt = begin_login()
     try:
         with browser_driver(selected_browser), sync_playwright() as playwright:
-            settle_until = (
-                time.monotonic() + SETTLE_SECONDS if selected_browser.profile is not None else None
-            )
-            with login_context(playwright.chromium, selected_browser) as context:
+            launched: list[float] = []
+            with login_context(
+                playwright.chromium,
+                selected_browser,
+                on_launch=lambda: launched.append(time.monotonic()),
+            ) as context:
+                settle_until = launched[0] + SETTLE_SECONDS if launched else None
                 pages: dict[ServiceChoice, Page] = {}
                 startup_pages = iter(context.pages)
                 for service in services:
