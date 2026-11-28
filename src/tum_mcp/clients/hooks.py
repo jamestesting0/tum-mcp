@@ -17,11 +17,12 @@ def script_command(path: str) -> str:
 
 
 # Answers a completion event without starting Python when no workspace (or folder directly
-# inside one) holds a course task; that is what the backend would answer. Anything unusual,
-# such as a Windows path seen from WSL, still goes to the backend.
+# inside one) holds a course task; that is what the backend would answer. Roots resolve like
+# Python's Path.resolve(). Anything unusual, such as a backend in WSL or a Windows path seen
+# from WSL, still goes to the backend.
 QUIET = """
 function quiet(input) {
-  if (host === 'antigravity') return false;
+  if (host === 'antigravity' || !local) return false;
   let payload;
   try { payload = JSON.parse(input); } catch { return false; }
   if (!payload || typeof payload !== 'object') return false;
@@ -33,8 +34,10 @@ function quiet(input) {
     return false;
   }
   const task = folder => existsSync(join(folder, '.tum-mcp', 'task.json'));
-  for (const root of roots) {
-    if (process.platform !== 'win32' && /^([A-Za-z]:[\\\\/]|\\\\\\\\)/.test(root)) return false;
+  for (const given of roots) {
+    if (process.platform !== 'win32' && /^([A-Za-z]:[\\\\/]|\\\\\\\\)/.test(given)) return false;
+    let root;
+    try { root = realpathSync.native(given); } catch { return false; }
     if (task(root)) return false;
     let names;
     try { names = readdirSync(root); } catch { return false; }
@@ -48,9 +51,10 @@ function quiet(input) {
 def launcher(launch: StdioLaunch, host: str) -> bytes:
     return (
         "import { spawn } from 'node:child_process';\n"
-        "import { existsSync, readdirSync } from 'node:fs';\n"
+        "import { existsSync, readdirSync, realpathSync } from 'node:fs';\n"
         "import { join } from 'node:path';\n"
         f"const host = {json.dumps(host)};\n"
+        f"const local = {json.dumps(launch.command != 'wsl.exe')};\n"
         f"{QUIET}"
         "const chunks = [];\n"
         "for await (const chunk of process.stdin) chunks.push(chunk);\n"

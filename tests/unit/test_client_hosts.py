@@ -183,3 +183,32 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
     (workspace / ".tum-mcp").mkdir()
     (workspace / ".tum-mcp/task.json").write_text("{}")
     assert run("Stop") == "backend"
+    (workspace / ".tum-mcp/task.json").unlink()
+    if sys.platform != "win32":
+        # Python resolves `link/..` through the link, so the task beside the target counts.
+        elsewhere = tmp_path / "elsewhere"
+        (elsewhere / "inner").mkdir(parents=True)
+        (elsewhere / ".tum-mcp").mkdir()
+        (elsewhere / ".tum-mcp/task.json").write_text("{}")
+        (workspace / "link").symlink_to(elsewhere / "inner")
+        workspace = workspace / "link/.."
+        assert run("Stop") == "backend"
+
+
+def test_hook_launcher_hands_taskless_stops_to_a_wsl_backend(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from tum_mcp.clients.hooks import launcher
+
+    script = tmp_path / "course-task.mjs"
+    script.write_bytes(launcher(StdioLaunch("wsl.exe", ("-e", "missing", "serve")), "codex"))
+    payload = json.dumps({"session_id": "s", "cwd": str(tmp_path), "hook_event_name": "Stop"})
+    done = subprocess.run(  # noqa: S603
+        [shutil.which("node") or "node", str(script)],
+        input=payload,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.stdout == "" and "could not start" in done.stderr
