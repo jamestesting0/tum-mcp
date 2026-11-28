@@ -6,7 +6,7 @@ from typing import Literal, TypedDict
 
 from pydantic import ValidationError
 
-from tum_mcp.clients import CLIENTS, client_config_path, install_client, read_client_config
+from tum_mcp.clients import CLIENTS, client_config_path, install_clients, read_client_config
 from tum_mcp.clients.hosts import ClientHost, client_home
 from tum_mcp.clients.installs import ClientName, Installation, load_receipt, receipt_path
 from tum_mcp.errors import CampusError, Code
@@ -27,6 +27,21 @@ class ClientUpdateInfo(TypedDict):
     host: str
     state: Literal["updated", "needs_review", "not_registered", "skipped"]
     detail: str
+
+
+def _needs_review(
+    name: str, host: ClientHost, error: CampusError | BrowserSetupError | OSError
+) -> ClientUpdate:
+    match error:
+        case CampusError() | BrowserSetupError():
+            return ClientUpdate(name, host.value, "needs_review", error.message)
+        case OSError():
+            return ClientUpdate(
+                name,
+                host.value,
+                "needs_review",
+                "Client files could not be accessed; they were preserved.",
+            )
 
 
 class UpdateSummary(TypedDict):
@@ -73,36 +88,35 @@ def installation_targets() -> tuple[
 
 def refresh_clients() -> UpdateSummary:
     targets, results = installation_targets()
+    entries: list[ClientUpdate | tuple[ClientName, ClientHost, Path]] = []
     for name, host, home in targets:
         try:
             target = client_config_path(name, home, host=host)
             current = read_client_config(target, for_update=True)
-            if current.mcpServers.get("tum") is None:
-                results.append(
-                    ClientUpdate(name, host.value, "not_registered", "Not set up; left unchanged.")
-                )
-                continue
-            # The adapter preflights every managed file before applying any change.
-            state, detail = install_client(name, home, host=host, announce=False)
-            results.append(
-                ClientUpdate(
-                    name,
-                    host.value,
-                    "updated",
-                    detail,
-                )
+        except (CampusError, BrowserSetupError, OSError) as error:
+            entries.append(_needs_review(name, host, error))
+            continue
+        if current.mcpServers.get("tum") is None:
+            entries.append(
+                ClientUpdate(name, host.value, "not_registered", "Not set up; left unchanged.")
             )
-        except (CampusError, BrowserSetupError) as error:
-            results.append(ClientUpdate(name, host.value, "needs_review", error.message))
-        except OSError:
-            results.append(
-                ClientUpdate(
-                    name,
-                    host.value,
-                    "needs_review",
-                    "Client files could not be accessed; they were preserved.",
-                )
-            )
+            continue
+        entries.append((name, host, home))
+    # The adapter preflights every managed file before applying any change.
+    pending = [entry for entry in entries if not isinstance(entry, ClientUpdate)]
+    installed = iter(
+        install_clients([(name, home, host) for name, host, home in pending], keep_going=True)
+    )
+    for entry in entries:
+        if isinstance(entry, ClientUpdate):
+            results.append(entry)
+            continue
+        name, host, _ = entry
+        match next(installed):
+            case (_, detail):
+                results.append(ClientUpdate(name, host.value, "updated", detail))
+            case error:
+                results.append(_needs_review(name, host, error))
     return {
         "updated": sum(item.state == "updated" for item in results),
         "needs_review": sum(item.state == "needs_review" for item in results),

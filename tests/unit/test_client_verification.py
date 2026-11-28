@@ -131,12 +131,14 @@ def test_live_transport_cannot_be_reported_as_native_host_activation(
     [
         ("fresh", 1),
         ("directory", 1),
+        ("agent-session", 1),
         ("almost-expired", 1),
         ("expired", 2),
         ("future", 2),
         ("refresh", 2),
         ("config", 2),
         ("environment", 2),
+        ("sandbox", 2),
         ("executable", 2),
         ("corrupt", 2),
     ],
@@ -172,6 +174,15 @@ def test_client_cache_reuses_only_fresh_matching_success(
             monkeypatch.setenv("TUM_CACHE_TEST", "changed")
         case "directory":
             monkeypatch.setenv("PWD", str(profile / "another course"))
+        case "agent-session":
+            for name in (
+                "CLAUDE_CODE_SESSION_ID",
+                "CLAUDE_CODE_MESSAGING_SOCKET",
+                "CODEX_THREAD_ID",
+            ):
+                monkeypatch.setenv(name, "synthetic-next-session")
+        case "sandbox":
+            monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
         case "executable":
             executable.write_text("upgraded executable")
         case "corrupt":
@@ -259,3 +270,46 @@ def test_setup_shows_the_actual_client_verification_result(
     assert state.label in result.output
     if state != State.READY:
         assert "Updated" not in result.output
+
+
+def test_setup_verifies_clients_at_the_same_time_after_writing_them_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from tum_mcp.clients import install_clients
+    from tum_mcp.clients.config import client_config_path
+
+    home = tmp_path / "profile"
+    together = threading.Barrier(2, timeout=10)
+
+    def check(name: str, base: Path, host: ClientHost) -> tuple[State, str]:
+        assert all(client_config_path(other, base).is_file() for other in ("codex", "claude"))
+        together.wait()
+        return State.READY, f"{name} checked."
+
+    monkeypatch.setattr(verification, "setup_check", check)
+    targets = [("codex", home, ClientHost.LOCAL), ("claude", home, ClientHost.LOCAL)]
+    assert install_clients(targets, keep_going=False) == [
+        (State.READY, "codex checked."),
+        (State.READY, "claude checked."),
+    ]
+
+
+def test_codex_setup_reuses_its_own_verification_instead_of_a_second_app_server(
+    profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = []
+
+    async def connected(*args):
+        pass
+
+    def verify(home: Path, host: ClientHost, *, install: bool = False) -> str:
+        started.append(install)
+        return "Native hooks verified."
+
+    monkeypatch.setattr(verification, "transport", connected)
+    monkeypatch.setattr(codex_runtime, "verify", verify)
+    state, detail = verification.setup_check("codex", profile, ClientHost.LOCAL)
+    assert (state, detail) == (State.READY, "Native hooks verified. TUM tools found.")
+    assert started == [True]

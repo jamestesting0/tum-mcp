@@ -6,7 +6,9 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -38,6 +40,14 @@ class LiveVerification(Frozen):
     checked_at: float = Field(ge=0, allow_inf_nan=False)
     succeeded: bool
     key_stamp: tuple[int, int, int, int]
+
+
+def concurrently[T](calls: Sequence[Callable[[], T]]) -> list[T]:
+    """Run independent checks at the same time; results keep the given order."""
+    if len(calls) < 2:
+        return [call() for call in calls]
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        return list(pool.map(lambda call: call(), calls))
 
 
 def file_stamp(path: Path) -> tuple[int, int, int, int]:
@@ -170,7 +180,7 @@ def collect_services(*, live: bool | Literal["stale"] = False) -> ServiceReport:
                 detail="Invalid configuration; repair preferences.json locally.",
             )
         )
-    services: list[Check] = []
+    pending: list[Callable[[], Check | tuple[Check, ...]]] = []
     moodle_root = data_root()
     moodle_session = moodle_root / "local-session/session.enc"
     moodle_key = moodle_root / "local-session/session.key"
@@ -188,13 +198,16 @@ def collect_services(*, live: bool | Literal["stale"] = False) -> ServiceReport:
 
             MoodleHTTP(SessionStore(Paths(moodle_root), storage="file")).get("/my/courses.php")
 
-        check = session_check(
-            check,
-            session=moodle_session,
-            key=moodle_key,
-            live=live,
-            verify=verify_moodle,
-            verified_detail="Signed in.",
+        pending.append(
+            partial(
+                session_check,
+                check,
+                session=moodle_session,
+                key=moodle_key,
+                live=live,
+                verify=verify_moodle,
+                verified_detail="Signed in.",
+            )
         )
     else:
         legacy = (moodle_root / "session.enc").is_file()
@@ -206,8 +219,7 @@ def collect_services(*, live: bool | Literal["stale"] = False) -> ServiceReport:
         check = Check(
             label="Moodle", state=State.ACTION if legacy else State.UNCONFIGURED, detail=detail
         )
-    services.append(check)
-    needs_connection = check.state in {State.ACTION, State.UNCONFIGURED}
+        pending.append(lambda check=check: check)
     for provider in Provider:
         from tum_mcp.extensions import lecture_enabled
 
@@ -215,14 +227,12 @@ def collect_services(*, live: bool | Literal["stale"] = False) -> ServiceReport:
             continue
         accounts = [a for a in prefs.accounts if a.provider == provider]
         if not accounts:
-            needs_connection = True
-            services.append(
-                Check(
-                    label=ServiceChoice(provider.value).label,
-                    state=State.UNCONFIGURED,
-                    detail="Run tum-mcp login.",
-                )
+            check = Check(
+                label=ServiceChoice(provider.value).label,
+                state=State.UNCONFIGURED,
+                detail="Run tum-mcp login.",
             )
+            pending.append(lambda check=check: check)
         for index, account in enumerate(accounts):
             label = ServiceChoice(provider.value).label + (
                 f" {index + 1}" if len(accounts) > 1 else ""
@@ -230,7 +240,6 @@ def collect_services(*, live: bool | Literal["stale"] = False) -> ServiceReport:
             path = data / "credentials/local" / f"{account.id}.enc"
             key = data / "credentials/local/session.key"
             saved = path.is_file() and key.is_file()
-            needs_connection |= not saved
             state = State.CONFIGURED if saved else State.ACTION
             detail = (
                 "Saved; not checked live."
@@ -254,8 +263,9 @@ def collect_services(*, live: bool | Literal["stale"] = False) -> ServiceReport:
                         TumLive(api).identity()
 
             check = Check(label=label, state=state, detail=detail)
-            if saved:
-                check = session_check(
+            pending.append(
+                partial(
+                    session_check,
                     check,
                     session=path,
                     key=key,
@@ -263,15 +273,21 @@ def collect_services(*, live: bool | Literal["stale"] = False) -> ServiceReport:
                     verify=verify_account,
                     verified_detail="Signed in.",
                 )
-            needs_connection |= check.state == State.ACTION
-            services.append(check)
+                if saved
+                else lambda check=check: check
+            )
     from tum_mcp.tumonline.diagnostics import connection_checks
 
-    online = connection_checks(live=live)
-    services.extend(online)
+    pending.append(partial(connection_checks, live=live))
+    services = [
+        check
+        for result in concurrently(pending)
+        for check in (result if isinstance(result, tuple) else (result,))
+    ]
     order = {service.label: index for index, service in enumerate(ServiceChoice)}
     services.sort(key=lambda item: order.get(item.label.split(" ")[0], len(order)))
-    needs_connection |= any(item.state in {State.ACTION, State.UNCONFIGURED} for item in online)
+    # A missing, unsaved or failed connection asks for login; disabled or invalid ones do not.
+    needs_connection = any(item.state in {State.ACTION, State.UNCONFIGURED} for item in services)
     return ServiceReport(
         services=tuple(services), issues=tuple(issues), needs_connection=needs_connection
     )
@@ -346,8 +362,15 @@ def available_client_checks(
     from tum_mcp.clients.discovery import client_installed
 
     checks = []
-    for name in CLIENTS:
-        check = client_check(name, home=home, host=host, live=live, refresh_clients=refresh_clients)
+    found = concurrently(
+        [
+            partial(
+                client_check, name, home=home, host=host, live=live, refresh_clients=refresh_clients
+            )
+            for name in CLIENTS
+        ]
+    )
+    for name, check in zip(CLIENTS, found, strict=True):
         if (
             check.state != State.UNCONFIGURED
             or (include_generic and name == "generic")
@@ -363,27 +386,38 @@ def collect_diagnostics(
     base = home or Path.home()
     data = data_path()
     config = config_path()
-    connections = collect_services(live=live)
-    services = connections.services
-    runtime = list(connections.issues)
-    next_steps = []
-    if connections.needs_connection:
-        next_steps.append("Run tum-mcp login to sign in to the services that need it.")
-
-    clients: list[Check] = []
     profiles = [(ClientHost.LOCAL, base)]
+    windows: Check | None = None
     if is_wsl():
         try:
             profiles.append((ClientHost.WINDOWS, client_home(ClientHost.WINDOWS)))
         except BrowserSetupError as error:
-            runtime.append(Check(label="Windows clients", state=State.ACTION, detail=error.message))
-    for host, profile in profiles:
-        clients.extend(
-            check
-            for _, check in available_client_checks(
-                home=profile, host=host, live=live, refresh_clients=refresh_clients
+            windows = Check(label="Windows clients", state=State.ACTION, detail=error.message)
+    # Live sessions, coding apps and GitHub wait on the network or app CLIs, not on each other.
+    with ThreadPoolExecutor(max_workers=2 + len(profiles)) as pool:
+        services_job = pool.submit(collect_services, live=live)
+        github_job = pool.submit(github_check, live=live)
+        client_jobs = [
+            pool.submit(
+                available_client_checks,
+                home=profile,
+                host=host,
+                live=live,
+                refresh_clients=refresh_clients,
             )
-        )
+            for host, profile in profiles
+        ]
+        connections = services_job.result()
+        found = [job.result() for job in client_jobs]
+        github = github_job.result()
+    services = connections.services
+    runtime = list(connections.issues)
+    if windows is not None:
+        runtime.append(windows)
+    next_steps = []
+    if connections.needs_connection:
+        next_steps.append("Run tum-mcp login to sign in to the services that need it.")
+    clients = [check for checks in found for _, check in checks]
     if not any(item.state in {State.CONFIGURED, State.READY} for item in clients):
         next_steps.append("Run tum-mcp setup to connect a coding app.")
 
@@ -444,7 +478,6 @@ def collect_diagnostics(
         except (subprocess.SubprocessError, OSError, UnicodeError):
             node_state, node_detail = State.ACTION, "Found Node.js, but its version check failed."
     runtime.append(Check(label="Node.js", state=node_state, detail=node_detail, location=node))
-    github = github_check(live=live)
     runtime.append(github)
     optional_steps = []
     if github.state in {State.MISSING, State.ACTION}:
