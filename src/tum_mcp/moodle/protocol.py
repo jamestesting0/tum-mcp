@@ -55,6 +55,19 @@ def _reported(fn: Callable[..., Any]) -> Callable[..., Any]:
     return run
 
 
+def _untitled(schema: Any) -> Any:
+    """Drop the titles Pydantic derives from field names; agents read the names already."""
+    if isinstance(schema, dict):
+        return {
+            key: value if key in {"default", "const", "enum", "examples"} else _untitled(value)
+            for key, value in schema.items()
+            if not (key == "title" and isinstance(value, str))
+        }
+    if isinstance(schema, list):
+        return [_untitled(value) for value in schema]
+    return schema
+
+
 class StrictMCPServer(MCPServer):
     def add_tool(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
         super().add_tool(_reported(fn), *args, **kwargs)
@@ -64,9 +77,10 @@ class StrictMCPServer(MCPServer):
             tool.model_copy(
                 update={
                     "input_schema": {
-                        **tool.input_schema,
+                        **_untitled(tool.input_schema),
                         "additionalProperties": False,
-                    }
+                    },
+                    "output_schema": tool.output_schema and _untitled(tool.output_schema),
                 }
             )
             for tool in await super().list_tools()
