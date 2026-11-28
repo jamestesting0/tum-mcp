@@ -64,12 +64,22 @@ def test_campus_stdio_has_real_tools_and_rejects_fabricated_approval(tmp_path: P
             assert not status.is_error
             assert status.structured_content["accounts"] == []
             assert rejected.is_error
-            # Campus and Moodle errors reach the agent with the SDK's prefix and their own code.
-            failures = ((denied, "zulip_search_messages"), (signed_out, "moodle_list_courses"))
-            for result, name in failures:
+            # Campus and Moodle errors reach the agent exactly as before the SDK left the CLI.
+            expected = {
+                "zulip_search_messages": (
+                    "AUTH_REQUIRED: Connect the zulip account with the local CLI."
+                ),
+                "moodle_list_courses": (
+                    "AUTH_REQUIRED: Run tum-mcp login in a terminal and select Moodle."
+                ),
+            }
+            for result, name in (
+                (denied, "zulip_search_messages"),
+                (signed_out, "moodle_list_courses"),
+            ):
                 assert result.is_error
-                assert result.content[0].text.startswith(
-                    f"Error executing tool {name}: AUTH_REQUIRED: "
-                )
+                assert [(block.type, block.text) for block in result.content] == [
+                    ("text", f"Error executing tool {name}: {expected[name]}")
+                ]
 
     anyio.run(check)
