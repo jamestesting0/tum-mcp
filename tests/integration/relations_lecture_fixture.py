@@ -6,8 +6,9 @@ from pathlib import Path
 from documents import content_file
 from relations_fixture import knowledge_project
 
-from tum_mcp.course.lecture.evidence import Crop, Interval, Recording
+from tum_mcp.course.lecture.evidence import Crop, Recording
 from tum_mcp.course.project.store import digest, load_state, private_path
+from tum_mcp.lecture_processing.intervals import Interval
 from tum_mcp.lecture_processing.prepare_visuals import FrameInventory
 from tum_mcp.lecture_processing.receipts import PreparedReceipt, source_text
 from tum_mcp.lecture_processing.timeline import watch_link

@@ -96,17 +96,86 @@ def test_login_setup_creates_the_selected_browser_profile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tum_mcp.commands import browser_profiles as command
-    from tum_mcp.commands import choices, ui
+    from tum_mcp.commands import choices, terminal_input
 
     browsers = (BrowserChoice("Chrome", "chrome"), BrowserChoice("Edge", "edge"))
-    answers = iter(("3", "2", ""))
+    answers = iter(("4", "2", ""))
     monkeypatch.setenv("TERM", "dumb")
-    for module in (command, choices, ui):
+    for module in (command, choices, terminal_input):
         monkeypatch.setattr(module, "numbered_input", lambda prompt: next(answers))
     selected = command.choose_login_browser(browsers)
     assert selected.executable == "edge"
     assert Path(selected.profile.root).is_dir()
     assert profiles.browser_choices(browsers)[0] == selected
+
+
+def test_login_recommends_a_saved_profile_and_labels_one_time_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tum_mcp.commands import browser_profiles as command
+
+    chrome, edge = BrowserChoice("Chrome", "chrome"), BrowserChoice("Edge", "edge")
+    menus: list[list[str]] = []
+
+    def login(label: str) -> BrowserChoice:
+        def choose(title: str, entries: tuple[tuple[object, str], ...]) -> object:
+            menus.append([text for _, text in entries])
+            return next(value for value, text in entries if text == label)
+
+        monkeypatch.setattr(command, "choose", choose)
+        return command.choose_login_browser((chrome, edge))
+
+    setup = "Set up a saved profile…"
+    # Without saved profiles, the first entry creates one named TUM.
+    created = login("Chrome - saved profile (recommended)")
+    assert menus[-1] == [
+        "Chrome - saved profile (recommended)",
+        "Chrome (one-time)",
+        "Edge (one-time)",
+        setup,
+    ]
+    assert created.profile is not None and created.profile.name == "TUM"
+    # The remembered saved profile stays first.
+    assert login("Edge (one-time)") == edge
+    assert menus[-1] == ["Chrome (TUM)", "Chrome (one-time)", "Edge (one-time)", setup]
+    # After a one-time window, that browser's saved profile is recommended first ...
+    assert login("Chrome (one-time)") == chrome
+    assert menus[-1] == [
+        "Edge - saved profile (recommended)",
+        "Chrome (TUM)",
+        "Edge (one-time)",
+        "Chrome (one-time)",
+        setup,
+    ]
+    # ... or its existing one is offered first instead of a duplicate.
+    assert login("Chrome (TUM)") == created
+    assert menus[-1] == ["Chrome (TUM)", "Chrome (one-time)", "Edge (one-time)", setup]
+    assert len(profiles.read_preferences().profiles) == 1
+
+
+def test_login_recommends_the_last_browser_when_its_saved_profile_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tum_mcp.commands import browser_profiles as command
+
+    chrome, edge = BrowserChoice("Chrome", "chrome"), BrowserChoice("Edge", "edge")
+    saved = profiles.create_profile(edge, "Study")
+    profiles.remember_browser(saved)
+    shutil.rmtree(saved.profile.root)
+    menus: list[list[str]] = []
+
+    def choose(title: str, entries: tuple[tuple[object, str], ...]) -> object:
+        menus.append([text for _, text in entries])
+        return entries[0][0]
+
+    monkeypatch.setattr(command, "choose", choose)
+    selected = command.choose_login_browser((chrome, edge))
+    assert menus[0][:3] == [
+        "Edge - saved profile (recommended)",
+        "Edge (one-time)",
+        "Chrome (one-time)",
+    ]
+    assert selected.executable == "edge" and selected.profile is not None
 
 
 def test_damaged_profile_session_is_reported_without_overwriting_it() -> None:

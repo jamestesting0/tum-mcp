@@ -10,8 +10,8 @@ from typer.testing import CliRunner
 
 from tum_mcp.cli import app
 from tum_mcp.course.app.build import build
-from tum_mcp.course.lecture.evidence import Interval
 from tum_mcp.errors import CampusError
+from tum_mcp.lecture_processing.intervals import Interval
 
 
 def frame_png() -> bytes:

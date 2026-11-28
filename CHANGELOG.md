@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Make a saved browser profile the default login choice. Saved profiles can keep
+  passwords, run a password-manager extension and, where Google allows it, use
+  Chrome sync. One-time windows are labelled `(one-time)`. The Moodle-only
+  compatibility login (`python -m tum_mcp.moodle login`) uses the saved profile
+  from your last `tum-mcp login`. TUMonline sign-in keeps waiting while a saved
+  profile's earlier session settles instead of stopping with an unexpected response.
+- Start the MCP server, course hooks and `--help` faster by loading command groups
+  only when they run.
+- Run `doctor` session, coding-app and GitHub checks at the same time. Setup and
+  update verify coding apps together and start Codex once per check. Cached
+  coding-app results now survive new agent sessions.
+- Release a backend's runtime lease when its client stops it, and clear leases
+  left by backends that already exited.
+
 ## 0.28.1 — 2026-11-24
 
 - Stop the local Study preview when the npm launcher receives Ctrl+C on macOS,

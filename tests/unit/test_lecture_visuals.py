@@ -9,9 +9,10 @@ import pytest
 from PIL import Image, ImageDraw
 from pydantic import SecretStr
 
-from tum_mcp.course.lecture.evidence import Crop, Interval, SilenceMarker
+from tum_mcp.course.lecture.evidence import Crop
 from tum_mcp.errors import CampusError
 from tum_mcp.lecture_processing.acquisition import Acquisition
+from tum_mcp.lecture_processing.intervals import Interval, SilenceMarker
 from tum_mcp.lecture_processing.media import MediaCache
 from tum_mcp.lecture_processing.media_budget import TransferBudget
 from tum_mcp.lecture_processing.media_http import MediaHTTP

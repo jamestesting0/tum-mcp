@@ -8,7 +8,6 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from tum_mcp.course.checks.batch import Batch, assess_batch
 from tum_mcp.course.project.models import Digest, Key
 from tum_mcp.course.project.store import (
     Write,
@@ -19,8 +18,6 @@ from tum_mcp.course.project.store import (
     private_path,
     read_bytes,
 )
-from tum_mcp.course.review.ledger import read_record
-from tum_mcp.course.review.loop import read_state
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.browsers import is_wsl, wsl_path
 from tum_mcp.settings import Frozen
@@ -96,6 +93,9 @@ def begin(
     owner: str | None = None,
     media: tuple[str, ...] = (),
 ) -> Task:
+    from tum_mcp.course.checks.batch import Batch
+    from tum_mcp.course.review.loop import read_state
+
     task = Task(owner=_owner(owner), batch=batch, media=media, review_rounds=review_rounds)
     state = load_state(root)
     if task.batch is not None:
@@ -247,10 +247,14 @@ def finish(root: Path, *, owner: str | None = None) -> dict:
             "ready": True,
             "next_action": "Report each published item with its path, duration and checks.",
         }
+    from tum_mcp.course.checks.batch import assess_batch
+
     readiness = assess_batch(root, task.batch)
     if not readiness.ready:
         raise CampusError(Code.ACTION_REQUIRED, readiness.report()["next_action"])
     if task.review_rounds:
+        from tum_mcp.course.review.ledger import read_record
+        from tum_mcp.course.review.loop import read_state
         from tum_mcp.course.review.repair_scope import contract
 
         review = read_state(root)

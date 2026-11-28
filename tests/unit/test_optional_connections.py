@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from tum_mcp.connect import ServiceChoice, available_services
+from tum_mcp.services import ServiceChoice, available_services
 
 
 @pytest.fixture(autouse=True)

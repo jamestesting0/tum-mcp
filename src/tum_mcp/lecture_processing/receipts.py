@@ -7,10 +7,11 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError, model_validator
 
-from tum_mcp.course.lecture.evidence import Interval, LectureCoverage, Recording, Seconds
+from tum_mcp.course.lecture.evidence import LectureCoverage, Recording
 from tum_mcp.course.project.models import Coverage, Digest, Resource, Snapshot, StudyState
 from tum_mcp.course.project.store import ReadObserver, confined, digest, load_state, private_path
 from tum_mcp.errors import CampusError, Code
+from tum_mcp.lecture_processing.intervals import Interval, Seconds
 from tum_mcp.lecture_processing.progress import read_progress
 from tum_mcp.lecture_processing.transcript_models import AudioFailure, Passage
 from tum_mcp.lecture_processing.validity import Validity, require_content

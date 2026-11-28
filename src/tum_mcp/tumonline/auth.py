@@ -59,6 +59,13 @@ class Get(Protocol):
     def __call__(self, path: str, params: Mapping[str, str] | None = None, /) -> bytes: ...
 
 
+class UnsettledRefresh(CampusError):
+    """The session refresh answered with a status that sign-in never produces."""
+
+    def __init__(self) -> None:
+        super().__init__(Code.INVALID_RESPONSE, "TUMonline returned an unexpected response.")
+
+
 class IdentityMismatch(CampusError):
     """The refreshed session belongs to a different account."""
 
@@ -86,6 +93,8 @@ def read_response(client: httpx2.Client, request: httpx2.Request, expected: int)
                 and not next(response.iter_bytes(chunk_size=1), b"")
             ):
                 raise CampusError(Code.AUTH_REQUIRED, "Complete TUMonline sign-in.")
+            if request.url.path == REFRESH:
+                raise UnsettledRefresh()
             raise CampusError(Code.INVALID_RESPONSE, "TUMonline returned an unexpected response.")
         body = bytearray()
         for chunk in response.iter_bytes():

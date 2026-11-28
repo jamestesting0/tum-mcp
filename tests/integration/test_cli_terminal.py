@@ -190,9 +190,10 @@ def test_empty_no_color_variable_disables_selector_color(tmp_path: Path) -> None
 
 
 def test_real_browser_picker_uses_the_chosen_browser_at_narrow_width(tmp_path: Path) -> None:
-    code, output = run_selector(tmp_path, b" \r", browser_keys=b"\x1b[B\r", columns=40)
+    code, output = run_selector(tmp_path, b" \r", browser_keys=b"\x1b[B\x1b[B\r", columns=40)
     assert code == 0, output
     assert "SELECTED=moodle" in output and "BROWSER=second" in output
+    assert "PROFILE=temporary" in output
 
 
 @pytest.mark.parametrize("keys", [b"\x03", b"\x1b"])
@@ -208,9 +209,10 @@ def test_cancelling_browser_picker_does_not_connect(
 
 
 def test_dumb_terminal_browser_picker(tmp_path: Path) -> None:
-    code, output = run_selector(tmp_path, b"1,2\n", browser_keys=b"2\n", terminal="dumb")
+    code, output = run_selector(tmp_path, b"1,2\n", browser_keys=b"3\n", terminal="dumb")
     assert code == 0, output
     assert "SELECTED=moodle,artemis" in output and "BROWSER=second" in output
+    assert "3. Second browser (one-time)" in output and "PROFILE=temporary" in output
     assert "Waiting for Artemis" in output
     assert "Ctrl+C" in output and "Completed connections are saved" in output
     assert "Waiting for Moodle" not in output

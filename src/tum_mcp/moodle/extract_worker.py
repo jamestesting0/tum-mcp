@@ -15,7 +15,6 @@ from typing import Final
 import psutil
 
 from tum_mcp.moodle.errors import ErrorCode, MoodleError
-from tum_mcp.moodle.extraction import extract
 from tum_mcp.moodle.models import Extracted
 
 EXTRACTION_SECONDS: Final = 60
@@ -221,5 +220,7 @@ if __name__ == "__main__":
         else:
             raise ValueError("Unknown PDF request")
     else:
+        from tum_mcp.moodle.extraction import extract
+
         result = extract(body, sys.argv[2])
         sys.stdout.write(result.model_dump_json())

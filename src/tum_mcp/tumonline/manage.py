@@ -9,6 +9,7 @@ import questionary
 import typer
 from prompt_toolkit.output import ColorDepth
 
+from tum_mcp.commands.browser_profiles import manage_browsers
 from tum_mcp.commands.terminal_input import numbered_input, with_escape
 from tum_mcp.commands.ui import (
     MULTI_HINT,
@@ -204,3 +205,6 @@ def tumonline(
     store.save_scopes(policy, selected)
     allowed = [label for scope, label, _ in CATEGORIES if scope in selected]
     typer.echo("Saved. Allowed: " + (", ".join(allowed) if allowed else "nothing") + ".")
+
+
+app.command("browsers")(manage_browsers)

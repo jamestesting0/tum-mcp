@@ -9,35 +9,35 @@ from typing import Annotated, Literal
 import typer
 from pydantic import JsonValue
 
-from tum_mcp.course.app.comment_cli import app as comments_app
-from tum_mcp.course.app.publish_cli import app as publish_app
+from tum_mcp.commands.help import lazy_groups
 from tum_mcp.course.content.store import document_writes, index_name, present, read_document
-from tum_mcp.course.learner.cli import app as learner_app
 from tum_mcp.course.output import emit, summarize
 from tum_mcp.course.relations.cli import register as register_links
-from tum_mcp.course.workflow.cli import app as task_app
 from tum_mcp.errors import CampusError, Code
 
 app = typer.Typer(invoke_without_command=True, pretty_exceptions_show_locals=False)
 register_links(app)
-app.add_typer(task_app, name="task", help="Track a complete local course request.")
-app.add_typer(
-    comments_app,
-    name="comments",
-    help="Read and address local passage comments.",
-    rich_help_panel="Author",
-)
-app.add_typer(
-    learner_app,
-    name="learner",
-    help="This student's private learning record for the course.",
-    rich_help_panel="Study",
-)
-app.add_typer(
-    publish_app,
-    name="publish",
-    help="Publish a study website in a private GitHub repository.",
-    rich_help_panel="Publish",
+# Host hooks run `study task hook` on every prompt, so the groups load only when used.
+lazy_groups(
+    app,
+    {
+        "task": ("tum_mcp.course.workflow.cli", "Track a complete local course request."),
+        "comments": (
+            "tum_mcp.course.app.comment_cli",
+            "Read and address local passage comments.",
+            "Author",
+        ),
+        "learner": (
+            "tum_mcp.course.learner.cli",
+            "This student's private learning record for the course.",
+            "Study",
+        ),
+        "publish": (
+            "tum_mcp.course.app.publish_cli",
+            "Publish a study website in a private GitHub repository.",
+            "Publish",
+        ),
+    },
 )
 
 

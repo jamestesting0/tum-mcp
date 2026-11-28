@@ -1,6 +1,8 @@
 """Conflict-safe activation of rendered client files, backed by ownership receipts."""
 
 import hashlib
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from filelock import FileLock
@@ -30,8 +32,11 @@ from tum_mcp.clients.rendering import same_tree as same_tree
 from tum_mcp.commands.ui import State, client_label
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.extension_selection import ExtensionSelection
+from tum_mcp.moodle.browsers import BrowserSetupError
 from tum_mcp.settings import config_dir, data_path
 from tum_mcp.skills import LEGACY_SKILLS, inspect_skills
+
+type Installed = tuple[State, str] | CampusError | BrowserSetupError | OSError
 
 
 def install_client(
@@ -41,6 +46,49 @@ def install_client(
     host: ClientHost = ClientHost.LOCAL,
     announce: bool = True,
 ) -> tuple[State, str]:
+    (result,) = install_clients(((name, home, host),), keep_going=False)
+    if isinstance(result, Exception):
+        raise result
+    state, messages = result
+    if announce:
+        print(f"{client_label(name)}: {state.label}. {messages}")
+    return state, messages
+
+
+def install_clients(
+    targets: Sequence[tuple[str, Path | None, ClientHost]], *, keep_going: bool
+) -> list[Installed]:
+    """Write and activate each client in order under the install lock, then verify them at once.
+
+    A failed client is returned as its error; without keep_going it also ends the batch, so
+    the result is shorter than the targets.
+    """
+    from tum_mcp.clients.verification import Activation, setup_activation, setup_check
+
+    results: list[Installed] = []
+    written: list[tuple[int, ClientName, Path, ClientHost, Activation]] = []
+    with FileLock(str(config_dir() / "client-install.lock")):
+        for name, home, host in targets:
+            try:
+                selected, base, messages = _write_client(name, home, host)
+            except (CampusError, BrowserSetupError, OSError) as error:
+                results.append(error)
+                if not keep_going:
+                    break
+                continue
+            if selected != "generic":
+                activation = setup_activation(selected, base, host)
+                written.append((len(results), selected, base, host, activation))
+            results.append((State.CONFIGURED, messages))
+        # Only read-only checks overlap: each reads its own client and starts its own processes.
+        with ThreadPoolExecutor(max_workers=max(1, len(written))) as pool:
+            checks = pool.map(lambda item: setup_check(*item[1:]), written)
+            for (index, *_), check in zip(written, checks, strict=True):
+                results[index] = check
+    return results
+
+
+def _write_client(name: str, home: Path | None, host: ClientHost) -> tuple[ClientName, Path, str]:
     try:
         selected = TypeAdapter(ClientName).validate_python(name)
     except ValidationError:
@@ -50,18 +98,10 @@ def install_client(
             Code.ACTION_REQUIRED, "Runtime removal is pending; rerun npm setup to recover."
         )
     base = client_home(host, home).resolve()
-    with FileLock(str(config_dir() / "client-install.lock")):
-        writes, removed, messages = prepare_client(selected, base, host=host, extensions=None)
-        commit_writes(writes)
-        prune_removed_folders(base, removed)
-        state = State.CONFIGURED
-        if selected != "generic":
-            from tum_mcp.clients.verification import setup_check
-
-            state, messages = setup_check(selected, base, host)
-        if announce:
-            print(f"{client_label(selected)}: {state.label}. {messages}")
-        return state, messages
+    writes, removed, messages = prepare_client(selected, base, host=host, extensions=None)
+    commit_writes(writes)
+    prune_removed_folders(base, removed)
+    return selected, base, messages
 
 
 def prepare_client(

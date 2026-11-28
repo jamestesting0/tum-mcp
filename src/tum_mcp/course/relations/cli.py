@@ -6,9 +6,6 @@ from typing import Annotated
 import typer
 
 from tum_mcp.course.relations.models import Purpose
-from tum_mcp.course.relations.packet import encoded
-from tum_mcp.course.relations.query import context as get_context
-from tum_mcp.course.relations.query import impact as get_impact
 
 
 def register(app: typer.Typer) -> None:
@@ -25,6 +22,9 @@ def register(app: typer.Typer) -> None:
         max_bytes: Annotated[int, typer.Option(min=2048, max=65536)] = 24000,
     ) -> None:
         """Read bounded source-backed relationships; never extracts, builds or writes."""
+        from tum_mcp.course.relations.packet import encoded
+        from tum_mcp.course.relations.query import context as get_context
+
         typer.echo(
             encoded(
                 get_context(
@@ -48,6 +48,9 @@ def register(app: typer.Typer) -> None:
         max_bytes: Annotated[int, typer.Option(min=2048, max=65536)] = 24000,
     ) -> None:
         """Read direct dependents and possible review targets for one source."""
+        from tum_mcp.course.relations.packet import encoded
+        from tum_mcp.course.relations.query import impact as get_impact
+
         typer.echo(
             encoded(get_impact(project, source, limit=limit, max_bytes=max_bytes)).decode(),
             nl=False,

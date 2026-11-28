@@ -2,8 +2,8 @@ import { POINTER } from '../app/guide.js';
 import { clamp, h } from '../ui/dom.js';
 import { stroke } from '../ui/icons.js';
 
-// The Chrome window `tum-mcp login` opens (Playwright starts it, so Chrome says it is being
-// controlled by automated software): TUM-Moodle's front page, then TUM's sign-in page,
+// The saved-profile Chrome window `tum-mcp login` opens (without the automation bar a one-time
+// window shows): TUM-Moodle's front page, then TUM's sign-in page,
 // recreated from the public pages with a made-up account (go42tum is the page's own example).
 // `update(p)` takes the window's progress from 0 to 1, so the same moment always looks the same.
 
@@ -93,7 +93,6 @@ export function createSignin() {
     h('div.sg-toolbar', {},
       h('span.sg-nav', {}, stroke('back', 16), stroke('forward', 16), stroke('reload', 15)),
       h('span.sg-omnibox', {}, stroke('lock', 12), address), h('span.sg-menu', { text: '⋮' }), progress),
-    h('div.sg-infobar', {}, h('span.sg-info', { text: 'i' }), h('span', { text: 'Chrome is being controlled by automated test software.' }), h('span.sg-infobar-close', { text: '×' })),
     content);
   const parts = name => content.querySelector(`[data-sg="${name}"]`);
   const user = login.querySelector('[data-sg="user"]');

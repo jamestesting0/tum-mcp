@@ -133,8 +133,10 @@ are preselected; other services remain opt-in. Move with up/down, toggle
 services with Space, and press Enter. Missing, stale (8-hour) or invalidated
 verification triggers a live identity check before the selector opens. Fresh
 results are reused. `doctor` checks again.
-Choose a temporary browser or an optional saved dedicated profile. The last
-selected browser/profile appears first and is selected by default when available.
+A saved dedicated profile is the default: the last used saved profile comes
+first, otherwise the saved profile of the last used (or first found) browser,
+created on choice when it has none. `(one-time)` entries open a fresh window
+instead.
 Only selected tabs open in the browser context. Moodle,
 Artemis, Zulip and TUMonline all follow this flow.
 Sign-in/MFA stays in the browser. `TERM=dumb` uses numbered prompts: Enter accepts
@@ -152,10 +154,11 @@ Detection covers Chrome, Edge, Brave, Chromium, Vivaldi, Opera and selected
 preview channels. Set `TUM_MCP_BROWSER` to an executable path for another
 compatible Chromium build. Browsers must permit Playwright automation. Firefox
 and Safari use different protocols and are outside this integration.
-Service connections retain only service-owned cookies. Temporary login discards
+Service connections retain only service-owned cookies. One-time login discards
 identity-provider cookies when the browser closes. Optional saved profiles retain
 browser state and an encrypted campus-cookie copy, including shared TUM sign-in,
-so session-only cookies survive restart. Unrelated site cookies are excluded from
+so session-only cookies survive restart. They allow the browser's saved passwords,
+extensions and, where Google permits it, Chrome sync. Unrelated site cookies are excluded from
 that copy. `tum-mcp manage browsers` creates, renames and removes these dedicated
 profiles. Existing profiles cannot be added, and other browser data is not changed.
 Interactive logout offers to clear selected services and shared TUM sign-in from

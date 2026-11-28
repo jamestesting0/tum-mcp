@@ -3,10 +3,8 @@
 import os
 import shutil
 from enum import StrEnum
-from typing import assert_never
+from typing import TYPE_CHECKING, assert_never
 
-import questionary
-from prompt_toolkit.output import ColorDepth
 from rich.console import Console, RenderableType
 from rich.padding import Padding
 from rich.table import Table
@@ -14,9 +12,11 @@ from rich.text import Text
 from rich.theme import Theme
 
 from tum_mcp import __version__
-from tum_mcp.commands.terminal_input import numbered_input, with_escape
-from tum_mcp.connect import ServiceChoice, available_services
 from tum_mcp.moodle.browsers import BrowserChoice, BrowserSetupError
+from tum_mcp.services import ServiceChoice, available_services
+
+if TYPE_CHECKING:
+    import questionary
 
 STYLES = {
     "title": "bold",
@@ -222,7 +222,9 @@ MULTI_HINT = "↑/↓ move · Space select · Enter confirm · Esc cancel"
 SINGLE_HINT = "↑/↓ move · Enter choose · Esc cancel"
 
 
-def selector_style() -> questionary.Style:
+def selector_style() -> "questionary.Style":
+    import questionary
+
     if "NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb":
         return questionary.Style([])
     return questionary.Style(
@@ -267,6 +269,10 @@ def select_many[T](
     optional: bool = False,
 ) -> tuple[T, ...] | None:
     """Choose actions independently from the displayed current status."""
+    import questionary
+    from prompt_toolkit.output import ColorDepth
+
+    from tum_mcp.commands.terminal_input import numbered_input, with_escape
 
     def valid(values: list[T]) -> bool | str:
         if not values and not optional:
@@ -380,6 +386,11 @@ def select_services() -> tuple[ServiceChoice, ...] | None:
 
 
 def select_browser(browsers: tuple[BrowserChoice, ...]) -> BrowserChoice:
+    import questionary
+    from prompt_toolkit.output import ColorDepth
+
+    from tum_mcp.commands.terminal_input import numbered_input, with_escape
+
     if not browsers:
         raise BrowserSetupError(
             "No supported Chromium browser found. Install Edge, Chrome, Brave, Chromium, "

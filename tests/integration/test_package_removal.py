@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -87,12 +88,8 @@ def test_credential_forgetting_deletes_only_local_service_records(
     assert (imported / "Default/Preferences").read_text(encoding="utf-8") == "{}"
 
 
-def test_running_managed_backend_blocks_runtime_cleanup(
-    profile: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Given an active managed backend lease.
+def managed_python(monkeypatch: pytest.MonkeyPatch) -> Path:
     import os
-    import sys
 
     from tum_mcp.settings import data_path
 
@@ -106,12 +103,81 @@ def test_running_managed_backend_blocks_runtime_cleanup(
     executable.parent.mkdir(parents=True)
     executable.write_bytes(b"synthetic-interpreter-not-executed")
     monkeypatch.setattr(sys, "executable", str(executable))
+    return executable
+
+
+def test_running_managed_backend_blocks_runtime_cleanup(
+    profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Given an active managed backend lease.
+    managed_python(monkeypatch)
     with runtime_lease():
         # When cleanup checks for running clients.
         with pytest.raises(CampusError, match="still running"):
             require_idle_runtimes()
     # Then releasing the backend permits cleanup.
     require_idle_runtimes()
+
+
+def test_starting_backend_clears_only_leases_of_exited_backends(
+    profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from filelock import FileLock
+
+    from tum_mcp.settings import data_path
+
+    # Given one lease left by an exited backend and one held by a running backend.
+    managed_python(monkeypatch)
+    leases = data_path() / "runtime-leases"
+    leases.mkdir(parents=True)
+    exited, running = leases / ("1" * 32 + ".json"), leases / ("2" * 32 + ".json")
+    for record in (exited, running):
+        record.write_text("{}", encoding="utf-8")
+        record.with_suffix(".lock").touch()
+    with FileLock(str(running.with_suffix(".lock"))):
+        # When another backend starts.
+        with runtime_lease():
+            # Then only the exited backend's lease is gone.
+            assert not exited.exists() and not exited.with_suffix(".lock").exists()
+            assert running.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX termination signals.")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_signalled_backend_releases_its_lease_and_still_ends_by_the_signal(
+    name: str, profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import signal
+    import subprocess
+
+    from tum_mcp.settings import data_path
+
+    # Given a running managed backend that holds a lease.
+    python = sys.executable
+    executable = managed_python(monkeypatch)
+    probe = (
+        "import sys\n"
+        f"sys.executable = {str(executable)!r}\n"
+        "from tum_mcp.runtime_leases import runtime_lease\n"
+        "with runtime_lease():\n"
+        "    print('ready', flush=True)\n"
+        "    sys.stdin.read()\n"
+    )
+    backend = subprocess.Popen(  # noqa: S603
+        [python, "-c", probe],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert backend.stdout is not None and backend.stdout.readline() == "ready\n"
+    leases = data_path() / "runtime-leases"
+    assert len(list(leases.glob("*.json"))) == 1
+    # When its client ends it with a termination signal.
+    number = getattr(signal, name)
+    backend.send_signal(number)
+    # Then the lease is released and the process still ends by that signal.
+    assert backend.wait(timeout=30) == -number
+    assert not list(leases.iterdir())
 
 
 def test_cleanup_refuses_runtime_paths_that_overlap_assignment_work(

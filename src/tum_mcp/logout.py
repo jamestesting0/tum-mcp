@@ -7,11 +7,12 @@ from urllib.parse import urlsplit
 import typer
 
 from tum_mcp.commands.ui import heading, select_many, terminal_console
-from tum_mcp.connect import ConnectionResult, ServiceChoice
+from tum_mcp.connect import ConnectionResult
 from tum_mcp.credentials import Vault
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.auth import SessionStore
 from tum_mcp.moodle.config import Paths
+from tum_mcp.services import ServiceChoice
 from tum_mcp.settings import Account, Provider, preferences
 from tum_mcp.tumonline.identity import AccountRef
 from tum_mcp.tumonline.onboarding import disconnect

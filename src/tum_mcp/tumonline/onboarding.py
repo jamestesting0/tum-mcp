@@ -1,5 +1,6 @@
 """Store a verified TUMonline connection without resetting its local policy."""
 
+import time
 from uuid import uuid4
 
 from filelock import FileLock
@@ -75,10 +76,23 @@ def save_connection(session: ResumedSession, *, attempt: str) -> AccountRef:
     return account
 
 
-def connect_context(context: BrowserContext, attempt: str) -> AccountRef | None:
-    """Detect sign-in in the shared temporary browser, then verify a resumed session."""
+def connect_context(
+    context: BrowserContext, attempt: str, *, settle_until: float | None
+) -> AccountRef | None:
+    """Detect sign-in in the login browser, then verify a resumed session.
+
+    Until the monotonic `settle_until`, a saved profile's restored session may answer the first
+    refresh unexpectedly while its page refreshes the same session, so that means "not yet".
+    """
     from tum_mcp.moodle.auth import Cookie
-    from tum_mcp.tumonline.auth import ORIGIN, PROFILE, REFRESH, STUDIES, resume_session
+    from tum_mcp.tumonline.auth import (
+        ORIGIN,
+        PROFILE,
+        REFRESH,
+        STUDIES,
+        UnsettledRefresh,
+        resume_session,
+    )
 
     cookies = tuple(
         Cookie.model_validate(item)
@@ -88,7 +102,12 @@ def connect_context(context: BrowserContext, attempt: str) -> AccountRef | None:
     if not cookies:
         return None
     try:
-        initial, _ = resume_session(cookies)
+        try:
+            initial, _ = resume_session(cookies)
+        except UnsettledRefresh:
+            if settle_until is not None and time.monotonic() < settle_until:
+                return None
+            raise
         verified, _ = resume_session(initial.cookies, expected=initial.account)
     except CampusError as error:
         if error.code == Code.AUTH_REQUIRED:

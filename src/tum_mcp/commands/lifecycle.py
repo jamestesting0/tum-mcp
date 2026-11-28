@@ -122,7 +122,7 @@ def setup(
     runtime_only: Annotated[bool, typer.Option("--runtime-only", hidden=True)] = False,
 ) -> None:
     """Connect TUM MCP to your coding apps and choose optional workflows."""
-    from tum_mcp.clients import install_client
+    from tum_mcp.clients import install_clients
     from tum_mcp.clients.hosts import client_home
     from tum_mcp.commands.ui import (
         State,
@@ -189,10 +189,15 @@ def setup(
                 console.print("Cancelled. Nothing was changed.")
                 raise typer.Exit(130)
             selected = picked
-    results = [
-        (client_label(name, host.value), *install_client(name, host=host, announce=False))
-        for name in selected
-    ]
+    results = []
+    for name, result in zip(
+        selected,
+        install_clients([(name, None, host) for name in selected], keep_going=False),
+        strict=False,  # a failed client ends the batch with its error
+    ):
+        if isinstance(result, Exception):
+            raise result
+        results.append((client_label(name, host.value), *result))
     if results:
         console.print()
         status_rows(console, results)

@@ -12,8 +12,7 @@ import typer
 
 from tum_mcp import __version__
 from tum_mcp.commands.discovery import discover
-from tum_mcp.commands.help import configure_help
-from tum_mcp.connect import ServiceChoice
+from tum_mcp.commands.help import configure_help, lazy_groups
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.extensions import (
     audio_notes_enabled,
@@ -22,45 +21,38 @@ from tum_mcp.extensions import (
 )
 from tum_mcp.moodle.browsers import BrowserSetupError
 from tum_mcp.moodle.errors import MoodleError
+from tum_mcp.services import ServiceChoice
 from tum_mcp.settings import preferences
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False, add_completion=False)
 skills_app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
 app.add_typer(skills_app, name="skills", help="List, inspect and customize workflow skills.")
-from tum_mcp.tumonline.manage import app as manage_app  # noqa: E402
-
-app.add_typer(
-    manage_app, name="manage", help="Manage TUMonline permissions and saved browser profiles."
-)
-from tum_mcp.commands.browser_profiles import manage_browsers  # noqa: E402
-
-manage_app.command("browsers")(manage_browsers)
-from tum_mcp.course.cli import app as study_app  # noqa: E402
-
-app.add_typer(study_app, name="study", help="Prepare, preview and publish a course app.")
-from tum_mcp.course.review.cli import app as review_app  # noqa: E402
-
-app.add_typer(review_app, name="review", help="Review prepared course content in gated rounds.")
-from tum_mcp.course.lecture.cli import app as lecture_app  # noqa: E402
-
-app.add_typer(
-    lecture_app,
-    name="lecture",
-    help="Prepare lecture recordings (Lecture workflow).",
-)
-from tum_mcp.course.media.video_cli import app as video_app  # noqa: E402
-
-app.add_typer(
-    video_app,
-    name="video-notes",
-    help="Render and maintain explainer videos (Video Notes workflow).",
-)
-from tum_mcp.course.media.audio_cli import app as audio_app  # noqa: E402
-
-app.add_typer(
-    audio_app,
-    name="audio-notes",
-    help="Assemble and publish revision audio (Audio Notes workflow).",
+# A group's module, often large, loads only when that group runs or its help is shown.
+lazy_groups(
+    app,
+    {
+        "manage": (
+            "tum_mcp.tumonline.manage",
+            "Manage TUMonline permissions and saved browser profiles.",
+        ),
+        "study": ("tum_mcp.course.cli", "Prepare, preview and publish a course app."),
+        "review": (
+            "tum_mcp.course.review.cli",
+            "Review prepared course content in gated rounds.",
+        ),
+        "lecture": (
+            "tum_mcp.course.lecture.cli",
+            "Prepare lecture recordings (Lecture workflow).",
+        ),
+        "video-notes": (
+            "tum_mcp.course.media.video_cli",
+            "Render and maintain explainer videos (Video Notes workflow).",
+        ),
+        "audio-notes": (
+            "tum_mcp.course.media.audio_cli",
+            "Assemble and publish revision audio (Audio Notes workflow).",
+        ),
+    },
 )
 
 

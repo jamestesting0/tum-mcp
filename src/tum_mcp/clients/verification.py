@@ -43,8 +43,15 @@ async def transport(server: dict, root: Path, errors: TextIO) -> None:
 
 
 def inspect(
-    name: str, home: Path, host: ClientHost, *, live: bool, refresh: bool = False
+    name: str,
+    home: Path,
+    host: ClientHost,
+    *,
+    live: bool,
+    refresh: bool = False,
+    codex_verified: str | None = None,
 ) -> tuple[State, str]:
+    """codex_verified is setup's own Codex verification, reused instead of a second run."""
     receipt = load_receipt(name, host, home)
     if receipt is None:
         return (
@@ -96,13 +103,13 @@ def inspect(
     if not refresh and (cached := verification_cache.load(path, identity)) is not None:
         return cached
     path.unlink(missing_ok=True)
-    state, detail = _inspect_live(name, home, host, receipt)
+    state, detail = _inspect_live(name, home, host, receipt, codex_verified)
     verification_cache.save(path, identity, state, detail)
     return state, detail
 
 
 def _inspect_live(
-    name: str, home: Path, host: ClientHost, receipt: Installation
+    name: str, home: Path, host: ClientHost, receipt: Installation, codex_verified: str | None
 ) -> tuple[State, str]:
     root = home / ".codex/plugins/local/tum-mcp"
     try:
@@ -119,7 +126,7 @@ def _inspect_live(
 
         if note := codex_cache_note(home):
             return State.ACTION, note
-        return State.READY, verify(home, host) + " TUM tools found."
+        return State.READY, (codex_verified or verify(home, host)) + " TUM tools found."
     if name == "claude":
         executable = shutil.which("claude")
         command = [executable, "mcp", "get", "tum"] if executable else None
@@ -161,21 +168,44 @@ def _inspect_live(
     )
 
 
-def setup_check(name: str, home: Path, host: ClientHost) -> tuple[State, str]:
-    """Explicit installation authorizes only this owned registration and its guard."""
-    try:
-        if name == "codex":
-            from tum_mcp.clients.codex_runtime import verify
+type Activation = str | tuple[State, str] | None
 
-            verify(home, host, install=True)
-        return inspect(name, home, host, live=True, refresh=True)
-    except CampusError as error:
+
+def setup_activation(name: str, home: Path, host: ClientHost) -> Activation:
+    """Explicit installation authorizes only this owned registration and its guard.
+
+    Setup's only writing check: Codex installs the plugin and trusts the owned hooks. Returns
+    Codex's verification, the final result when it fails, or None for other clients.
+    """
+    if name != "codex":
+        return None
+    from tum_mcp.clients.codex_runtime import verify
+
+    try:
+        return verify(home, host, install=True)
+    except (CampusError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return _setup_failure(error)
+
+
+def setup_check(
+    name: str, home: Path, host: ClientHost, activation: Activation = None
+) -> tuple[State, str]:
+    """Setup's read-only live check, reusing the activation's Codex verification."""
+    if isinstance(activation, tuple):
+        return activation
+    try:
+        return inspect(name, home, host, live=True, refresh=True, codex_verified=activation)
+    except (CampusError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return _setup_failure(error)
+
+
+def _setup_failure(error: Exception) -> tuple[State, str]:
+    if isinstance(error, CampusError):
         return (
             State.ACTION,
             f"Registration saved; live verification needs attention: {error.message}",
         )
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return (
-            State.ACTION,
-            "Registration saved; live client verification could not finish. Run tum-mcp doctor.",
-        )
+    return (
+        State.ACTION,
+        "Registration saved; live client verification could not finish. Run tum-mcp doctor.",
+    )

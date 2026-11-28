@@ -10,6 +10,7 @@ from tum_mcp.browser_profiles import (
     create_profile,
     read_preferences,
     remember_browser,
+    remembered_profile,
     remove_profile,
     rename_profile,
 )
@@ -22,6 +23,7 @@ from tum_mcp.moodle.browsers import BrowserChoice, BrowserSetupError, discover_b
 
 class Action(Enum):
     OPEN = "open"
+    CREATE = "create"
     SETUP = "setup"
     RENAME = "rename"
     REMOVE = "remove"
@@ -31,14 +33,32 @@ class Action(Enum):
 def choose_login_browser(browsers: tuple[BrowserChoice, ...]) -> BrowserChoice:
     if not browsers:
         return select_browser(browsers)
-    entries: list[tuple[BrowserChoice | Action, str]] = list(
-        (browser, browser.login_label) for browser in browser_choices(browsers)
+    choices = browser_choices(browsers)
+    saved = [item for item in choices if item.profile is not None]
+    # The last used browser leads even when its remembered saved profile has gone missing.
+    last = read_preferences().last_browser
+    once = sorted(
+        (item for item in choices if item.profile is None), key=lambda item: item.executable != last
     )
+    # The remembered saved profile stays first. Otherwise the last or first browser's saved
+    # profile is recommended first, created on choice when that browser has none yet.
+    first: BrowserChoice | None = remembered_profile(browsers) or next(
+        (item for item in saved if item.executable == once[0].executable), None
+    )
+    entries: list[tuple[BrowserChoice | Action, str]] = (
+        [(first, first.login_label)]
+        if first is not None
+        else [(Action.CREATE, f"{once[0].label} - saved profile (recommended)")]
+    )
+    entries.extend((item, item.login_label) for item in saved if item != first)
+    entries.extend((item, f"{item.label} (one-time)") for item in once)
     entries.append((Action.SETUP, "Set up a saved profile…"))
     selected = choose("Choose browser", tuple(entries))
     match selected:
         case BrowserChoice():
             browser = selected
+        case Action.CREATE:
+            browser = create_profile(once[0], "TUM")
         case Action.SETUP:
             browser = setup_profile(browsers)
         case _:

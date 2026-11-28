@@ -20,6 +20,19 @@ from tum_mcp.moodle.config import private_write
 from tum_mcp.settings import Frozen, config_path
 
 MAX_AGE: Final = 24 * 60 * 60
+# Set per agent session or tool call; they do not change how a client loads TUM MCP.
+SESSION_VARIABLES: Final = frozenset(
+    {
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_SESSION_ATTENDED",
+        "CLAUDE_EFFORT",
+        "CLAUDE_PID",
+        "CODEX_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "CODEX_TOOL_CALL_ID",
+    }
+)
 
 
 class Result(Frozen):
@@ -44,11 +57,15 @@ def fingerprint(receipt: Installation) -> str:
     environment = {
         key: value
         for key, value in os.environ.items()
-        if key.upper().startswith(
-            ("TUM_", "CODEX_", "CLAUDE_", "CURSOR_", "GEMINI_", "ANTIGRAVITY_", "PYTHON")
+        if (
+            key.upper().startswith(
+                ("TUM_", "CODEX_", "CLAUDE_", "CURSOR_", "GEMINI_", "ANTIGRAVITY_", "PYTHON")
+            )
+            or key.upper()
+            in {"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"}
         )
-        or key.upper()
-        in {"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"}
+        and key.upper() not in SESSION_VARIABLES
+        and not key.upper().startswith("CLAUDE_CODE_MESSAGING_")
     }
     digest.update(json.dumps(environment, sort_keys=True).encode())
     paths = {client_config_path(name, home, host=receipt.host), home / hook_config.PATHS[name]}

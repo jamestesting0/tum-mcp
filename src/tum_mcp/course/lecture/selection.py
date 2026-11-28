@@ -7,7 +7,7 @@ from pydantic import Field, JsonValue, ValidationError, model_validator
 
 from tum_mcp.course.content.study import SourceVersion, Text
 from tum_mcp.course.lecture.content import Highlight, Lecture
-from tum_mcp.course.lecture.evidence import Evidence, Interval, distinct_intervals, merge_intervals
+from tum_mcp.course.lecture.evidence import Evidence
 from tum_mcp.course.project.models import Digest, Key
 from tum_mcp.course.project.store import (
     Write,
@@ -21,6 +21,7 @@ from tum_mcp.course.project.store import (
 from tum_mcp.course.project.store import digest as file_digest
 from tum_mcp.course.review.items import ReviewItem, blocks_of, digest
 from tum_mcp.errors import CampusError, Code
+from tum_mcp.lecture_processing.intervals import Interval, distinct_intervals, merge_intervals
 from tum_mcp.lecture_processing.receipts import (
     PASSAGES,
     PreparedReceipt,

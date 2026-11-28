@@ -7,11 +7,11 @@ from pydantic import SecretStr
 from test_lecture_visuals import generated_vod as generated_vod
 from test_lecture_visuals import vod
 
-from tum_mcp.course.lecture.evidence import Interval
 from tum_mcp.errors import CampusError
 from tum_mcp.lecture_processing import audio as audio_module
 from tum_mcp.lecture_processing.audio import render_audio
 from tum_mcp.lecture_processing.decoding import DecoderOutput
+from tum_mcp.lecture_processing.intervals import Interval
 from tum_mcp.lecture_processing.media import MediaCache, acquire
 from tum_mcp.lecture_processing.media_budget import TransferBudget
 from tum_mcp.lecture_processing.media_http import MediaHTTP

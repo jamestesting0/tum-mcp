@@ -87,6 +87,21 @@ def browser_choices(browsers: tuple[BrowserChoice, ...]) -> tuple[BrowserChoice,
     return tuple(choices)
 
 
+def remembered_profile(browsers: tuple[BrowserChoice, ...]) -> BrowserChoice | None:
+    """The saved profile chosen at the last login, while it is still available."""
+    preferences = read_preferences()
+    return next(
+        (
+            item
+            for item in browser_choices(browsers)
+            if item.profile is not None
+            and item.profile.id == preferences.last_profile
+            and item.executable == preferences.last_browser
+        ),
+        None,
+    )
+
+
 def remember_browser(browser: BrowserChoice) -> None:
     with FileLock(str(config_dir() / "browsers.lock")):
         write_preferences(
