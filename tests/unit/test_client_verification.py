@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -324,40 +326,50 @@ def test_codex_setup_reuses_its_own_verification_instead_of_a_second_app_server(
     assert started == [True]
 
 
-@pytest.mark.parametrize("transport_fails", [False, True])
-def test_app_check_starts_before_the_transport_check_and_stops_if_it_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport_fails: bool
+@pytest.mark.skipif(sys.platform == "win32", reason="The synthetic app CLI is a script.")
+@pytest.mark.parametrize("outcome", ["ready", "transport-fails", "unexpected-error"])
+def test_app_check_runs_beside_the_transport_check_and_never_outlives_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
 ) -> None:
+    import socket
     from types import SimpleNamespace
 
-    events = []
-
-    class App:
-        returncode = 0
-
-        def __init__(self, command: list[str], **kwargs: object) -> None:
-            events.append(("start", command[1:]))
-
-        def communicate(self, timeout: float | None = None) -> tuple[str, None]:
-            events.append(("wait",))
-            return "tum: connected", None
-
-        def kill(self) -> None:
-            events.append(("kill",))
+    # The synthetic app CLI connects while the transport check waits for it, so a serial
+    # implementation times out instead of passing.
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.settimeout(10)
+    port = listener.getsockname()[1]
+    pid_file = tmp_path / "app.pid"
+    app = tmp_path / "claude"
+    app.write_text(
+        f"#!{sys.executable}\n"
+        "import os, socket\n"
+        f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        f"socket.create_connection(('127.0.0.1', {port}), timeout=10).close()\n"
+        "print('tum: connected')\n"
+    )
+    app.chmod(0o700)
 
     async def transport(*args: object) -> None:
-        events.append(("transport",))
-        if transport_fails:
+        connection, _ = listener.accept()
+        connection.close()
+        if outcome == "transport-fails":
             raise OSError("synthetic")
+        if outcome == "unexpected-error":
+            raise TypeError("synthetic")
 
-    monkeypatch.setattr(verification.shutil, "which", lambda name: "/synthetic/claude")
-    monkeypatch.setattr(verification.subprocess, "Popen", App)
+    monkeypatch.setattr(verification.shutil, "which", lambda name: str(app))
     monkeypatch.setattr(verification, "transport", transport)
-    state, _ = verification._inspect_live(  # noqa: SLF001
-        "claude", tmp_path, ClientHost.LOCAL, SimpleNamespace(server=None), None
-    )
-    started = ("start", ["mcp", "get", "tum"])
-    if transport_fails:
-        assert state == State.ACTION and events == [started, ("transport",), ("kill",), ("wait",)]
-    else:
-        assert state == State.READY and events == [started, ("transport",), ("wait",)]
+    inspect = verification._inspect_live  # noqa: SLF001
+    arguments = ("claude", tmp_path, ClientHost.LOCAL, SimpleNamespace(server=None), None)
+    try:
+        if outcome == "unexpected-error":
+            with pytest.raises(TypeError):
+                inspect(*arguments)
+        else:
+            state, _ = inspect(*arguments)
+            assert state == (State.READY if outcome == "ready" else State.ACTION)
+    finally:
+        listener.close()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)

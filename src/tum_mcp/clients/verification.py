@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TextIO
 
@@ -108,10 +109,17 @@ def inspect(
     return state, detail
 
 
-def _inspect_live(
-    name: str, home: Path, host: ClientHost, receipt: Installation, codex_verified: str | None
+def _native_check(
+    name: str, home: Path, host: ClientHost, codex_verified: str | None
 ) -> tuple[State, str]:
-    root = home / ".codex/plugins/local/tum-mcp"
+    """Ask the app itself whether it loads TUM; read-only, so it may run beside the transport."""
+    if name == "codex":
+        from tum_mcp.clients.codex_runtime import verify
+        from tum_mcp.clients.rendering import codex_cache_note
+
+        if note := codex_cache_note(home):
+            return State.ACTION, note
+        return State.READY, (codex_verified or verify(home, host)) + " TUM tools found."
     if name == "claude":
         executable = shutil.which("claude")
         command = [executable, "mcp", "get", "tum"] if executable else None
@@ -120,57 +128,29 @@ def _inspect_live(
         command = [executable, "mcp", "list-tools", "tum"] if executable else None
     else:
         command = None
-    # The app's own check takes as long as the transport check, so both run at once.
-    native = (
-        subprocess.Popen(  # noqa: S603
-            command,
-            cwd=home,
-            env={**os.environ, "HOME": str(home)},
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-        )
-        if command
-        else None
-    )
-    try:
-        with open(os.devnull, "w") as errors:
-            asyncio.run(transport(receipt.server, root, errors))
-    except (OSError, TimeoutError, ExceptionGroup, RuntimeError, ValueError):
-        if native is not None:
-            native.kill()
-            native.communicate()
-        return (
-            State.ACTION,
-            "The registered MCP transport failed initialization or tool discovery; rerun setup.",
-        )
-    if name == "codex":
-        from tum_mcp.clients.codex_runtime import verify
-        from tum_mcp.clients.rendering import codex_cache_note
-
-        if note := codex_cache_note(home):
-            return State.ACTION, note
-        return State.READY, (codex_verified or verify(home, host)) + " TUM tools found."
-    if native is None:
+    if command is None:
         return (
             State.CONFIGURED,
             "TUM tools found; loading inside the app was not checked because its CLI is missing.",
         )
-    try:
-        output, _ = native.communicate(timeout=20)
-    except subprocess.TimeoutExpired:
-        native.kill()
-        native.communicate()
-        raise
-    connected = (
-        re.search(r"\bconnected\b", output, re.IGNORECASE) is not None
-        and re.search(r"\bnot\s+connected\b", output, re.IGNORECASE) is None
-        if name == "claude"
-        else "moodle_list_courses" in output
+    result = subprocess.run(  # noqa: S603
+        command,
+        cwd=home,
+        env={**os.environ, "HOME": str(home)},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=20,
+        check=False,
     )
-    if native.returncode or not connected:
+    connected = (
+        re.search(r"\bconnected\b", result.stdout, re.IGNORECASE) is not None
+        and re.search(r"\bnot\s+connected\b", result.stdout, re.IGNORECASE) is None
+        if name == "claude"
+        else "moodle_list_courses" in result.stdout
+    )
+    if result.returncode or not connected:
         return (
             State.ACTION,
             "MCP transport passed, but native client registration was not confirmed; "
@@ -180,6 +160,27 @@ def _inspect_live(
         "Loaded by the app with its TUM tools and course hooks; "
         "the app's workspace trust settings still apply."
     )
+
+
+def _inspect_live(
+    name: str, home: Path, host: ClientHost, receipt: Installation, codex_verified: str | None
+) -> tuple[State, str]:
+    root = home / ".codex/plugins/local/tum-mcp"
+    # The app's own check takes about as long as the transport check, so both run at once.
+    # Leaving the pool waits for it, so its child process never outlives this check, and a
+    # failed transport still decides the result.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        native = pool.submit(_native_check, name, home, host, codex_verified)
+        try:
+            with open(os.devnull, "w") as errors:
+                asyncio.run(transport(receipt.server, root, errors))
+        except (OSError, TimeoutError, ExceptionGroup, RuntimeError, ValueError):
+            return (
+                State.ACTION,
+                "The registered MCP transport failed initialization or tool discovery; "
+                "rerun setup.",
+            )
+        return native.result()
 
 
 type Activation = str | tuple[State, str] | None
