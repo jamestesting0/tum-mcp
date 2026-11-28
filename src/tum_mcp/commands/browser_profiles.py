@@ -10,6 +10,7 @@ from tum_mcp.browser_profiles import (
     create_profile,
     read_preferences,
     remember_browser,
+    remembered_profile,
     remove_profile,
     rename_profile,
 )
@@ -35,10 +36,17 @@ def choose_login_browser(browsers: tuple[BrowserChoice, ...]) -> BrowserChoice:
     choices = browser_choices(browsers)
     saved = [item for item in choices if item.profile is not None]
     once = [item for item in choices if item.profile is None]
-    # Saved profiles come first, the last one used on top; without one, creating it is the default.
-    entries: list[tuple[BrowserChoice | Action, str]] = [
-        (item, item.login_label) for item in saved
-    ] or [(Action.CREATE, f"{once[0].label} - saved profile (recommended)")]
+    # The remembered saved profile stays first. Otherwise the last or first browser's saved
+    # profile is recommended first, created on choice when that browser has none yet.
+    first: BrowserChoice | None = remembered_profile(browsers) or next(
+        (item for item in saved if item.executable == once[0].executable), None
+    )
+    entries: list[tuple[BrowserChoice | Action, str]] = (
+        [(first, first.login_label)]
+        if first is not None
+        else [(Action.CREATE, f"{once[0].label} - saved profile (recommended)")]
+    )
+    entries.extend((item, item.login_label) for item in saved if item != first)
     entries.extend((item, f"{item.label} (one-time)") for item in once)
     entries.append((Action.SETUP, "Set up a saved profile…"))
     selected = choose("Choose browser", tuple(entries))

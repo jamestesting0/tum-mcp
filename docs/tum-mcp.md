@@ -133,9 +133,10 @@ are preselected; other services remain opt-in. Move with up/down, toggle
 services with Space, and press Enter. Missing, stale (8-hour) or invalidated
 verification triggers a live identity check before the selector opens. Fresh
 results are reused. `doctor` checks again.
-A saved dedicated profile is the default: saved profiles come first, the last
-used on top, and without one the first entry creates it. `(one-time)` entries
-open a fresh window instead.
+A saved dedicated profile is the default: the last used saved profile comes
+first, otherwise the saved profile of the last used (or first found) browser,
+created on choice when it has none. `(one-time)` entries open a fresh window
+instead.
 Only selected tabs open in the browser context. Moodle,
 Artemis, Zulip and TUMonline all follow this flow.
 Sign-in/MFA stays in the browser. `TERM=dumb` uses numbered prompts: Enter accepts

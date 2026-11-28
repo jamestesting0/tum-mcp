@@ -86,13 +86,13 @@ Run **`tum-mcp login`**, with no arguments, in an interactive terminal:
 
 1. Services marked Needs action are preselected. Use up/down to move and Space to
    change the selection. Installed Lecture adds TUM-Live.
-2. Press Enter, choose a browser and press Enter. Saved profiles come first, with
-   your last used profile on top, and the first entry is selected by default. A
-   saved profile shows its name in parentheses, e.g. `Google Chrome (TUM)`.
-   Without a saved profile, the first entry is
-   `Google Chrome - saved profile (recommended)` (or your browser); it creates a
-   profile named TUM, listed later as `Google Chrome (TUM)`. Entries marked
-   `(one-time)` open a fresh window that keeps no browser data.
+2. Press Enter, choose a browser and press Enter. The first entry is selected by
+   default. It is the saved profile you used last. Otherwise it is the saved
+   profile of the browser you used last (or the first browser found), e.g.
+   `Google Chrome (TUM)`. When that browser has none, the first entry is
+   `Google Chrome - saved profile (recommended)`, which creates one named TUM.
+   A saved profile shows its name in parentheses. Entries marked `(one-time)`
+   open a fresh window that keeps no browser data.
 3. Complete TUM sign-in/MFA in the opened window. Only selected service tabs open.
 4. Return to the terminal for the saved-connection result.
 

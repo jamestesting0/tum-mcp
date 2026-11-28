@@ -117,30 +117,39 @@ def test_login_recommends_a_saved_profile_and_labels_one_time_windows(
     chrome, edge = BrowserChoice("Chrome", "chrome"), BrowserChoice("Edge", "edge")
     menus: list[list[str]] = []
 
-    def pick(position: int):
+    def login(label: str) -> BrowserChoice:
         def choose(title: str, entries: tuple[tuple[object, str], ...]) -> object:
-            menus.append([label for _, label in entries])
-            return entries[position][0]
+            menus.append([text for _, text in entries])
+            return next(value for value, text in entries if text == label)
 
-        return choose
+        monkeypatch.setattr(command, "choose", choose)
+        return command.choose_login_browser((chrome, edge))
 
-    # Without saved profiles, the default entry creates one named TUM.
-    monkeypatch.setattr(command, "choose", pick(0))
-    created = command.choose_login_browser((chrome, edge))
+    setup = "Set up a saved profile…"
+    # Without saved profiles, the first entry creates one named TUM.
+    created = login("Chrome - saved profile (recommended)")
     assert menus[-1] == [
         "Chrome - saved profile (recommended)",
         "Chrome (one-time)",
         "Edge (one-time)",
-        "Set up a saved profile…",
+        setup,
     ]
     assert created.profile is not None and created.profile.name == "TUM"
-    # The saved profile then comes first, also after a one-time window was used.
-    monkeypatch.setattr(command, "choose", pick(2))
-    assert command.choose_login_browser((chrome, edge)) == edge
-    assert command.choose_login_browser((chrome, edge)) == chrome
-    assert menus[-2] == ["Chrome (TUM)", "Chrome (one-time)", "Edge (one-time)", menus[0][-1]]
-    assert menus[-1] == ["Chrome (TUM)", "Edge (one-time)", "Chrome (one-time)", menus[0][-1]]
-    assert profiles.read_preferences().last_profile is None
+    # The remembered saved profile stays first.
+    assert login("Edge (one-time)") == edge
+    assert menus[-1] == ["Chrome (TUM)", "Chrome (one-time)", "Edge (one-time)", setup]
+    # After a one-time window, that browser's saved profile is recommended first ...
+    assert login("Chrome (one-time)") == chrome
+    assert menus[-1] == [
+        "Edge - saved profile (recommended)",
+        "Chrome (TUM)",
+        "Edge (one-time)",
+        "Chrome (one-time)",
+        setup,
+    ]
+    # ... or its existing one is offered first instead of a duplicate.
+    assert login("Chrome (TUM)") == created
+    assert menus[-1] == ["Chrome (TUM)", "Chrome (one-time)", "Edge (one-time)", setup]
     assert len(profiles.read_preferences().profiles) == 1
 
 
