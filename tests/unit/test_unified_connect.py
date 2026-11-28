@@ -77,8 +77,8 @@ def test_only_selected_tabs_open_and_all_sessions_use_local_files(
     from tum_mcp.tumonline import onboarding
     from tum_mcp.tumonline.identity import account_for_subject
 
-    def connect_tumonline(context, attempt, *, saved_profile):
-        assert saved_profile is False
+    def connect_tumonline(context, attempt, *, settling):
+        assert settling is False
         account = account_for_subject("synthetic")
         cookie = auth.Cookie(name="session", value="synthetic-only", domain="campus.tum.de")
         Vault().save(account, Credential(account_id=account.id, cookies=(cookie,)))

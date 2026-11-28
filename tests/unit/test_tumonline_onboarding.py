@@ -68,7 +68,7 @@ def test_connect_context_verifies_same_identity_twice_and_discards_idp_cookies(
         return SESSION, None
 
     monkeypatch.setattr(auth, "resume_session", refresh)
-    assert connect_context(context, begin_login(), saved_profile=False) == ACCOUNT
+    assert connect_context(context, begin_login(), settling=False) == ACCOUNT
     assert len(calls) == 2
     assert calls[0][0] == (COOKIE,)
     assert calls[1][1] == ACCOUNT
@@ -85,7 +85,7 @@ def test_connect_context_waits_for_login_without_writing(
     monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path))
     context = MagicMock()
     context.cookies.return_value = []
-    assert connect_context(context, begin_login(), saved_profile=False) is None
+    assert connect_context(context, begin_login(), settling=False) is None
     assert not (tmp_path / "credentials").exists()
 
 
@@ -133,15 +133,15 @@ def test_anonymous_refresh_waits_then_connects_after_sign_in(
     attempt = begin_login()
     if pending_status == 400:
         with pytest.raises(CampusError, match="unexpected response"):
-            connect_context(context, attempt, saved_profile=False)
+            connect_context(context, attempt, settling=False)
         calls.clear()
-    assert connect_context(context, attempt, saved_profile=pending_status == 400) is None
+    assert connect_context(context, attempt, settling=pending_status == 400) is None
     assert calls == [auth.REFRESH]
     assert PolicyStore.snapshot() == ()
     assert not Vault().record_path(ACCOUNT).exists()
 
     signed_in = True
-    assert connect_context(context, attempt, saved_profile=pending_status == 400) == ACCOUNT
+    assert connect_context(context, attempt, settling=pending_status == 400) == ACCOUNT
     assert calls == [auth.REFRESH, auth.REFRESH, auth.PROFILE, auth.REFRESH, auth.PROFILE]
     assert Vault().load(ACCOUNT).cookies == (COOKIE,)
 
@@ -215,7 +215,7 @@ def test_reconnect_does_not_fetch_studies_when_scope_revoked(
     context.cookies.return_value = [
         {"name": "session", "value": "synthetic-cookie", "domain": "campus.tum.de", "secure": True}
     ]
-    assert connect_context(context, begin_login(), saved_profile=False) == ACCOUNT
+    assert connect_context(context, begin_login(), settling=False) == ACCOUNT
     assert calls and not any(path.endswith("/myStudies/chooser") for path in calls)
     assert not PolicyStore().read(ACCOUNT.id).allows(Scope.STUDIES_COURSES)
 
@@ -249,5 +249,35 @@ def test_connect_reports_server_outage_instead_of_waiting_for_login(
         {"name": "session", "value": "synthetic-cookie", "domain": "campus.tum.de", "secure": True}
     ]
     with pytest.raises(CampusError, match="OFFLINE"):
-        connect_context(context, begin_login(), saved_profile=False)
+        connect_context(context, begin_login(), settling=False)
     assert len(calls) == 1
+
+
+def test_settling_saved_profile_still_reports_identity_errors_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import MagicMock
+
+    import httpx2
+
+    from tum_mcp.tumonline import auth
+    from tum_mcp.tumonline.onboarding import connect_context
+
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TUM_MCP_CONFIG_DIR", str(tmp_path / "config"))
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            return httpx2.Response(201, json={"accessToken": "synthetic-token"})
+        return httpx2.Response(200, json={"resource": []})
+
+    original = auth.resume_session
+    monkeypatch.setattr(
+        auth,
+        "resume_session",
+        lambda cookies, **kwargs: original(cookies, httpx2.MockTransport(handler), **kwargs),
+    )
+    context = MagicMock()
+    context.cookies.return_value = [COOKIE.model_dump()]
+    with pytest.raises(CampusError, match="identity format"):
+        connect_context(context, begin_login(), settling=True)

@@ -42,6 +42,8 @@ def connect_artemis() -> Account:
 
 
 SIGN_IN_MINUTES: Final = 10
+# How long a saved profile's restored TUMonline session may answer refreshes unexpectedly.
+SETTLE_SECONDS: Final = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +108,8 @@ def _connect_campus_services(
                     pages[service] = page
                 for page in startup_pages:
                     page.close()
-                deadline = time.monotonic() + SIGN_IN_MINUTES * 60
+                opened = time.monotonic()
+                deadline = opened + SIGN_IN_MINUTES * 60
                 while time.monotonic() < deadline:
                     for service in services:
                         if service in connected:
@@ -118,9 +121,10 @@ def _connect_campus_services(
                                 raise CampusError(
                                     Code.STALE_RESULT, "TUMonline login attempt missing."
                                 )
-                            account = connect_context(
-                                context, attempt, saved_profile=selected_browser.profile is not None
+                            settling = selected_browser.profile is not None and (
+                                time.monotonic() < opened + SETTLE_SECONDS
                             )
+                            account = connect_context(context, attempt, settling=settling)
                             if account is None:
                                 continue
                             result = ConnectionResult(service, account)

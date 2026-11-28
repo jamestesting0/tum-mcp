@@ -75,12 +75,21 @@ def save_connection(session: ResumedSession, *, attempt: str) -> AccountRef:
     return account
 
 
-def connect_context(
-    context: BrowserContext, attempt: str, *, saved_profile: bool
-) -> AccountRef | None:
-    """Detect sign-in in the login browser, then verify a resumed session."""
+def connect_context(context: BrowserContext, attempt: str, *, settling: bool) -> AccountRef | None:
+    """Detect sign-in in the login browser, then verify a resumed session.
+
+    `settling` means a saved profile opened moments ago: its restored session may answer a
+    refresh unexpectedly while the page refreshes the same session, so that means "not yet".
+    """
     from tum_mcp.moodle.auth import Cookie
-    from tum_mcp.tumonline.auth import ORIGIN, PROFILE, REFRESH, STUDIES, resume_session
+    from tum_mcp.tumonline.auth import (
+        ORIGIN,
+        PROFILE,
+        REFRESH,
+        STUDIES,
+        UnsettledRefresh,
+        resume_session,
+    )
 
     cookies = tuple(
         Cookie.model_validate(item)
@@ -92,12 +101,12 @@ def connect_context(
     try:
         initial, _ = resume_session(cookies)
         verified, _ = resume_session(initial.cookies, expected=initial.account)
+    except UnsettledRefresh:
+        if settling:
+            return None
+        raise
     except CampusError as error:
-        # A saved profile's earlier session can still be settling while its page refreshes the
-        # same session; only there does an unexpected status mean "not yet".
-        if error.code == Code.AUTH_REQUIRED or (
-            saved_profile and error.code == Code.INVALID_RESPONSE
-        ):
+        if error.code == Code.AUTH_REQUIRED:
             return None
         raise
     return save_connection(verified, attempt=attempt)
