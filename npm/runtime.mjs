@@ -142,9 +142,8 @@ export async function ensureRuntime() {
         preparing = await mkdtemp(join(control, 'env-'));
         python = pythonPath(preparing);
         run(uv, ['venv', '--managed-python', '--python', pins.python, preparing], { quiet: true });
-        // Precompiled bytecode spares the first server start, hook and health check compiling it.
-        run(uv, ['pip', 'sync', '--python', python, '--require-hashes', '--only-binary', ':all:', '--compile-bytecode', join(backend, 'requirements.txt')], { quiet: true });
-        run(uv, ['pip', 'install', '--python', python, '--no-deps', '--no-index', '--compile-bytecode', join(backend, value.wheel)], { quiet: true });
+        run(uv, ['pip', 'sync', '--python', python, '--require-hashes', '--only-binary', ':all:', join(backend, 'requirements.txt')], { quiet: true });
+        run(uv, ['pip', 'install', '--python', python, '--no-deps', '--no-index', join(backend, value.wheel)], { quiet: true });
         if (!healthy(python)) throw new Error('The new runtime failed its health check.');
         await atomicWrite(join(preparing, '.tum-mcp-ready'), identity);
         const selected = JSON.stringify({ schema: 2, identity, generation: basename(preparing), python });
