@@ -35,7 +35,11 @@ def choose_login_browser(browsers: tuple[BrowserChoice, ...]) -> BrowserChoice:
         return select_browser(browsers)
     choices = browser_choices(browsers)
     saved = [item for item in choices if item.profile is not None]
-    once = [item for item in choices if item.profile is None]
+    # The last used browser leads even when its remembered saved profile has gone missing.
+    last = read_preferences().last_browser
+    once = sorted(
+        (item for item in choices if item.profile is None), key=lambda item: item.executable != last
+    )
     # The remembered saved profile stays first. Otherwise the last or first browser's saved
     # profile is recommended first, created on choice when that browser has none yet.
     first: BrowserChoice | None = remembered_profile(browsers) or next(

@@ -153,6 +153,31 @@ def test_login_recommends_a_saved_profile_and_labels_one_time_windows(
     assert len(profiles.read_preferences().profiles) == 1
 
 
+def test_login_recommends_the_last_browser_when_its_saved_profile_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tum_mcp.commands import browser_profiles as command
+
+    chrome, edge = BrowserChoice("Chrome", "chrome"), BrowserChoice("Edge", "edge")
+    saved = profiles.create_profile(edge, "Study")
+    profiles.remember_browser(saved)
+    shutil.rmtree(saved.profile.root)
+    menus: list[list[str]] = []
+
+    def choose(title: str, entries: tuple[tuple[object, str], ...]) -> object:
+        menus.append([text for _, text in entries])
+        return entries[0][0]
+
+    monkeypatch.setattr(command, "choose", choose)
+    selected = command.choose_login_browser((chrome, edge))
+    assert menus[0][:3] == [
+        "Edge - saved profile (recommended)",
+        "Edge (one-time)",
+        "Chrome (one-time)",
+    ]
+    assert selected.executable == "edge" and selected.profile is not None
+
+
 def test_damaged_profile_session_is_reported_without_overwriting_it() -> None:
     from unittest.mock import MagicMock
 
