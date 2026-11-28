@@ -263,8 +263,11 @@ or refreshes the installed version. Source/pinned builds use this local mode;
 temporary npx and linked source installations are not replaced automatically.
 Automatic replacement also stops if the package directory contains configured
 sessions, downloads or course work; move that data outside the package first.
-After every configured app is refreshed, `update` removes older runtimes that no app
-registration or running server still uses; it skips this while another setup runs.
+After `setup` or `update` has refreshed the apps, it removes older runtimes that no app
+registration, plugin copy or running server still uses. It keeps the previous runtime for
+apps that have not restarted yet. It removes nothing while another setup runs, while a
+registration cannot be read, or while a generic `mcp.json` registration exists, since
+copies of that file cannot be found.
 For 0.6.0 and earlier, first install the newer npm package once.
 `setup --client NAME` explicitly registers one client and can also refresh that client's managed
 files. WSL Windows registrations keep their distribution/user/data paths.

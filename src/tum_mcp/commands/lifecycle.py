@@ -3,13 +3,16 @@
 import json
 import os
 import sys
-from typing import Annotated, Literal, assert_never
+from typing import TYPE_CHECKING, Annotated, Literal, assert_never
 
 import typer
 
 from tum_mcp.clients.hosts import ClientHost
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.extension_management import ExtensionName
+
+if TYPE_CHECKING:
+    from rich.console import Console
 
 
 def install(
@@ -104,6 +107,16 @@ def _install_workflows(
     if rows and not json_output:
         status_rows(console, rows)
     return reports, needs_review
+
+
+def _remove_old_runtimes(console: "Console") -> None:
+    """Every refreshed coding app now uses this runtime, so older ones only take up space."""
+    from tum_mcp.commands.ui import count
+    from tum_mcp.runtime_leases import prune_runtimes
+
+    removed, size = prune_runtimes()
+    if removed:
+        console.print(f"Removed {count(removed, 'old runtime')} ({size / 1e9:.1f} GB).")
 
 
 def setup(
@@ -201,6 +214,7 @@ def setup(
     if results:
         console.print()
         status_rows(console, results)
+        _remove_old_runtimes(console)
     needs_review = False
     if not client:
         # First-time setup ends in one command: offer the optional workflows here too.
@@ -289,12 +303,9 @@ def update() -> None:
     if report["needs_review"]:
         console.print(f"{count(report['needs_review'], 'app needs', 'apps need')} review.")
         raise typer.Exit(2)
-    # Every coding app now uses this runtime, so older ones only take up space.
-    from tum_mcp.runtime_leases import prune_runtimes
-
-    removed, size = prune_runtimes()
-    if removed:
-        console.print(f"Removed {count(removed, 'old runtime')} ({size / 1e9:.1f} GB).")
+    if any(item["state"] == "skipped" for item in report["clients"]):
+        return
+    _remove_old_runtimes(console)
 
 
 def uninstall(

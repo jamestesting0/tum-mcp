@@ -206,60 +206,147 @@ def test_destructive_cleanup_options_require_explicit_all_selection(profile: Pat
     assert result.exception.code == Code.ACTION_REQUIRED
 
 
-def test_update_cleanup_removes_only_runtimes_nothing_refers_to(
+def test_update_cleanup_removes_only_runtimes_nothing_can_start(
     profile: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import os
+
     from filelock import FileLock
 
+    from tum_mcp.clients.config import client_config_path
+    from tum_mcp.clients.hosts import ClientHost
     from tum_mcp.runtime_leases import prune_runtimes
     from tum_mcp.settings import config_path, data_path
 
     runtimes = data_path() / "runtimes"
     python = Path("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    names = {key: str(n) * 64 for n, key in enumerate("ABCDEFGHIJ")}
 
-    def runtime(identity: str, *generations: str, owned: bool = True) -> Path:
-        root = runtimes / identity
-        root.mkdir(parents=True)
+    def runtime(key: str, *generations: str, owned: bool = True, age: float = 1000.0) -> Path:
+        root = runtimes / names[key]
+        root.mkdir(parents=True, exist_ok=True)
         if owned:
             (root / "runtime-owner.json").write_text(
-                json.dumps({"kind": "tum-mcp-runtime", "schema": 2, "identity": identity})
+                json.dumps({"kind": "tum-mcp-runtime", "schema": 2, "identity": names[key]})
             )
         for generation in generations:
             (root / generation / python).parent.mkdir(parents=True)
             (root / generation / python).write_bytes(b"x" * 10)
-            (root / generation / ".tum-mcp-ready").write_text(identity)
+            (root / generation / ".tum-mcp-ready").write_text(names[key])
+            os.utime(root / generation / ".tum-mcp-ready", (age, age))
         return root
 
-    current, referenced, leased, gone, foreign = (str(n) * 64 for n in range(1, 6))
-    runtime(current, "env-now", "env-old")
-    runtime(referenced, "env-pinned", "env-stale")
-    runtime(leased, "env-busy")
-    runtime(gone, "env-orphan")
-    runtime(foreign, "env-unknown", owned=False)
-    legacy = runtime("6" * 64)
+    def path(key: str, generation: str) -> str:
+        return str(runtimes / names[key] / generation / python)
+
+    def select(key: str, generation: str, age: float | None = None) -> None:
+        selection = runtimes / names[key] / "current.json"
+        selection.write_text(json.dumps({"python": path(key, generation)}))
+        if age is not None:
+            os.utime(selection, (age, age))
+
+    runtime("A", "env-now", "env-old", "env-selected")
+    runtime("B", "env-pinned", "env-stale")
+    runtime("C", "env-busy")
+    runtime("D", "env-orphan")
+    runtime("E", "env-unknown", owned=False)
+    runtime("G", "env-managed", "env-config")
+    runtime("H", "env-recent")
+    runtime("I", "env-superseded")
+    runtime("J", "env-previous", age=5000.0)
+    legacy = runtime("F")
     (legacy / python).parent.mkdir(parents=True)
-    (legacy / ".tum-mcp-ready").write_text("6" * 64)
-    monkeypatch.setattr(sys, "executable", str(runtimes / current / "env-now" / python))
-    (config_path() / "clients").mkdir(parents=True)
-    pinned = runtimes / referenced / "env-pinned" / python
-    (config_path() / "clients/receipt.json").write_text(json.dumps({"command": str(pinned)}))
+    (legacy / ".tum-mcp-ready").write_text(names["F"])
+    if sys.platform != "win32":
+        (runtimes / names["A"] / "env-link").symlink_to(runtimes / names["B"] / "env-stale")
+    monkeypatch.setattr(sys, "executable", path("A", "env-now"))
+    select("A", "env-selected")
+    select("H", "env-recent")
+    select("I", "env-superseded", age=1000.0)
+    receipts = config_path() / "clients"
+    receipts.mkdir(parents=True)
+    receipt = receipts / "claude.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "client": "claude",
+                "host": "local",
+                "home": str(profile),
+                "server": {"command": path("B", "env-pinned")},
+                "files": {"scripts/course-task.mjs": "digest"},
+            }
+        )
+    )
+    (profile / "scripts").mkdir()
+    managed = json.dumps(path("G", "env-managed"))
+    (profile / "scripts/course-task.mjs").write_text(f"spawn({managed})")
+    config = client_config_path("claude", profile, host=ClientHost.LOCAL)
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"mcpServers": {"tum": {"command": path("G", "env-config")}}}))
     lease = data_path() / "runtime-leases" / ("7" * 32 + ".json")
     lease.parent.mkdir()
-    lease.write_text(json.dumps({"python": str(runtimes / leased / "env-busy" / python)}))
-    (data_path() / "setup.lock").mkdir()
-    assert prune_runtimes() == (0, 0)
-    (data_path() / "setup.lock").rmdir()
-    with FileLock(str(lease.with_suffix(".lock"))):
+    lease.write_text(json.dumps({"python": path("C", "env-busy")}))
+
+    held = FileLock(str(lease.with_suffix(".lock")))
+    with held:
+        # Another setup holds the launcher's lock: nothing is touched.
+        (data_path() / "setup.lock").mkdir()
+        assert prune_runtimes() == (0, 0)
+        (data_path() / "setup.lock").rmdir()
+        # A registration that cannot be read, or a generic one that may have been copied, stops it.
+        generic = json.dumps({"client": "generic", "host": "local", "home": "x"})
+        for blocker in ("not json", generic):
+            (receipts / "other.json").write_text(blocker)
+            assert prune_runtimes() == (0, 0)
+        (receipts / "other.json").unlink()
+
         removed, size = prune_runtimes()
-    assert removed == 3 and size >= 30
     survivors = sorted(
-        str(path.relative_to(runtimes)).replace("\\", "/") for path in runtimes.glob("*/env-*")
+        f"{p.parent.name[0]}/{p.name}" for p in runtimes.glob("*/env-*") if not p.is_symlink()
     )
     assert survivors == [
-        f"{current}/env-now",
-        f"{referenced}/env-pinned",
-        f"{leased}/env-busy",
-        f"{foreign}/env-unknown",
+        "0/env-now",
+        "0/env-selected",
+        "1/env-pinned",
+        "2/env-busy",
+        "4/env-unknown",
+        "6/env-config",
+        "6/env-managed",
+        "7/env-recent",
+        "9/env-previous",
     ]
-    assert not (runtimes / gone).exists() and (legacy / python).parent.is_dir()
+    assert removed == 4 and size >= 40
+    assert not (runtimes / names["D"]).exists() and (legacy / python).parent.is_dir()
+    if sys.platform != "win32":
+        assert (runtimes / names["A"] / "env-link").is_symlink()
     assert not (data_path() / "setup.lock").exists()
+
+
+@pytest.mark.parametrize(
+    ("states", "cleaned"),
+    [
+        (("updated", "not_registered"), True),
+        (("updated", "skipped"), False),
+        (("needs_review",), False),
+    ],
+)
+def test_update_removes_old_runtimes_only_after_every_app_refreshed(
+    profile: Path, monkeypatch: pytest.MonkeyPatch, states: tuple[str, ...], cleaned: bool
+) -> None:
+    from tum_mcp import extensions, runtime_leases, updates
+
+    report = {
+        "updated": states.count("updated"),
+        "needs_review": states.count("needs_review"),
+        "clients": [
+            {"client": "claude", "host": "local", "state": state, "detail": "synthetic"}
+            for state in states
+        ],
+    }
+    calls = []
+    monkeypatch.setattr(updates, "refresh_clients", lambda: report)
+    monkeypatch.setattr(extensions, "lecture_installation", lambda strict: None)
+    monkeypatch.setattr(runtime_leases, "prune_runtimes", lambda: calls.append(1) or (2, 3 * 10**9))
+    result = CliRunner().invoke(app, ["update"])
+    assert bool(calls) is cleaned
+    assert ("Removed 2 old runtimes (3.0 GB)." in result.output) is cleaned

@@ -7,6 +7,7 @@ import shutil
 import signal
 import socket
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -126,8 +127,13 @@ def _setup_lock(root: Path) -> Iterator[None]:
             lock.mkdir(mode=0o700)
         except FileExistsError:
             raise _Busy from None
-        owner = {"pid": os.getpid(), "host": socket.gethostname(), "nonce": str(uuid4())}
-        private_write(lock / "owner.json", json.dumps(owner).encode())
+        try:
+            owner = {"pid": os.getpid(), "host": socket.gethostname(), "nonce": str(uuid4())}
+            private_write(lock / "owner.json", json.dumps(owner).encode())
+        except BaseException:
+            # A lock without a readable owner would stop every later setup.
+            shutil.rmtree(lock, ignore_errors=True)
+            raise
     finally:
         claim.rmdir()
     try:
@@ -149,10 +155,12 @@ def _owned(identity: Path) -> bool:
 
 
 def prune_runtimes() -> tuple[int, int]:
-    """Remove runtime generations that no receipt, live backend or selection refers to.
+    """Remove runtime generations that nothing can still start.
 
     Returns how many generations were removed and their size in bytes. Runs only from a
-    managed runtime, and skips the clean-up while another setup or backend start is underway.
+    managed runtime, and removes nothing while another setup or backend start is underway,
+    while any registration cannot be read, or while a generic mcp.json registration exists
+    (copies of it cannot be found).
     """
     from tum_mcp.clients.legacy import managed_python
 
@@ -161,32 +169,82 @@ def prune_runtimes() -> tuple[int, int]:
         return 0, 0
     try:
         with _setup_lock(root), FileLock(str(data_dir() / "runtime-cleanup.lock"), timeout=0):
-            return _prune(root, runtimes)
+            keep = _referenced(root, runtimes)
+            return (0, 0) if keep is None else _prune(runtimes, keep)
     except (_Busy, Timeout):
         return 0, 0
 
 
-def _prune(root: Path, runtimes: Path) -> tuple[int, int]:
+def _text(path: Path) -> bytes:
+    """Read a small regular file that may name a runtime; raise OSError for anything else."""
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise OSError(f"unexpected file type: {path.name}")
+    if not path.exists():
+        return b""
+    if path.stat().st_size > 1 << 20:
+        raise OSError(f"file too large to check: {path.name}")
+    return path.read_bytes()
+
+
+def _referenced(root: Path, runtimes: Path) -> set[tuple[str, str]] | None:
+    """Every generation something may still start, or None when that cannot be known."""
+    from tum_mcp.clients.config import client_config_path
+    from tum_mcp.clients.hosts import ClientHost
+
+    current = Path(sys.executable).parent.parent
     texts = [str(Path(sys.executable)).encode()]
-    receipts = config_path() / "clients"
-    leases = root / "runtime-leases"
-    sources = [
-        root / "runtime.json",
-        *(receipts.glob("*.json") if not receipts.is_symlink() else ()),
-        *(
-            record
-            for record in (leases.glob("*.json") if not leases.is_symlink() else ())
-            if not _release(record)
-        ),
-    ]
-    for source in sources:
-        if source.is_file() and not source.is_symlink() and source.stat().st_size <= 1 << 20:
-            texts.append(source.read_bytes())
+    receipts, leases = config_path() / "clients", root / "runtime-leases"
+    try:
+        if receipts.is_symlink() or leases.is_symlink():
+            return None
+        texts.append(_text(root / "runtime.json"))
+        texts.append(_text(current.parent / "current.json"))
+        for record in leases.glob("*.json"):
+            if not _release(record):
+                texts.append(_text(record))
+        for receipt in receipts.glob("*.json"):
+            raw = _text(receipt)
+            texts.append(raw)
+            data = json.loads(raw)
+            if data["client"] == "generic":
+                return None
+            home = Path(data["home"])
+            texts.append(
+                _text(client_config_path(data["client"], home, host=ClientHost(data["host"])))
+            )
+            texts.extend(_text(home / name) for name in data.get("files", {}))
+            if data["client"] == "codex":
+                # Codex may keep starting an older cached copy of the plugin until it restarts.
+                for copy in (home / ".codex/plugins/cache").glob("*/tum-mcp"):
+                    texts.extend(_text(path) for path in copy.rglob("*") if path.is_file())
+        # Another package version may be selecting its runtime at this very moment.
+        recent = time.time() - 86_400
+        for selection in runtimes.glob("*/current.json"):
+            if selection.stat().st_mtime > recent:
+                texts.append(_text(selection))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
     keep = {
         (identity.decode(), generation.decode())
         for text in texts
         for identity, generation in GENERATION.findall(text)
     }
+    # Apps that were not restarted after the last update may still start the previous one.
+    earlier = sorted(
+        (
+            marker.stat().st_mtime,
+            marker.parent.parent.name,
+            marker.parent.name,
+        )
+        for marker in runtimes.glob("*/env-*/.tum-mcp-ready")
+        if marker.parent != current and not marker.is_symlink()
+    )
+    if earlier:
+        keep.add(earlier[-1][1:])
+    return keep
+
+
+def _prune(runtimes: Path, keep: set[tuple[str, str]]) -> tuple[int, int]:
     removed = size = 0
     for identity in runtimes.iterdir():
         if (

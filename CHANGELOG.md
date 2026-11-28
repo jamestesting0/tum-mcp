@@ -24,8 +24,8 @@
   read one with `--definition NAME`, or everything with `--all`.
 - List MCP tool schemas without the titles generated from field names.
 - Run each coding app's own MCP check alongside the transport check in `doctor`.
-- After refreshing every coding app, `update` removes older runtimes that nothing
-  uses any more.
+- `setup` and `update` remove older runtimes that no coding app or running server
+  uses. They keep the previous runtime for apps that have not restarted yet.
 
 ## 0.28.1 — 2026-11-24
 
