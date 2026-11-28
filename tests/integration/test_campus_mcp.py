@@ -34,6 +34,7 @@ def test_campus_stdio_has_real_tools_and_rejects_fabricated_approval(tmp_path: P
             denied = await client.call_tool(
                 "zulip_search_messages", {"account_id": "missing", "search": {"channel_id": 42}}
             )
+            signed_out = await client.call_tool("moodle_list_courses", {})
             # Then legacy compatibility and backend policy hold without any skill being loaded.
             names = {tool.name for tool in listing.tools}
             assert {
@@ -63,7 +64,12 @@ def test_campus_stdio_has_real_tools_and_rejects_fabricated_approval(tmp_path: P
             assert not status.is_error
             assert status.structured_content["accounts"] == []
             assert rejected.is_error
-            assert denied.is_error
-            assert "AUTH_REQUIRED" in denied.content[0].text
+            # Campus and Moodle errors reach the agent with the SDK's prefix and their own code.
+            failures = ((denied, "zulip_search_messages"), (signed_out, "moodle_list_courses"))
+            for result, name in failures:
+                assert result.is_error
+                assert result.content[0].text.startswith(
+                    f"Error executing tool {name}: AUTH_REQUIRED: "
+                )
 
     anyio.run(check)
