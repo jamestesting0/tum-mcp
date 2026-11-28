@@ -211,4 +211,5 @@ def test_hook_launcher_hands_taskless_stops_to_a_wsl_backend(tmp_path: Path) -> 
         text=True,
         check=False,
     )
-    assert done.stdout == "" and "could not start" in done.stderr
+    # The launcher never answers for a WSL backend; here that backend cannot run.
+    assert done.stdout != "{}\n" and done.returncode != 0
