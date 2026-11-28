@@ -132,3 +132,54 @@ def test_legacy_windows_registration_can_gain_download_path_binding(
     record = legacy_installation("cursor", ClientHost.WINDOWS, tmp_path, old, new)
     # Then its original managed entry is adopted for a safe update.
     assert record is not None and record.server == old
+
+
+@pytest.mark.parametrize("host", ["claude", "codex", "cursor"])
+def test_hook_launcher_answers_taskless_stops_without_the_backend(
+    tmp_path: Path, host: str
+) -> None:
+    import shutil
+    import subprocess
+
+    from tum_mcp.clients.hooks import launcher
+
+    backend = "import json, sys; print(json.dumps([sys.argv[1:], sys.stdin.read()]))"
+    script = tmp_path / "course-task.mjs"
+    script.write_bytes(launcher(StdioLaunch(sys.executable, ("-c", backend, "serve")), host))
+    workspace = tmp_path / "workspace"
+    (workspace / "notes").mkdir(parents=True)
+
+    def run(event: str) -> str:
+        payload = json.dumps(
+            {
+                "session_id": "s",
+                "conversation_id": "c",
+                "cwd": str(workspace),
+                "workspace_roots": [str(workspace)],
+                "hook_event_name": event,
+            }
+        )
+        flag = ["--event", event] if host == "cursor" else []
+        done = subprocess.run(  # noqa: S603
+            [shutil.which("node") or "node", str(script), *flag],
+            input=payload,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        if done.stdout == "{}\n":
+            return "quiet"
+        arguments, stdin = json.loads(done.stdout)
+        assert arguments[-len(flag) - 2 :] == ["--host", host, *flag]
+        assert json.loads(stdin)["hook_event_name"] == event
+        return "backend"
+
+    assert run("Stop") == "quiet"
+    assert run("UserPromptSubmit") == "backend"
+    (workspace / "notes/.tum-mcp").mkdir()
+    (workspace / "notes/.tum-mcp/task.json").write_text("{}")
+    assert run("Stop") == "backend"
+    (workspace / "notes/.tum-mcp/task.json").rename(workspace / "notes/.tum-mcp/other.json")
+    (workspace / ".tum-mcp").mkdir()
+    (workspace / ".tum-mcp/task.json").write_text("{}")
+    assert run("Stop") == "backend"

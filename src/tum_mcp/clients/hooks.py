@@ -16,15 +16,54 @@ def script_command(path: str) -> str:
     )
 
 
+# Answers a completion event without starting Python when no workspace (or folder directly
+# inside one) holds a course task; that is what the backend would answer. Anything unusual,
+# such as a Windows path seen from WSL, still goes to the backend.
+QUIET = """
+function quiet(input) {
+  if (host === 'antigravity') return false;
+  let payload;
+  try { payload = JSON.parse(input); } catch { return false; }
+  if (!payload || typeof payload !== 'object') return false;
+  const flag = process.argv.indexOf('--event');
+  const event = (flag >= 0 ? process.argv[flag + 1] : payload.hook_event_name) || 'Stop';
+  if (['SessionStart', 'sessionStart', 'UserPromptSubmit'].includes(event)) return false;
+  const roots = host === 'cursor' ? payload.workspace_roots : [payload.cwd];
+  if (!Array.isArray(roots) || !roots.length || !roots.every(r => typeof r === 'string')) {
+    return false;
+  }
+  const task = folder => existsSync(join(folder, '.tum-mcp', 'task.json'));
+  for (const root of roots) {
+    if (process.platform !== 'win32' && /^([A-Za-z]:[\\\\/]|\\\\\\\\)/.test(root)) return false;
+    if (task(root)) return false;
+    let names;
+    try { names = readdirSync(root); } catch { return false; }
+    if (names.some(name => task(join(root, name)))) return false;
+  }
+  return true;
+}
+"""
+
+
 def launcher(launch: StdioLaunch, host: str) -> bytes:
     return (
         "import { spawn } from 'node:child_process';\n"
+        "import { existsSync, readdirSync } from 'node:fs';\n"
+        "import { join } from 'node:path';\n"
+        f"const host = {json.dumps(host)};\n"
+        f"{QUIET}"
+        "const chunks = [];\n"
+        "for await (const chunk of process.stdin) chunks.push(chunk);\n"
+        "const input = Buffer.concat(chunks);\n"
+        "if (quiet(input.toString())) { process.stdout.write('{}\\n'); process.exit(0); }\n"
         "const env = { ...process.env }; delete env.PYTHONPATH; delete env.PYTHONHOME;\n"
         f"Object.assign(env, {json.dumps(dict(launch.environment))});\n"
         f"const child = spawn({json.dumps(launch.command)}, "
         f"[...{json.dumps([*launch.arguments[:-1], 'study', 'task', 'hook', '--host', host])}, "
         "...process.argv.slice(2)], "
-        "{ env, stdio: 'inherit', shell: false });\n"
+        "{ env, stdio: ['pipe', 'inherit', 'inherit'], shell: false });\n"
+        "child.stdin.on('error', () => {});\n"
+        "child.stdin.end(input);\n"
         "for (const signal of ['SIGINT', 'SIGTERM']) "
         "process.on(signal, () => child.kill(signal));\n"
         "child.on('error', () => { console.error('Course task guard could not start.'); "
