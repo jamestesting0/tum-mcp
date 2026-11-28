@@ -112,10 +112,36 @@ def _inspect_live(
     name: str, home: Path, host: ClientHost, receipt: Installation, codex_verified: str | None
 ) -> tuple[State, str]:
     root = home / ".codex/plugins/local/tum-mcp"
+    if name == "claude":
+        executable = shutil.which("claude")
+        command = [executable, "mcp", "get", "tum"] if executable else None
+    elif name == "cursor":
+        executable = shutil.which("cursor-agent")
+        command = [executable, "mcp", "list-tools", "tum"] if executable else None
+    else:
+        command = None
+    # The app's own check takes as long as the transport check, so both run at once.
+    native = (
+        subprocess.Popen(  # noqa: S603
+            command,
+            cwd=home,
+            env={**os.environ, "HOME": str(home)},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+        )
+        if command
+        else None
+    )
     try:
         with open(os.devnull, "w") as errors:
             asyncio.run(transport(receipt.server, root, errors))
     except (OSError, TimeoutError, ExceptionGroup, RuntimeError, ValueError):
+        if native is not None:
+            native.kill()
+            native.communicate()
         return (
             State.ACTION,
             "The registered MCP transport failed initialization or tool discovery; rerun setup.",
@@ -127,36 +153,24 @@ def _inspect_live(
         if note := codex_cache_note(home):
             return State.ACTION, note
         return State.READY, (codex_verified or verify(home, host)) + " TUM tools found."
-    if name == "claude":
-        executable = shutil.which("claude")
-        command = [executable, "mcp", "get", "tum"] if executable else None
-    elif name == "cursor":
-        executable = shutil.which("cursor-agent")
-        command = [executable, "mcp", "list-tools", "tum"] if executable else None
-    else:
-        command = None
-    if command is None:
+    if native is None:
         return (
             State.CONFIGURED,
             "TUM tools found; loading inside the app was not checked because its CLI is missing.",
         )
-    result = subprocess.run(  # noqa: S603
-        command,
-        cwd=home,
-        env={**os.environ, "HOME": str(home)},
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=20,
-        check=False,
-    )
+    try:
+        output, _ = native.communicate(timeout=20)
+    except subprocess.TimeoutExpired:
+        native.kill()
+        native.communicate()
+        raise
     connected = (
-        re.search(r"\bconnected\b", result.stdout, re.IGNORECASE) is not None
-        and re.search(r"\bnot\s+connected\b", result.stdout, re.IGNORECASE) is None
+        re.search(r"\bconnected\b", output, re.IGNORECASE) is not None
+        and re.search(r"\bnot\s+connected\b", output, re.IGNORECASE) is None
         if name == "claude"
-        else "moodle_list_courses" in result.stdout
+        else "moodle_list_courses" in output
     )
-    if result.returncode or not connected:
+    if native.returncode or not connected:
         return (
             State.ACTION,
             "MCP transport passed, but native client registration was not confirmed; "

@@ -322,3 +322,42 @@ def test_codex_setup_reuses_its_own_verification_instead_of_a_second_app_server(
     state, detail = verification.setup_check("codex", profile, ClientHost.LOCAL, activation)
     assert (state, detail) == (State.READY, "Native hooks verified. TUM tools found.")
     assert started == [True]
+
+
+@pytest.mark.parametrize("transport_fails", [False, True])
+def test_app_check_starts_before_the_transport_check_and_stops_if_it_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport_fails: bool
+) -> None:
+    from types import SimpleNamespace
+
+    events = []
+
+    class App:
+        returncode = 0
+
+        def __init__(self, command: list[str], **kwargs: object) -> None:
+            events.append(("start", command[1:]))
+
+        def communicate(self, timeout: float | None = None) -> tuple[str, None]:
+            events.append(("wait",))
+            return "tum: connected", None
+
+        def kill(self) -> None:
+            events.append(("kill",))
+
+    async def transport(*args: object) -> None:
+        events.append(("transport",))
+        if transport_fails:
+            raise OSError("synthetic")
+
+    monkeypatch.setattr(verification.shutil, "which", lambda name: "/synthetic/claude")
+    monkeypatch.setattr(verification.subprocess, "Popen", App)
+    monkeypatch.setattr(verification, "transport", transport)
+    state, _ = verification._inspect_live(  # noqa: SLF001
+        "claude", tmp_path, ClientHost.LOCAL, SimpleNamespace(server=None), None
+    )
+    started = ("start", ["mcp", "get", "tum"])
+    if transport_fails:
+        assert state == State.ACTION and events == [started, ("transport",), ("kill",), ("wait",)]
+    else:
+        assert state == State.READY and events == [started, ("transport",), ("wait",)]
