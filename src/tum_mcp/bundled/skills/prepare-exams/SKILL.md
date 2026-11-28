@@ -28,9 +28,10 @@ course, and a German workspace for a student who writes in English. A term spell
 in both languages needs no pair. The build marks
 its first use in each unit and shows the other language there, so never add it in brackets.
 
-You author the files under `app/exam/` (`exam.json`, and one file per concept, pattern
-and mock; `study schema exam`); `tum-mcp study build PROJECT`
-renders it as the Exam workspace beside Study and Exercises. `study schema --example
+You author the files under `app/exam/`: `exam.json`, and one file per concept, pattern
+and mock. `study schema exam` lists their definitions; read the ones you need with
+`--definition NAME`. `tum-mcp study build PROJECT`
+renders them as the Exam workspace beside Study and Exercises. `study schema --example
 exam-pattern` prints a complete, valid pattern file and `exam-mock` a mock exam;
 start from them. `exam-step`,
 `exam-concept`, `exam-formula`, `exam-pitfall`, `exam-drill` and `exam-guided-step` print

@@ -104,9 +104,10 @@ span per expression (JSON doubles each backslash). `study lint` reports `plain_m
    its numeric givens as a table and its setting drawn ([content](references/content.md)). Every
    answer uses only what the student has been shown or asked to introduce. Students
    answer on paper and compare; do not impose typing or ratings.
-4. Write each problem in its own file, `app/exercises/<set>/<problem>.json`
-   (`tum-mcp study schema exercises`), and run `tum-mcp study lint PROJECT --item
-   exercises/<set>/<problem>` after each;
+4. Write each problem in its own file, `app/exercises/<set>/<problem>.json`.
+   `tum-mcp study schema exercises` lists its definitions; read the ones you need, such as
+   `Exercise` or `GuidanceStep`, with `--definition NAME`. Run `tum-mcp study lint PROJECT
+   --item exercises/<set>/<problem>` after each;
    read [content](references/content.md) for identities, checks and source links.
    Anchor each part's guide with `part_blocks`, title each part with its label only (`a`;
    sub-questions `i`, `ii` at level 2), and nest its supporting headings beneath
