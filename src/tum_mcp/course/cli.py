@@ -619,6 +619,9 @@ def schema(
         str | None, typer.Option(help="Only this definition, such as Unit or DiagramBlock.")
     ] = None,
     example: Annotated[bool, typer.Option("--example", help="Show a block example.")] = False,
+    full: Annotated[
+        bool, typer.Option("--all", help="Print every definition of a workspace schema.")
+    ] = False,
 ) -> None:
     """Print the machine-readable input schema for the calling agent."""
     from tum_mcp.course.content.study import StudyContent
@@ -773,6 +776,17 @@ def schema(
             + paths
             + " Keep shared metadata in the index, and each item object in its own file."
         )
+        if not full:
+            # The whole document is 80-210k characters; agents read one definition at a time.
+            definitions = result.pop("$defs", {})
+            result["$comment"] += (
+                f" Read a definition with tum-mcp study schema {kind} --definition NAME, "
+                "or everything with --all."
+            )
+            result["definitions"] = {
+                name: (body.get("description") or body.get("title") or name).split("\n")[0][:160]
+                for name, body in sorted(definitions.items())
+            }
     typer.echo(json.dumps(result, indent=2))
 
 
