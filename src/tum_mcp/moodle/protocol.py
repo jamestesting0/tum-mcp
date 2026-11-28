@@ -1,9 +1,17 @@
+import functools
+import inspect
+from collections.abc import Callable
+from typing import Any
+
 from jsonschema import ValidationError, validate
 from mcp.server import MCPServer
 from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, InputRequiredResult, Tool
 from pydantic import JsonValue
+
+from tum_mcp.errors import CampusError
+from tum_mcp.moodle.errors import MoodleError
 
 
 def _argument_problem(error: ValidationError, schema: dict, arguments: dict) -> str:
@@ -24,7 +32,33 @@ def _argument_problem(error: ValidationError, schema: dict, arguments: dict) -> 
     return f"{field} fails its {error.validator} rule"
 
 
+def _reported(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Report campus errors as tool errors with their own text; the CLI never loads the SDK."""
+    if inspect.iscoroutinefunction(fn):
+
+        @functools.wraps(fn)
+        async def run_async(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await fn(*args, **kwargs)
+            except (CampusError, MoodleError) as error:
+                raise ToolError(str(error)) from error
+
+        return run_async
+
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except (CampusError, MoodleError) as error:
+            raise ToolError(str(error)) from error
+
+    return run
+
+
 class StrictMCPServer(MCPServer):
+    def add_tool(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
+        super().add_tool(_reported(fn), *args, **kwargs)
+
     async def list_tools(self) -> list[Tool]:
         return [
             tool.model_copy(

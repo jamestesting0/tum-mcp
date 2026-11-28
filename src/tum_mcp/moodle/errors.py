@@ -1,7 +1,5 @@
 from enum import StrEnum
 
-from mcp.server.mcpserver.exceptions import ToolError
-
 
 class ErrorCode(StrEnum):
     AUTH_REQUIRED = "AUTH_REQUIRED"
@@ -18,7 +16,7 @@ class ErrorCode(StrEnum):
     EXTRACTION_FAILED = "EXTRACTION_FAILED"
 
 
-class MoodleError(ToolError):
+class MoodleError(Exception):
     def __init__(self, code: ErrorCode, message: str) -> None:
         self.code = code
         self.message = message

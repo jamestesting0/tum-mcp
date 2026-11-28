@@ -26,3 +26,33 @@ def test_invalid_arguments_name_fields_without_echoing_values() -> None:
         assert "private-value" not in str(wrong.value)
 
     anyio.run(exercise)
+
+
+def test_campus_errors_reach_the_agent_as_tool_errors_with_their_own_text() -> None:
+    from tum_mcp.errors import CampusError, Code
+    from tum_mcp.moodle.errors import ErrorCode, MoodleError
+
+    server = StrictMCPServer("Synthetic")
+
+    @server.tool()
+    def campus() -> str:
+        raise CampusError(Code.SCOPE_DENIED, "Studies are off for this account.")
+
+    @server.tool()
+    async def moodle() -> str:
+        raise MoodleError(ErrorCode.AUTH_REQUIRED, "Run tum-mcp login.")
+
+    async def exercise() -> None:
+        with pytest.raises(ToolError) as denied:
+            await server.call_tool("campus", {})
+        assert str(denied.value) == (
+            "Error executing tool campus: SCOPE_DENIED: Studies are off for this account."
+        )
+        with pytest.raises(ToolError) as signed_out:
+            await server.call_tool("moodle", {})
+        assert (
+            str(signed_out.value)
+            == "Error executing tool moodle: AUTH_REQUIRED: Run tum-mcp login."
+        )
+
+    anyio.run(exercise)
