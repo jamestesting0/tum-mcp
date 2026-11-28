@@ -175,7 +175,7 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
         return "backend"
 
     assert run("Stop") == "quiet"
-    assert run("UserPromptSubmit") == "backend"
+    assert run("SessionStart") == "backend"
     (workspace / "notes/.tum-mcp").mkdir()
     (workspace / "notes/.tum-mcp/task.json").write_text("{}")
     assert run("Stop") == "backend"
