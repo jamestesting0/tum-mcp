@@ -1,16 +1,19 @@
 import time
+from functools import partial
 from typing import assert_never
 
 import anyio
 from filelock import FileLock, Timeout
-from playwright.async_api import Error as BrowserError
-from playwright.async_api import async_playwright
+from playwright.sync_api import Error as BrowserError
+from playwright.sync_api import sync_playwright
 
+from tum_mcp.browser_profiles import remembered_profile
 from tum_mcp.moodle.auth import Cookie, LoginProgress, Session, SessionStore
 from tum_mcp.moodle.browser_runtime import browser_driver
 from tum_mcp.moodle.browsers import BrowserSetupError, discover_browsers
 from tum_mcp.moodle.config import BASE_URL, Paths
 from tum_mcp.moodle.errors import ErrorCode, MoodleError
+from tum_mcp.profile_session import login_context
 
 
 async def login(paths: Paths) -> None:
@@ -28,44 +31,8 @@ async def _login(store: SessionStore) -> None:
     progress = LoginProgress(operation_id=generation, state="authenticating", started_at=started)
     store.set_progress(progress)
     try:
-        available = discover_browsers()
-        if not available:
-            raise BrowserSetupError("Install a Chromium browser, then retry local sign-in.")
-        selected = available[0]
-        with browser_driver(selected):
-            async with async_playwright() as playwright:
-                browser = await playwright.chromium.launch(
-                    executable_path=selected.executable, headless=False
-                )
-                try:
-                    context = await browser.new_context()
-                    page = await context.new_page()
-                    await page.goto(BASE_URL, wait_until="domcontentloaded")
-                    with anyio.fail_after(600):
-                        while await page.locator('a[href*="/login/logout.php"]').count() == 0:
-                            if store.generation() != generation:
-                                raise MoodleError(ErrorCode.SESSION_EXPIRED, "Login was cancelled.")
-                            await anyio.sleep(1)
-                    response = await context.request.get(f"{BASE_URL}/my/courses.php")
-                    if response.status != 200 or "logout.php" not in await response.text():
-                        raise MoodleError(
-                            ErrorCode.AUTH_REQUIRED, "Could not verify Moodle sign-in."
-                        )
-                    cookies = [
-                        Cookie.model_validate(cookie)
-                        for cookie in await context.cookies(BASE_URL)
-                        if cookie["domain"].lstrip(".") in {"moodle.tum.de", "www.moodle.tum.de"}
-                    ]
-                    if not cookies:
-                        raise MoodleError(
-                            ErrorCode.AUTH_REQUIRED, "No Moodle session was established."
-                        )
-                    store.save(
-                        Session(generation=generation, cookies=cookies, verified_at=time.time())
-                    )
-                    store.set_progress(progress.model_copy(update={"state": "connected"}))
-                finally:
-                    await browser.close()
+        await anyio.to_thread.run_sync(partial(_sign_in, store, generation))
+        store.set_progress(progress.model_copy(update={"state": "connected"}))
     except (MoodleError, BrowserSetupError, TimeoutError, BrowserError) as error:
         match error:
             case MoodleError() | BrowserSetupError():
@@ -81,3 +48,33 @@ async def _login(store: SessionStore) -> None:
                 assert_never(unreachable)
         store.set_progress(progress.model_copy(update={"state": "failed", "message": message}))
         raise MoodleError(ErrorCode.AUTH_REQUIRED, message) from None
+
+
+def _sign_in(store: SessionStore, generation: str) -> None:
+    available = discover_browsers()
+    if not available:
+        raise BrowserSetupError("Install a Chromium browser, then retry local sign-in.")
+    # The saved profile chosen at the last tum-mcp login, under the same lock; else one-time.
+    selected = remembered_profile(available) or available[0]
+    with browser_driver(selected), sync_playwright() as playwright:
+        with login_context(playwright.chromium, selected) as context:
+            page = next(iter(context.pages), None) or context.new_page()
+            page.goto(BASE_URL, wait_until="domcontentloaded")
+            deadline = time.monotonic() + 600
+            while page.locator('a[href*="/login/logout.php"]').count() == 0:
+                if store.generation() != generation:
+                    raise MoodleError(ErrorCode.SESSION_EXPIRED, "Login was cancelled.")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                page.wait_for_timeout(1000)
+            response = context.request.get(f"{BASE_URL}/my/courses.php")
+            if response.status != 200 or "logout.php" not in response.text():
+                raise MoodleError(ErrorCode.AUTH_REQUIRED, "Could not verify Moodle sign-in.")
+            cookies = [
+                Cookie.model_validate(cookie)
+                for cookie in context.cookies(BASE_URL)
+                if cookie["domain"].lstrip(".") in {"moodle.tum.de", "www.moodle.tum.de"}
+            ]
+            if not cookies:
+                raise MoodleError(ErrorCode.AUTH_REQUIRED, "No Moodle session was established.")
+            store.save(Session(generation=generation, cookies=cookies, verified_at=time.time()))

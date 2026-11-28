@@ -80,11 +80,10 @@
   .desk { inset: 0; left: 0; top: 0; width: auto; height: auto; transform: none; }
   .host-slot > * { border-radius: 10px; }
   .bw, .signin { inset: 0; width: auto; height: auto; left: 0; top: 0; border-radius: 10px; }
-  .signin .sg-nav, .signin .traffic, .sg-newtab, .sg-menu, .sg-infobar-close { display: none; }
+  .signin .sg-nav, .signin .traffic, .sg-newtab, .sg-menu { display: none; }
   .sg-tabs { height: 34px; padding: 0 8px; }
   .sg-tab { width: auto; flex: 1; max-width: 240px; }
   .sg-toolbar { height: 38px; padding: 0 8px; }
-  .sg-infobar { height: auto; min-height: 30px; padding: 6px 10px; font-size: 11.5px; line-height: 1.3; }
   .mo-body { padding: 18px 16px; }
   .mo-card { padding: 16px; }
   .mo-card p { display: none; }

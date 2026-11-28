@@ -86,10 +86,13 @@ Run **`tum-mcp login`**, with no arguments, in an interactive terminal:
 
 1. Services marked Needs action are preselected. Use up/down to move and Space to
    change the selection. Installed Lecture adds TUM-Live.
-2. Press Enter, choose a browser and press Enter. A saved profile shows its name in
-   parentheses, e.g. `Google Chrome (TUM)`; a plain browser name opens a temporary
-   profile. Your last selected browser or profile appears first and is selected
-   by default; if it is unavailable, the first available choice is selected.
+2. Press Enter, choose a browser and press Enter. Saved profiles come first, with
+   your last used profile on top, and the first entry is selected by default. A
+   saved profile shows its name in parentheses, e.g. `Google Chrome (TUM)`.
+   Without a saved profile, the first entry is
+   `Google Chrome - saved profile (recommended)` (or your browser); it creates a
+   profile named TUM, listed later as `Google Chrome (TUM)`. Entries marked
+   `(one-time)` open a fresh window that keeps no browser data.
 3. Complete TUM sign-in/MFA in the opened window. Only selected service tabs open.
 4. Return to the terminal for the saved-connection result.
 
@@ -107,16 +110,20 @@ other connections. Remote sessions are not revoked. The explicit
 service are saved.
 
 Campus services use browser sign-in and encrypted session storage. No API key is
-required. Temporary login uses a fresh profile.
+required. A one-time window uses a fresh profile.
 Ctrl+C closes the window and preserves connections that already completed.
 A dumb terminal uses numbered prompts, with Enter accepting the first browser.
 
-Choose **Set up a saved profile…** to create a dedicated Chromium profile.
-Setup asks for its browser and name; complete sign-in
-in the opened window. Later, choose `Google Chrome - saved` (or your browser) to
-reuse its sign-in. Every saved choice shows its profile name in parentheses.
-No browser skill or extension is required. Saved profiles do not inherit passwords
-from your everyday profile, and expired sessions still require sign-in or MFA.
+A saved profile is a dedicated Chromium profile that TUM MCP creates. Choose
+**Set up a saved profile…** to pick its browser and name yourself; complete sign-in
+in the opened window. Later, choose it (e.g. `Google Chrome (TUM)`) to reuse its
+sign-in. Saved profiles do not inherit passwords from your everyday profile, and
+expired sessions still require sign-in or MFA.
+
+In a saved profile the browser can save your TUM password and fill it in at the
+next login. You can also install a password-manager extension there. Google may
+refuse Chrome sync sign-in in a window that TUM MCP opens; then use the browser's
+password manager or an extension instead. One-time windows keep none of this.
 
 Profiles are created and managed only by TUM MCP; existing browser profiles cannot
 be added. TUM MCP locks each saved directory against concurrent use and never

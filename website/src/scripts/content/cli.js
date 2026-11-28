@@ -128,9 +128,9 @@ function loginFrames() {
   const question = browser.findIndex(line => text(line).startsWith(' Choose browser'));
   const opening = [
     ...browser.slice(0, question),
-    [[' Choose browser Google Chrome', 'bold']],
+    [[' Choose browser Google Chrome - saved profile (recommended)', 'bold']],
     [],
-    [['Opening Moodle in Google Chrome.', '']],
+    [['Opening Moodle in Google Chrome (TUM).', '']],
     [['Sign in there and complete MFA.', '']],
     [['Waiting up to 10 minutes. Press Ctrl+C to stop waiting.', 'muted']],
     [['Completed connections are saved.', 'muted']],

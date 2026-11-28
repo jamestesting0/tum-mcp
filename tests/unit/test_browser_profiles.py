@@ -99,7 +99,7 @@ def test_login_setup_creates_the_selected_browser_profile(
     from tum_mcp.commands import choices, terminal_input
 
     browsers = (BrowserChoice("Chrome", "chrome"), BrowserChoice("Edge", "edge"))
-    answers = iter(("3", "2", ""))
+    answers = iter(("4", "2", ""))
     monkeypatch.setenv("TERM", "dumb")
     for module in (command, choices, terminal_input):
         monkeypatch.setattr(module, "numbered_input", lambda prompt: next(answers))
@@ -107,6 +107,41 @@ def test_login_setup_creates_the_selected_browser_profile(
     assert selected.executable == "edge"
     assert Path(selected.profile.root).is_dir()
     assert profiles.browser_choices(browsers)[0] == selected
+
+
+def test_login_recommends_a_saved_profile_and_labels_one_time_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tum_mcp.commands import browser_profiles as command
+
+    chrome, edge = BrowserChoice("Chrome", "chrome"), BrowserChoice("Edge", "edge")
+    menus: list[list[str]] = []
+
+    def pick(position: int):
+        def choose(title: str, entries: tuple[tuple[object, str], ...]) -> object:
+            menus.append([label for _, label in entries])
+            return entries[position][0]
+
+        return choose
+
+    # Without saved profiles, the default entry creates one named TUM.
+    monkeypatch.setattr(command, "choose", pick(0))
+    created = command.choose_login_browser((chrome, edge))
+    assert menus[-1] == [
+        "Chrome - saved profile (recommended)",
+        "Chrome (one-time)",
+        "Edge (one-time)",
+        "Set up a saved profile…",
+    ]
+    assert created.profile is not None and created.profile.name == "TUM"
+    # The saved profile then comes first, also after a one-time window was used.
+    monkeypatch.setattr(command, "choose", pick(2))
+    assert command.choose_login_browser((chrome, edge)) == edge
+    assert command.choose_login_browser((chrome, edge)) == chrome
+    assert menus[-2] == ["Chrome (TUM)", "Chrome (one-time)", "Edge (one-time)", menus[0][-1]]
+    assert menus[-1] == ["Chrome (TUM)", "Edge (one-time)", "Chrome (one-time)", menus[0][-1]]
+    assert profiles.read_preferences().last_profile is None
+    assert len(profiles.read_preferences().profiles) == 1
 
 
 def test_damaged_profile_session_is_reported_without_overwriting_it() -> None:

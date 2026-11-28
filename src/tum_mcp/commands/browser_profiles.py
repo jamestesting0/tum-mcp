@@ -22,6 +22,7 @@ from tum_mcp.moodle.browsers import BrowserChoice, BrowserSetupError, discover_b
 
 class Action(Enum):
     OPEN = "open"
+    CREATE = "create"
     SETUP = "setup"
     RENAME = "rename"
     REMOVE = "remove"
@@ -31,14 +32,21 @@ class Action(Enum):
 def choose_login_browser(browsers: tuple[BrowserChoice, ...]) -> BrowserChoice:
     if not browsers:
         return select_browser(browsers)
-    entries: list[tuple[BrowserChoice | Action, str]] = list(
-        (browser, browser.login_label) for browser in browser_choices(browsers)
-    )
+    choices = browser_choices(browsers)
+    saved = [item for item in choices if item.profile is not None]
+    once = [item for item in choices if item.profile is None]
+    # Saved profiles come first, the last one used on top; without one, creating it is the default.
+    entries: list[tuple[BrowserChoice | Action, str]] = [
+        (item, item.login_label) for item in saved
+    ] or [(Action.CREATE, f"{once[0].label} - saved profile (recommended)")]
+    entries.extend((item, f"{item.label} (one-time)") for item in once)
     entries.append((Action.SETUP, "Set up a saved profile…"))
     selected = choose("Choose browser", tuple(entries))
     match selected:
         case BrowserChoice():
             browser = selected
+        case Action.CREATE:
+            browser = create_profile(once[0], "TUM")
         case Action.SETUP:
             browser = setup_profile(browsers)
         case _:

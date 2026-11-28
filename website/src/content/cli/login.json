@@ -27,32 +27,56 @@
    ],
    [
     [
-     " > ○ Moodle     Materials and downloads  Not set up",
+     " > ",
+     "accent"
+    ],
+    [
+     "○ Moodle     Materials and downloads",
      ""
+    ],
+    [
+     "  Not set up",
+     "muted"
     ]
    ],
    [
     [
-     "   ○ Artemis    Exercises and feedback   Not set up",
+     "   ○ Artemis    Exercises and feedback ",
      ""
+    ],
+    [
+     "  Not set up",
+     "muted"
     ]
    ],
    [
     [
-     "   ○ Zulip      Course discussions       Not set up",
+     "   ○ Zulip      Course discussions     ",
      ""
+    ],
+    [
+     "  Not set up",
+     "muted"
     ]
    ],
    [
     [
-     "   ○ TUMonline  Studies and courses      Not set up",
+     "   ○ TUMonline  Studies and courses    ",
      ""
+    ],
+    [
+     "  Not set up",
+     "muted"
     ]
    ],
    [
     [
-     "   ○ TUM-Live   Lecture recordings       Not set up",
+     "   ○ TUM-Live   Lecture recordings     ",
      ""
+    ],
+    [
+     "  Not set up",
+     "muted"
     ]
    ]
   ],
@@ -82,32 +106,60 @@
    ],
    [
     [
-     " > ● Moodle     Materials and downloads  Not set up",
+     " > ",
+     "accent"
+    ],
+    [
+     "● ",
+     "bold"
+    ],
+    [
+     "Moodle     Materials and downloads",
      ""
+    ],
+    [
+     "  Not set up",
+     "muted"
     ]
    ],
    [
     [
-     "   ○ Artemis    Exercises and feedback   Not set up",
+     "   ○ Artemis    Exercises and feedback ",
      ""
+    ],
+    [
+     "  Not set up",
+     "muted"
     ]
    ],
    [
     [
-     "   ○ Zulip      Course discussions       Not set up",
+     "   ○ Zulip      Course discussions     ",
      ""
+    ],
+    [
+     "  Not set up",
+     "muted"
     ]
    ],
    [
     [
-     "   ○ TUMonline  Studies and courses      Not set up",
+     "   ○ TUMonline  Studies and courses    ",
      ""
+    ],
+    [
+     "  Not set up",
+     "muted"
     ]
    ],
    [
     [
-     "   ○ TUM-Live   Lecture recordings       Not set up",
+     "   ○ TUM-Live   Lecture recordings     ",
      ""
+    ],
+    [
+     "  Not set up",
+     "muted"
     ]
    ]
   ],
@@ -149,13 +201,17 @@
    ],
    [
     [
-     " > Google Chrome",
-     ""
+     " > ",
+     "accent"
+    ],
+    [
+     "Google Chrome - saved profile (recommended)",
+     "bold"
     ]
    ],
    [
     [
-     "   Opera",
+     "   Google Chrome (one-time)",
      ""
     ]
    ],

@@ -29,9 +29,6 @@
   position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: #1a73e8;
   transform: scaleX(0); transform-origin: left; opacity: 0; transition: opacity 160ms linear;
 }
-.sg-infobar { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 14px; flex: none; background: var(--chrome-tab); border-top: 1px solid var(--chrome-line); border-bottom: 1px solid var(--chrome-line); color: var(--chrome-ink); font: 12.5px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; }
-.sg-info { display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid var(--chrome-muted); border-radius: 50%; color: var(--chrome-muted); font: 700 10px/1 Georgia, serif; }
-.sg-infobar-close { margin-left: auto; color: var(--chrome-muted); font-size: 16px; }
 .sg-moodle.is-blank > * { visibility: hidden; }
 .sg-content { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .sg-page { position: absolute; inset: 0; overflow: hidden; opacity: 0; visibility: hidden; transition: opacity 220ms var(--ease-out), visibility 0s linear 220ms; }

@@ -39,10 +39,14 @@ def login_context(
                 executable_path=browser.executable,
                 headless=headless,
                 args=[f"--profile-directory={profile.directory}"],
+                # Saved profiles keep the real keychain, sync and extensions such as a
+                # password manager; one-time windows keep Playwright's defaults.
                 ignore_default_args=[
                     "--enable-automation",
                     "--password-store=basic",
                     "--use-mock-keychain",
+                    "--disable-sync",
+                    "--disable-extensions",
                 ],
             )
             try:
