@@ -15,13 +15,14 @@ from pypdf.generic import ContentStream, DictionaryObject, NameObject
 
 from tum_mcp.course.checks.batch import Batch
 from tum_mcp.course.content.study import SourceVersion
-from tum_mcp.course.lecture.evidence import Interval, Recording, SilenceMarker
+from tum_mcp.course.lecture.evidence import Recording
 from tum_mcp.course.lecture.selection import Decision, WorkingSelection
 from tum_mcp.course.project.models import Binding, Course, Coverage, Kind, Resource, Snapshot
 from tum_mcp.course.project.schedule import Schedule, Session
 from tum_mcp.course.project.store import digest, load_state
 from tum_mcp.course.project.sync import sync
 from tum_mcp.course.workflow.tasks import Task
+from tum_mcp.lecture_processing.intervals import Interval, SilenceMarker
 from tum_mcp.lecture_processing.receipts import PreparedReceipt, source_text
 from tum_mcp.lecture_processing.validity import RecordingTiming, evaluate
 

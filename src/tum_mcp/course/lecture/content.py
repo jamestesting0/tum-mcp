@@ -25,16 +25,9 @@ from tum_mcp.course.content.study import (
     UmlBlock,
     check_subgoals,
 )
-from tum_mcp.course.lecture.evidence import (
-    Evidence,
-    Interval,
-    LectureCoverage,
-    Recording,
-    Seconds,
-    Thumbnail,
-    merge_intervals,
-)
+from tum_mcp.course.lecture.evidence import Evidence, LectureCoverage, Recording, Thumbnail
 from tum_mcp.course.project.models import Digest, Key, PageRange
+from tum_mcp.lecture_processing.intervals import Interval, Seconds, merge_intervals
 from tum_mcp.settings import Frozen
 
 # One sentence or one claim each: long fields drift from what the interval shows.

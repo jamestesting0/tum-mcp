@@ -7,12 +7,13 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
-from tum_mcp.course.lecture.evidence import Recording, merge_intervals
+from tum_mcp.course.lecture.evidence import Recording
 from tum_mcp.course.project.store import confined, digest
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.lecture_processing import runtime
 from tum_mcp.lecture_processing.acquisition import Acquisition
 from tum_mcp.lecture_processing.cached_selection import previous_selection
+from tum_mcp.lecture_processing.intervals import merge_intervals
 from tum_mcp.lecture_processing.media import MediaCache
 from tum_mcp.lecture_processing.media_budget import TransferBudget
 from tum_mcp.lecture_processing.media_http import MediaHTTP

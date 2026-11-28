@@ -4,9 +4,9 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
-from tum_mcp.course.lecture.evidence import SilenceMarker
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.lecture_processing.hls import media_manifest, parse_playlist
+from tum_mcp.lecture_processing.intervals import SilenceMarker
 from tum_mcp.lecture_processing.media import MediaCache, acquire
 from tum_mcp.lecture_processing.media_budget import TransferBudget
 from tum_mcp.lecture_processing.media_http import MediaHTTP

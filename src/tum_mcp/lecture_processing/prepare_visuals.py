@@ -5,10 +5,10 @@ from pathlib import Path
 
 from pydantic import Field, ValidationError
 
-from tum_mcp.course.lecture.evidence import Interval
 from tum_mcp.course.project.store import confined, digest
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.lecture_processing.acquisition import Acquisition
+from tum_mcp.lecture_processing.intervals import Interval
 from tum_mcp.lecture_processing.media import AcquiredSegment
 from tum_mcp.lecture_processing.validity import Validity, require_content
 from tum_mcp.lecture_processing.visuals import (

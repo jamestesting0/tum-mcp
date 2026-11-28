@@ -8,12 +8,13 @@ from typing import Annotated
 import typer
 from pydantic import JsonValue, ValidationError
 
-from tum_mcp.course.lecture.evidence import Crop, merge_intervals
+from tum_mcp.course.lecture.evidence import Crop
 from tum_mcp.course.lecture.scope import RecordingRow, accounting, cached_recordings
 from tum_mcp.course.project.models import StudyState
 from tum_mcp.course.project.store import digest, load_state, private_path
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.extensions import require_lecture
+from tum_mcp.lecture_processing.intervals import merge_intervals
 from tum_mcp.lecture_processing.prepare_visuals import FrameInventory
 from tum_mcp.lecture_processing.progress import read_progress
 from tum_mcp.lecture_processing.receipts import (

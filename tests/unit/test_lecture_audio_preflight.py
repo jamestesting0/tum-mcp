@@ -2,10 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from tum_mcp.course.lecture.evidence import Interval
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.lecture_processing import preparation_audio
 from tum_mcp.lecture_processing.chunk_store import Chunk, StagedError
+from tum_mcp.lecture_processing.intervals import Interval
 from tum_mcp.lecture_processing.preparation_audio import RecognizerUnavailable, prepare_audio
 from tum_mcp.lecture_processing.transcript_models import AudioQuality, Passage
 from tum_mcp.lecture_processing.validity import RecordingTiming, evaluate

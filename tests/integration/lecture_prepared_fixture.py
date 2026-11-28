@@ -7,10 +7,11 @@ from pathlib import Path
 
 from documents import content_file
 
-from tum_mcp.course.lecture.evidence import Interval, Recording
+from tum_mcp.course.lecture.evidence import Recording
 from tum_mcp.course.project.models import Binding, Course, Coverage, Resource, Snapshot
 from tum_mcp.course.project.store import digest
 from tum_mcp.course.project.sync import sync
+from tum_mcp.lecture_processing.intervals import Interval
 from tum_mcp.lecture_processing.prepare_visuals import FrameInventory
 from tum_mcp.lecture_processing.receipts import PreparedReceipt, source_text
 from tum_mcp.lecture_processing.transcript_models import Passage

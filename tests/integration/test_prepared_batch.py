@@ -667,7 +667,7 @@ def test_unclear_speech_blocks_only_the_entries_that_rely_on_it(
     # A trial's lecture could never become ready: recognition was uncertain in time the
     # author had omitted, and the author cannot listen to the audio.
     from tum_mcp.course.lecture import selection as module
-    from tum_mcp.course.lecture.evidence import Interval
+    from tum_mcp.lecture_processing.intervals import Interval
 
     receipt = module.usable_receipt(prepared.root, prepared.recording.key)
     gap = Interval(start_s=unclear[0], end_s=unclear[1])

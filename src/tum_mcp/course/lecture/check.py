@@ -6,8 +6,8 @@ from pathlib import Path
 from pydantic import JsonValue
 
 from tum_mcp.course.lecture.content import LectureContent
-from tum_mcp.course.lecture.evidence import merge_intervals
 from tum_mcp.errors import CampusError, Code
+from tum_mcp.lecture_processing.intervals import merge_intervals
 from tum_mcp.lecture_processing.receipts import PASSAGES, evidence_bytes, usable_receipt
 from tum_mcp.lecture_processing.transcript_models import Passage
 

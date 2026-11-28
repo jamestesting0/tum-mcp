@@ -95,11 +95,12 @@ def test_course_hook_and_serve_start_without_course_checks_or_prompt_libraries(
         "import json, sys\n"
         "from typer.testing import CliRunner\n"
         "from tum_mcp.cli import app\n"
+        "import tum_mcp.server\n"
+        "print(json.dumps(sorted(sys.modules)))\n"
         "event = json.dumps({'session_id': 's', 'cwd': sys.argv[1], 'hook_event_name': 'Stop'})\n"
         "result = CliRunner().invoke(app, ['study', 'task', 'hook', '--host', 'claude'], "
         "input=event)\n"
         "assert result.exit_code == 0 and json.loads(result.output) == {}, result.output\n"
-        "import tum_mcp.server\n"
         "print(json.dumps(sorted(sys.modules)))\n"
     )
     done = subprocess.run(  # noqa: S603
@@ -108,7 +109,8 @@ def test_course_hook_and_serve_start_without_course_checks_or_prompt_libraries(
         text=True,
         check=True,
     )
-    loaded = json.loads(done.stdout)
+    serving, loaded = (json.loads(line) for line in done.stdout.splitlines())
+    assert not [name for name in serving if name.startswith("tum_mcp.course")]
     heavy = (
         "tum_mcp.course.checks",
         "tum_mcp.course.review",

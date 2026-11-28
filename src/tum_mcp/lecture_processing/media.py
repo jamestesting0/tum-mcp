@@ -8,9 +8,9 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from tum_mcp.course.lecture.evidence import Interval
 from tum_mcp.course.project.store import confined
 from tum_mcp.errors import CampusError, Code
+from tum_mcp.lecture_processing.intervals import Interval
 from tum_mcp.lecture_processing.media_http import MediaHTTP
 from tum_mcp.lecture_processing.media_models import (
     CacheEntry,

@@ -6,11 +6,11 @@ import tempfile
 import wave
 from pathlib import Path
 
-from tum_mcp.course.lecture.evidence import Interval
 from tum_mcp.course.project.store import confined
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.lecture_processing.audio_input import joined_input, periods
 from tum_mcp.lecture_processing.decoding import probe, run_decoder
+from tum_mcp.lecture_processing.intervals import Interval
 from tum_mcp.lecture_processing.media import AcquiredSegment
 
 # Sub-millisecond AAC timestamp gaps accumulate to about 12 ms in a full recognition window.
