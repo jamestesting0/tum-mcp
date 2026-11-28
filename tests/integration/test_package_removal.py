@@ -204,3 +204,62 @@ def test_destructive_cleanup_options_require_explicit_all_selection(profile: Pat
     assert result.exit_code != 0
     assert isinstance(result.exception, CampusError)
     assert result.exception.code == Code.ACTION_REQUIRED
+
+
+def test_update_cleanup_removes_only_runtimes_nothing_refers_to(
+    profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from filelock import FileLock
+
+    from tum_mcp.runtime_leases import prune_runtimes
+    from tum_mcp.settings import config_path, data_path
+
+    runtimes = data_path() / "runtimes"
+    python = Path("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+
+    def runtime(identity: str, *generations: str, owned: bool = True) -> Path:
+        root = runtimes / identity
+        root.mkdir(parents=True)
+        if owned:
+            (root / "runtime-owner.json").write_text(
+                json.dumps({"kind": "tum-mcp-runtime", "schema": 2, "identity": identity})
+            )
+        for generation in generations:
+            (root / generation / python).parent.mkdir(parents=True)
+            (root / generation / python).write_bytes(b"x" * 10)
+            (root / generation / ".tum-mcp-ready").write_text(identity)
+        return root
+
+    current, referenced, leased, gone, foreign = (str(n) * 64 for n in range(1, 6))
+    runtime(current, "env-now", "env-old")
+    runtime(referenced, "env-pinned", "env-stale")
+    runtime(leased, "env-busy")
+    runtime(gone, "env-orphan")
+    runtime(foreign, "env-unknown", owned=False)
+    legacy = runtime("6" * 64)
+    (legacy / python).parent.mkdir(parents=True)
+    (legacy / ".tum-mcp-ready").write_text("6" * 64)
+    monkeypatch.setattr(sys, "executable", str(runtimes / current / "env-now" / python))
+    (config_path() / "clients").mkdir(parents=True)
+    pinned = runtimes / referenced / "env-pinned" / python
+    (config_path() / "clients/receipt.json").write_text(json.dumps({"command": str(pinned)}))
+    lease = data_path() / "runtime-leases" / ("7" * 32 + ".json")
+    lease.parent.mkdir()
+    lease.write_text(json.dumps({"python": str(runtimes / leased / "env-busy" / python)}))
+    (data_path() / "setup.lock").mkdir()
+    assert prune_runtimes() == (0, 0)
+    (data_path() / "setup.lock").rmdir()
+    with FileLock(str(lease.with_suffix(".lock"))):
+        removed, size = prune_runtimes()
+    assert removed == 3 and size >= 30
+    survivors = sorted(
+        str(path.relative_to(runtimes)).replace("\\", "/") for path in runtimes.glob("*/env-*")
+    )
+    assert survivors == [
+        f"{current}/env-now",
+        f"{referenced}/env-pinned",
+        f"{leased}/env-busy",
+        f"{foreign}/env-unknown",
+    ]
+    assert not (runtimes / gone).exists() and (legacy / python).parent.is_dir()
+    assert not (data_path() / "setup.lock").exists()

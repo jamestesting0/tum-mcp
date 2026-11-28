@@ -288,8 +288,13 @@ def update() -> None:
         console.print("No coding app is set up yet. Run tum-mcp setup.")
     if report["needs_review"]:
         console.print(f"{count(report['needs_review'], 'app needs', 'apps need')} review.")
-    if report["needs_review"]:
         raise typer.Exit(2)
+    # Every coding app now uses this runtime, so older ones only take up space.
+    from tum_mcp.runtime_leases import prune_runtimes
+
+    removed, size = prune_runtimes()
+    if removed:
+        console.print(f"Removed {count(removed, 'old runtime')} ({size / 1e9:.1f} GB).")
 
 
 def uninstall(

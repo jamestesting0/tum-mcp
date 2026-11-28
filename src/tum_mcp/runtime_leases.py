@@ -3,7 +3,9 @@
 import json
 import os
 import re
+import shutil
 import signal
+import socket
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,7 +16,10 @@ from filelock import FileLock, Timeout
 
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
-from tum_mcp.settings import data_dir, data_path
+from tum_mcp.settings import config_path, data_dir, data_path
+
+# A runtime generation as it appears in receipts, lease records and runtime.json.
+GENERATION = re.compile(rb"runtimes[\\/]+([a-f0-9]{64})[\\/]+(env-[A-Za-z0-9]+)")
 
 
 def removal_marker() -> Path:
@@ -102,3 +107,109 @@ def _release(record: Path) -> bool:
     except Timeout:
         return False
     return True
+
+
+class _Busy(Exception):
+    """Another setup or update holds the npm launcher's setup lock."""
+
+
+@contextmanager
+def _setup_lock(root: Path) -> Iterator[None]:
+    """Take the npm launcher's setup lock (npm/lock.mjs), or raise _Busy if anything holds it."""
+    claim, lock = root / "setup.claim", root / "setup.lock"
+    try:
+        claim.mkdir(mode=0o700)
+    except FileExistsError:
+        raise _Busy from None
+    try:
+        try:
+            lock.mkdir(mode=0o700)
+        except FileExistsError:
+            raise _Busy from None
+        owner = {"pid": os.getpid(), "host": socket.gethostname(), "nonce": str(uuid4())}
+        private_write(lock / "owner.json", json.dumps(owner).encode())
+    finally:
+        claim.rmdir()
+    try:
+        yield
+    finally:
+        shutil.rmtree(lock)
+
+
+def _owned(identity: Path) -> bool:
+    owner, marker = identity / "runtime-owner.json", identity / ".tum-mcp-ready"
+    try:
+        if owner.is_file() and not owner.is_symlink():
+            record = json.loads(owner.read_bytes())
+            if record == {"kind": "tum-mcp-runtime", "schema": 2, "identity": identity.name}:
+                return True
+        return marker.is_file() and not marker.is_symlink() and marker.read_text() == identity.name
+    except (OSError, ValueError):
+        return False
+
+
+def prune_runtimes() -> tuple[int, int]:
+    """Remove runtime generations that no receipt, live backend or selection refers to.
+
+    Returns how many generations were removed and their size in bytes. Runs only from a
+    managed runtime, and skips the clean-up while another setup or backend start is underway.
+    """
+    from tum_mcp.clients.legacy import managed_python
+
+    root, runtimes = data_path(), data_path() / "runtimes"
+    if managed_python(sys.executable) is None or runtimes.is_symlink():
+        return 0, 0
+    try:
+        with _setup_lock(root), FileLock(str(data_dir() / "runtime-cleanup.lock"), timeout=0):
+            return _prune(root, runtimes)
+    except (_Busy, Timeout):
+        return 0, 0
+
+
+def _prune(root: Path, runtimes: Path) -> tuple[int, int]:
+    texts = [str(Path(sys.executable)).encode()]
+    receipts = config_path() / "clients"
+    leases = root / "runtime-leases"
+    sources = [
+        root / "runtime.json",
+        *(receipts.glob("*.json") if not receipts.is_symlink() else ()),
+        *(
+            record
+            for record in (leases.glob("*.json") if not leases.is_symlink() else ())
+            if not _release(record)
+        ),
+    ]
+    for source in sources:
+        if source.is_file() and not source.is_symlink() and source.stat().st_size <= 1 << 20:
+            texts.append(source.read_bytes())
+    keep = {
+        (identity.decode(), generation.decode())
+        for text in texts
+        for identity, generation in GENERATION.findall(text)
+    }
+    removed = size = 0
+    for identity in runtimes.iterdir():
+        if (
+            not re.fullmatch(r"[a-f0-9]{64}", identity.name)
+            or identity.is_symlink()
+            or not _owned(identity)
+        ):
+            continue
+        for generation in identity.iterdir():
+            if (
+                not re.fullmatch(r"env-[A-Za-z0-9]+", generation.name)
+                or generation.is_symlink()
+                or not generation.is_dir()
+                or (identity.name, generation.name) in keep
+            ):
+                continue
+            size += sum(path.lstat().st_size for path in generation.rglob("*") if not path.is_dir())
+            shutil.rmtree(generation)
+            removed += 1
+        # An identity without generations or a legacy runtime of its own is an empty shell.
+        if not any(
+            path.name.startswith("env-") or path.name in {"bin", "Scripts"}
+            for path in identity.iterdir()
+        ):
+            shutil.rmtree(identity)
+    return removed, size
