@@ -100,6 +100,7 @@ def _connect_campus_services(
     try:
         with browser_driver(selected_browser), sync_playwright() as playwright:
             with login_context(playwright.chromium, selected_browser) as context:
+                opened = time.monotonic()
                 pages: dict[ServiceChoice, Page] = {}
                 startup_pages = iter(context.pages)
                 for service in services:
@@ -108,8 +109,7 @@ def _connect_campus_services(
                     pages[service] = page
                 for page in startup_pages:
                     page.close()
-                opened = time.monotonic()
-                deadline = opened + SIGN_IN_MINUTES * 60
+                deadline = time.monotonic() + SIGN_IN_MINUTES * 60
                 while time.monotonic() < deadline:
                     for service in services:
                         if service in connected:

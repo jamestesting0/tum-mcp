@@ -134,7 +134,7 @@ def test_pending_sign_in_failure_names_the_service_and_preserves_completed_conne
     context.cookies.return_value = [
         {"name": "session", "value": "synthetic-only", "domain": "www.moodle.tum.de"}
     ]
-    ticks = iter((0, 1, 601))
+    ticks = iter((0, 0, 1, 601))
     monkeypatch.setattr(connect, "time", SimpleNamespace(monotonic=ticks.__next__, time=time.time))
     monkeypatch.setattr(connect, "sync_playwright", manager)
     if browser_closed:
@@ -193,3 +193,41 @@ def test_reconnect_preserves_settings_changed_during_sign_in(
     current = preferences().accounts[0]
     assert not current.workspace_writes and current.scope_revision == revision
     assert "synthetic" not in json.dumps(current.model_dump(mode="json"))
+
+
+@pytest.mark.parametrize(("navigation", "settling"), [(5.0, True), (31.0, False)])
+def test_saved_profile_settling_window_starts_when_the_window_opens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, navigation: float, settling: bool
+) -> None:
+    from contextlib import contextmanager
+
+    from tum_mcp.tumonline import onboarding
+    from tum_mcp.tumonline.identity import account_for_subject
+
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "campus"))
+    now = [1000.0]
+    context = MagicMock()
+    context.pages = []
+    context.new_page.return_value.goto.side_effect = lambda *args, **kwargs: now.__setitem__(
+        0, now[0] + navigation
+    )
+
+    @contextmanager
+    def opened(engine: object, browser: BrowserChoice):
+        assert browser.profile is not None
+        yield context
+
+    seen = []
+
+    def connect_tumonline(context, attempt, *, settling):
+        seen.append(settling)
+        return account_for_subject("synthetic")
+
+    monkeypatch.setattr(connect, "time", SimpleNamespace(monotonic=lambda: now[0], time=time.time))
+    monkeypatch.setattr(connect, "sync_playwright", MagicMock())
+    monkeypatch.setattr(connect, "login_context", opened)
+    monkeypatch.setattr(onboarding, "begin_login", lambda: "synthetic-attempt")
+    monkeypatch.setattr(onboarding, "connect_context", connect_tumonline)
+    saved = browser_profiles.create_profile(BrowserChoice("Synthetic", "unused"), "TUM")
+    connect.connect_services((ServiceChoice.TUMONLINE,), browser=saved)
+    assert seen == [settling]

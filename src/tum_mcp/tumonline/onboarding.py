@@ -78,8 +78,8 @@ def save_connection(session: ResumedSession, *, attempt: str) -> AccountRef:
 def connect_context(context: BrowserContext, attempt: str, *, settling: bool) -> AccountRef | None:
     """Detect sign-in in the login browser, then verify a resumed session.
 
-    `settling` means a saved profile opened moments ago: its restored session may answer a
-    refresh unexpectedly while the page refreshes the same session, so that means "not yet".
+    `settling` means a saved profile opened moments ago: its restored session may answer the
+    first refresh unexpectedly while the page refreshes the same session, so that means "not yet".
     """
     from tum_mcp.moodle.auth import Cookie
     from tum_mcp.tumonline.auth import (
@@ -99,12 +99,13 @@ def connect_context(context: BrowserContext, attempt: str, *, settling: bool) ->
     if not cookies:
         return None
     try:
-        initial, _ = resume_session(cookies)
+        try:
+            initial, _ = resume_session(cookies)
+        except UnsettledRefresh:
+            if settling:
+                return None
+            raise
         verified, _ = resume_session(initial.cookies, expected=initial.account)
-    except UnsettledRefresh:
-        if settling:
-            return None
-        raise
     except CampusError as error:
         if error.code == Code.AUTH_REQUIRED:
             return None

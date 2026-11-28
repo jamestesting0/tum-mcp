@@ -281,3 +281,47 @@ def test_settling_saved_profile_still_reports_identity_errors_at_once(
     context.cookies.return_value = [COOKIE.model_dump()]
     with pytest.raises(CampusError, match="identity format"):
         connect_context(context, begin_login(), settling=True)
+
+
+def test_settling_retries_only_the_first_refresh_and_never_saves_after_a_failed_second(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import MagicMock
+
+    import httpx2
+
+    from tum_mcp.tumonline import auth
+    from tum_mcp.tumonline.onboarding import connect_context
+
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TUM_MCP_CONFIG_DIR", str(tmp_path / "config"))
+    calls = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request.url.path)
+        if request.method == "POST":
+            if calls.count(auth.REFRESH) == 2:
+                return httpx2.Response(400)
+            return httpx2.Response(201, json={"accessToken": "synthetic-token"})
+        return httpx2.Response(
+            200,
+            json={
+                "resource": [
+                    {"content": {"desktopProfileLibDto": {"obfuscatedId": "synthetic-student"}}}
+                ]
+            },
+        )
+
+    original = auth.resume_session
+    monkeypatch.setattr(
+        auth,
+        "resume_session",
+        lambda cookies, **kwargs: original(cookies, httpx2.MockTransport(handler), **kwargs),
+    )
+    context = MagicMock()
+    context.cookies.return_value = [COOKIE.model_dump()]
+    with pytest.raises(CampusError, match="unexpected response"):
+        connect_context(context, begin_login(), settling=True)
+    assert calls == [auth.REFRESH, auth.PROFILE, auth.REFRESH]
+    assert PolicyStore.snapshot() == ()
+    assert not Vault().record_path(ACCOUNT).exists()
