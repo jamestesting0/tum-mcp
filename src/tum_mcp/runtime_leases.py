@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import signal
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -44,14 +45,32 @@ def runtime_lease() -> Iterator[None]:
             raise CampusError(
                 Code.ACTION_REQUIRED, "Runtime removal is pending; run setup to recover."
             )
+        for stale in directory.glob("*.json"):
+            if re.fullmatch(r"[a-f0-9]{32}\.json", stale.name) and _release(stale):
+                stale.with_suffix(".lock").unlink(missing_ok=True)
         lease.acquire()
         private_write(record, json.dumps({"pid": os.getpid(), "python": str(python)}).encode())
-    try:
-        yield
-    finally:
+
+    def release() -> None:
         record.unlink(missing_ok=True)
         lease.release()
         Path(lease.lock_file).unlink(missing_ok=True)
+
+    def ended(signum: int, frame: object) -> None:
+        # Clients stop backends with these signals: free the lease, then end as before.
+        release()
+        _ = signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    names = ("SIGTERM", "SIGHUP")
+    numbers = [getattr(signal, name) for name in names if hasattr(signal, name)]
+    previous = {number: signal.signal(number, ended) for number in numbers}
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            _ = signal.signal(number, handler)
+        release()
 
 
 def require_idle_runtimes() -> None:
@@ -66,12 +85,20 @@ def require_idle_runtimes() -> None:
             raise CampusError(
                 Code.WORKSPACE_CONFLICT, "Unknown runtime lease files need local review."
             )
-        lock = FileLock(str(record.with_suffix(".lock")), timeout=0)
-        try:
-            with lock:
-                record.unlink(missing_ok=True)
-        except Timeout:
+        if not _release(record):
             raise CampusError(
                 Code.ACTION_REQUIRED,
                 "A TUM MCP client is still running. Close coding clients before runtime removal.",
-            ) from None
+            )
+
+
+def _release(record: Path) -> bool:
+    """Remove a lease record whose backend has exited; False while its lock is held."""
+    if record.with_suffix(".lock").is_symlink():
+        return False
+    try:
+        with FileLock(str(record.with_suffix(".lock")), timeout=0):
+            record.unlink(missing_ok=True)
+    except Timeout:
+        return False
+    return True
