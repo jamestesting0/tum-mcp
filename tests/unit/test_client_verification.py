@@ -272,7 +272,7 @@ def test_setup_shows_the_actual_client_verification_result(
         assert "Updated" not in result.output
 
 
-def test_setup_verifies_clients_at_the_same_time_after_writing_them_in_order(
+def test_setup_activates_in_order_then_verifies_clients_at_the_same_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import threading
@@ -282,18 +282,26 @@ def test_setup_verifies_clients_at_the_same_time_after_writing_them_in_order(
 
     home = tmp_path / "profile"
     together = threading.Barrier(2, timeout=10)
+    events: list[str] = []
 
-    def check(name: str, base: Path, host: ClientHost) -> tuple[State, str]:
+    def activate(name: str, base: Path, host: ClientHost) -> str | None:
+        events.append(f"activate {name}")
+        return "Codex activated." if name == "codex" else None
+
+    def check(name: str, base: Path, host: ClientHost, activation: str | None) -> tuple[State, str]:
         assert all(client_config_path(other, base).is_file() for other in ("codex", "claude"))
+        events.append(f"check {name}")
         together.wait()
-        return State.READY, f"{name} checked."
+        return State.READY, f"{name} checked after {activation}."
 
+    monkeypatch.setattr(verification, "setup_activation", activate)
     monkeypatch.setattr(verification, "setup_check", check)
     targets = [("codex", home, ClientHost.LOCAL), ("claude", home, ClientHost.LOCAL)]
     assert install_clients(targets, keep_going=False) == [
-        (State.READY, "codex checked."),
-        (State.READY, "claude checked."),
+        (State.READY, "codex checked after Codex activated.."),
+        (State.READY, "claude checked after None."),
     ]
+    assert events[:2] == ["activate codex", "activate claude"]
 
 
 def test_codex_setup_reuses_its_own_verification_instead_of_a_second_app_server(
@@ -310,6 +318,7 @@ def test_codex_setup_reuses_its_own_verification_instead_of_a_second_app_server(
 
     monkeypatch.setattr(verification, "transport", connected)
     monkeypatch.setattr(codex_runtime, "verify", verify)
-    state, detail = verification.setup_check("codex", profile, ClientHost.LOCAL)
+    activation = verification.setup_activation("codex", profile, ClientHost.LOCAL)
+    state, detail = verification.setup_check("codex", profile, ClientHost.LOCAL, activation)
     assert (state, detail) == (State.READY, "Native hooks verified. TUM tools found.")
     assert started == [True]

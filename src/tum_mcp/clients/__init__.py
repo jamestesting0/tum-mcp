@@ -58,15 +58,15 @@ def install_client(
 def install_clients(
     targets: Sequence[tuple[str, Path | None, ClientHost]], *, keep_going: bool
 ) -> list[Installed]:
-    """Write each client's files in order under the install lock, then verify them at once.
+    """Write and activate each client in order under the install lock, then verify them at once.
 
     A failed client is returned as its error; without keep_going it also ends the batch, so
     the result is shorter than the targets.
     """
-    from tum_mcp.clients.verification import setup_check
+    from tum_mcp.clients.verification import Activation, setup_activation, setup_check
 
     results: list[Installed] = []
-    written: list[tuple[int, ClientName, Path, ClientHost]] = []
+    written: list[tuple[int, ClientName, Path, ClientHost, Activation]] = []
     with FileLock(str(config_dir() / "client-install.lock")):
         for name, home, host in targets:
             try:
@@ -77,9 +77,10 @@ def install_clients(
                     break
                 continue
             if selected != "generic":
-                written.append((len(results), selected, base, host))
+                activation = setup_activation(selected, base, host)
+                written.append((len(results), selected, base, host, activation))
             results.append((State.CONFIGURED, messages))
-        # Each check reads only its own client's files and starts its own app processes.
+        # Only read-only checks overlap: each reads its own client and starts its own processes.
         with ThreadPoolExecutor(max_workers=max(1, len(written))) as pool:
             checks = pool.map(lambda item: setup_check(*item[1:]), written)
             for (index, *_), check in zip(written, checks, strict=True):

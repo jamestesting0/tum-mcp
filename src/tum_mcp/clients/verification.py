@@ -168,22 +168,44 @@ def _inspect_live(
     )
 
 
-def setup_check(name: str, home: Path, host: ClientHost) -> tuple[State, str]:
-    """Explicit installation authorizes only this owned registration and its guard."""
-    try:
-        verified = None
-        if name == "codex":
-            from tum_mcp.clients.codex_runtime import verify
+type Activation = str | tuple[State, str] | None
 
-            verified = verify(home, host, install=True)
-        return inspect(name, home, host, live=True, refresh=True, codex_verified=verified)
-    except CampusError as error:
+
+def setup_activation(name: str, home: Path, host: ClientHost) -> Activation:
+    """Explicit installation authorizes only this owned registration and its guard.
+
+    Setup's only writing check: Codex installs the plugin and trusts the owned hooks. Returns
+    Codex's verification, the final result when it fails, or None for other clients.
+    """
+    if name != "codex":
+        return None
+    from tum_mcp.clients.codex_runtime import verify
+
+    try:
+        return verify(home, host, install=True)
+    except (CampusError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return _setup_failure(error)
+
+
+def setup_check(
+    name: str, home: Path, host: ClientHost, activation: Activation = None
+) -> tuple[State, str]:
+    """Setup's read-only live check, reusing the activation's Codex verification."""
+    if isinstance(activation, tuple):
+        return activation
+    try:
+        return inspect(name, home, host, live=True, refresh=True, codex_verified=activation)
+    except (CampusError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return _setup_failure(error)
+
+
+def _setup_failure(error: Exception) -> tuple[State, str]:
+    if isinstance(error, CampusError):
         return (
             State.ACTION,
             f"Registration saved; live verification needs attention: {error.message}",
         )
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return (
-            State.ACTION,
-            "Registration saved; live client verification could not finish. Run tum-mcp doctor.",
-        )
+    return (
+        State.ACTION,
+        "Registration saved; live client verification could not finish. Run tum-mcp doctor.",
+    )
