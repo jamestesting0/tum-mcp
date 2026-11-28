@@ -118,7 +118,9 @@ def _connect_campus_services(
                                 raise CampusError(
                                     Code.STALE_RESULT, "TUMonline login attempt missing."
                                 )
-                            account = connect_context(context, attempt)
+                            account = connect_context(
+                                context, attempt, saved_profile=selected_browser.profile is not None
+                            )
                             if account is None:
                                 continue
                             result = ConnectionResult(service, account)
