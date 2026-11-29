@@ -149,7 +149,7 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
     workspace = tmp_path / "workspace"
     (workspace / "notes").mkdir(parents=True)
 
-    def run(event: str, *, flag: list[str] | None = None, root: str | None = None) -> str:
+    def run(event: object, *, flag: list[str] | None = None, root: str | None = None) -> str:
         payload = json.dumps(
             {
                 "session_id": "s",
@@ -183,6 +183,23 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
     assert run("Stop", flag=["--event", "Stop"]) == run("Stop")
     assert run("Stop", root="//wsl.localhost/Ubuntu/home/student/course") == "backend"
     assert run("Stop", root="relative/course") == "backend"
+    assert run(7, flag=[]) == "backend"
+    # A real, empty .tum-mcp folder is answered here; anything symbolic goes to the backend.
+    (workspace / "notes/.tum-mcp").mkdir()
+    assert run("Stop") == run("Stop", flag=["--event", "Stop"])
+    (workspace / "notes/.tum-mcp").rmdir()
+    if sys.platform != "win32":
+        target = tmp_path / "state-elsewhere"
+        target.mkdir()
+        for link in (workspace / ".tum-mcp", workspace / "notes/.tum-mcp"):
+            link.symlink_to(target, target_is_directory=True)
+            assert run("Stop") == "backend"
+            link.unlink()
+        (workspace / ".tum-mcp").mkdir()
+        (workspace / ".tum-mcp/task.json").symlink_to(target / "missing.json")
+        assert run("Stop") == "backend"
+        (workspace / ".tum-mcp/task.json").unlink()
+        (workspace / ".tum-mcp").rmdir()
     assert run("SessionStart") == "backend"
     (workspace / "notes/.tum-mcp").mkdir()
     (workspace / "notes/.tum-mcp/task.json").write_text("{}")

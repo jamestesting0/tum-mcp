@@ -29,20 +29,33 @@ function quiet(input) {
   try { payload = JSON.parse(input); } catch { return false; }
   if (!payload || typeof payload !== 'object') return false;
   const event = given[1] || payload.hook_event_name || 'Stop';
+  if (typeof event !== 'string') return false;
   if (['SessionStart', 'sessionStart', 'UserPromptSubmit'].includes(event)) return false;
   const roots = host === 'cursor' ? payload.workspace_roots : [payload.cwd];
   if (!Array.isArray(roots) || !roots.length || !roots.every(r => typeof r === 'string')) {
     return false;
   }
-  const task = folder => existsSync(join(folder, '.tum-mcp', 'task.json'));
+  const missing = path => {
+    try { lstatSync(path); return false; } catch (error) {
+      return ['ENOENT', 'ENOTDIR'].includes(error.code);
+    }
+  };
+  // A folder is clear when it has no .tum-mcp entry, or a real .tum-mcp folder without task.json.
+  const clear = folder => {
+    const state = join(folder, '.tum-mcp');
+    if (missing(state)) return true;
+    let entry;
+    try { entry = lstatSync(state); } catch { return false; }
+    return entry.isDirectory() && !entry.isSymbolicLink() && missing(join(state, 'task.json'));
+  };
   for (const path of roots) {
     if (!path.startsWith('/') || path.startsWith('//')) return false;
     let root;
     try { root = realpathSync.native(path); } catch { return false; }
-    if (task(root)) return false;
+    if (!clear(root)) return false;
     let names;
     try { names = readdirSync(root); } catch { return false; }
-    if (names.some(name => task(join(root, name)))) return false;
+    if (!names.every(name => clear(join(root, name)))) return false;
   }
   return true;
 }
@@ -52,7 +65,7 @@ function quiet(input) {
 def launcher(launch: StdioLaunch, host: str) -> bytes:
     return (
         "import { spawn } from 'node:child_process';\n"
-        "import { existsSync, readdirSync, realpathSync } from 'node:fs';\n"
+        "import { lstatSync, readdirSync, realpathSync } from 'node:fs';\n"
         "import { join } from 'node:path';\n"
         f"const host = {json.dumps(host)};\n"
         f"const local = {json.dumps(launch.command != 'wsl.exe')};\n"
