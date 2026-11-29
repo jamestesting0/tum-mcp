@@ -18,11 +18,12 @@ def script_command(path: str) -> str:
 
 # Answers a completion event without starting Python when no workspace (or folder directly
 # inside one) holds a course task; that is what the backend would answer. Roots resolve like
-# Python's Path.resolve(). Anything unusual, such as a backend in WSL or a Windows path seen
-# from WSL, still goes to the backend.
+# Python's Path.resolve(). Windows, a backend in WSL, a Windows path seen from WSL and an
+# `--event=NAME` argument still go to the backend.
 QUIET = """
 function quiet(input) {
-  if (host === 'antigravity' || !local) return false;
+  if (host === 'antigravity' || !local || process.platform === 'win32') return false;
+  if (process.argv.some(argument => argument.startsWith('--event='))) return false;
   let payload;
   try { payload = JSON.parse(input); } catch { return false; }
   if (!payload || typeof payload !== 'object') return false;
@@ -35,7 +36,7 @@ function quiet(input) {
   }
   const task = folder => existsSync(join(folder, '.tum-mcp', 'task.json'));
   for (const given of roots) {
-    if (process.platform !== 'win32' && /^([A-Za-z]:[\\\\/]|\\\\\\\\)/.test(given)) return false;
+    if (/^([A-Za-z]:[\\\\/]|\\\\\\\\)/.test(given)) return false;
     let root;
     try { root = realpathSync.native(given); } catch { return false; }
     if (task(root)) return false;

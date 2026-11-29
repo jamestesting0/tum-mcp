@@ -149,7 +149,7 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
     workspace = tmp_path / "workspace"
     (workspace / "notes").mkdir(parents=True)
 
-    def run(event: str) -> str:
+    def run(event: str, *, joined: bool = False) -> str:
         payload = json.dumps(
             {
                 "session_id": "s",
@@ -160,6 +160,8 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
             }
         )
         flag = ["--event", event] if host == "cursor" else []
+        if joined:
+            flag = [f"--event={event}"]
         done = subprocess.run(  # noqa: S603
             [shutil.which("node") or "node", str(script), *flag],
             input=payload,
@@ -174,7 +176,9 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
         assert json.loads(stdin)["hook_event_name"] == event
         return "backend"
 
-    assert run("Stop") == "quiet"
+    # Windows always asks the backend; elsewhere a taskless stop is answered here.
+    assert run("Stop") == ("backend" if sys.platform == "win32" else "quiet")
+    assert run("Stop", joined=True) == "backend"
     assert run("SessionStart") == "backend"
     (workspace / "notes/.tum-mcp").mkdir()
     (workspace / "notes/.tum-mcp/task.json").write_text("{}")
