@@ -812,12 +812,22 @@ class ExamContent(Frozen):
     def consistent(self) -> "ExamContent":
         if not (self.sittings or self.concepts or self.patterns or self.mocks):
             raise ValueError("Exam needs past exams, cheatsheet concepts, patterns or mocks.")
-        self._unique()
-        self._references()
-        self._source_versions()
-        self._documents()
-        self._links()
-        self._basis_and_novelty()
+        # Independent checks all run, so one lint shows every problem instead of the first.
+        problems = []
+        for check in (
+            self._unique,
+            self._references,
+            self._source_versions,
+            self._documents,
+            self._links,
+            self._basis_and_novelty,
+        ):
+            try:
+                check()
+            except ValueError as error:
+                problems.append(str(error))
+        if problems:
+            raise ValueError(" ".join(problems))
         return self
 
     def past_questions(self) -> dict[str, tuple[Sitting, Variant, PastQuestion]]:
@@ -1005,15 +1015,17 @@ class ExamContent(Frozen):
     def _basis_and_novelty(self) -> None:
         coverage = self.concept_coverage()
         tested = {item.key for item in self.concepts if item.basis == "tested"}
-        for concept in self.concepts:
-            if concept.basis == "tested" and not coverage.get(concept.key):
-                raise ValueError(
-                    f"Concept {concept.key} is marked tested but no current past question tests it."
-                )
-            if concept.basis == "untested_core" and coverage.get(concept.key):
-                raise ValueError(
-                    f"Concept {concept.key} is marked untested but past questions test it."
-                )
+        wrong = [
+            f"Concept {concept.key} is marked tested but no current past question tests it."
+            for concept in self.concepts
+            if concept.basis == "tested" and not coverage.get(concept.key)
+        ] + [
+            f"Concept {concept.key} is marked untested but past questions test it."
+            for concept in self.concepts
+            if concept.basis == "untested_core" and coverage.get(concept.key)
+        ]
+        if wrong:
+            raise ValueError(" ".join(wrong))
         # Concepts that can reach a tested one: one reverse breadth-first search.
         preceding: dict[str, set[str]] = defaultdict(set)
         for link in self.links:

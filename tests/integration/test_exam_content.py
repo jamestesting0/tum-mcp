@@ -220,6 +220,20 @@ def test_hard_rules_reject_wrong_data(document: dict, mutate: Callable, message:
         ExamContent.model_validate(change(document, mutate))
 
 
+def test_one_validation_lists_every_cross_check_problem(document: dict) -> None:
+    def break_three(value: dict) -> None:
+        value["concepts"][4].update(basis="tested")
+        value["concepts"][0].update(basis="untested_core")
+        value["links"].append({"start": "observer", "end": "loose-coupling", "kind": "requires"})
+
+    with pytest.raises(ValidationError) as caught:
+        ExamContent.model_validate(change(document, break_three))
+    message = str(caught.value)
+    assert "marked tested but no current past question" in message
+    assert "marked untested but past" in message
+    assert "form a cycle" in message
+
+
 def test_bundled_files_may_serve_several_sittings_through_disjoint_pages(document: dict) -> None:
     def bundle(value: dict) -> None:
         shared = sitting(value, "ws22")["variants"][0]["sources"][0]

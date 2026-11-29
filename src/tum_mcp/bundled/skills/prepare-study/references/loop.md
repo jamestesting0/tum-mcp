@@ -112,7 +112,8 @@ review-course) has fresh checkers read it. The session that wrote an item never 
    plans; do not call it after each individual lesson or pattern. Fix rejected plans together;
    do not launch a checker
    when `review plans PROJECT` lists no pending plans.
-4. **Pass the plan gate** (Study, Exam and Lecture plans). `tum-mcp review plans PROJECT`
+4. **Pass the plan gate** (Study, Exam and Lecture plans). The plan check is part of
+   drafting, not the review round: run it without asking. `tum-mcp review plans PROJECT`
    gives the plans waiting for a
    check, and one fresh session reads them: `tum-mcp review run-checker PROJECT --plans`
    (a headless host session, recorded as fresh), or a subagent that starts empty, whose answer
