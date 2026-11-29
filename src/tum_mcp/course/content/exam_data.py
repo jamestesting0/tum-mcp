@@ -870,6 +870,7 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
             flag(f"pattern:{pattern.key}", "meanings repeated beside the formula", echoed[:5], [])
     mocks: list[dict[str, JsonValue]] = []
     profile = content.profile
+    recurring = topic_timeline(content)
     for mock in content.mocks:
         if mock.kind != "exam":
             continue
@@ -923,6 +924,17 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
                 sequence,
                 sorted(sequence, key=lambda key: topic_order.get(key, 1001)),
             )
+        # Each kind of part past papers asked twice is a part the student can score.
+        practised = {key for question in mock.questions for key in question.patterns}
+        missing = [
+            part["pattern"]
+            for row in recurring
+            if row["topic"] in sequence
+            for part in row["patterns"]
+            if part["sittings_seen"] >= 2 and part["pattern"] not in practised
+        ]
+        if missing:
+            flag(f"mock:{mock.key}", "recurring patterns not practised", missing, [])
         if scale > TARGETS["scale_share"]:
             flag(
                 f"mock:{mock.key}",

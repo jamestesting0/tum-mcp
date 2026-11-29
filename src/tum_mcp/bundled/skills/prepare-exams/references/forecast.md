@@ -59,7 +59,7 @@ A student may ask for a "prediction exam": write a mock exam, and never title or
 describe it as a prediction, a leak or official.
 
 `exam-report --section targets` flags similar statements, blueprint drift, topics out
-of lecture order and guided past questions that stay text only. The build rejects text-only practice
+of lecture order, recurring patterns the mock does not practise and guided past questions that stay text only. The build rejects text-only practice
 questions and copies of past statements, even with text or code added around them.
 
 ## Write additional practice

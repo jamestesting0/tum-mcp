@@ -159,6 +159,23 @@ def test_a_mock_out_of_lecture_order_is_flagged(project: Path) -> None:
     ]
 
 
+def test_a_mock_missing_a_recurring_pattern_is_flagged(project: Path) -> None:
+    raw = exam_document(project)
+    measure = "recurring patterns not practised"
+    full = exam_report(ExamContent.model_validate(raw))
+    assert not any(item["measure"] == measure for item in full["targets"])
+    # Observer design appears in both sittings; the strategy swap in only one.
+    raw["mocks"][0]["questions"][0].update(patterns=["strategy-swap"], varies_from=["ws23-a-2"])
+    flags = [
+        item
+        for item in exam_report(ExamContent.model_validate(raw))["targets"]
+        if item["measure"] == measure
+    ]
+    assert [(item["item"], item["value"]) for item in flags] == [
+        ("mock:forecast-1", ["observer-design"])
+    ]
+
+
 def test_practice_sets_do_not_enter_the_exam_blueprint(project: Path) -> None:
     from tum_mcp.course.review.items import collect
 
