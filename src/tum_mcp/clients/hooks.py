@@ -79,9 +79,9 @@ def launcher(launch: StdioLaunch, host: str) -> bytes:
         "const chunks = [];\n"
         "for await (const chunk of process.stdin) chunks.push(chunk);\n"
         "const input = Buffer.concat(chunks);\n"
-        "let text;\n"
-        "const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });\n"
-        "try { text = strict.decode(input); } catch { text = null; }\n"
+        # Only plain ASCII reads the same in Python under every locale; other bytes go to Python.
+        "const plain = byte => (byte > 0x1f && byte < 0x7f) || [9, 10, 13].includes(byte);\n"
+        "const text = input.every(plain) ? input.toString('ascii') : null;\n"
         "if (text !== null && quiet(text)) { process.stdout.write('{}\\n'); process.exit(0); }\n"
         "const env = { ...process.env }; delete env.PYTHONPATH; delete env.PYTHONHOME;\n"
         f"Object.assign(env, {json.dumps(dict(launch.environment))});\n"

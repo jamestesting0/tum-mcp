@@ -268,7 +268,9 @@ def test_hook_launcher_matches_the_real_backend_on_unusual_input(tmp_path: Path,
     from tum_mcp.clients.hooks import launcher
 
     script = tmp_path / "course-task.mjs"
-    script.write_bytes(launcher(StdioLaunch(sys.executable, ("-m", "tum_mcp", "serve")), host))
+    script.write_bytes(
+        launcher(StdioLaunch(sys.executable, ("-I", "-m", "tum_mcp", "serve")), host)
+    )
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     base = {"session_id": "s", "conversation_id": "c", "cwd": str(workspace)}
@@ -283,17 +285,29 @@ def test_hook_launcher_matches_the_real_backend_on_unusual_input(tmp_path: Path,
         "list": b"[1]",
         "not JSON": b"stop",
     }
-    for name, payload in inputs.items():
-        through = subprocess.run(  # noqa: S603
-            [shutil.which("node") or "node", str(script), "--event", "Stop"],
-            input=payload,
-            capture_output=True,
-            check=False,
-        )
-        direct = subprocess.run(  # noqa: S603
-            [sys.executable, "-m", "tum_mcp", "study", "task", "hook", "--host", host],
-            input=payload,
-            capture_output=True,
-            check=False,
-        )
-        assert (through.returncode, through.stdout) == (direct.returncode, direct.stdout), name
+    accented = workspace.parent / "Caf\u00e9"
+    accented.mkdir()
+    utf8 = json.dumps(
+        {**base, "cwd": str(accented), "workspace_roots": [str(accented)]}, ensure_ascii=False
+    )
+    inputs["UTF-8 path"] = utf8.encode()
+    for locale in ("C.UTF-8", "C"):
+        environment = {**os.environ, "LC_ALL": locale, "LANG": locale}
+        environment.pop("PYTHONUTF8", None)
+        for name, payload in inputs.items():
+            through = subprocess.run(  # noqa: S603
+                [shutil.which("node") or "node", str(script), "--event", "Stop"],
+                input=payload,
+                capture_output=True,
+                check=False,
+                env=environment,
+            )
+            direct = subprocess.run(  # noqa: S603
+                [sys.executable, "-I", "-m", "tum_mcp", "study", "task", "hook", "--host", host],
+                input=payload,
+                capture_output=True,
+                check=False,
+                env=environment,
+            )
+            outcome = (through.returncode, through.stdout)
+            assert outcome == (direct.returncode, direct.stdout), (locale, name)
