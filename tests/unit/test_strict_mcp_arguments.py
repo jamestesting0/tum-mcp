@@ -58,7 +58,7 @@ def test_campus_errors_reach_the_agent_as_tool_errors_with_their_own_text() -> N
     anyio.run(exercise)
 
 
-def test_listed_schemas_drop_generated_titles_but_keep_fields_named_title() -> None:
+def test_listed_output_schemas_drop_generated_titles_but_keep_fields_named_title() -> None:
     from pydantic import BaseModel
 
     class Page(BaseModel):
@@ -71,7 +71,6 @@ def test_listed_schemas_drop_generated_titles_but_keep_fields_named_title() -> N
         return Page(title=title)
 
     (tool,) = anyio.run(server.list_tools)
-    assert "title" not in tool.input_schema and "title" in tool.input_schema["properties"]
-    assert "title" not in tool.input_schema["properties"]["title"]
+    assert tool.input_schema["properties"]["title"]["title"] == "Title"
     assert tool.output_schema is not None and "title" in tool.output_schema["properties"]
     assert "title" not in tool.output_schema["properties"]["title"]

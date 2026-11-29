@@ -56,7 +56,7 @@ def _reported(fn: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def _untitled(schema: Any) -> Any:
-    """Drop the titles Pydantic derives from field names; agents read the names already."""
+    """Drop the titles Pydantic derives from an output schema's field names."""
     if isinstance(schema, dict):
         return {
             key: value if key in {"default", "const", "enum", "examples"} else _untitled(value)
@@ -77,7 +77,7 @@ class StrictMCPServer(MCPServer):
             tool.model_copy(
                 update={
                     "input_schema": {
-                        **_untitled(tool.input_schema),
+                        **tool.input_schema,
                         "additionalProperties": False,
                     },
                     "output_schema": tool.output_schema and _untitled(tool.output_schema),
