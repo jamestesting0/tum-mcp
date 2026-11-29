@@ -1,7 +1,7 @@
 # Content and build contract
 
-`tum-mcp study schema content` is the authoritative input schema. Redirect it to a
-private file and read only the definitions you need. The synthetic demo
+`tum-mcp study schema content` is the authoritative input schema. It lists the
+definitions; read the ones you need with `--definition NAME`. The synthetic demo
 (`tum-mcp study demo PROJECT`) shows each block type in use; inspect only the
 relevant object, and author real lessons from reviewed course sources.
 

@@ -109,8 +109,9 @@ span per expression (JSON doubles each backslash). `study lint` reports `plain_m
 6. Reconcile safe source receipts when needed, then author each lecture's file under
    `app/lectures/lectures/KEY.json`; the `lectures` array in
    `app/lectures/lectures.json` lists keys, with shared `evidence` beside it.
-   Use `study schema lectures` for the assembled document and
-   [content](references/content.md). Record `.tum-mcp/lecture-review/RECORDING_KEY.json`
+   `study schema lectures` lists the assembled document's definitions; read the ones you
+   need, such as `Highlight`, with `--definition NAME`. See [content](references/content.md).
+   Record `.tum-mcp/lecture-review/RECORDING_KEY.json`
    using `study schema lecture-selection`. Its decisions partition every eligible
    recording interval and identify each selected entry or a specific omission reason.
    If you worked from a saved map, add the final decisions and run

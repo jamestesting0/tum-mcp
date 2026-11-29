@@ -143,8 +143,12 @@ def test_notes_schema_inspect_and_status_report_authored_lectures(lecture_projec
     assert "app/lectures/lectures/KEY.json" in json.loads(schema.output)["$comment"]
     inspected = runner.invoke(app, ["study", "inspect", str(lecture_project)])
     assert schema.exit_code == inspected.exit_code == 0
-    definitions = json.loads(schema.output)["$defs"]
+    definitions = json.loads(schema.output)["definitions"]
     assert "Highlight" in definitions and "LectureSection" not in definitions
+    full = json.loads(runner.invoke(app, ["study", "schema", "lectures", "--all"]).output)
+    assert set(full["$defs"]) == set(definitions) and "definitions" not in full
+    one = runner.invoke(app, ["study", "schema", "lectures", "--definition", "Highlight"])
+    assert json.loads(one.output) == full["$defs"]["Highlight"]
     assert json.loads(inspected.output)["lectures"] == 1
     assert project_status(lecture_project).lecture_notes == "authored"
 

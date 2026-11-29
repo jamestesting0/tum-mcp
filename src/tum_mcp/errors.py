@@ -1,7 +1,5 @@
 from enum import StrEnum
 
-from mcp.server.mcpserver.exceptions import ToolError
-
 
 class Code(StrEnum):
     AUTH_REQUIRED = "AUTH_REQUIRED"
@@ -16,7 +14,9 @@ class Code(StrEnum):
     INVALID_RESPONSE = "INVALID_RESPONSE"
 
 
-class CampusError(ToolError):
+class CampusError(Exception):
+    """A campus failure; the MCP server reports it to the agent as a tool error."""
+
     def __init__(self, code: Code, message: str) -> None:
         self.code = code
         self.message = message

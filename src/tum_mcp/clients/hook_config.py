@@ -64,9 +64,9 @@ def render(
                 }
             ]
             for event in (
-                ("UserPromptSubmit", "Stop", "Interrupt")
+                ("SessionStart", "Stop", "Interrupt")
                 if name == "codex"
-                else ("UserPromptSubmit", "Stop", "StopFailure", "SessionEnd")
+                else ("SessionStart", "Stop", "StopFailure", "SessionEnd")
             )
         }
     return {path: launcher(launch, name)}, definitions

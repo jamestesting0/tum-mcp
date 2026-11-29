@@ -15,6 +15,14 @@
   coding-app results now survive new agent sessions.
 - Release a backend's runtime lease when its client stops it, and clear leases
   left by backends that already exited.
+- Start the CLI and course hooks without loading the MCP library (about 0.2 s
+  instead of 0.44 s).
+- Give Claude Code and Codex the course-task instruction once per session instead
+  of on every prompt.
+- `study schema content`, `exercises`, `exam` and `lectures` list their definitions;
+  read one with `--definition NAME`, or everything with `--all`.
+- List MCP tool output schemas without the titles generated from field names.
+- Run each coding app's own MCP check alongside the transport check in `doctor`.
 - Make Exam mock exams closer to the real paper. The exam report lists each topic
   in lecture order with its points in every past sitting and the question patterns
   it keeps, flags a mock whose topics leave lecture order, and names recurring
