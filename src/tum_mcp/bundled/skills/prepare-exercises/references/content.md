@@ -1,7 +1,7 @@
 # Structured exercise input
 
-Run `tum-mcp study schema exercises` for the authoritative schema and `study inspect
-PROJECT` for source freshness. Author app/exercises/sets.json and one file per problem, app/exercises/<set>/<problem>.json.
+`tum-mcp study schema exercises` lists the authoritative schema's definitions; read one
+with `--definition NAME`. `study inspect PROJECT` shows source freshness. Author app/exercises/sets.json and one file per problem, app/exercises/<set>/<problem>.json.
 
 The v1 document binds course_key to one course and contains stable sets with
 exercises. Preserve set/exercise/step keys across edits. Sources use inventory keys

@@ -1,6 +1,7 @@
 # Authoring contract
 
-Use `tum-mcp study schema lectures` for the installed authoritative schema.
+`tum-mcp study schema lectures` lists the installed authoritative schema's definitions;
+read one with `--definition NAME`.
 Keep one course app in app/. Author only the
 requested lectures; preserve other workspaces and custom renderer files.
 
