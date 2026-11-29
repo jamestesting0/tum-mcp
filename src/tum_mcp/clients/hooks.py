@@ -18,27 +18,27 @@ def script_command(path: str) -> str:
 
 # Answers a completion event without starting Python when no workspace (or folder directly
 # inside one) holds a course task; that is what the backend would answer. Roots resolve like
-# Python's Path.resolve(). Windows, a backend in WSL, a Windows path seen from WSL and an
-# `--event=NAME` argument still go to the backend.
+# Python's Path.resolve(). Only plain absolute POSIX roots with no arguments or one
+# `--event NAME` pair qualify; Windows, a backend in WSL and every other shape go to the backend.
 QUIET = """
 function quiet(input) {
   if (host === 'antigravity' || !local || process.platform === 'win32') return false;
-  if (process.argv.some(argument => argument.startsWith('--event='))) return false;
+  const given = process.argv.slice(2);
+  if (given.length && !(given.length === 2 && given[0] === '--event')) return false;
   let payload;
   try { payload = JSON.parse(input); } catch { return false; }
   if (!payload || typeof payload !== 'object') return false;
-  const flag = process.argv.indexOf('--event');
-  const event = (flag >= 0 ? process.argv[flag + 1] : payload.hook_event_name) || 'Stop';
+  const event = given[1] || payload.hook_event_name || 'Stop';
   if (['SessionStart', 'sessionStart', 'UserPromptSubmit'].includes(event)) return false;
   const roots = host === 'cursor' ? payload.workspace_roots : [payload.cwd];
   if (!Array.isArray(roots) || !roots.length || !roots.every(r => typeof r === 'string')) {
     return false;
   }
   const task = folder => existsSync(join(folder, '.tum-mcp', 'task.json'));
-  for (const given of roots) {
-    if (/^([A-Za-z]:[\\\\/]|\\\\\\\\)/.test(given)) return false;
+  for (const path of roots) {
+    if (!path.startsWith('/') || path.startsWith('//')) return false;
     let root;
-    try { root = realpathSync.native(given); } catch { return false; }
+    try { root = realpathSync.native(path); } catch { return false; }
     if (task(root)) return false;
     let names;
     try { names = readdirSync(root); } catch { return false; }
