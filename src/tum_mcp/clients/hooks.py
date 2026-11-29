@@ -25,8 +25,10 @@ function quiet(input) {
   if (host === 'antigravity' || !local || process.platform === 'win32') return false;
   const given = process.argv.slice(2);
   if (given.length && !(given.length === 2 && given[0] === '--event')) return false;
-  // Python rejects integers longer than 4,300 digits; leave any long digit run to it.
-  if (/[0-9]{4000}/.test(input)) return false;
+  // Leave anything Python's json.loads may reject to it: long digit runs (over 4,300 digits),
+  // a byte-order mark (kept by the decoder), large input and deep nesting.
+  if (input.length > 65536 || /[0-9]{4000}/.test(input)) return false;
+  if ((input.match(/[[{]/g) || []).length > 64) return false;
   let payload;
   try { payload = JSON.parse(input); } catch { return false; }
   if (!payload || typeof payload !== 'object') return false;
@@ -78,7 +80,7 @@ def launcher(launch: StdioLaunch, host: str) -> bytes:
         "for await (const chunk of process.stdin) chunks.push(chunk);\n"
         "const input = Buffer.concat(chunks);\n"
         "let text;\n"
-        "const strict = new TextDecoder('utf-8', { fatal: true });\n"
+        "const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });\n"
         "try { text = strict.decode(input); } catch { text = null; }\n"
         "if (text !== null && quiet(text)) { process.stdout.write('{}\\n'); process.exit(0); }\n"
         "const env = { ...process.env }; delete env.PYTHONPATH; delete env.PYTHONHOME;\n"

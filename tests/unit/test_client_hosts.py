@@ -257,3 +257,43 @@ def test_hook_launcher_hands_taskless_stops_to_a_wsl_backend(tmp_path: Path) -> 
     )
     # The launcher never answers for a WSL backend; here that backend cannot run.
     assert done.stdout != "{}\n" and done.returncode != 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The quick answer only runs off Windows.")
+@pytest.mark.parametrize("host", ["claude", "codex", "cursor"])
+def test_hook_launcher_matches_the_real_backend_on_unusual_input(tmp_path: Path, host: str) -> None:
+    import shutil
+    import subprocess
+
+    from tum_mcp.clients.hooks import launcher
+
+    script = tmp_path / "course-task.mjs"
+    script.write_bytes(launcher(StdioLaunch(sys.executable, ("-m", "tum_mcp", "serve")), host))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    base = {"session_id": "s", "conversation_id": "c", "cwd": str(workspace)}
+    base["workspace_roots"] = [str(workspace)]
+    plain = json.dumps({**base, "hook_event_name": "Stop"}).encode()
+    inputs = {
+        "plain": plain,
+        "byte-order mark": b"\xef\xbb\xbf" + plain,
+        "Latin-1": plain[:-1] + b', "label": "Caf\xe9"}',
+        "long integer": plain[:-1] + b', "n": ' + b"1" * 4301 + b"}",
+        "deep nesting": plain[:-1] + b', "n": ' + b"[" * 2000 + b"]" * 2000 + b"}",
+        "list": b"[1]",
+        "not JSON": b"stop",
+    }
+    for name, payload in inputs.items():
+        through = subprocess.run(  # noqa: S603
+            [shutil.which("node") or "node", str(script), "--event", "Stop"],
+            input=payload,
+            capture_output=True,
+            check=False,
+        )
+        direct = subprocess.run(  # noqa: S603
+            [sys.executable, "-m", "tum_mcp", "study", "task", "hook", "--host", host],
+            input=payload,
+            capture_output=True,
+            check=False,
+        )
+        assert (through.returncode, through.stdout) == (direct.returncode, direct.stdout), name
