@@ -14,7 +14,7 @@ from pathlib import Path
 
 from skill_lab import LabError, hosts, models, paths, rounds
 from skill_lab.models import ModelSpec
-from tum_mcp.course.content.exam import ExamContent, Mock, block_text
+from tum_mcp.course.content.exam import ExamContent, Mock
 from tum_mcp.course.content.exam_data import read_exam
 
 JSON_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
@@ -201,8 +201,8 @@ def scan(run_dir: Path, exam: ExamContent | None, heldout_names: list[str]) -> d
     wording: list[str] = []
     if exam is not None:
         for mock in exam.mocks:
+            # Statements may teach HMM prediction; only the mock's own labels may not predict.
             texts = [mock.title, mock.instructions or ""]
-            texts += [block_text(question.statement) for question in mock.questions]
             wording += [f"{mock.key}: {m}" for t in texts for m in WORDING.findall(t)]
     return {"heldout_access": touched, "identities": identities, "wording": wording}
 
