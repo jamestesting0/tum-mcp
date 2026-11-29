@@ -101,9 +101,9 @@ def write_packet(exam: ExamContent, gold: dict, packet: Path) -> Mock:
             "points": question.points,
             "format": question.format,
             "topic": titles.get(topic, topic),
-            "statement": block_text(question.statement),
+            "statement": [block.model_dump(mode="json") for block in question.statement],
             "parts": list(question.parts),
-            "solution": block_text(question.solution.blocks),
+            "solution": question.solution.model_dump(mode="json"),
         }
         for question, topic in zip(mock.questions, mock_topics(exam, mock), strict=True)
     ]
