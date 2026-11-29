@@ -17,7 +17,8 @@ its answer. Keep the printed statement and add the picture in a step.
 Read `exam-report --section blueprint` first: profile (duration, points, aids, format),
 `topics` and question formats. `topics` lists each topic in lecture order with its
 points in every past sitting by date, and the patterns its questions used, with how many
-sittings used each. Use `kind: "exam"` and set `duration_minutes`; `instructions` says
+sittings used each. When a sitting shows no points, first record its questions' points
+from the pages ([patterns](patterns.md)), so topics are weighed by points. Use `kind: "exam"` and set `duration_minutes`; `instructions` says
 what to answer and how. The app already shows the time, points and aids, so never
 repeat them there. A mock exam simulates the real exam: its topics, order, recurring
 parts, size, timing and points. Design to that evidence, then check:
