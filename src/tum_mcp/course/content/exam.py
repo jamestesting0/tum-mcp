@@ -668,7 +668,10 @@ class MockQuestion(Frozen):
     novelty: Literal["variant", "untested"]
     varies_from: tuple[Key, ...] = Field(default=(), max_length=10)
     change: (
-        Literal["cue", "constraint", "representation", "combination", "reversal", "scale"] | None
+        Literal[
+            "scenario", "cue", "constraint", "representation", "combination", "reversal", "scale"
+        ]
+        | None
     ) = None
     change_note: Text | None = None
     statement: tuple[Block, ...] = Field(min_length=1, max_length=40)

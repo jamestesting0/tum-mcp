@@ -120,6 +120,45 @@ def test_report_flags_targets_and_review_items_without_enforcing_them(content: E
     json.dumps(report)
 
 
+def test_blueprint_lists_each_topic_by_date_with_its_recurring_patterns(
+    content: ExamContent,
+) -> None:
+    topics = exam_report(content)["blueprint"]["topics"]
+    assert [topic["topic"] for topic in topics] == ["behavioral", "structural"]
+    behavioral, structural = topics
+    # Sittings run by date; the outdated retake is left out.
+    assert [row["held"] for row in behavioral["sittings"]] == ["2023-02", "2024-02"]
+    assert behavioral["last_seen"] == "2024-02" and structural["last_seen"] == "2023-02"
+    parts = {
+        item["pattern"]: (item["sittings_seen"], item["of"]) for item in behavioral["patterns"]
+    }
+    assert parts == {"observer-design": (2, 2), "strategy-swap": (1, 2)}
+    # A sitting with an unmarked question has shares but no points.
+    assert structural["sittings"][0]["points"] is None
+    assert structural["sittings"][0]["share"] > 0
+
+
+def test_a_mock_out_of_lecture_order_is_flagged(project: Path) -> None:
+    raw = exam_document(project)
+    in_order = exam_report(ExamContent.model_validate(raw))
+    assert not any(item["measure"] == "topic order" for item in in_order["targets"])
+    questions = raw["mocks"][0]["questions"]
+    questions.reverse()
+    flags = [
+        item
+        for item in exam_report(ExamContent.model_validate(raw))["targets"]
+        if item["measure"] == "topic order"
+    ]
+    assert flags == [
+        {
+            "item": "mock:forecast-1",
+            "measure": "topic order",
+            "value": ["structural", "behavioral"],
+            "target": ["behavioral", "structural"],
+        }
+    ]
+
+
 def test_practice_sets_do_not_enter_the_exam_blueprint(project: Path) -> None:
     from tum_mcp.course.review.items import collect
 
