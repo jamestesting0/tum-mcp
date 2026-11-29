@@ -149,7 +149,9 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
     workspace = tmp_path / "workspace"
     (workspace / "notes").mkdir(parents=True)
 
-    def run(event: object, *, flag: list[str] | None = None, root: str | None = None) -> str:
+    def run(
+        event: object, *, flag: list[str] | None = None, root: str | None = None, extra: str = ""
+    ) -> str:
         payload = json.dumps(
             {
                 "session_id": "s",
@@ -159,6 +161,8 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
                 "hook_event_name": event,
             }
         )
+        if extra:
+            payload = payload[:-1] + f', "n": {extra}}}'
         if flag is None:
             flag = ["--event", event] if host == "cursor" else []
         done = subprocess.run(  # noqa: S603
@@ -172,7 +176,7 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
             return "quiet"
         arguments, stdin = json.loads(done.stdout)
         assert arguments[-len(flag) - 2 :] == ["--host", host, *flag]
-        assert json.loads(stdin)["hook_event_name"] == event
+        assert f'"hook_event_name": {json.dumps(event)}' in stdin
         return "backend"
 
     # Windows always asks the backend; elsewhere a taskless stop is answered here.
@@ -184,9 +188,12 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
     assert run("Stop", root="//wsl.localhost/Ubuntu/home/student/course") == "backend"
     assert run("Stop", root="relative/course") == "backend"
     assert run(7, flag=[]) == "backend"
+    # Inputs Python rejects but JavaScript would accept go to the backend.
+    assert run("Stop", root=str(workspace) + "\udc80") == "backend"
+    assert run("Stop", flag=[], root=str(workspace), extra="1" * 4301) == "backend"
     # A real, empty .tum-mcp folder is answered here; anything symbolic goes to the backend.
     (workspace / "notes/.tum-mcp").mkdir()
-    assert run("Stop") == run("Stop", flag=["--event", "Stop"])
+    assert run("Stop") == ("backend" if sys.platform == "win32" else "quiet")
     (workspace / "notes/.tum-mcp").rmdir()
     if sys.platform != "win32":
         target = tmp_path / "state-elsewhere"

@@ -25,14 +25,18 @@ function quiet(input) {
   if (host === 'antigravity' || !local || process.platform === 'win32') return false;
   const given = process.argv.slice(2);
   if (given.length && !(given.length === 2 && given[0] === '--event')) return false;
+  // Python rejects integers longer than 4,300 digits; leave any long digit run to it.
+  if (/\d{4000}/.test(input)) return false;
   let payload;
   try { payload = JSON.parse(input); } catch { return false; }
   if (!payload || typeof payload !== 'object') return false;
   const event = given[1] || payload.hook_event_name || 'Stop';
-  if (typeof event !== 'string') return false;
+  // Python cannot encode a lone surrogate in a path; JavaScript would silently replace it.
+  const whole = text => typeof text === 'string' && text.isWellFormed();
+  if (!whole(event)) return false;
   if (['SessionStart', 'sessionStart', 'UserPromptSubmit'].includes(event)) return false;
   const roots = host === 'cursor' ? payload.workspace_roots : [payload.cwd];
-  if (!Array.isArray(roots) || !roots.length || !roots.every(r => typeof r === 'string')) {
+  if (!Array.isArray(roots) || !roots.length || !roots.every(whole)) {
     return false;
   }
   const missing = path => {
