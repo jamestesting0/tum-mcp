@@ -291,16 +291,18 @@ def test_update_cleanup_removes_only_runtimes_nothing_can_start(
     with held:
         # Another setup holds the launcher's lock: nothing is touched.
         (data_path() / "setup.lock").mkdir()
-        assert prune_runtimes() == (0, 0)
+        assert prune_runtimes(remove=True) == (0, 0)
         (data_path() / "setup.lock").rmdir()
-        # A registration that cannot be read, or a generic one that may have been copied, stops it.
-        generic = json.dumps({"client": "generic", "host": "local", "home": "x"})
-        for blocker in ("not json", generic):
-            (receipts / "other.json").write_text(blocker)
-            assert prune_runtimes() == (0, 0)
+        # A registration that cannot be read stops it.
+        (receipts / "other.json").write_text("not json")
+        assert prune_runtimes(remove=True) == (0, 0)
         (receipts / "other.json").unlink()
+        # Counting removes nothing.
+        before = sorted(str(p) for p in runtimes.glob("*/env-*"))
+        found, _ = prune_runtimes(remove=False)
+        assert found == 4 and before == sorted(str(p) for p in runtimes.glob("*/env-*"))
 
-        removed, size = prune_runtimes()
+        removed, size = prune_runtimes(remove=True)
     survivors = sorted(
         f"{p.parent.name[0]}/{p.name}" for p in runtimes.glob("*/env-*") if not p.is_symlink()
     )
@@ -323,15 +325,15 @@ def test_update_cleanup_removes_only_runtimes_nothing_can_start(
 
 
 @pytest.mark.parametrize(
-    ("states", "cleaned"),
+    ("states", "hinted"),
     [
         (("updated", "not_registered"), True),
         (("updated", "skipped"), False),
         (("needs_review",), False),
     ],
 )
-def test_update_removes_old_runtimes_only_after_every_app_refreshed(
-    profile: Path, monkeypatch: pytest.MonkeyPatch, states: tuple[str, ...], cleaned: bool
+def test_update_reports_old_runtimes_and_only_the_explicit_command_removes_them(
+    profile: Path, monkeypatch: pytest.MonkeyPatch, states: tuple[str, ...], hinted: bool
 ) -> None:
     from tum_mcp import extensions, runtime_leases, updates
 
@@ -344,9 +346,19 @@ def test_update_removes_old_runtimes_only_after_every_app_refreshed(
         ],
     }
     calls = []
+
+    def prune(*, remove: bool) -> tuple[int, int]:
+        calls.append(remove)
+        return 2, 3 * 10**9
+
     monkeypatch.setattr(updates, "refresh_clients", lambda: report)
     monkeypatch.setattr(extensions, "lecture_installation", lambda strict: None)
-    monkeypatch.setattr(runtime_leases, "prune_runtimes", lambda: calls.append(1) or (2, 3 * 10**9))
+    monkeypatch.setattr(runtime_leases, "prune_runtimes", prune)
     result = CliRunner().invoke(app, ["update"])
-    assert bool(calls) is cleaned
-    assert ("Removed 2 old runtimes (3.0 GB)." in result.output) is cleaned
+    assert calls == ([False] if hinted else [])
+    assert ("uninstall --old-runtimes" in result.output) is hinted
+    calls.clear()
+    removed = CliRunner().invoke(app, ["uninstall", "--old-runtimes"])
+    assert removed.exit_code == 0 and calls == [True]
+    refused = CliRunner().invoke(app, ["uninstall", "--old-runtimes", "--client", "claude"])
+    assert isinstance(refused.exception, CampusError) and calls == [True]

@@ -109,14 +109,17 @@ def _install_workflows(
     return reports, needs_review
 
 
-def _remove_old_runtimes(console: "Console") -> None:
-    """Every refreshed coding app now uses this runtime, so older ones only take up space."""
+def _old_runtimes_hint(console: "Console") -> None:
+    """Say how much space unused runtimes take; removing them stays the user's decision."""
     from tum_mcp.commands.ui import count
     from tum_mcp.runtime_leases import prune_runtimes
 
-    removed, size = prune_runtimes()
-    if removed:
-        console.print(f"Removed {count(removed, 'old runtime')} ({size / 1e9:.1f} GB).")
+    found, size = prune_runtimes(remove=False)
+    if found:
+        console.print(
+            f"{count(found, 'old runtime uses', 'old runtimes use')} {size / 1e9:.1f} GB. "
+            "Run tum-mcp uninstall --old-runtimes to remove them."
+        )
 
 
 def setup(
@@ -214,7 +217,7 @@ def setup(
     if results:
         console.print()
         status_rows(console, results)
-        _remove_old_runtimes(console)
+        _old_runtimes_hint(console)
     needs_review = False
     if not client:
         # First-time setup ends in one command: offer the optional workflows here too.
@@ -305,7 +308,7 @@ def update() -> None:
         raise typer.Exit(2)
     if any(item["state"] == "skipped" for item in report["clients"]):
         return
-    _remove_old_runtimes(console)
+    _old_runtimes_hint(console)
 
 
 def uninstall(
@@ -346,8 +349,37 @@ def uninstall(
             "(system credential store entries stay)."
         ),
     ] = False,
+    old_runtimes: Annotated[
+        bool,
+        typer.Option(
+            "--old-runtimes",
+            help="Only remove downloaded runtimes that no coding app or running server uses.",
+        ),
+    ] = False,
 ) -> None:
     """Remove workflows, a coding-app registration, or TUM MCP itself."""
+
+    if old_runtimes:
+        if (
+            extensions
+            or client
+            or all_clients
+            or purge_runtime
+            or forget_credentials
+            or json_output
+        ):
+            raise CampusError(Code.SCOPE_DENIED, "Use --old-runtimes without other options.")
+        from tum_mcp.commands.ui import count, terminal_console
+        from tum_mcp.runtime_leases import prune_runtimes
+
+        removed, size = prune_runtimes(remove=True)
+        terminal_console().print(
+            f"Removed {count(removed, 'old runtime')} ({size / 1e9:.1f} GB)."
+            if removed
+            else "No old runtime was removed. Runtimes in use are kept; if a setup is running "
+            "or an app registration cannot be read, try again afterwards."
+        )
+        return
 
     if extensions:
         if client or all_clients or purge_runtime or forget_credentials or host != ClientHost.LOCAL:

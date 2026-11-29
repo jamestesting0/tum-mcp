@@ -24,8 +24,8 @@
   read one with `--definition NAME`, or everything with `--all`.
 - List MCP tool schemas without the titles generated from field names.
 - Run each coding app's own MCP check alongside the transport check in `doctor`.
-- `setup` and `update` remove older runtimes that no coding app or running server
-  uses. They keep the previous runtime for apps that have not restarted yet.
+- `setup` and `update` say how much space unused older runtimes take, and
+  `tum-mcp uninstall --old-runtimes` removes them.
 
 ## 0.28.1 — 2026-11-24
 

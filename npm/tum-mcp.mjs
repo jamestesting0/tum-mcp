@@ -50,7 +50,7 @@ try {
     if (args[0] === 'uninstall' && !hasExtension) {
       const { values } = parseArgs({ args: args.slice(1), options: {
         all: { type: 'boolean' }, client: { type: 'string' }, host: { type: 'string' },
-        'keep-package': { type: 'boolean' }, 'purge-runtime': { type: 'boolean' }, 'forget-credentials': { type: 'boolean' }, json: { type: 'boolean' },
+        'keep-package': { type: 'boolean' }, 'purge-runtime': { type: 'boolean' }, 'forget-credentials': { type: 'boolean' }, 'old-runtimes': { type: 'boolean' }, json: { type: 'boolean' },
       } });
       if (values.host && !['local', 'windows'].includes(values.host)) throw new Error('--host must be local or windows.');
       if (values.client !== undefined && !['codex', 'claude', 'cursor', 'antigravity', 'generic'].includes(values.client)) throw new Error('--client must be codex, claude, cursor, antigravity or generic.');

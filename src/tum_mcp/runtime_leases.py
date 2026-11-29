@@ -154,23 +154,26 @@ def _owned(identity: Path) -> bool:
         return False
 
 
-def prune_runtimes() -> tuple[int, int]:
-    """Remove runtime generations that nothing can still start.
+def prune_runtimes(*, remove: bool) -> tuple[int, int]:
+    """Count, and with `remove` delete, runtime generations that nothing known can start.
 
-    Returns how many generations were removed and their size in bytes. Runs only from a
-    managed runtime, and removes nothing while another setup or backend start is underway,
-    while any registration cannot be read, or while a generic mcp.json registration exists
-    (copies of it cannot be found).
+    Returns how many generations those are and their size in bytes. Works only from a
+    managed runtime, and reports nothing while a registration cannot be read. Removal also
+    waits for any other setup or backend start to finish. A registration made by hand that
+    names an old runtime cannot be found, which is why removal is never automatic.
     """
     from tum_mcp.clients.legacy import managed_python
 
     root, runtimes = data_path(), data_path() / "runtimes"
     if managed_python(sys.executable) is None or runtimes.is_symlink():
         return 0, 0
+    if not remove:
+        keep = _referenced(root, runtimes)
+        return (0, 0) if keep is None else _prune(runtimes, keep, remove=False)
     try:
         with _setup_lock(root), FileLock(str(data_dir() / "runtime-cleanup.lock"), timeout=0):
             keep = _referenced(root, runtimes)
-            return (0, 0) if keep is None else _prune(runtimes, keep)
+            return (0, 0) if keep is None else _prune(runtimes, keep, remove=True)
     except (_Busy, Timeout):
         return 0, 0
 
@@ -206,8 +209,6 @@ def _referenced(root: Path, runtimes: Path) -> set[tuple[str, str]] | None:
             raw = _text(receipt)
             texts.append(raw)
             data = json.loads(raw)
-            if data["client"] == "generic":
-                return None
             home = Path(data["home"])
             texts.append(
                 _text(client_config_path(data["client"], home, host=ClientHost(data["host"])))
@@ -244,7 +245,7 @@ def _referenced(root: Path, runtimes: Path) -> set[tuple[str, str]] | None:
     return keep
 
 
-def _prune(runtimes: Path, keep: set[tuple[str, str]]) -> tuple[int, int]:
+def _prune(runtimes: Path, keep: set[tuple[str, str]], *, remove: bool) -> tuple[int, int]:
     removed = size = 0
     for identity in runtimes.iterdir():
         if (
@@ -262,10 +263,11 @@ def _prune(runtimes: Path, keep: set[tuple[str, str]]) -> tuple[int, int]:
             ):
                 continue
             size += sum(path.lstat().st_size for path in generation.rglob("*") if not path.is_dir())
-            shutil.rmtree(generation)
+            if remove:
+                shutil.rmtree(generation)
             removed += 1
         # An identity without generations or a legacy runtime of its own is an empty shell.
-        if not any(
+        if remove and not any(
             path.name.startswith("env-") or path.name in {"bin", "Scripts"}
             for path in identity.iterdir()
         ):
