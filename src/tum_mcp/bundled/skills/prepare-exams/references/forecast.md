@@ -23,16 +23,19 @@ what to answer and how. The app already shows the time, points and aids, so neve
 repeat them there. A mock exam simulates the real exam: its topics, order, recurring
 parts, size, timing and points. Design to that evidence, then check:
 
-1. **Coverage**: keep the topics the recent sittings keep, in lecture order. A topic the
-   last sittings dropped stays out unless this semester's lectures and exercise sheets
-   still teach it; a topic they added stays in. Weigh points by the recent sittings, not
-   only the average. Stay within the prepared scope: for part of the course, use that
+1. **Coverage**: aim for the best score the student can get, not only the likeliest
+   paper. The latest final is the template for the likely topics, their order and their
+   points. Topics change, so hedge: a topic the latest final left out but the lectures
+   still teach gets a short question or goes into the practice set, never nothing; the
+   likely topics keep most of the points. Stay within the prepared scope: for part of the course, use that
    part's questions and share of the time; never add topics the request left out. A
    mock exam need not practise every cheatsheet idea.
 2. **Recurring parts**: in each topic, keep the parts most sittings used, in their usual
    order, format and size. A choice item stays a choice item with as many options.
    Rotate the other parts as history does: as many as recent papers have, each a
-   lecture method the recent papers did not ask.
+   lecture method the recent papers did not ask. Cover every kind of part that past
+   papers asked at least twice, as short sub-parts when needed, rather than spending a
+   topic's points on one long part: each kind practised is a part the student can score.
 3. **Novelty**: every question is a `variant` of past questions or targets `untested`
    core ideas. A variant names the questions it varies and what changed: a new
    `scenario` with the same parts (the usual change for a recurring problem), a cue,
@@ -45,7 +48,7 @@ parts, size, timing and points. Design to that evidence, then check:
    The first sentence says what the student produces; the solution uses only what
    the question shows; if it needs a class, method or value, put it in the question.
    Check every option of a choice item: a single-choice item has exactly one correct
-   option.
+   option, and each option is true or false from what the question shows alone.
 6. **Shown, not only told**: every question pairs its text with the code, diagram, UML
    diagram, formula, table or plot it is about, chosen as in prepare-exercises'
    [content](../../prepare-exercises/references/content.md#show-the-question-not-only-tell-it).
