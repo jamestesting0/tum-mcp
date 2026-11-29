@@ -36,6 +36,8 @@ parts, size, timing and points. Design to that evidence, then check:
    lecture method the recent papers did not ask. Cover every kind of part that past
    papers asked at least twice, as short sub-parts when needed, rather than spending a
    topic's points on one long part: each kind practised is a part the student can score.
+   These parts belong in the mock, not only in the practice set. To keep the paper's size,
+   shorten other parts of that topic instead of leaving one out.
 3. **Novelty**: every question is a `variant` of past questions or targets `untested`
    core ideas. A variant names the questions it varies and what changed: a new
    `scenario` with the same parts (the usual change for a recurring problem), a cue,
