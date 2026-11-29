@@ -15,6 +15,15 @@
   coding-app results now survive new agent sessions.
 - Release a backend's runtime lease when its client stops it, and clear leases
   left by backends that already exited.
+- Make Exam mock exams closer to the real paper. The exam report lists each topic
+  in lecture order with its points in every past sitting and the question patterns
+  it keeps, flags a mock whose topics leave lecture order, and names recurring
+  patterns a mock does not practise. Mock guidance aims at the best score: the
+  latest final sets the likely topics, still-taught topics get a short question,
+  and recurring parts stay in the mock.
+- Show every Exam cross-check problem in one lint run instead of the first only.
+  Read past-question points from the margin boxes of TUM papers, and run the
+  pattern plan check as part of drafting without asking.
 
 ## 0.28.1 — 2026-11-24
 
