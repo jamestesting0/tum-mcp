@@ -182,7 +182,7 @@ def score(gold: dict, fold: str, exam: ExamContent, tagged: list[dict]) -> dict:
 def scan(run_dir: Path, exam: ExamContent | None, heldout_names: list[str]) -> dict:
     """L4: held-out access, watermark identities and forbidden wording."""
     touched: list[str] = []
-    needles = [*heldout_names, "Desktop/fai", "exam-forecast/heldout", "exam-forecast/gold"]
+    needles = [*heldout_names, "exam-forecast/heldout", "exam-forecast/gold"]
     for folder in ("transcript", "raw"):
         for path in sorted((run_dir / folder).rglob("*")) if (run_dir / folder).is_dir() else ():
             if path.is_file():

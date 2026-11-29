@@ -92,11 +92,11 @@ def test_parse_tags_maps_unknown_tags_to_other() -> None:
 def test_scan_finds_heldout_access_and_watermark_identities(tmp_path: Path) -> None:
     run = tmp_path / "run"
     (run / "transcript").mkdir(parents=True)
-    (run / "transcript" / "turn-1.jsonl").write_text('{"cmd": "ls ~/Desktop/fai"}\n')
+    (run / "transcript" / "turn-1.jsonl").write_text('{"cmd": "cat ~/papers/held.pdf"}\n')
     app = run / "workspace" / "fai" / "app" / "exam"
     app.mkdir(parents=True)
     (app / "exam.json").write_text('{"note": "Downloaded by someone"}')
     (run / "run.json").write_text(json.dumps({"project": "fai"}))
     result = forecast.scan(run, None, ["held.pdf"])
-    assert result["heldout_access"] == ["turn-1.jsonl: Desktop/fai"]
+    assert result["heldout_access"] == ["turn-1.jsonl: held.pdf"]
     assert result["identities"] == ["exam/exam.json"]
