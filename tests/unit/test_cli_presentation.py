@@ -122,6 +122,18 @@ def test_course_hook_and_serve_start_without_course_checks_or_prompt_libraries(
         "pypdf",
     )
     assert not [name for name in loaded if name.startswith(heavy)]
+    cli_only = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", probe.replace("import tum_mcp.server\n", ""), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert not [
+        name
+        for line in cli_only.stdout.splitlines()
+        for name in json.loads(line)
+        if name == "mcp" or name.startswith("mcp.")
+    ]
 
 
 def test_removal_without_names_in_a_pipe_cannot_change_extensions() -> None:

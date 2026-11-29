@@ -104,7 +104,7 @@ def test_personal_skill_override_survives_package_export(
     (changed / "read-content/SKILL.md").write_text("changed", encoding="utf-8")
     assert plugin_version(changed) != manifest["version"]
     hooks = json.loads((home / ".codex/hooks.json").read_bytes())["hooks"]
-    assert set(hooks) == {"UserPromptSubmit", "Stop", "Interrupt"}
+    assert set(hooks) == {"SessionStart", "Stop", "Interrupt"}
     assert "study" in (root / "scripts/course-task.mjs").read_text()
     cache = home / ".codex/plugins/cache/personal-local/tum-mcp"
     (cache / manifest["version"]).mkdir(parents=True, exist_ok=True)

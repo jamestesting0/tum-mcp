@@ -5,7 +5,7 @@
 Read AGENTS.md, the Study files under app/study/, the Exercise files under
 app/exercises/ or the Exam files under app/exam/,
 relevant .tum-mcp/state.json entries and existing audio records. Use the content schema already used by prepare-study;
-`tum-mcp study schema content` describes unfamiliar fields. Reuse an existing source
+`tum-mcp study schema content --definition NAME` describes an unfamiliar definition's fields. Reuse an existing source
 check; otherwise `tum-mcp study inspect PROJECT` identifies stale units without
 refreshing campus websites. A hash mismatch requires content review by the skill that
 owns the source workspace (prepare-study for Study, prepare-exercises for Exercises,
