@@ -150,7 +150,12 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
     (workspace / "notes").mkdir(parents=True)
 
     def run(
-        event: object, *, flag: list[str] | None = None, root: str | None = None, extra: str = ""
+        event: object,
+        *,
+        flag: list[str] | None = None,
+        root: str | None = None,
+        extra: str = "",
+        latin: bool = False,
     ) -> str:
         payload = json.dumps(
             {
@@ -163,18 +168,21 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
         )
         if extra:
             payload = payload[:-1] + f', "n": {extra}}}'
+        if latin:
+            payload = payload[:-1] + ', "label": "Caf\u00e9"}'
         if flag is None:
             flag = ["--event", event] if host == "cursor" else []
         done = subprocess.run(  # noqa: S603
             [shutil.which("node") or "node", str(script), *flag],
-            input=payload,
+            input=payload.encode("latin-1") if latin else payload.encode(),
             capture_output=True,
-            text=True,
-            check=True,
+            check=not latin,
         )
-        if done.stdout == "{}\n":
+        if done.stdout == b"{}\n":
             return "quiet"
-        arguments, stdin = json.loads(done.stdout)
+        if latin:
+            return "backend"  # the synthetic backend cannot read the bytes either
+        arguments, stdin = json.loads(done.stdout.decode(errors="replace"))
         assert arguments[-len(flag) - 2 :] == ["--host", host, *flag]
         assert f'"hook_event_name": {json.dumps(event)}' in stdin
         return "backend"
@@ -188,8 +196,12 @@ def test_hook_launcher_answers_taskless_stops_without_the_backend(
     assert run("Stop", root="//wsl.localhost/Ubuntu/home/student/course") == "backend"
     assert run("Stop", root="relative/course") == "backend"
     assert run(7, flag=[]) == "backend"
+    assert run("Stop", flag=[], latin=True) == "backend"
     # Inputs Python rejects but JavaScript would accept go to the backend.
+    # JavaScript would read the unpaired surrogate as U+FFFD and find this folder.
+    Path(str(workspace) + "\ufffd").mkdir()
     assert run("Stop", root=str(workspace) + "\udc80") == "backend"
+    Path(str(workspace) + "\ufffd").rmdir()
     assert run("Stop", flag=[], root=str(workspace), extra="1" * 4301) == "backend"
     # A real, empty .tum-mcp folder is answered here; anything symbolic goes to the backend.
     (workspace / "notes/.tum-mcp").mkdir()

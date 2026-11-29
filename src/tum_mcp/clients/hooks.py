@@ -26,7 +26,7 @@ function quiet(input) {
   const given = process.argv.slice(2);
   if (given.length && !(given.length === 2 && given[0] === '--event')) return false;
   // Python rejects integers longer than 4,300 digits; leave any long digit run to it.
-  if (/\d{4000}/.test(input)) return false;
+  if (/[0-9]{4000}/.test(input)) return false;
   let payload;
   try { payload = JSON.parse(input); } catch { return false; }
   if (!payload || typeof payload !== 'object') return false;
@@ -77,7 +77,10 @@ def launcher(launch: StdioLaunch, host: str) -> bytes:
         "const chunks = [];\n"
         "for await (const chunk of process.stdin) chunks.push(chunk);\n"
         "const input = Buffer.concat(chunks);\n"
-        "if (quiet(input.toString())) { process.stdout.write('{}\\n'); process.exit(0); }\n"
+        "let text;\n"
+        "const strict = new TextDecoder('utf-8', { fatal: true });\n"
+        "try { text = strict.decode(input); } catch { text = null; }\n"
+        "if (text !== null && quiet(text)) { process.stdout.write('{}\\n'); process.exit(0); }\n"
         "const env = { ...process.env }; delete env.PYTHONPATH; delete env.PYTHONHOME;\n"
         f"Object.assign(env, {json.dumps(dict(launch.environment))});\n"
         f"const child = spawn({json.dumps(launch.command)}, "
