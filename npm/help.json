@@ -163,10 +163,6 @@
         [
           "--forget-credentials",
           "With Everything: also forget saved campus sign-ins and Git tokens (system credential store entries stay)."
-        ],
-        [
-          "--old-runtimes",
-          "Only remove downloaded runtimes that no coding app or running server uses."
         ]
       ]
     }
