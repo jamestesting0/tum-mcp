@@ -51,6 +51,8 @@ parts, size, timing and points. Design to that evidence, then check:
    the question shows; if it needs a class, method or value, put it in the question.
    Check every option of a choice item: a single-choice item has exactly one correct
    option, and each option is true or false from what the question shows alone.
+   State every convention the answer depends on, such as how ties break or what an
+   observed symbol means, and recheck each computed step against it.
 6. **Shown, not only told**: every question pairs its text with the code, diagram, UML
    diagram, formula, table or plot it is about, chosen as in prepare-exercises'
    [content](../../prepare-exercises/references/content.md#show-the-question-not-only-tell-it).
