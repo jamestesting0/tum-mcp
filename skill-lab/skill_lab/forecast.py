@@ -15,7 +15,7 @@ from pathlib import Path
 from skill_lab import LabError, hosts, models, paths, rounds
 from skill_lab.models import ModelSpec
 from tum_mcp.course.content.exam import ExamContent, Mock
-from tum_mcp.course.content.exam_data import read_exam
+from tum_mcp.course.content.exam_data import mock_topics, read_exam
 
 JSON_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
@@ -77,15 +77,6 @@ def prediction(exam: ExamContent) -> Mock:
     if not mocks:
         raise LabError("The run wrote no mock exam.")
     return mocks[-1]
-
-
-def mock_topics(exam: ExamContent, mock: Mock) -> list[str]:
-    topic_of = {pattern.key: pattern.topic for pattern in exam.patterns}
-    concept_topic = {concept.key: concept.topic for concept in exam.concepts}
-    return [
-        topic_of[q.patterns[0]] if q.patterns else concept_topic[q.concepts[0]]
-        for q in mock.questions
-    ]
 
 
 def write_packet(exam: ExamContent, gold: dict, packet: Path) -> Mock:

@@ -551,7 +551,8 @@ noisy; hedging a still-taught topic is safer than tuning a rule to one held-out 
 ### Decision
 
 Kept. Recall is the points-weighted share of the held-out real exam's parts the mock practises
-(scored by a tagger that never sees that exam; its tags matched gold on the real WS24/25 paper).
+(scored by a tagger that never sees that exam; on the real WS24/25 paper its tags matched gold on
+8 of 9 problems; the CSP problem was not calibrated because the calibration parser dropped it).
 
 - Fold A (predict WS24/25 from earlier papers, two runs per arm on one frozen upstream): main
   0.809 / 0.853 (mean 0.831); rounds 3-5 0.912, 0.853, 0.838, 0.941, 0.816, 0.853 (mean 0.869).
@@ -560,6 +561,9 @@ Kept. Recall is the points-weighted share of the held-out real exam's parts the 
 - Fold B (predict 2024 from papers up to 2022, one fresh full run with every change): recall
   0.827, precision 0.872, against 0.436 for re-sitting the last paper and a 0.872 ceiling; 3 of
   the 6 missed part kinds never appeared before 2024. Topics in lecture order; integrity scans clean.
+  One answer is flagged wrong (BFS tie order, depth-limited completeness) and one recurring part
+  (FOL interpretation) is missed. The review turn (turn 5) was not run. The plan's zero-wrong-answers
+  criterion was not met by any arm, baseline included (1-3 flagged answers per run).
 - Not shipped: count only a mock question's primary pattern in the recurring-pattern flag (one
   run cleared the flag by a label alone). The plan-check rule moved into prepare-exams after the
   loop sentence did not change behaviour; it is not yet confirmed by a run.

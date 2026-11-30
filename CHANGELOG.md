@@ -29,7 +29,8 @@
   patterns a mock does not practise. Mock guidance aims at the best score: the
   latest final sets the likely topics, still-taught topics get a short question,
   and recurring parts stay in the mock.
-- Show every Exam cross-check problem in one lint run instead of the first only.
+- Run every Exam cross-check in one lint run, so it reports a problem from each check
+  instead of stopping at the first.
   Read past-question points from the margin boxes of TUM papers, and run the
   pattern plan check as part of drafting without asking.
 

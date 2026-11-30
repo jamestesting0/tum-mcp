@@ -425,7 +425,7 @@ def topic_timeline(content: ExamContent) -> list[dict[str, JsonValue]]:
     return timeline
 
 
-def _mock_topics(content: ExamContent, mock: Mock) -> list[str]:
+def mock_topics(content: ExamContent, mock: Mock) -> list[str]:
     """The topic of each mock question, in question order."""
     topic_of = {pattern.key: pattern.topic for pattern in content.patterns}
     concept_topic = {concept.key: concept.topic for concept in content.concepts}
@@ -437,7 +437,7 @@ def _mock_topics(content: ExamContent, mock: Mock) -> list[str]:
 
 def _mock_topic_shares(content: ExamContent, mock: Mock) -> dict[str, float]:
     shares: dict[str, float] = defaultdict(float)
-    for question, topic in zip(mock.questions, _mock_topics(content, mock), strict=True):
+    for question, topic in zip(mock.questions, mock_topics(content, mock), strict=True):
         shares[topic] += question.points / mock.points
     return {key: round(value, 4) for key, value in sorted(shares.items())}
 
@@ -916,7 +916,7 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
             flag(f"mock:{mock.key}", "points vs the real exam", mock.points, profile.total_points)
         # Real exams follow the lecture order; a mock out of that order is not a likely exam.
         topic_order = {topic.key: topic.order for topic in content.topics}
-        sequence = list(dict.fromkeys(_mock_topics(content, mock)))
+        sequence = list(dict.fromkeys(mock_topics(content, mock)))
         if sequence != sorted(sequence, key=lambda key: topic_order.get(key, 1001)):
             flag(
                 f"mock:{mock.key}",
@@ -996,7 +996,7 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
         "blueprint": {
             "profile": profile.model_dump(mode="json", exclude={"sources"}) if profile else None,
             "topic_shares": statistics["topic_shares"],
-            "topics": topic_timeline(content),
+            "topics": recurring,
             "formats": dict(formats),
             "mocks": mocks,
         },
