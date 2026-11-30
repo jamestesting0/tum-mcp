@@ -508,3 +508,58 @@ review, UML modelling now practised, clean mock instructions, every Java answer 
 review, a scoped mock and a practice set for lecture methods the past papers never asked; all
 eight answer checks pass and no quality flags remain. A whole-course FAI run exceeded two hours in
 one turn; the batching change targets that and was confirmed only at the smaller scope.
+
+## pff-b (2026-11-30)
+
+- scenario: exam-fai-forecast-b; confirm: None
+- author: claude:claude-opus-5-5:medium; probe judge: codex:gpt-6.1-sol:xhigh
+- base: cfe8e9809b11 + 0 patch(es)
+
+### Weakness
+
+Prediction (mock) exams built from past papers copied the latest paper's size but left out
+parts that past papers asked again and again (CSP formulation was missed by every run). Runs
+differed mainly in which small recurring parts they happened to include. The written rule to
+cover repeated parts was followed unevenly. Two harness frictions slowed authoring: the plan
+check was treated as a review needing the student's go-ahead, and Exam cross-checks reported
+only their first problem, so one fix took one lint cycle.
+
+### Edits
+
+- exam-report blueprint lists each topic in lecture order with its points per past sitting and
+  the patterns its questions used, with how many sittings used each.
+- exam-report flags a mock out of lecture order and recurring patterns (seen in at least two
+  sittings, within the mock's topics) that no mock question practises.
+- A mock variant can name a new `scenario` with the same parts.
+- forecast guidance: aim for the best score, not the likeliest paper; the latest final is the
+  template for likely topics; hedge a still-taught topic with a short question or practice;
+  recurring parts stay in the mock and other parts shrink to fit; choice options are decided
+  from what the question shows; state every convention an answer depends on.
+- Registry guidance: read subquestion points from margin boxes; record missing points before
+  weighing topics. Plan check runs without asking. Exam cross-checks report every problem.
+- Lab: `lab forecast` scores a mock against a held-out real exam (gold tags, tagger without the
+  held-out paper, integrity scans).
+
+### Lesson
+
+A checked target in exam-report changed behaviour where guidance text alone did not: agents
+read the flag, and once told that flagged parts belong in the mock itself, both runs covered
+the part every earlier run missed. Identical runs differ by 0.04-0.11 recall, so a gain needs
+two runs per arm. Topic-presence rules back-tested on origins up to 2022 were all equally
+noisy; hedging a still-taught topic is safer than tuning a rule to one held-out paper.
+
+### Decision
+
+Kept. Recall is the points-weighted share of the held-out real exam's parts the mock practises
+(scored by a tagger that never sees that exam; its tags matched gold on the real WS24/25 paper).
+
+- Fold A (predict WS24/25 from earlier papers, two runs per arm on one frozen upstream): main
+  0.809 / 0.853 (mean 0.831); rounds 3-5 0.912, 0.853, 0.838, 0.941, 0.816, 0.853 (mean 0.869).
+  Re-sitting the last paper scores 0.757; the ceiling is 0.985. The planned 0.908 target was not
+  met by any round mean (best round 0.890); the +0.038 gain is about the 0.044 run-to-run gap.
+- Fold B (predict 2024 from papers up to 2022, one fresh full run with every change): recall
+  0.827, precision 0.872, against 0.436 for re-sitting the last paper and a 0.872 ceiling; 3 of
+  the 6 missed part kinds never appeared before 2024. Topics in lecture order; integrity scans clean.
+- Not shipped: count only a mock question's primary pattern in the recurring-pattern flag (one
+  run cleared the flag by a label alone). The plan-check rule moved into prepare-exams after the
+  loop sentence did not change behaviour; it is not yet confirmed by a run.
