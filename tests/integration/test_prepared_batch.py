@@ -380,7 +380,8 @@ def test_scoped_commands_clear_lecture_readiness_and_detect_missing_frame(
     for options in (["--interact"], []):
         response = runner.invoke(app, [*requested, *options])
         assert response.exit_code == 0, response.output or repr(response.exception)
-        result = json.loads(response.output)
+        # The JSON result is stdout; the browser may add diagnostics on stderr.
+        result = json.loads(response.stdout)
         assert result["passed"], result
         if options:
             assert result["pages"] == 3
@@ -389,7 +390,7 @@ def test_scoped_commands_clear_lecture_readiness_and_detect_missing_frame(
     assert assess_batch(prepared.root, "complete").ready
     highlight = prepared.notes["lectures"][0]["highlights"][1]
     (prepared.root / "app" / highlight["thumbnail"]["asset"]).unlink()
-    failed = json.loads(runner.invoke(app, [*requested, "--interact"]).output)
+    failed = json.loads(runner.invoke(app, [*requested, "--interact"]).stdout)
     assert not failed["passed"]
     assert any(problem["control"] == highlight["key"] for problem in failed["problems"])
 

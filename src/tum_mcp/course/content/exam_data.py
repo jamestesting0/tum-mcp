@@ -924,8 +924,10 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
                 sequence,
                 sorted(sequence, key=lambda key: topic_order.get(key, 1001)),
             )
-        # Each kind of part past papers asked twice is a part the student can score.
-        practised = {key for question in mock.questions for key in question.patterns}
+        # Each kind of part past papers asked twice is a part the student can score. Only a
+        # question's main (first) pattern counts, as in the history, so a label alone
+        # cannot mark a part as practised.
+        practised = {question.patterns[0] for question in mock.questions if question.patterns}
         missing = [
             part["pattern"]
             for row in recurring

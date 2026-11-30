@@ -65,6 +65,12 @@ describe it as a prediction, a leak or official.
 `exam-report --section targets` flags similar statements, blueprint drift, topics out
 of lecture order, recurring patterns the mock does not practise and guided past questions that stay text only. The build rejects text-only practice
 questions and copies of past statements, even with text or code added around them.
+A question's first pattern is its main one: it sets the question's topic (its first
+concept's topic when it has no pattern) and is the only pattern that counts as practised.
+Topic order compares the order in which the mock's topics first appear with lecture
+order. A recurring pattern was the main pattern of questions in at least two considered
+sittings, within a topic the mock covers; listing it after another pattern does not
+practise it, so write the part that asks it.
 
 ## Write additional practice
 

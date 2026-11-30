@@ -164,8 +164,11 @@ def test_a_mock_missing_a_recurring_pattern_is_flagged(project: Path) -> None:
     measure = "recurring patterns not practised"
     full = exam_report(ExamContent.model_validate(raw))
     assert not any(item["measure"] == measure for item in full["targets"])
-    # Observer design appears in both sittings; the strategy swap in only one.
-    raw["mocks"][0]["questions"][0].update(patterns=["strategy-swap"], varies_from=["ws23-a-2"])
+    # Observer design appears in both sittings; the strategy swap in only one. Naming it
+    # after the main pattern is only a label, so it still counts as not practised.
+    raw["mocks"][0]["questions"][0].update(
+        patterns=["strategy-swap", "observer-design"], varies_from=["ws23-a-2"]
+    )
     flags = [
         item
         for item in exam_report(ExamContent.model_validate(raw))["targets"]
