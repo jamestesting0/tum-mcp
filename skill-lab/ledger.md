@@ -543,8 +543,9 @@ only their first problem, so one fix took one lint cycle.
 ### Lesson
 
 A checked target in exam-report changed behaviour where guidance text alone did not: agents
-read the flag, and once told that flagged parts belong in the mock itself, both runs covered
-the part every earlier run missed. Identical runs differ by 0.04-0.11 recall, so a gain needs
+read the flag, and once told that flagged parts belong in the mock itself, both round 4 runs
+covered the part every earlier run missed. Neither round 5 run did: one labelled the pattern
+on a question that never asks that part, which clears the flag. Identical runs differ by 0.04-0.11 recall, so a gain needs
 two runs per arm. Topic-presence rules back-tested on origins up to 2022 were all equally
 noisy; hedging a still-taught topic is safer than tuning a rule to one held-out paper.
 
