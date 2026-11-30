@@ -50,8 +50,12 @@
     const section = root.closest('[data-block-index]'), index = section?.dataset.blockIndex ?? '0';
     const optional = root.closest('[data-explore-key]');
     if (optional) return `explore:${optional.dataset.exploreKey}:${index}`;
+    // Another part's guide may stay open beside the visited step; each body names its own step.
     const body = root.closest('.step-body');
-    if (body) return section && body.contains(section) ? `step:${step}:${index}` : `step:${step}:check`;
+    if (body) {
+      const shown = body.querySelector('[data-step-prompt]')?.dataset.stepKey || step;
+      return section && body.contains(section) ? `step:${shown}:${index}` : `step:${shown}:check`;
+    }
     if (root.closest('#exercise-question')) return `statement:${index}`;
     return `block:${index}`;
   };
