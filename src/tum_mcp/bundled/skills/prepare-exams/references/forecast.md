@@ -15,32 +15,55 @@ its answer. Keep the printed statement and add the picture in a step.
 ## Write a mock exam
 
 Read `exam-report --section blueprint` first: profile (duration, points, aids, format),
-historical topic shares and question formats. Use `kind: "exam"` and set
-`duration_minutes`; `instructions` says what to answer and how. The app already shows
-the time, points and aids, so never repeat them there.
-A mock exam simulates the real exam's timing and blueprint.
-Design to that blueprint, then check:
+`topics` and question formats. `topics` lists each topic in lecture order with its
+points in every past sitting by date, and the patterns its questions used, with how many
+sittings used each. When a sitting shows no points, first record its questions' points
+from the pages ([patterns](patterns.md)), so topics are weighed by points. Use `kind: "exam"` and set `duration_minutes`; `instructions` says
+what to answer and how. The app already shows the time, points and aids, so never
+repeat them there. A mock exam simulates the real exam: its topics, order, recurring
+parts, size, timing and points. Design to that evidence, then check:
 
-1. **Coverage**: match the real exam's topic shares and question formats within the
-   prepared scope. For part of the course, use that part's questions and share of the
-   time; never add topics the request left out. A mock exam need not practise every
-   cheatsheet idea.
-2. **Novelty**: every question is a `variant` of past questions or targets `untested`
-   core ideas. A variant names the questions it varies and what changed: a cue,
+1. **Coverage**: aim for the best score the student can get, not only the likeliest
+   paper. The latest final is the template for the likely topics, their order and their
+   points. Topics change, so hedge: a topic the latest final left out but the lectures
+   still teach gets a short question or goes into the practice set, never nothing; the
+   likely topics keep most of the points. Stay within the prepared scope: for part of the course, use that
+   part's questions and share of the time; never add topics the request left out. A
+   mock exam need not practise every cheatsheet idea.
+2. **Recurring parts**: in each topic, keep the parts most sittings used, in their usual
+   order, format and size. A choice item stays a choice item with as many options.
+   Rotate the other parts as history does: as many as recent papers have, each a
+   lecture method the recent papers did not ask. Cover every kind of part that past
+   papers asked at least twice, as short sub-parts when needed, rather than spending a
+   topic's points on one long part: each kind practised is a part the student can score.
+   These parts belong in the mock, not only in the practice set. To keep the paper's size,
+   shorten other parts of that topic instead of leaving one out.
+3. **Novelty**: every question is a `variant` of past questions or targets `untested`
+   core ideas. A variant names the questions it varies and what changed: a new
+   `scenario` with the same parts (the usual change for a recurring problem), a cue,
    constraint, representation, combination or reversal. Changing only numbers
    (`scale`) is weak practice; keep it rare.
-3. **Length and difficulty**: per-question minutes add up to the duration; the points
-   match the real exam; the difficulty mix resembles past papers.
-4. **Answers**: solve every question yourself; marking criteria add up to its points.
+4. **Length and difficulty**: per-question minutes add up to the duration, at the latest
+   paper's minutes per point; the points match the real exam and use its point steps;
+   the difficulty mix resembles past papers.
+5. **Answers**: solve every question yourself; marking criteria add up to its points.
    The first sentence says what the student produces; the solution uses only what
    the question shows; if it needs a class, method or value, put it in the question.
-5. **Shown, not only told**: every question pairs its text with the code, diagram, UML
+   Check every option of a choice item: a single-choice item has exactly one correct
+   option, and each option is true or false from what the question shows alone.
+   State every convention the answer depends on, such as how ties break or what an
+   observed symbol means, and recheck each computed step against it.
+6. **Shown, not only told**: every question pairs its text with the code, diagram, UML
    diagram, formula, table or plot it is about, chosen as in prepare-exercises'
    [content](../../prepare-exercises/references/content.md#show-the-question-not-only-tell-it).
    A coding question shows the code or signatures it builds on.
 
-`exam-report --section targets` flags similar statements, blueprint drift and
-guided past questions that stay text only. The build rejects text-only practice
+Say in your report how confident you are about each topic and why; never in the app.
+A student may ask for a "prediction exam": write a mock exam, and never title or
+describe it as a prediction, a leak or official.
+
+`exam-report --section targets` flags similar statements, blueprint drift, topics out
+of lecture order, recurring patterns the mock does not practise and guided past questions that stay text only. The build rejects text-only practice
 questions and copies of past statements, even with text or code added around them.
 
 ## Write additional practice

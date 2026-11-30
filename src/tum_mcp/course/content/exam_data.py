@@ -28,6 +28,7 @@ from tum_mcp.course.content.exam import (
     NEAR_VERBATIM,
     ExamContent,
     Mock,
+    PastQuestion,
     SourceRole,
     block_text,
     concept_revision,
@@ -360,16 +361,83 @@ def topic_shares(content: ExamContent, sittings=None) -> dict[str, JsonValue]:
     }
 
 
-def _mock_topic_shares(content: ExamContent, mock: Mock) -> dict[str, float]:
+def topic_timeline(content: ExamContent) -> list[dict[str, JsonValue]]:
+    """Each topic in lecture order with its weight in every considered sitting, by date, and
+    the patterns its questions used: evidence for the agent to weigh, never a target."""
+    pattern_topic = {pattern.key: pattern.topic for pattern in content.patterns}
+    order = {topic.key: topic.order for topic in content.topics}
+    rows: dict[str, list[dict[str, JsonValue]]] = defaultdict(list)
+    instances: dict[str, dict[str, list[tuple[str, PastQuestion]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for sitting in sorted(_considered(content), key=lambda item: (item.held, item.key)):
+        shares: dict[str, list[float]] = defaultdict(list)
+        points: dict[str, list[float]] = defaultdict(list)
+        marked = True
+        for variant in sitting.variants:
+            counted = [q for q in variant.questions if q.status == "classified"]
+            marked = marked and all(q.points is not None for q in counted)
+            weight = {q.key: (q.points or 0.0) if marked else 1.0 for q in counted}
+            total = sum(weight.values())
+            mine: dict[str, list[PastQuestion]] = defaultdict(list)
+            for question in counted:
+                topic = pattern_topic[question.patterns[0]]
+                mine[topic].append(question)
+                instances[topic][question.patterns[0]].append((sitting.key, question))
+            for topic, questions in mine.items():
+                shares[topic].append(sum(weight[q.key] for q in questions) / total)
+                points[topic].append(sum(q.points or 0.0 for q in questions))
+        for topic, values in shares.items():
+            rows[topic].append(
+                {
+                    "sitting": sitting.key,
+                    "label": sitting.label,
+                    "held": sitting.held,
+                    "kind": sitting.kind,
+                    "points": round(sum(points[topic]) / len(values), 2) if marked else None,
+                    "share": round(sum(values) / len(values), 4),
+                }
+            )
+    timeline: list[dict[str, JsonValue]] = []
+    for topic in sorted(rows, key=lambda key: (order.get(key, 1001), key)):
+        parts: list[JsonValue] = []
+        for key, found in sorted(
+            instances[topic].items(), key=lambda item: (-len({s for s, _ in item[1]}), item[0])
+        ):
+            marks = sorted(q.points for _, q in found if q.points is not None)
+            parts.append(
+                {
+                    "pattern": key,
+                    "sittings_seen": len({sitting for sitting, _ in found}),
+                    "of": len(rows[topic]),
+                    "format": Counter(q.format for _, q in found).most_common(1)[0][0],
+                    "points": marks[len(marks) // 2] if marks else None,
+                }
+            )
+        timeline.append(
+            {
+                "topic": topic,
+                "sittings": list[JsonValue](rows[topic]),
+                "last_seen": rows[topic][-1]["held"],
+                "patterns": parts,
+            }
+        )
+    return timeline
+
+
+def mock_topics(content: ExamContent, mock: Mock) -> list[str]:
+    """The topic of each mock question, in question order."""
     topic_of = {pattern.key: pattern.topic for pattern in content.patterns}
     concept_topic = {concept.key: concept.topic for concept in content.concepts}
+    return [
+        topic_of[question.patterns[0]] if question.patterns else concept_topic[question.concepts[0]]
+        for question in mock.questions
+    ]
+
+
+def _mock_topic_shares(content: ExamContent, mock: Mock) -> dict[str, float]:
     shares: dict[str, float] = defaultdict(float)
-    for question in mock.questions:
-        topic = (
-            topic_of[question.patterns[0]]
-            if question.patterns
-            else concept_topic[question.concepts[0]]
-        )
+    for question, topic in zip(mock.questions, mock_topics(content, mock), strict=True):
         shares[topic] += question.points / mock.points
     return {key: round(value, 4) for key, value in sorted(shares.items())}
 
@@ -802,6 +870,7 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
             flag(f"pattern:{pattern.key}", "meanings repeated beside the formula", echoed[:5], [])
     mocks: list[dict[str, JsonValue]] = []
     profile = content.profile
+    recurring = topic_timeline(content)
     for mock in content.mocks:
         if mock.kind != "exam":
             continue
@@ -845,6 +914,27 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
             )
         if profile and profile.total_points and abs(mock.points - profile.total_points) > 1e-6:
             flag(f"mock:{mock.key}", "points vs the real exam", mock.points, profile.total_points)
+        # Real exams follow the lecture order; a mock out of that order is not a likely exam.
+        topic_order = {topic.key: topic.order for topic in content.topics}
+        sequence = list(dict.fromkeys(mock_topics(content, mock)))
+        if sequence != sorted(sequence, key=lambda key: topic_order.get(key, 1001)):
+            flag(
+                f"mock:{mock.key}",
+                "topic order",
+                sequence,
+                sorted(sequence, key=lambda key: topic_order.get(key, 1001)),
+            )
+        # Each kind of part past papers asked twice is a part the student can score.
+        practised = {key for question in mock.questions for key in question.patterns}
+        missing = [
+            part["pattern"]
+            for row in recurring
+            if row["topic"] in sequence
+            for part in row["patterns"]
+            if part["sittings_seen"] >= 2 and part["pattern"] not in practised
+        ]
+        if missing:
+            flag(f"mock:{mock.key}", "recurring patterns not practised", missing, [])
         if scale > TARGETS["scale_share"]:
             flag(
                 f"mock:{mock.key}",
@@ -906,6 +996,7 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
         "blueprint": {
             "profile": profile.model_dump(mode="json", exclude={"sources"}) if profile else None,
             "topic_shares": statistics["topic_shares"],
+            "topics": recurring,
             "formats": dict(formats),
             "mocks": mocks,
         },

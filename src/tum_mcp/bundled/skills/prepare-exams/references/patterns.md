@@ -3,7 +3,10 @@
 ## Extract every question
 
 For each variant, list every subquestion with its number, points as printed (never
-inferred), format and locator. Store the statement when it will be shown: worked
+inferred), format and locator. TUM papers often print a subquestion's points only as the
+margin boxes beside it (0, 1, 2: the highest box is its points) or in brackets after a
+part; look at the page and record them, because the blueprint weighs topics by points
+only when every question has them. Store the statement when it will be shown: worked
 practices, guided past papers and the near-copy check need it.
 Statement block titles stay neutral ("Question 3") so they never name the method.
 

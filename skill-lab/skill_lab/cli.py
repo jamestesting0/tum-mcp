@@ -160,6 +160,16 @@ def cmd_review(args: argparse.Namespace) -> None:
     show([judge.review_run(args.round, run, judges=specs) for run in args.run])
 
 
+def cmd_forecast(args: argparse.Namespace) -> None:
+    from skill_lab import forecast
+
+    if args.run is None:
+        show(forecast.references(forecast.load_gold(), args.fold))
+        return
+    spec = ModelSpec.parse(args.tagger) if args.tagger else None
+    show(forecast.tag_run(args.round, args.run, args.fold, spec))
+
+
 def cmd_human(args: argparse.Namespace) -> None:
     from skill_lab import human
 
@@ -231,6 +241,15 @@ def cmd_memory_bench(args: argparse.Namespace) -> None:
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="lab", description="Skill lab (dev-only).")
     sub = top.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser(
+        "forecast", help="Score a run's prediction exam against a held-out real exam."
+    )
+    p.add_argument("round")
+    p.add_argument("--run", help="omit to print only the gold references (no agent)")
+    p.add_argument("--fold", required=True, help="gold fold, for example a")
+    p.add_argument("--tagger", help="host:model:effort (default: the round's judge)")
+    p.set_defaults(func=cmd_forecast)
 
     p = sub.add_parser("profile", help="Create or check the isolated host profiles.")
     p.add_argument("action", choices=("create", "check"))

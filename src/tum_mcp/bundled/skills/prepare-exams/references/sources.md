@@ -24,7 +24,9 @@ citations when sources disagree, and say which one the content follows.
 Read the cover and working instructions of each supplied paper, not only its questions.
 Record its exam date, format, duration, printed total points, allowed aids and language.
 Fill `profile` from the latest available sitting by the exam's actual date, not its
-upload date or filename. A supplied paper's stated facts are usable even when the
+upload date or filename. A paper without a cover or date takes its year from the
+semester its file or pages name; say so in the sitting's label. Unless the student
+names a retake, the exam they prepare for is the next endterm. A supplied paper's stated facts are usable even when the
 upcoming exam's conditions have not yet been announced. In `profile.notes`, write one
 sentence naming the dated paper those facts come from and any condition still unknown
 ("From the 1 January 2022 mock; this year's aids are not yet announced."). Never describe

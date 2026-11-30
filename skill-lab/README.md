@@ -167,6 +167,15 @@ variant per patch, run each, then `lab judge r1 --pairs r0/base-1:inv-1 r0/base-
 Compose the winners with `prompts/compose.md` into `composed`, run it, and keep it only if
 `lab judge r1 --confirm` (both confirmation judges) prefers it.
 
+To score a prediction exam against a real exam the author never saw, keep gold files of
+the real sittings under `.omo/skill-lab/exam-forecast/gold/` and the held-out papers under
+`exam-forecast/heldout/fold-<fold>/`, away from every input folder. `lab forecast ROUND
+--fold F` prints the references from gold alone (no agent): the recurrence ceiling and
+the recall of re-sitting the last training paper. `lab forecast ROUND --run RUN --fold F`
+has the round's judge tag the run's mock exam from the closed vocabulary, without the
+held-out exam, then computes recall, precision and structure in code. It also scans the
+run for held-out access, watermark identities and prediction wording; any hit voids it.
+
 Human review outranks the judge. `lab human` stores your notes in
 `.omo/skill-lab/rounds/<round>/human/<run>.md` and collects the passage comments you left in
 that run's app (`.tum-mcp/comments.json`). The change writers read it first, and the composer

@@ -23,6 +23,16 @@
   read one with `--definition NAME`, or everything with `--all`.
 - List MCP tool output schemas without the titles generated from field names.
 - Run each coding app's own MCP check alongside the transport check in `doctor`.
+- Make Exam mock exams closer to the real paper. The exam report lists each topic
+  in lecture order with its points in every past sitting and the question patterns
+  it keeps, flags a mock whose topics leave lecture order, and names recurring
+  patterns a mock does not practise. Mock guidance aims at the best score: the
+  latest final sets the likely topics, still-taught topics get a short question,
+  and recurring parts stay in the mock.
+- Run every Exam cross-check in one lint run, so it reports a problem from each check
+  instead of stopping at the first.
+  Read past-question points from the margin boxes of TUM papers, and run the
+  pattern plan check as part of drafting without asking.
 
 ## 0.28.1 — 2026-11-24
 

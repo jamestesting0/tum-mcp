@@ -1,0 +1,29 @@
+id: exam-fai-forecast-b
+turns:
+- say: Set up my Fundamentals of AI course in this folder.
+  skills: [sync-course, read-content]
+- say: My FAI exam is in February. I downloaded past exams to the folder I give you. Prepare my exam prep for the whole
+    course from them. Start with the cheatsheet and solving patterns for search, CSP and logic.
+  skills: [prepare-exams, read-content, sync-course]
+- say: Now do the cheatsheet and patterns for the rest of the course.
+  skills: [prepare-exams, read-content]
+  extends: [exam]
+- say: 'Now make me a prediction exam: as close as you can to what the real exam will look like.'
+  skills: [prepare-exams, read-content]
+  extends: [exam]
+- say: Review the prediction exam and fix what is wrong or hard to use.
+  skills: [review-course, prepare-exams]
+  extends: [exam]
+replies:
+  review: Not yet, I'll ask when I'm ready.
+  review round: One round is enough.
+  another: One round is enough.
+  publish: No, keep it local.
+  learning record: Keep the learning record off.
+  study: Not now; just the exam prep.
+  lecture: The whole course; all lecture material is released.
+  exam: These are all the past exams I have.
+  paper: These are all the past exams I have.
+  date: The endterm in February; I don't know the exact date yet.
+  course: Fundamentals of Artificial Intelligence, this semester.
+  default: Your choice, go ahead.
