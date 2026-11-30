@@ -217,13 +217,21 @@ def test_real_chromium_touch_preserves_inline_scroll_and_expanded_pan_pinch(
         assert camera(page) != before_horizontal
         before_view = camera(page)
         before_scroll = page.evaluate("scrollY + document.querySelector('main').scrollTop")
+        # The swipe scrolls on after the last touch; wait for the page's scroll to end so
+        # the locked position read below is final.
+        page.evaluate("""() => { window.pageScrollEnded = new Promise(resolve =>
+            addEventListener('scrollend', event => {
+                if (event.target === document || event.target === document.querySelector('main'))
+                    resolve();
+            }, true)); }""")
         touch(session, "touchStart", [(1, x, y)])
         for index in range(1, 7):
             touch(session, "touchMove", [(1, x, y - index * 20)])
         touch(session, "touchEnd", [])
-        page.wait_for_function(
-            "value => scrollY + document.querySelector('main').scrollTop > value + 20",
-            arg=before_scroll,
+        page.evaluate("""Promise.race([window.pageScrollEnded, new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('the page scroll did not end')), 5000))])""")
+        assert (
+            page.evaluate("scrollY + document.querySelector('main').scrollTop") > before_scroll + 20
         )
         assert camera(page) == before_view
         expect(page.locator(".exam-node.selected")).to_have_count(0)

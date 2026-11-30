@@ -112,7 +112,8 @@ span per expression (JSON doubles each backslash). `study lint` reports `plain_m
 7. **Build and verify** ([verification](references/verification.md)). Edit each item's
    own file and preserve unrelated items; plan patterns (their cases) before writing and
    pass their plan gate unasked (`tum-mcp review run-checker PROJECT --plans`: drafting,
-   not review). Write a coherent batch (one topic's entries and patterns), lint it once
+   not review; [verification](references/verification.md) says how it decides). Write a
+   coherent batch (one topic's entries and patterns), lint it once
    with `tum-mcp study lint PROJECT` and fix every finding before linting again. Use
    `--item exam/pattern/KEY` or `--item exam/sheet` only to recheck one repair. Run
    each check once per round of fixes, never after each single fix. Build once per

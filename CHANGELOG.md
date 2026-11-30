@@ -35,6 +35,9 @@
   instead of stopping at the first.
   Read past-question points from the margin boxes of TUM papers, and run the
   pattern plan check as part of drafting without asking.
+- Count only a mock question's main pattern as practising a recurring part, so a
+  label alone no longer clears the check. The Exam guide says how the pattern plan
+  check and the mock order and recurring-part checks decide.
 
 ## 0.28.1 — 2026-11-24
 
