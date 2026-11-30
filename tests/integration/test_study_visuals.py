@@ -484,3 +484,58 @@ def test_visuals_find_a_guide_block_nested_under_its_statement(exercise_project:
         "exercises/sheet-1/sample-relaxation"
     ]
     assert f"step:{step['key']}:0" in {visual["id"] for visual in record["visuals"]}
+
+
+@browser
+def test_an_open_guide_of_another_part_keeps_its_own_step_id(exercise_project: Path) -> None:
+    # Part (a)'s guide stays open while the check visits part (b)'s step, so its diagram is
+    # painted beside (b)'s table at the same block index.
+    path = content_file(exercise_project, "exercises")
+    payload = json.loads(path.read_bytes())
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["sources"][0]["key"]
+    text = exercise["statement"][0]
+    exercise["statement"] = [{**text, "key": "question-a"}, {**text, "key": "question-b"}]
+    exercise["parts"] = ["(a)", "(b)"]
+    exercise["part_blocks"] = {"(a)": "question-a", "(b)": "question-b"}
+    answer = exercise["solution"]["answers"][0]
+    exercise["solution"]["answers"] = [{**answer, "label": "(a)"}, {**answer, "label": "(b)"}]
+    first, second, third = exercise["steps"]
+    first["part"], second["part"], third["part"] = "(a)", "(b)", "(b)"
+    first["blocks"] = [
+        {
+            "kind": "diagram",
+            "title": "Two states",
+            "sources": [source],
+            "description": "State S leads to state G.",
+            "nodes": [
+                {"key": "s", "label": "S", "row": 0, "col": 0, "shape": "circle"},
+                {"key": "g", "label": "G", "row": 0, "col": 1, "shape": "circle"},
+            ],
+            "edges": [{"start": "s", "end": "g", "directed": True}],
+            "frames": [{"caption": "S is expanded first; its only successor is G."}],
+            "state_labels": "caption",
+        }
+    ]
+    second["blocks"] = [
+        {
+            "kind": "table",
+            "caption": "Path costs",
+            "sources": [source],
+            "columns": ["Existing", "Candidate"],
+            "rows": [["5", "3"]],
+        }
+    ]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    build(exercise_project, publish=False)
+
+    result = invoke(
+        "visuals", str(exercise_project), "--exercise", "sheet-1/sample-relaxation", "--json"
+    )
+    assert result["passed"], result["defects"]
+    record = json.loads(report_path(exercise_project).read_bytes())["items"][
+        "exercises/sheet-1/sample-relaxation"
+    ]
+    kinds = {visual["id"]: visual["kind"] for visual in record["visuals"]}
+    assert kinds[f"step:{first['key']}:0"] == "diagram"
+    assert kinds[f"step:{second['key']}:0"] == "table"
