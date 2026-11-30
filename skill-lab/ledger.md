@@ -562,8 +562,9 @@ Kept. Recall is the points-weighted share of the held-out real exam's parts the 
   0.827, precision 0.872, against 0.436 for re-sitting the last paper and a 0.872 ceiling; 3 of
   the 6 missed part kinds never appeared before 2024. Topics in lecture order; integrity scans clean.
   One answer is flagged wrong (BFS tie order, depth-limited completeness) and one recurring part
-  (FOL interpretation) is missed. The review turn (turn 5) was not run. The plan's zero-wrong-answers
-  criterion was not met by any arm, baseline included (1-3 flagged answers per run).
+  (FOL interpretation) is missed. The review turn (turn 5) was not run. No arm met the
+  zero-wrong-answers criterion in every run: flagged answers per run were 0 and 1 for the baseline,
+  1-4 in rounds 1-2 and 1-3 in rounds 3-5, so correctness flags rose with these changes.
 - Not shipped: count only a mock question's primary pattern in the recurring-pattern flag (one
   run cleared the flag by a label alone). The plan-check rule moved into prepare-exams after the
   loop sentence did not change behaviour; it is not yet confirmed by a run.
