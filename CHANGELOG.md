@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.29.0 — 2026-11-30
+
 - Make a saved browser profile the default login choice. Saved profiles can keep
   passwords, run a password-manager extension and, where Google allows it, use
   Chrome sync. One-time windows are labelled `(one-time)`. The Moodle-only
