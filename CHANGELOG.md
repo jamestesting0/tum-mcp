@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.29.1 — 2026-12-01
+
+- `study visuals` no longer stops with `Cannot read properties of undefined` on an
+  exercise with several parts. When another part's guide stayed open, the check gave
+  its drawing the visited step's ID and compared it with that step's own visual; each
+  open guide now keeps the ID of the step it shows.
+
 ## 0.29.0 — 2026-11-30
 
 - Make a saved browser profile the default login choice. Saved profiles can keep
