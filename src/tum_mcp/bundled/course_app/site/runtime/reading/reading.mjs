@@ -1,6 +1,6 @@
 import data from '../../data.mjs';
 import { drawGrids } from '../visuals/grid.mjs';
-import { node, studyText, append, sourcesNote, plainText, toggletip, answerMark, opensSection } from '../shell/dom.mjs';
+import { node, studyText, append, sourcesNote, plainText, toggletip, answerMark, titledApart } from '../shell/dom.mjs';
 import { iconButton, iconGlyph, arrowPaging, cycleIndex } from '../shell/navigation.mjs';
 import { renderPlot } from '../visuals/plot.mjs';
 import { renderCode, codeHead, languageName, lineSet, markLines } from './code.mjs';
@@ -116,7 +116,16 @@ function codeBlock(block) {
 
 // The heading element for a titled block: level 1 sits one below the enclosing heading.
 export const headingTag = (block, depth = 1) => `h${Math.min(6, (block.level || 1) + depth)}`;
-const continues = block => !opensSection(block);
+const continues = block => block.kind === 'definition' || !block.title;
+
+// A definition titled apart from its term shows that title as a heading right above its term,
+// inside the section it continues, one level below that section's heading whatever level it
+// was saved with (0.29.1 never checked a definition's level): the outline then skips no level
+// and keeps later subsections under their section. It is no section of its own, so it changes
+// no section, block index or comment passage; comments leave its text out (comments/anchors.mjs).
+function definitionHeading(block, opened, depth) {
+  return studyText(headingTag({ level: opened + 1 }, depth), 'definition-heading', block.title);
+}
 
 // A titled block opens a section at its level. A term or an untitled block continues the
 // section above, under that heading and its citation; one that opens the passage shares an
@@ -127,10 +136,11 @@ export function renderReading(unit, { depth = 1, withVideo = true, inherited = [
   const root = node('div');
   const video = withVideo ? videoPanel(unit) : null;
   if (video) root.append(video);
-  let material = null;
+  let material = null, opened = 0;
   for (const [index, block] of unit.blocks.entries()) {
     if (material && continues(block)) {
       if (block.kind === 'definition') {
+        if (titledApart(block)) material.append(definitionHeading(block, opened, depth));
         const last = material.lastElementChild;
         const list = last?.matches('dl.definitions') ? last : material.appendChild(node('dl', 'definitions'));
         const item = definitionItem(block); item.dataset.blockIndex = String(index);
@@ -144,20 +154,23 @@ export function renderReading(unit, { depth = 1, withVideo = true, inherited = [
       continue;
     }
     const section = node('section', 'read-section'); section.dataset.blockIndex = String(index);
-    section.dataset.level = String(opensSection(block) ? block.level || 1 : 1);
+    section.dataset.level = String(block.title ? block.level || 1 : 1);
+    // The level of the section's own heading; 0 when it has none (a definition never heads one).
+    opened = block.title && block.kind !== 'definition' ? block.level || 1 : 0;
     if (block.key) section.dataset.block = block.key;
     material = node('div', 'reading-material'); material.dataset.commentTarget = 'content';
     // The section cites everything it holds, so untitled blocks below share its citation.
     const members = [block];
     for (const next of unit.blocks.slice(index + 1)) { if (!continues(next)) break; members.push(next); }
     const cited = [...new Set(members.flatMap(item => item.kind === 'definition' && item !== block ? [] : item.sources))];
-    if (opensSection(block) || (block.kind !== 'definition' && (block.insight || cited.some(id => !inherited.includes(id))))) {
+    if (block.kind !== 'definition' && (block.title || block.insight || cited.some(id => !inherited.includes(id)))) {
       const heading = append(node('div', `section-heading${block.title ? '' : ' untitled'}`));
       if (block.title) heading.append(studyText(headingTag(block, depth), '', block.title));
       if (block.insight) heading.append(insightTip(block));
       heading.append(sourcesNote(cited, data.sources, data.course.synthetic, block.title || unit.title || '', {}, block.pages));
       material.append(heading);
     }
+    if (titledApart(block)) material.append(definitionHeading(block, opened, depth));
     material.append(block.kind === 'definition' ? append(node('dl', 'definitions'), definitionItem(block)) : renderBlockBody(block));
     section.append(material); root.append(section);
   }

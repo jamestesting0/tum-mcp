@@ -271,6 +271,18 @@ def test_a_long_trace_whose_instance_is_not_on_screen_is_flagged() -> None:
     # The task set right before the trace, or just before its section opens, is on screen.
     assert not flagged(opener, task_set, trace)
     assert not flagged(task_set, opener, trace)
+    # A definition titled as its term shows no heading, so the task set stays in view; one
+    # titled apart shows a heading the reader takes as a new topic.
+    remark = {"kind": "text", "sources": [source], "paragraphs": ["Read the deadlines first."]}
+    bound = {
+        "kind": "definition",
+        "title": "Utilisation",
+        "term": "Utilisation",
+        "statement": "The share of time the tasks need.",
+        "sources": [source],
+    }
+    assert not flagged(opener, task_set, remark, bound, trace)
+    assert flagged(opener, task_set, remark, bound | {"title": "Utilisation bound"}, trace)
     # A short run is not a trace that needs its instance first.
     trace["steps"] = trace["steps"][:4]
     assert not flagged(opener, trace)

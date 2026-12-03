@@ -141,13 +141,13 @@ def test_explore_comments_are_scoped_and_survive_reload(
         expect(page.locator(".comment-marker")).to_have_count(1)
 
 
-def test_an_explore_comment_whose_passage_a_split_moved_on_is_placed_as_before(
+def test_an_explore_comment_after_a_definition_stays_placed_when_its_title_shows(
     course_browser: Browser, explore_url: str, project: Path
 ) -> None:
-    # Release review: 0.29.1 kept a definition titled apart from its term inside the section
-    # above; this build gives it a section of its own. An unchanged passage after it left the
-    # section its comment names, and the app deleted the note although the item still shows it.
-    # 0.29.1 reads the split-off section as part of the saved one, and so does placing a comment.
+    # Release review: a build that gave a definition titled apart from its term a section of
+    # its own moved an unchanged passage after it out of the section its comment names, and the
+    # app deleted the note. The title is now only a heading inside that section, which
+    # comments leave out, so the note stays placed and the passage saves the same anchor.
     import json
 
     path = content_file(project, "study")
@@ -191,7 +191,7 @@ def test_an_explore_comment_whose_passage_a_split_moved_on_is_placed_as_before(
         expect(dialog).not_to_be_visible()
         [saved] = read_comments(project)["comments"]
         assert saved["anchor"]["block_key"] == "history"
-        # The same content as 0.29.1 wrote it, rendered by this build's section rule.
+        # The definition gets a title of its own, which shows as a heading.
         blocks[1]["title"] = "Queue rule in general"
         path.write_text(json.dumps(payload))
         build(project, publish=False)
@@ -201,8 +201,7 @@ def test_an_explore_comment_whose_passage_a_split_moved_on_is_placed_as_before(
         found = page.evaluate(locate, saved["anchor"])
         lost = page.evaluate(locate, {**saved["anchor"], "quote": "Vanished words."})
         expect(page.locator(".comment-marker")).to_have_count(1)
-        # Review: a passage in the split-off section is saved as 0.29.1 saved it, under the
-        # section it continued there and with the same context, not under the definition.
+        # Selected again, the passage saves the same anchor, with the same context.
         anchor = page.evaluate(
             """async () => {
             const { selectedPassage } = await import('./runtime/comments/anchors.mjs');

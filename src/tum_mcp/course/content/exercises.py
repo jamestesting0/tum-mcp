@@ -4,7 +4,7 @@ import json
 import re
 from typing import Literal
 
-from pydantic import AwareDatetime, Field, field_validator, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
 from tum_mcp.course.content.responses import Check
 from tum_mcp.course.content.responses import ChoiceCheck as ChoiceCheck
@@ -17,7 +17,6 @@ from tum_mcp.course.content.study import (
     Label,
     SourceVersion,
     Text,
-    authored_levels,
     check_code_refs,
     check_heading_levels,
     check_solved_refs,
@@ -141,27 +140,6 @@ class Exercise(Frozen):
     solution: WorkedSolution
     transfer: TransferTask | None = None
 
-    # Field validators keep the outline check's corrected definition levels, so the app renders
-    # exercise headings as it renders a lesson's. Steps and notes are checked here rather than
-    # on GuidanceStep and WorkedSolution, because Exam content shares those models and its
-    # saved outlines were never checked.
-    @field_validator("statement")
-    @classmethod
-    def outline(cls, blocks: tuple[Block, ...]) -> tuple[Block, ...]:
-        return check_heading_levels(blocks)
-
-    @field_validator("steps")
-    @classmethod
-    def step_outlines(cls, steps: tuple[GuidanceStep, ...]) -> tuple[GuidanceStep, ...]:
-        return tuple(
-            step.model_copy(update={"blocks": check_heading_levels(step.blocks)}) for step in steps
-        )
-
-    @field_validator("solution")
-    @classmethod
-    def notes_outline(cls, solution: WorkedSolution) -> WorkedSolution:
-        return solution.model_copy(update={"notes": check_heading_levels(solution.notes)})
-
     @model_validator(mode="after")
     def references(self) -> "Exercise":
         distilled = self.kind == "distilled"
@@ -203,6 +181,8 @@ class Exercise(Frozen):
             ]
             if runs != [part for part in self.parts if part in runs] or len(runs) != len(set(runs)):
                 raise ValueError("Group each part's steps together, in the order of the parts.")
+        for blocks in (self.statement, self.solution.notes, *(step.blocks for step in self.steps)):
+            check_heading_levels(blocks)
         keys = [block.key for block in self.statement if block.key]
         if len(set(keys)) != len(keys):
             raise ValueError("Block keys must be unique within an exercise.")
@@ -348,11 +328,8 @@ class ExerciseContent(Frozen):
 def exercise_revision(exercise: Exercise) -> str:
     """Reviewed provenance or navigation changes do not erase learning attempts."""
     value = exercise.model_dump(mode="json", exclude={"label", "title", "sources"})
-    authored_levels(exercise.statement, value["statement"])
-    authored_levels(exercise.solution.notes, value["solution"]["notes"])
     # New optional response controls must not invalidate unchanged legacy attempts.
-    for step, authored in zip(value["steps"], exercise.steps, strict=True):
-        authored_levels(authored.blocks, step["blocks"])
+    for step in value["steps"]:
         if not step.get("blocks"):
             step.pop("blocks", None)
         check = step.get("check")

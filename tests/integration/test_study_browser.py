@@ -5,6 +5,7 @@ import struct
 from functools import partial
 from pathlib import Path
 from threading import Thread
+from uuid import uuid4
 
 import pytest
 from playwright.sync_api import Browser, expect
@@ -565,7 +566,7 @@ def test_search_ignores_discarded_node_keys(course_browser: Browser, project: Pa
 def test_search_finds_a_definition_by_its_section_title_and_its_term(
     course_browser: Browser, project: Path
 ) -> None:
-    # Release gate: a definition titled apart from its term opens a section under that title,
+    # Release gate: a definition titled apart from its term shows that title as a heading,
     # yet search indexed only the term, so the heading on the page found nothing.
     server, worker = _serve(project)
     try:
@@ -844,52 +845,6 @@ def _rebuild_with_blocks(project: Path, blocks: list[dict]) -> None:
     build(project, publish=False)
 
 
-def test_a_definition_titled_apart_from_its_term_opens_a_section(
-    course_browser: Browser, project: Path
-) -> None:
-    # U1: RtS scheduling lost 4 of its 10 headings ("Problems and metrics" among them) because
-    # a definition's own section title was never shown and the block joined the section above.
-    statement = "A short statement."
-    _rebuild_with_blocks(
-        project,
-        [
-            {
-                "kind": "definition",
-                "key": "notation",
-                "title": "Problems and metrics",
-                "term": "Three-field notation",
-                "statement": statement,
-            },
-            {
-                "kind": "definition",
-                "key": "lateness",
-                "title": "Lateness",
-                "term": "Lateness",
-                "statement": statement,
-            },
-            {"kind": "definition", "key": "tardiness", "term": "Tardiness", "statement": statement},
-        ],
-    )
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
-            section = page.locator('section.read-section[data-block="notation"]')
-            expect(section.get_by_role("heading", name="Problems and metrics")).to_be_visible()
-            # A definition titled by its own term, or untitled, still joins the list above.
-            expect(section.locator("dl.definitions dt")).to_have_text(
-                ["Three-field notation", "Lateness", "Tardiness"]
-            )
-            expect(page.get_by_role("heading", name="Lateness")).to_have_count(0)
-            outline = page.locator(".page-outline a")
-            expect(outline.filter(has_text="Problems and metrics")).to_have_count(1)
-            expect(outline.filter(has_text="Lateness")).to_have_count(0)
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
-
-
 # Selects the text from the start of `first` to the end of `last` in the reading view.
 SELECT_PASSAGE = """([first, last]) => {
     const root = document.querySelector('.commented-reading > div');
@@ -905,14 +860,172 @@ SELECT_PASSAGE = """([first, last]) => {
 }"""
 
 
-def test_comments_whose_passage_a_split_moved_on_are_placed_as_before(
+def test_a_definition_titled_apart_from_its_term_shows_its_title_as_a_heading(
     course_browser: Browser, project: Path
 ) -> None:
-    # A comment anchor names the section that held its passage. Once a definition titled
-    # apart from its term opened a section of its own, a passage after it left that section,
-    # and one running into the definition crossed the new heading. Both were reported gone,
-    # and the app deleted the saved notes although their text was still on the page. 0.29.1
-    # reads the split-off section as part of the saved one, and so does placing a comment.
+    # U1: RtS scheduling lost 4 of its 10 headings ("Problems and metrics" among them) because
+    # a definition's own title was never shown. It shows as a heading above its term, inside
+    # the section the definition continues, one level below that section's heading at most.
+    statement = "A short statement."
+    _rebuild_with_blocks(
+        project,
+        [
+            {
+                "kind": "text",
+                "key": "intro",
+                "title": "Intro section",
+                "paragraphs": ["Scheduling starts here."],
+            },
+            {
+                "kind": "definition",
+                "key": "notation",
+                "title": "Problems and metrics",
+                "term": "Three-field notation",
+                "statement": statement,
+                "level": 3,
+            },
+            {
+                "kind": "definition",
+                "key": "lateness",
+                "title": "Lateness",
+                "term": "Lateness",
+                "statement": statement,
+            },
+            {"kind": "definition", "key": "tardiness", "term": "Tardiness", "statement": statement},
+            # Content valid on 0.29.1: a titled definition left at the default level 1 inside
+            # a level-2 section, before a level-3 subsection of that section.
+            {"kind": "text", "title": "Sub", "level": 2, "paragraphs": ["Deeper."]},
+            {
+                "kind": "definition",
+                "title": "Slack heading",
+                "term": "Slack time",
+                "statement": statement,
+            },
+            {"kind": "text", "title": "Subsub", "level": 3, "paragraphs": ["Deeper still."]},
+        ],
+    )
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            section = page.locator('section.read-section[data-block="intro"]')
+            heading = section.get_by_role("heading", name="Problems and metrics")
+            expect(heading).to_be_visible()
+            # Level 3 right under a level-1 section would skip a level: it shows at level 2.
+            assert heading.evaluate("element => element.localName") == "h3"
+            assert (
+                section.get_by_role("heading", name="Intro section").evaluate(
+                    "element => element.localName"
+                )
+                == "h2"
+            )
+            # The heading sits right above its term; no section, block index or list changes.
+            expect(page.locator('[data-block="notation"]')).to_have_class("definition-item")
+            assert heading.evaluate(
+                """element => [element.getAttributeNames(), element.nextElementSibling
+                    .firstElementChild.dataset.block]"""
+            ) == [["class"], "notation"]
+            expect(section.locator("dl.definitions dt")).to_have_text(
+                ["Three-field notation", "Lateness", "Tardiness"]
+            )
+            # A title equal to the term, or none, shows no heading.
+            expect(page.get_by_role("heading", name="Lateness")).to_have_count(0)
+            outline = page.locator(".page-outline a")
+            expect(outline.filter(has_text="Problems and metrics")).to_have_count(1)
+            expect(outline.filter(has_text="Lateness")).to_have_count(0)
+            # In the outline it is an entry under its section's heading.
+            nested = page.locator(
+                ".page-outline li", has=page.locator(":scope > a", has_text="Intro section")
+            )
+            expect(nested.locator("ol a", has_text="Problems and metrics")).to_have_count(1)
+            # Below a deeper section it stays below that section's heading, so the next
+            # subsection skips no level and stays nested under its own section.
+            levels = [
+                page.get_by_role("heading", name=re.compile(f"^{name}")).evaluate(
+                    "element => element.localName"
+                )
+                for name in ("Sub(?!sub)", "Slack heading", "Subsub")
+            ]
+            assert levels == ["h3", "h4", "h4"]
+            sub = page.locator(
+                ".page-outline li",
+                has=page.locator(":scope > a", has_text=re.compile("^Sub(?!sub)")),
+            )
+            expect(sub.locator("ol a")).to_have_text(["Slack heading", "Subsub"])
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_a_definition_heading_leaves_every_other_element_as_it_was(
+    course_browser: Browser, project: Path
+) -> None:
+    # Sections, block indexes and passages are what comments, exercise labels and fields are
+    # keyed by. With its title equal to its term, a definition renders exactly as in 0.29.1,
+    # so giving it a title of its own may add the heading and nothing else.
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context() as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            page.locator("[data-block-index]").first.wait_for()
+            compared = page.evaluate("""async () => {
+                const { renderReading } = await import('./runtime/reading/reading.mjs');
+                const text = (title, paragraph) => ({ kind: 'text', title,
+                    paragraphs: [paragraph], points: [], sources: [] });
+                const term = (title, word, level) => ({ kind: 'definition', title, term: word,
+                    statement: `${word} means this.`, level, sources: [] });
+                const blocks = [
+                    term('Opening title', 'First', 3), term(undefined, 'Second'),
+                    text('Part one', 'Read on.'), term('Mid title', 'Third', 2),
+                    text(undefined, 'Then this.'), term('Late title', 'Fourth', 1),
+                    term('Fifth', 'Fifth'), text('Part two', 'More.'),
+                ];
+                const plain = blocks.map(block => block.kind === 'definition' && block.title
+                    ? { ...block, title: block.term } : block);
+                const shown = renderReading({ blocks }, { withVideo: false });
+                const levels = [...shown.querySelectorAll('.definition-heading')]
+                    .map(item => [item.textContent, item.localName]);
+                shown.querySelectorAll('.definition-heading').forEach(item => item.remove());
+                return { levels, same: shown.innerHTML === renderReading({ blocks: plain },
+                    { withVideo: false }).innerHTML };
+            }""")
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    assert compared == {
+        # One level below its section's heading, whatever level it was saved with: the
+        # opening section has none (level 1, h2) and "Part one" is level 1 (h2).
+        "levels": [["Opening title", "h2"], ["Mid title", "h3"], ["Late title", "h3"]],
+        "same": True,
+    }
+
+
+LOCATE_STUDY_PASSAGE = """async anchor => {
+    const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+    const { default: data } = await import('./data.mjs');
+    const root = document.querySelector('.commented-reading > div');
+    const found = locatePassage(root, data.units.find(unit => unit.key === 'graphs'), anchor);
+    return found && { gone: Boolean(found.gone), text: found.range?.toString(),
+        section: found.section?.dataset.blockIndex };
+}"""
+
+# Saves an anchor from the passage the page selection (SELECT_PASSAGE) holds.
+SELECTED_ANCHOR = """async () => {
+    const { selectedPassage } = await import('./runtime/comments/anchors.mjs');
+    const { default: data } = await import('./data.mjs');
+    const root = document.querySelector('.commented-reading > div');
+    return selectedPassage(root, data.units.find(unit => unit.key === 'graphs'))?.anchor ?? null;
+}"""
+
+
+def test_comments_around_a_titled_definition_are_placed_and_saved_as_before(
+    course_browser: Browser, project: Path
+) -> None:
+    # Comments saved while a definition showed no heading (as 0.29.1 shows every definition)
+    # on the passage right before it, right after it and across it stay where they were once
+    # its title shows: the heading is no passage text, so quotes and context read as before.
     from documents import content_file
 
     from tum_mcp.course.app.build import build
@@ -925,7 +1038,6 @@ def test_comments_whose_passage_a_split_moved_on_are_placed_as_before(
                 "kind": "text",
                 "title": "Intro section",
                 "paragraphs": ["Scheduling starts here."],
-                "points": [],
             },
             {
                 "kind": "definition",
@@ -934,27 +1046,27 @@ def test_comments_whose_passage_a_split_moved_on_are_placed_as_before(
                 "term": "Three-field notation",
                 "statement": "A short statement.",
             },
-            {"kind": "text", "paragraphs": ["The moved sentence lives here."], "points": []},
+            {"kind": "text", "paragraphs": ["The moved sentence lives here."]},
         ],
     )
-    locate = """async anchor => {
-        const { locatePassage } = await import('./runtime/comments/anchors.mjs');
-        const { default: data } = await import('./data.mjs');
-        const root = document.querySelector('.commented-reading > div');
-        const found = locatePassage(root, data.units.find(unit => unit.key === 'graphs'), anchor);
-        return found && { gone: Boolean(found.gone), text: found.range?.toString(),
-            block: found.section?.dataset.block };
-    }"""
     notes = {
-        "moved": ("moved sentence", "moved sentence"),
+        "before": ("starts here", "starts here"),
+        "after": ("moved sentence", "moved sentence"),
         "across": ("starts here", "Three-field"),
-        # Saved context ran on into the definition, which now sits in the next section.
-        "before": ("Scheduling", "Scheduling"),
     }
+    deletes: list[str] = []
     server, worker = _serve(project)
     try:
         with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
             page = context.new_page()
+            page.on(
+                "request",
+                lambda request: (
+                    deletes.append(request.post_data or "")
+                    if request.method == "POST" and '"delete"' in (request.post_data or "")
+                    else None
+                ),
+            )
             page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
             expect(page.get_by_text("The moved sentence lives here.")).to_be_visible()
             for count, (text, passage) in enumerate(notes.items(), start=1):
@@ -963,8 +1075,18 @@ def test_comments_whose_passage_a_split_moved_on_are_placed_as_before(
                 page.get_by_role("textbox", name="Comment", exact=True).fill(text)
                 page.get_by_role("button", name="Save", exact=True).click()
                 expect(page.locator(f'.comment-marker[data-count="{count}"]')).to_be_visible()
+            # A triple-click on the paragraph above the definition ends the selection at the
+            # start of the element after it, which becomes the heading once the title shows.
+            toolbar = page.locator(".selection-toolbar")
+            page.get_by_text("Scheduling starts here.").click(click_count=3)
+            expect(toolbar).to_be_visible()
+            tripled = page.evaluate(SELECTED_ANCHOR)
+            page.evaluate("getSelection().removeAllRanges()")
             saved = {item["text"]: item for item in read_comments(project)["comments"]}
-            assert {item["anchor"]["block_title"] for item in saved.values()} == {"Intro section"}
+            placed = {
+                text: page.evaluate(LOCATE_STUDY_PASSAGE, item["anchor"])
+                for text, item in saved.items()
+            }
             path = content_file(project, "study")
             content = json.loads(path.read_bytes())
             unit = next(item for item in content["units"] if item["key"] == "graphs")
@@ -976,729 +1098,111 @@ def test_comments_whose_passage_a_split_moved_on_are_placed_as_before(
             page.reload()
             expect(page.get_by_role("heading", name="Problems and metrics")).to_be_visible()
             page.wait_for_load_state("networkidle")
-            located = {text: page.evaluate(locate, item["anchor"]) for text, item in saved.items()}
-            lost = page.evaluate(locate, {**saved["moved"]["anchor"], "quote": "vanished words"})
+            located = {
+                text: page.evaluate(LOCATE_STUDY_PASSAGE, item["anchor"])
+                for text, item in saved.items()
+            }
+            # The same passages selected again save the same anchors, across the heading too.
+            again = {}
+            for text in notes:
+                page.evaluate(SELECT_PASSAGE, list(notes[text]))
+                again[text] = page.evaluate(SELECTED_ANCHOR)
+            page.get_by_text("Scheduling starts here.").click(click_count=3)
+            expect(toolbar).to_be_visible()
+            tripled_again = page.evaluate(SELECTED_ANCHOR)
     finally:
         server.shutdown()
         worker.join(timeout=3)
-    # Each is highlighted where 0.29.1 has it: the moved passage in the split-off section, the
-    # crossing one across its new heading, and the one left behind with the context after it.
-    across = located.pop("across")
-    assert located == {
-        "moved": {"gone": False, "text": "moved sentence", "block": "notation"},
-        "before": {"gone": False, "text": "Scheduling", "block": None},
+    assert all(item and not item["gone"] for item in placed.values())
+    # Each is placed in the section it was saved in, on the same text; the range across the
+    # definition now also spans the heading drawn between its two ends.
+    crossing = located.pop("across")
+    assert crossing == {
+        **placed.pop("across"),
+        "text": "starts here.Problems and metricsThree-field",
     }
-    assert across["gone"] is False and across["block"] is None
-    assert across["text"].startswith("starts here.Problems and metrics")
-    assert across["text"].endswith("Three-field")
-    assert lost == {"gone": True, "text": None, "block": None}
+    assert located == placed
+    for text, anchor in again.items():
+        kept = {key: saved[text]["anchor"][key] for key in anchor if key != "unit_revision"}
+        assert {key: anchor[key] for key in kept} == kept
+    assert tripled["quote"] == "Scheduling starts here."
+    assert {**tripled_again, "unit_revision": None} == {**tripled, "unit_revision": None}
+    assert deletes == []
     assert [item["id"] for item in read_comments(project)["comments"]] == [
         item["id"] for item in saved.values()
     ]
 
 
-def test_a_comment_from_a_section_heading_across_a_new_section_boundary_is_kept(
+def test_a_note_saved_on_a_definition_by_a_development_build_hides_no_other_note(
     course_browser: Browser, project: Path
 ) -> None:
-    # A whole-section selection starts in the section's heading (the first section's source
-    # note sits in the page header, so nothing blocks it). Once a definition at its end opened
-    # a section of its own, the quote held the old heading but crossed the new one, and the
-    # gone check, which read the passages either all with headings or all without, deleted it.
-    # It is kept, and placed as 0.29.1 places it.
-    from documents import content_file
-
-    from tum_mcp.course.app.build import build
-    from tum_mcp.course.app.comments import read_comments
-
-    path = content_file(project, "study")
-    content = json.loads(path.read_bytes())
-    unit = next(item for item in content["units"] if item["key"] == "graphs")
-    first = unit["blocks"][0]["title"]
-    unit["blocks"].insert(
-        1,
-        {
-            "kind": "definition",
-            "key": "notation",
-            "title": "Three-field notation",
-            "term": "Three-field notation",
-            "statement": "A short statement.",
-            "sources": ["graphs"],
-        },
-    )
-    path.write_text(json.dumps(content))
-    build(project, publish=False)
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
-            expect(page.get_by_text("A short statement.")).to_be_visible()
-            page.evaluate(SELECT_PASSAGE, [first, "Three-field"])
-            page.keyboard.press("Control+Alt+m")
-            page.get_by_role("textbox", name="Comment", exact=True).fill("whole section")
-            page.get_by_role("button", name="Save", exact=True).click()
-            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
-            [saved] = read_comments(project)["comments"]
-            assert saved["anchor"]["quote"].startswith(first)
-            unit["blocks"][1]["title"] = "Problems and metrics"
-            path.write_text(json.dumps(content))
-            build(project, publish=False)
-            page.reload()
-            expect(page.get_by_role("heading", name="Problems and metrics")).to_be_visible()
-            expect(page.locator(".comment-marker")).to_have_count(1)
-            page.wait_for_load_state("networkidle")
-            found = page.evaluate(
-                """async anchor => {
-                const { locatePassage } = await import('./runtime/comments/anchors.mjs');
-                const { default: data } = await import('./data.mjs');
-                const found = locatePassage(document.querySelector('.commented-reading > div'),
-                    data.units.find(unit => unit.key === 'graphs'), anchor);
-                return found && { gone: Boolean(found.gone), text: found.range?.toString() };
-            }""",
-                saved["anchor"],
-            )
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
-    # Placed as 0.29.1 places it, running on into the split-off section.
-    assert found["gone"] is False
-    assert found["text"].startswith(first) and found["text"].endswith("Three-field")
-    assert read_comments(project)["comments"] == [saved]
-
-
-def test_a_comment_on_a_definition_section_merged_back_leaves_the_others_shown(
-    course_browser: Browser, project: Path
-) -> None:
-    # Release review: a comment saved on the section a titled definition opened named that
-    # definition's block. Once its title matched its term again, the definition rejoined the
-    # section above; the saved block was a list entry with no passage of its own, locating it
-    # threw, and the unit showed none of its comments. A comment there is now saved as 0.29.1
-    # saves it, under the section above, and one naming the definition stays unplaced.
-    from documents import content_file
-
-    from tum_mcp.course.app.build import build
-    from tum_mcp.course.app.comments import read_comments
-
+    # Gate review: builds between 0.29.1 and this one gave a titled definition its own section
+    # and saved notes after it with that definition's index and title. Such a note matched the
+    # definition entry, which holds no passage, and the error hid every note on the lesson.
     _rebuild_with_blocks(
         project,
         [
-            {
-                "kind": "text",
-                "title": "Intro section",
-                "paragraphs": ["Scheduling starts here."],
-                "points": [],
-            },
+            {"kind": "text", "title": "Intro section", "paragraphs": ["Scheduling starts here."]},
             {
                 "kind": "definition",
-                "key": "slack",
-                "title": "Slack bound",
-                "term": "Slack",
-                "statement": "The slack of a job is its spare time.",
+                "key": "notation",
+                "title": "Problems and metrics",
+                "term": "Three-field notation",
+                "statement": "A short statement.",
             },
-            {"kind": "text", "title": "Later", "paragraphs": ["Something else."], "points": []},
+            {"kind": "text", "paragraphs": ["The sentence after it."]},
         ],
     )
-    locate = """async anchor => {
-        const { locatePassage } = await import('./runtime/comments/anchors.mjs');
-        const { default: data } = await import('./data.mjs');
-        const found = locatePassage(document.querySelector('.commented-reading > div'),
-            data.units.find(unit => unit.key === 'graphs'), anchor);
-        return found && { gone: Boolean(found.gone), text: found.range?.toString() };
-    }"""
-    errors: list[str] = []
+    raw = project / ".tum-mcp/comments.json"
+    requests: list[str] = []
     server, worker = _serve(project)
     try:
         with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
             page = context.new_page()
-            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on(
+                "request",
+                lambda request: (
+                    requests.append(request.post_data or "") if request.method == "POST" else None
+                ),
+            )
             page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
-            expect(page.get_by_role("heading", name="Slack bound")).to_be_visible()
-            for count, passage in enumerate(["spare time", "starts here"], start=1):
-                page.evaluate(SELECT_PASSAGE, [passage, passage])
-                page.keyboard.press("Control+Alt+m")
-                page.get_by_role("textbox", name="Comment", exact=True).fill(passage)
-                page.get_by_role("button", name="Save", exact=True).click()
-                expect(page.locator(".comment-marker")).to_have_count(count)
-            saved = read_comments(project)["comments"]
-            assert {item["anchor"]["block_title"] for item in saved} == {"Intro section"}
-            named = {
-                **saved[0]["anchor"],
-                "block_index": saved[0]["anchor"]["block_index"] + 1,
-                "block_title": "Slack",
+            expect(page.get_by_text("The sentence after it.")).to_be_visible()
+            page.evaluate(SELECT_PASSAGE, ["starts here", "starts here"])
+            page.keyboard.press("Control+Alt+m")
+            page.get_by_role("textbox", name="Comment", exact=True).fill("A valid note")
+            page.get_by_role("button", name="Save", exact=True).click()
+            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
+            document = json.loads(raw.read_bytes())
+            [valid] = document["comments"]
+            blocks = page.evaluate(
+                """async () => (await import('./data.mjs')).default.units
+                    .find(unit => unit.key === 'graphs').blocks.map(block => block.key ?? null)"""
+            )
+            legacy = valid["anchor"] | {
+                "block_index": blocks.index("notation"),
+                "block_title": "Problems and metrics",
+                "quote": "The sentence after it.",
+                "prefix": "A short statement.",
+                "suffix": "",
+                "version": 2,
             }
-            path = content_file(project, "study")
-            content = json.loads(path.read_bytes())
-            unit = next(item for item in content["units"] if item["key"] == "graphs")
-            next(block for block in unit["blocks"] if block.get("key") == "slack")["title"] = (
-                "Slack"
-            )
-            path.write_text(json.dumps(content))
-            build(project, publish=False)
+            document["comments"].append(valid | {"id": str(uuid4()), "anchor": legacy})
+            raw.write_text(json.dumps(document), encoding="utf-8")
+            requests.clear()
             page.reload()
-            expect(page.get_by_text("Something else.")).to_be_visible()
+            expect(page.get_by_text("The sentence after it.")).to_be_visible()
             page.wait_for_load_state("networkidle")
-            located = [page.evaluate(locate, item["anchor"]) for item in saved]
-            located.append(page.evaluate(locate, named))
-            expect(page.locator('.comment-marker[data-count="2"]')).to_be_visible()
+            # The valid note shows on its section; the other is left unplaced beside the
+            # definition it was saved on, where it can still be read, and nothing is deleted.
+            markers = page.locator(".comment-marker")
+            expect(markers).to_have_count(2)
+            expect(page.locator(".comment-error")).to_have_text(["", ""])
+            labels = markers.evaluate_all("items => items.map(item => item.ariaLabel)")
     finally:
         server.shutdown()
         worker.join(timeout=3)
-    assert located == [
-        {"gone": False, "text": "spare time"},
-        {"gone": False, "text": "starts here"},
-        None,
-    ]
-    assert errors == []
-    assert read_comments(project)["comments"] == saved
-
-
-# Release gate: a lead-in longer than the 80 saved characters, so the saved prefix no longer
-# reaches the heading, and the same follow-on; nothing in the context tells the two apart.
-LEAD_IN = (
-    "Take the jobs in the order given above, schedule each as early as its release allows,"
-    " and keep the machine busy."
-)
-
-
-@pytest.mark.parametrize(
-    "paragraphs",
-    [["Compute the bound.", "Justify your answer."], [LEAD_IN, "Compute the bound.", "Justify."]],
-    ids=["short-lead-in", "same-long-lead-in"],
-)
-def test_a_comment_on_an_edited_sentence_stays_off_a_parallel_section(
-    course_browser: Browser, project: Path, paragraphs: list[str]
-) -> None:
-    # Review: two worked examples used the same words under different headings. Once the
-    # sentence was edited in the first, its comment moved to the second, although the saved
-    # context names the first example, whose section still stands. It must stay unplaced.
-    from documents import content_file
-
-    from tum_mcp.course.app.build import build
-    from tum_mcp.course.app.comments import read_comments
-
-    _rebuild_with_blocks(
-        project,
-        [
-            {"kind": "text", "title": title, "paragraphs": list(paragraphs), "points": []}
-            for title in ("Example one", "Example two")
-        ],
-    )
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
-            expect(page.get_by_role("heading", name="Example two")).to_be_visible()
-            page.evaluate(SELECT_PASSAGE, ["Compute the bound.", "Compute the bound."])
-            page.keyboard.press("Control+Alt+m")
-            page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
-            page.get_by_role("button", name="Save", exact=True).click()
-            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
-            [saved] = read_comments(project)["comments"]
-            assert saved["anchor"]["block_title"] == "Example one"
-            assert len(LEAD_IN) > 80 and saved["anchor"]["quote"] == "Compute the bound."
-            path = content_file(project, "study")
-            content = json.loads(path.read_bytes())
-            unit = next(item for item in content["units"] if item["key"] == "graphs")
-            edited = next(block for block in unit["blocks"] if block.get("title") == "Example one")
-            edited["paragraphs"][paragraphs.index("Compute the bound.")] = (
-                "Compute the lower bound."
-            )
-            path.write_text(json.dumps(content))
-            build(project, publish=False)
-            page.reload()
-            expect(page.get_by_text("Compute the lower bound.")).to_be_visible()
-            page.wait_for_load_state("networkidle")
-            found = page.evaluate(
-                """async anchor => {
-                const { locatePassage } = await import('./runtime/comments/anchors.mjs');
-                const { default: data } = await import('./data.mjs');
-                return locatePassage(document.querySelector('.commented-reading > div'),
-                    data.units.find(unit => unit.key === 'graphs'), anchor);
-            }""",
-                saved["anchor"],
-            )
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
-    assert found is None
-    assert read_comments(project)["comments"] == [saved]
-
-
-@pytest.mark.parametrize(
-    ("edit", "expected"),
-    [
-        # 0.29.1 reads the split-off section as part of the saved one: the copy is still unique.
-        ("none", {"gone": False, "block": "again"}),
-        # Release gate: the first copy, alone in the saved section, was taken for the edited one.
-        ("commented copy", None),
-        # Release gate: the first copy given the commented copy's context; 0.29.1 finds two.
-        ("first copy", None),
-    ],
-)
-def test_a_comment_after_a_split_is_placed_as_before_and_never_on_a_twin(
-    course_browser: Browser, project: Path, edit: str, expected: dict | None
-) -> None:
-    # A comment on the second of two copies, after a definition that a retitle then split off.
-    # The first copy stayed in the saved section and was highlighted, although the copy
-    # commented on was edited away or 0.29.1 found both copies. A comment is placed as 0.29.1
-    # places it on its own sections: the saved one read on through the split-off ones.
-    from documents import content_file
-
-    from tum_mcp.course.app.build import build
-    from tum_mcp.course.app.comments import read_comments
-
-    _rebuild_with_blocks(
-        project,
-        [
-            {
-                "kind": "text",
-                "key": "example",
-                "title": "Example one",
-                "paragraphs": [LEAD_IN, "Compute the bound."],
-                "points": [],
-            },
-            {
-                "kind": "definition",
-                "key": "bound",
-                "title": "Bound",
-                "term": "Bound",
-                "statement": "An upper limit.",
-            },
-            {
-                "kind": "text",
-                "key": "again",
-                "paragraphs": [LEAD_IN, "Compute the bound.", "Explain."],
-                "points": [],
-            },
-            {"kind": "text", "title": "Example two", "paragraphs": ["Other."], "points": []},
-        ],
-    )
-    locate = """async anchor => {
-        const { locatePassage } = await import('./runtime/comments/anchors.mjs');
-        const { default: data } = await import('./data.mjs');
-        const found = locatePassage(document.querySelector('.commented-reading > div'),
-            data.units.find(unit => unit.key === 'graphs'), anchor);
-        const host = found?.range?.startContainer.parentElement;
-        return found && { gone: Boolean(found.gone),
-            block: host?.closest('[data-block]')?.dataset.block };
-    }"""
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
-            expect(page.get_by_text("Explain.")).to_be_visible()
-            page.locator('[data-block="again"] p', has_text="Compute the bound.").evaluate(
-                """element => {
-                const range = document.createRange(); range.selectNodeContents(element);
-                getSelection().removeAllRanges(); getSelection().addRange(range);
-            }"""
-            )
-            page.keyboard.press("Control+Alt+m")
-            page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
-            page.get_by_role("button", name="Save", exact=True).click()
-            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
-            [saved] = read_comments(project)["comments"]
-            assert saved["anchor"]["block_title"] == "Example one"
-            assert page.evaluate(locate, saved["anchor"]) == {"gone": False, "block": "again"}
-            path = content_file(project, "study")
-            content = json.loads(path.read_bytes())
-            unit = next(item for item in content["units"] if item["key"] == "graphs")
-            next(block for block in unit["blocks"] if block.get("key") == "bound")["title"] = (
-                "Bounds in general"
-            )
-            if edit == "commented copy":
-                again = next(block for block in unit["blocks"] if block.get("key") == "again")
-                again["paragraphs"][1] = "Compute the upper bound."
-            elif edit == "first copy":
-                # The saved context after the quote is only "Explain.", cut at the section's end.
-                example = next(block for block in unit["blocks"] if block.get("key") == "example")
-                example["paragraphs"].append("Explain.")
-            path.write_text(json.dumps(content))
-            build(project, publish=False)
-            page.reload()
-            expect(page.get_by_role("heading", name="Bounds in general")).to_be_visible()
-            page.wait_for_load_state("networkidle")
-            found = page.evaluate(locate, saved["anchor"])
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
-    assert found == expected
-    assert read_comments(project)["comments"] == [saved]
-
-
-# Saves an anchor with the runtime at `path` on each of: both copies of "Compute the bound.",
-# the definition's statement and, where shown, the title of the section the definition opens.
-SAVE_AROUND_DEFINITION = """async path => {
-    const { selectedPassage } = await import(path);
-    const { default: data } = await import('./data.mjs');
-    const root = document.querySelector('.commented-reading > div');
-    const unit = data.units.find(unit => unit.key === 'graphs');
-    const copies = [...root.querySelectorAll('p')]
-        .filter(p => p.textContent === 'Compute the bound.');
-    const titles = [...root.querySelectorAll('h2, h3, h4')]
-        .filter(heading => heading.textContent === 'Bounds in general');
-    return [...copies, root.querySelector('[data-block="bound"] dd'), ...titles].map(element => {
-        const range = document.createRange(); range.selectNodeContents(element);
-        return selectedPassage(root, unit, range)?.anchor ?? null;
-    });
-}"""
-
-
-def test_a_comment_beside_a_split_off_section_is_saved_as_0291_saves_it(
-    course_browser: Browser, project: Path
-) -> None:
-    # Review: a new comment took its context from its own section alone, cut where a
-    # definition titled apart from its term now opens one, while placing reads on through
-    # that section as 0.29.1 did. A comment on the sentence before a split-off copy with the
-    # same lead-in was unplaced once saved and, after that sentence was edited, highlighted on
-    # the copy. A comment inside the split-off section named the definition's block, which
-    # 0.29.1 shows as an entry of the section above, and 0.29.1 threw on it after a rollback.
-    # Each passage is saved as 0.29.1 saves it on its own page.
-    from documents import content_file
-
-    from tum_mcp.course.app.build import build
-    from tum_mcp.course.app.comments import read_comments
-
-    _rebuild_with_blocks(
-        project,
-        [
-            {
-                "kind": "text",
-                "key": "example",
-                "title": "Example one",
-                "paragraphs": [LEAD_IN, "Compute the bound."],
-                "points": [],
-            },
-            {
-                "kind": "definition",
-                "key": "bound",
-                "title": "Bounds in general",
-                "term": "Bound",
-                "statement": "An upper limit.",
-            },
-            {
-                "kind": "text",
-                "key": "again",
-                "paragraphs": [LEAD_IN, "Compute the bound.", "Explain."],
-                "points": [],
-            },
-            {"kind": "text", "title": "Example two", "paragraphs": ["Other."], "points": []},
-        ],
-    )
-    locate = """async anchor => {
-        const { locatePassage } = await import('./runtime/comments/anchors.mjs');
-        const { default: data } = await import('./data.mjs');
-        const found = locatePassage(document.querySelector('.commented-reading > div'),
-            data.units.find(unit => unit.key === 'graphs'), anchor);
-        const host = found?.range?.startContainer.parentElement;
-        return found && { gone: Boolean(found.gone),
-            block: host?.closest('[data-block]')?.dataset.block };
-    }"""
-    runtime = project / "app/runtime/comments"
-    legacy = Path(__file__).parents[1] / "fixtures/course_app/anchors-0.29.1.mjs"
-    path = content_file(project, "study")
-    content = json.loads(path.read_bytes())
-    blocks = {
-        block.get("key"): block
-        for block in next(item for item in content["units"] if item["key"] == "graphs")["blocks"]
-    }
-    errors: list[str] = []
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-            page = context.new_page()
-            page.on("pageerror", lambda error: errors.append(str(error)))
-
-            def rebuild(shown: str) -> None:
-                path.write_text(json.dumps(content))
-                build(project, publish=False)
-                (runtime / legacy.name).write_bytes(legacy.read_bytes())
-                page.reload()
-                expect(page.get_by_text(shown).first).to_be_visible()
-                page.wait_for_load_state("networkidle")
-
-            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
-            expect(page.get_by_role("heading", name="Bounds in general")).to_be_visible()
-            page.locator('[data-block="example"] p', has_text="Compute the bound.").evaluate(
-                """element => {
-                const range = document.createRange(); range.selectNodeContents(element);
-                getSelection().removeAllRanges(); getSelection().addRange(range);
-            }"""
-            )
-            page.keyboard.press("Control+Alt+m")
-            page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
-            page.get_by_role("button", name="Save", exact=True).click()
-            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
-            [saved] = read_comments(project)["comments"]
-            placed = page.evaluate(locate, saved["anchor"])
-            split = page.evaluate(SAVE_AROUND_DEFINITION, "./runtime/comments/anchors.mjs")
-            # 0.29.1's page: this build renders a definition titled by its term as 0.29.1
-            # renders every later definition, and the data keeps the title it was saved with.
-            blocks["bound"]["title"] = "Bound"
-            rebuild("An upper limit.")
-            page.evaluate(
-                """async () => {
-                const { default: data } = await import('./data.mjs');
-                data.units.find(unit => unit.key === 'graphs').blocks
-                    .find(block => block.key === 'bound').title = 'Bounds in general';
-            }"""
-            )
-            legacy_saved = page.evaluate(
-                SAVE_AROUND_DEFINITION, f"./runtime/comments/{legacy.name}"
-            )
-            rolled_back = page.evaluate(PLACE_WITH_BOTH, [*split[:3], saved["anchor"]])
-            blocks["bound"]["title"] = "Bounds in general"
-            blocks["example"]["paragraphs"][1] = "Compute the upper bound."
-            rebuild("Compute the upper bound.")
-            edited = page.evaluate(locate, saved["anchor"])
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
-    # Placed once saved, on the copy commented on.
-    assert placed == {"gone": False, "block": "example"}
-    # Saved on another build of the content, so only its revision differs.
-    assert split[0] == {
-        **{key: value for key, value in saved["anchor"].items() if value is not None},
-        "unit_revision": split[0]["unit_revision"],
-    }
-    # Saved as 0.29.1 saves each passage; its section's own title has nothing to save.
-    assert split == [
-        {**anchor, "unit_revision": split[0]["unit_revision"]} for anchor in legacy_saved
-    ] + [None]
-    assert {anchor["block_title"] for anchor in split[:3]} == {"Example one"}
-    # After a rollback 0.29.1 places every one where it was saved.
-    for legacy_place, place in rolled_back:
-        assert place == legacy_place
-    assert [legacy_place and legacy_place["text"] for legacy_place, _ in rolled_back] == [
-        "Compute the bound.",
-        "Compute the bound.",
-        "An upper limit.",
-        "Compute the bound.",
-    ]
-    # The commented sentence was edited: never moved to the copy in the split-off section.
-    assert edited is None
-    assert errors == []
-    assert read_comments(project)["comments"] == [saved]
-
-
-def test_a_comment_on_a_first_definition_that_a_new_block_splits_off_stays_unplaced(
-    course_browser: Browser, project: Path
-) -> None:
-    # Review: a reading's first block always opens a section, so a comment on a definition
-    # there names that definition's block. Once a block was inserted before it, 0.29.1 showed
-    # the definition as an entry of the new block's section and placed nothing there (its
-    # content view threw); this build found the definition's own section and highlighted it.
-    from documents import content_file
-
-    from tum_mcp.course.app.build import build
-    from tum_mcp.course.app.comments import read_comments
-
-    path = content_file(project, "study")
-    content = json.loads(path.read_bytes())
-    unit = next(item for item in content["units"] if item["key"] == "graphs")
-    unit["blocks"][:0] = [
-        {
-            "kind": "definition",
-            "key": "bound",
-            "title": "Notation",
-            "term": "Bound",
-            "statement": "An upper limit.",
-            "sources": ["graphs"],
-        },
-        {
-            "kind": "text",
-            "key": "use",
-            "paragraphs": ["Compute the bound.", "Explain."],
-            "points": [],
-            "sources": ["graphs"],
-        },
-    ]
-    path.write_text(json.dumps(content))
-    build(project, publish=False)
-    locate = """async anchor => {
-        const { locatePassage } = await import('./runtime/comments/anchors.mjs');
-        const { default: data } = await import('./data.mjs');
-        const found = locatePassage(document.querySelector('.commented-reading > div'),
-            data.units.find(unit => unit.key === 'graphs'), anchor);
-        return found && { gone: Boolean(found.gone), text: found.range?.toString() };
-    }"""
-    errors: list[str] = []
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-            page = context.new_page()
-            page.on("pageerror", lambda error: errors.append(str(error)))
-            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
-            expect(page.get_by_text("Compute the bound.")).to_be_visible()
-            for count, passage in enumerate(["upper limit", "Compute the bound."], start=1):
-                page.evaluate(SELECT_PASSAGE, [passage, passage])
-                page.keyboard.press("Control+Alt+m")
-                page.get_by_role("textbox", name="Comment", exact=True).fill(passage)
-                page.get_by_role("button", name="Save", exact=True).click()
-                expect(page.locator(f'.comment-marker[data-count="{count}"]')).to_be_visible()
-            saved = read_comments(project)["comments"]
-            assert {item["anchor"]["block_title"] for item in saved} == {"Notation"}
-            unit["blocks"].insert(
-                0,
-                {
-                    "kind": "text",
-                    "paragraphs": ["An introduction."],
-                    "points": [],
-                    "sources": ["graphs"],
-                },
-            )
-            path.write_text(json.dumps(content))
-            build(project, publish=False)
-            page.reload()
-            expect(page.get_by_text("An introduction.")).to_be_visible()
-            page.wait_for_load_state("networkidle")
-            located = [page.evaluate(locate, item["anchor"]) for item in saved]
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
-    assert located == [None, None]
-    assert errors == []
-    assert read_comments(project)["comments"] == saved
-
-
-# Places each anchor with 0.29.1's runtime and this build's on the same page. Only placement
-# is compared: this build keeps a comment unplaced while its item still holds the quote, where
-# 0.29.1 deleted it once its own field lost the quote.
-PLACE_WITH_BOTH = """async anchors => {
-    const runtimes = [await import('./runtime/comments/anchors-0.29.1.mjs'),
-        await import('./runtime/comments/anchors.mjs')];
-    const { default: data } = await import('./data.mjs');
-    const root = document.querySelector('.commented-reading > div');
-    const unit = data.units.find(unit => unit.key === 'graphs');
-    const place = (runtime, anchor) => {
-        const found = runtime.locatePassage(root, unit, anchor);
-        const range = found?.range;
-        const owner = range?.startContainer.parentElement.closest('[data-block-index]');
-        return range ? { text: range.toString(), start: range.startOffset,
-            block: owner.dataset.blockIndex } : null;
-    };
-    return anchors.map(anchor => runtimes.map(runtime => place(runtime, anchor)));
-}"""
-
-
-def test_comments_are_placed_as_0291_places_them_where_no_section_splits(
-    course_browser: Browser, project: Path
-) -> None:
-    # The placement rule must stay 0.29.1's wherever this build renders the same sections:
-    # unique matches placed in place, repeated quotes with the same context left unplaced, an
-    # edited passage never moved to a copy elsewhere, and a block found again by its title.
-    from documents import content_file
-
-    from tum_mcp.course.app.build import build
-
-    blocks = [
-        {
-            "kind": "text",
-            "key": "one",
-            "title": "Example one",
-            "paragraphs": [LEAD_IN, "Compute the bound."],
-            "points": [],
-        },
-        # Titled by its own term, it continues "Example one" in both builds.
-        {
-            "kind": "definition",
-            "key": "bound",
-            "title": "Bound",
-            "term": "Bound",
-            "statement": "An upper limit.",
-        },
-        {
-            "kind": "text",
-            "key": "again",
-            "paragraphs": [LEAD_IN, "Compute the bound.", "Explain."],
-            "points": [],
-        },
-        {
-            "kind": "text",
-            "key": "two",
-            "title": "Example two",
-            "paragraphs": [LEAD_IN, "Compute the bound.", "Explain."],
-            "points": [],
-        },
-    ]
-    _rebuild_with_blocks(project, blocks)
-    runtime = project / "app/runtime/comments"
-    legacy = Path(__file__).parents[1] / "fixtures/course_app/anchors-0.29.1.mjs"
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-            page = context.new_page()
-            (runtime / legacy.name).write_bytes(legacy.read_bytes())
-            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
-            expect(page.get_by_text("Explain.").first).to_be_visible()
-            # Anchors as both runtimes save them: each copy, the definition, and one passage
-            # running from a body into the definition below it.
-            anchors = page.evaluate(
-                """async () => {
-                const runtimes = [await import('./runtime/comments/anchors-0.29.1.mjs'),
-                    await import('./runtime/comments/anchors.mjs')];
-                const { default: data } = await import('./data.mjs');
-                const root = document.querySelector('.commented-reading > div');
-                const unit = data.units.find(unit => unit.key === 'graphs');
-                const copies = [...root.querySelectorAll('p')]
-                    .filter(p => p.textContent === 'Compute the bound.');
-                const whole = [...copies, root.querySelector('[data-block="bound"] dd')];
-                const ranges = whole.map(element => {
-                    const range = document.createRange();
-                    range.selectNodeContents(element); return range;
-                });
-                const across = document.createRange();
-                across.setStart(copies[0].firstChild, 8);
-                across.setEnd(root.querySelector('[data-block="bound"] dt').firstChild, 5);
-                ranges.push(across);
-                return ranges.map(range => runtimes.map(runtime =>
-                    runtime.selectedPassage(root, unit, range).anchor));
-            }"""
-            )
-            assert all(legacy_anchor == anchor for legacy_anchor, anchor in anchors)
-            saved = [anchor for _, anchor in anchors]
-            # Found again by its title after the saved block index went stale.
-            saved.append({**saved[0], "block_index": 0})
-            first = page.evaluate(PLACE_WITH_BOTH, saved)
-            path = content_file(project, "study")
-            content = json.loads(path.read_bytes())
-            unit = next(item for item in content["units"] if item["key"] == "graphs")
-            edited = {block.get("key"): block for block in unit["blocks"]}
-            # The second copy gets a twin with its context; the third copy is edited away.
-            edited["again"]["paragraphs"] += [LEAD_IN, "Compute the bound.", "Explain."]
-            edited["two"]["paragraphs"][1] = "Compute the lower bound."
-            path.write_text(json.dumps(content))
-            build(project, publish=False)
-            (runtime / legacy.name).write_bytes(legacy.read_bytes())
-            page.reload()
-            expect(page.get_by_text("Compute the lower bound.")).to_be_visible()
-            page.wait_for_load_state("networkidle")
-            later = page.evaluate(PLACE_WITH_BOTH, saved)
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
-    for legacy_place, place in first + later:
-        assert place == legacy_place
-    placed = [place for _, place in first]
-    assert [item and item["text"] for item in placed] == [
-        "Compute the bound.",
-        "Compute the bound.",
-        "Compute the bound.",
-        "An upper limit.",
-        "the bound.Bound",
-        "Compute the bound.",
-    ]
-    # The second copy now has a twin with the same context; the third was edited away.
-    assert [item and item["text"] for _, item in later] == [
-        "Compute the bound.",
-        None,
-        None,
-        "An upper limit.",
-        "the bound.Bound",
-        "Compute the bound.",
-    ]
+    assert labels == ["1 comment on Intro section", "1 comment on Problems and metrics"]
+    assert requests == []
 
 
 def test_the_outline_shows_a_heading_with_math_once(course_browser: Browser, project: Path) -> None:

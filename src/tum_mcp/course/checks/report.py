@@ -44,7 +44,6 @@ from tum_mcp.course.content.study import (
     declared_meanings,
     has_visual,
     line_span,
-    opens_section,
 )
 from tum_mcp.course.content.terms import TermList
 from tum_mcp.course.project.models import StudyState
@@ -755,8 +754,11 @@ def _instance_before(blocks: tuple[Block, ...]) -> bool:
             return True
         if opened:
             return False
-        # A walkthrough's title names its run; it does not open a section.
+        # A walkthrough's title names its run, so it ends no look-back; a definition titled
+        # apart from its term shows a heading the reader sees as a new topic.
         opened = bool(block.title) and block.kind != "walkthrough"
+        if isinstance(block, DefinitionBlock) and block.title == block.term:
+            opened = False
     return False
 
 
@@ -774,10 +776,10 @@ def _words(value: JsonValue) -> int:
 
 
 def _sections(blocks: tuple) -> list[tuple[str, list]]:
-    """Blocks grouped as the app shows them: a block that opens a section and the ones after it."""
+    """Blocks grouped as the app shows them: a titled block and the untitled ones after it."""
     sections: list[tuple[str, list]] = []
     for block in blocks:
-        if opens_section(block) or not sections:
+        if block.kind != "definition" and block.title or not sections:
             sections.append((block.key or _name(block), [block]))
         else:
             sections[-1][1].append(block)
@@ -1130,15 +1132,7 @@ def _prose_block_flags(location: str, block: Block, flag: Flag) -> None:
 
 def _unworked_flags(item: str, blocks: tuple[Block, ...], flag: Flag) -> None:
     """A computed result stated in a section that shows no working."""
-    groups: list[tuple[str, list]] = []
     for section, members in _sections(blocks):
-        # A definition that opens its own section used to render inside the passage before
-        # it, so working after it still counts for that passage, as it did before.
-        if groups and isinstance(members[0], DefinitionBlock):
-            groups[-1][1].extend(members)
-        else:
-            groups.append((section, list(members)))
-    for section, members in groups:
         if any(stepped(block) or block.kind in {"code", "derivation"} for block in members):
             continue
         results = [

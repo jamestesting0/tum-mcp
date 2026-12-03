@@ -1,10 +1,7 @@
 """Course-local comments with confined private writes and compare-and-swap updates."""
 
 import json
-import re
-from collections.abc import Callable
 from datetime import UTC, datetime
-from functools import cache
 from pathlib import Path
 from typing import assert_never
 
@@ -25,11 +22,6 @@ from tum_mcp.course.app.comment_models import (
     Operation,
     SetStatus,
 )
-from tum_mcp.course.content.exam import ExamContent, variant_revision
-from tum_mcp.course.content.exam_data import read_exam
-from tum_mcp.course.content.exercise_data import read_exercises
-from tum_mcp.course.content.exercises import ExerciseContent, exercise_revision
-from tum_mcp.course.content.study import Block, DefinitionBlock, opens_section
 from tum_mcp.course.project.store import (
     Write,
     apply,
@@ -42,111 +34,19 @@ from tum_mcp.course.project.store import (
 from tum_mcp.errors import CampusError, Code
 
 LIMIT = 2 * 1024 * 1024
-# A field numbered by reading section: statement:2, block:0, solution-note:1 or step:block:0.
-SECTION_FIELD = re.compile(
-    r"(?:(?P<step>[^:]+):)?(?P<kind>statement|block|solution-note):(?P<number>\d+)"
-)
-# Marks a field whose passage cannot be told. No passage has it, so its comment stays unplaced.
-UNPLACED = " (development build)"
 
 
-def _section_numbers(blocks: tuple[Block, ...]) -> list[str]:
-    """This build's number for each reading section of `blocks`, in page order, as
-    sectionField in the app's comments/anchors.mjs gives it: a section that a definition
-    titled apart from its term opens after the first is numbered after the one above (1+1)."""
-    numbers: list[str] = []
-    number, split = -1, 0
-    for position, block in enumerate(blocks):
-        if position and not opens_section(block):
-            continue
-        if number >= 0 and isinstance(block, DefinitionBlock):
-            split += 1
-        else:
-            number, split = number + 1, 0
-        numbers.append(f"{number}+{split}" if split else str(number))
-    return numbers
-
-
-def _development_field(
-    anchor: dict[str, object],
-    exercises: Callable[[], ExerciseContent | None],
-    exam: Callable[[], ExamContent | None],
-) -> object:
-    """The field of an anchor the development build saved with version 2, as this build
-    numbers it. That build numbered every reading section of an exercise or a guided exam
-    question in order, so such a number is converted from the item's blocks, while the item
-    is unchanged since. When its passage cannot be told, the field is marked unplaced."""
-    field, view = anchor.get("field"), anchor.get("view")
-    if not isinstance(field, str) or view not in {"exercises", "exam"}:
-        return field
-    found = SECTION_FIELD.fullmatch(field)
-    if found is None:
-        return field
-    kind, blocks = found["kind"], None
-    if view == "exercises":
-        step = anchor.get("step_key")
-        # Statement and solution-note sections are an exercise's own; block sections a step's.
-        if found["step"] is not None or (kind == "block") != (step is not None):
-            return field
-        content = exercises()
-        exercise = next(
-            (
-                item
-                for group in (content.sets if content else ())
-                if group.key == anchor.get("set_key")
-                for item in group.exercises
-                if item.key == anchor.get("exercise_key")
-            ),
-            None,
-        )
-        if exercise and exercise_revision(exercise) == anchor.get("exercise_revision"):
-            if kind == "statement":
-                blocks = exercise.statement
-            elif kind == "solution-note":
-                blocks = exercise.solution.notes
-            else:
-                blocks = next((item.blocks for item in exercise.steps if item.key == step), None)
-    else:
-        # A guided question shows its step blocks and solution notes as an exercise does. Its
-        # statement, and a mock paper's, has one passage per block in both builds.
-        item_key, step = anchor.get("item_key"), found["step"]
-        if not (isinstance(item_key, str) and item_key.startswith("question:")) or (
-            kind == "statement" or (kind == "block") != (step is not None)
-        ):
-            return field
-        paper = exam()
-        questions = [
-            (variant, question)
-            for sitting in (paper.sittings if paper else ())
-            for variant in sitting.variants
-            for question in variant.questions
-            if question.key == item_key.removeprefix("question:")
-        ]
-        if len(questions) == 1 and variant_revision(questions[0][0]) == anchor.get("item_revision"):
-            question = questions[0][1]
-            if kind == "solution-note":
-                blocks = question.solution.notes if question.solution else None
-            elif question.guidance:
-                blocks = next(
-                    (item.blocks for item in question.guidance.steps if item.key == step), None
-                )
-    numbers, number = _section_numbers(blocks) if blocks else [], int(found["number"])
-    if number < len(numbers) and found.start("number") + len(numbers[number]) <= 100:
-        return field[: found.start("number")] + numbers[number]
-    return (field + UNPLACED)[-100:]
-
-
-def _without_development_versions(root: Path, before: bytes) -> bytes:
+def _without_development_versions(before: bytes) -> bytes:
     """The comment file without the "version" that a development build between 0.29.1 and
     this one saved on section, exercise and exam anchors. 0.29.1 rejects that field, so it is
-    never written back. A file holding no such version, or not readable as comments, is
-    returned as it is, for validation to accept or report."""
+    never written back; the anchor is otherwise read as saved. A file holding no such version,
+    or not readable as comments, is returned as it is, for validation to accept or report."""
     try:
         document = json.loads(before)
         anchors = [comment["anchor"] for comment in document.get("comments", [])]
     except (ValueError, TypeError, KeyError, AttributeError):
         return before
-    legacy: list[dict[str, object]] = [
+    legacy = [
         anchor
         for anchor in anchors
         if isinstance(anchor, dict)
@@ -156,10 +56,8 @@ def _without_development_versions(root: Path, before: bytes) -> bytes:
     ]
     if not legacy:
         return before
-    exercises, exam = cache(lambda: read_exercises(root)), cache(lambda: read_exam(root))
     for anchor in legacy:
-        if anchor.pop("version") == 2:
-            anchor["field"] = _development_field(anchor, exercises, exam)
+        del anchor["version"]
     return json.dumps(document).encode()
 
 
@@ -172,7 +70,7 @@ def _read(root: Path) -> tuple[Comments, bytes | None]:
     before = read_bytes(path)
     try:
         document = (
-            Comments.model_validate_json(_without_development_versions(root, before))
+            Comments.model_validate_json(_without_development_versions(before))
             if before is not None
             else Comments(course_identity=identity)
         )

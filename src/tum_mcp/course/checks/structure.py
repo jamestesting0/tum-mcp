@@ -24,7 +24,6 @@ from tum_mcp.course.content.study import (
     DiagramBlock,
     StudyContent,
     TextBlock,
-    opens_section,
     term_markers,
 )
 from tum_mcp.course.lecture.content import LectureContent
@@ -250,7 +249,7 @@ def _study_map(
                 "item": f"study/{unit.key}",
                 "title": unit.title,
                 "path": list(unit.path),
-                "sections": sum(1 for block in unit.blocks if opens_section(block)),
+                "sections": sum(1 for block in unit.blocks if block.title),
                 "headings": _headings(unit.blocks),
                 "defines": sorted(_defined(unit.blocks)),
                 **(
@@ -362,7 +361,9 @@ def _defined(blocks: tuple[Block, ...]) -> set[str]:
 
 def _headings(blocks: tuple[Block, ...]) -> list[dict[str, JsonValue]]:
     return [
-        {"title": block.title, "level": block.level} for block in blocks if opens_section(block)
+        {"title": block.title, "level": block.level}
+        for block in blocks
+        if block.title and block.kind != "definition"
     ]
 
 
@@ -394,11 +395,11 @@ def _source_order(content: StudyContent, flag: Flag) -> None:
 
 
 def _sections(blocks: tuple[Block, ...]) -> list[int]:
-    """The section each block shows in: a titled block opens one, and a definition titled with
-    its term appears inside the passage before it, so that passage may already mark the term."""
+    """The section each block shows in: a titled block opens one, and a definition appears
+    inside the passage before it, so the passage that introduces a term may already mark it."""
     sections, current = [], 0
     for position, block in enumerate(blocks):
-        if position and opens_section(block):
+        if position and block.title and not isinstance(block, DefinitionBlock):
             current += 1
         sections.append(current)
     return sections
@@ -415,10 +416,8 @@ def forward_terms(content: StudyContent) -> list[dict[str, JsonValue]]:
 
 
 def _forward_terms(content: StudyContent, flag: Flag) -> None:
-    # A definition that opens its own section used to render inside the passage before it,
-    # so that passage may still mark its term, as it could before the definition had a heading.
     taught = {
-        block.term.casefold(): (index, section - (section > 0 and opens_section(block)), unit.title)
+        block.term.casefold(): (index, section, unit.title)
         for index, unit in enumerate(content.units)
         for block, section in zip(unit.blocks, _sections(unit.blocks), strict=True)
         if isinstance(block, DefinitionBlock)
