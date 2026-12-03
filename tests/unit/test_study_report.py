@@ -1679,6 +1679,43 @@ def test_guide_prose_that_is_exactly_a_part_label_is_still_maths() -> None:
     assert owner in typed("θ")
 
 
+def test_a_part_named_with_its_instruction_is_still_checked_as_prose() -> None:
+    # Release gate: a part may be named with its instruction, "(a) Compute δ for i = 0.", which
+    # also titles its statement heading; exempting it as a label hid that prose from
+    # plain_math and markdown_markup. Only a bare identifier is exempt.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+
+    def found(name: str) -> tuple[int, set[str]]:
+        exercise["parts"] = [name]
+        exercise["part_blocks"] = {name: "part-a"}
+        exercise["statement"][1:] = [
+            {
+                "kind": "text",
+                "key": "part-a",
+                "title": name,
+                "sources": [source],
+                "paragraphs": ["Use the four readings."],
+            }
+        ]
+        exercise["solution"]["answers"] = [exercise["solution"]["answers"][0] | {"label": name}]
+        exercise["steps"] = exercise["steps"][:1]
+        exercise["steps"][0]["part"] = name
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        typed = sum(
+            int(str(f["detail"]).split(" ", 1)[0]) for f in flags if f["flag"] == "plain_math"
+        )
+        return typed, {str(f["flag"]) for f in flags}
+
+    # The fixture already types some maths as plain text; a bare label adds none, while the
+    # same label inside an instruction is counted in each field that shows it.
+    bare, _ = found("δ")
+    named, _ = found("(a) Compute δ for i = 0.")
+    assert named > bare
+    assert "markdown_markup" in found("(a) **Estimate the cost**.")[1]
+
+
 def test_guide_working_is_checked_but_a_released_statement_keeps_its_words() -> None:
     guided = exercises()
     exercise = guided["sets"][0]["exercises"][0]

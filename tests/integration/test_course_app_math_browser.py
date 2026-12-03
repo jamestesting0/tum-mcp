@@ -462,3 +462,34 @@ def test_variables_open_their_meaning_by_click_and_keyboard(
     expect(page.locator(".symbol-bubble")).to_contain_text("the Hadamard gate")
     page.close()
     assert errors == []
+
+
+def test_a_style_switch_is_never_cut_from_the_rest_of_its_group(
+    course_browser: Browser, example_url: str
+) -> None:
+    # Release gate: cutting "(\scriptstyle a \quad b^2)" after its \quad set b^2 in display
+    # style, and "(\rm x \quad y)" set y in italics; a part with a style switch stays whole.
+    with course_browser.new_page(viewport={"width": 1280, "height": 900}) as page:
+        page.goto(example_url + "#study/components/content")
+        expect(page.locator(".tex-equation .katex").first).to_be_visible()
+        styled = page.evaluate(
+            """async cases => {
+              const { texElement } = await import('./runtime/reading/mathml.mjs');
+              return cases.map(([latex, glyph]) => {
+                const box = document.createElement('div'); document.body.append(box);
+                box.append(texElement(latex, { display: true }));
+                const whole = document.createElement('div'); document.body.append(whole);
+                katex.render(`\\\\displaystyle ${latex}`, whole, { throwOnError: true });
+                const font = root => {
+                  const node = [...root.querySelectorAll('.katex-html *')]
+                    .find(item => item.childElementCount === 0 && item.textContent === glyph);
+                  const style = getComputedStyle(node);
+                  return `${style.fontStyle} ${style.fontSize} ${style.fontFamily}`;
+                };
+                return [font(box), font(whole)];
+              });
+            }""",
+            [[r"(\scriptstyle a \quad b^2), c \quad d", "b"], [r"(\rm x \quad y), z \quad w", "y"]],
+        )
+    for split, whole in styled:
+        assert split == whole

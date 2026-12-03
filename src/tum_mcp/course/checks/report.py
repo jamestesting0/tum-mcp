@@ -2609,13 +2609,25 @@ def _prose(value: JsonValue, item: str = "") -> Iterator[tuple[str, str]]:
             return
 
 
+PART_LABEL_CHARS = 8
+
+
+def _bare_label(part: str) -> bool:
+    """A part name that is only an identifier, such as (a), δ, ΔT or 2.1.3."""
+    name = part.strip()
+    return 0 < len(name.strip("()")) <= PART_LABEL_CHARS and not any(c.isspace() for c in name)
+
+
 def _without_part_labels(exercise: dict[str, JsonValue]) -> dict[str, JsonValue]:
     """The exercise without the fields that render its part labels (δ, ΔT), the sheet's names
     for its parts: the parts, each step's part, each answer's label and the titles of the
     statement headings the parts start at. The same label typed anywhere else is prose."""
     parts = exercise["parts"]
+    # Only a bare identifier is a label; a part named with its instruction is prose.
     labels: set[object] = (
-        {part for part in parts if isinstance(part, str)} if isinstance(parts, list) else set()
+        {part for part in parts if isinstance(part, str) and _bare_label(part)}
+        if isinstance(parts, list)
+        else set()
     )
     mapped = exercise.get("part_blocks")
     headings: set[object] = set(mapped.values()) if isinstance(mapped, dict) else set()

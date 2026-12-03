@@ -1556,7 +1556,11 @@ def _unchanged_part(item: ReviewItem, asked: dict, answer: dict) -> tuple[dict, 
             findings.append(raw)
             continue
         also = raw.get("also", [])
-        if not isinstance(also, list) or any(not isinstance(link, str) for link in also):
+        if (
+            not isinstance(also, list)
+            or any(not isinstance(link, str) for link in also)
+            or not isinstance(raw.get("check"), str)
+        ):
             # Kept as answered, so recording reports it for the checker to repair.
             findings.append(raw | {ANSWER_INDEX: index})
             continue
@@ -1650,8 +1654,12 @@ def _record_item(
         problems.append({"item": key, "kind": kind, "id": identifier, "message": message})
 
     for index, raw in enumerate(answer.get("findings", [])):
+        if not isinstance(raw, dict):
+            problem("finding", str(index), f"{key}: finding {index} must be an object.")
+            continue
         position = str(raw.get(ANSWER_INDEX, index))
-        check = checks.get(raw.get("check", ""))
+        check_id = raw.get("check", "")
+        check = checks.get(check_id) if isinstance(check_id, str) else None
         location = str(raw.get("location", ""))
         quote = str(raw.get("quote", ""))
         if check is None:

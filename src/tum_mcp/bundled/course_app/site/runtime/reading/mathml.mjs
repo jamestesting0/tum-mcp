@@ -203,6 +203,7 @@ export function formulaParts(latex) {
 // part is cut only when `readsAlike(part, pieces)` finds its pieces read exactly as the whole
 // part did; otherwise (a ~ or \ space at the cut, an infix \over, a cut KaTeX rejects) it
 // stays whole.
+const STYLE_SWITCH = /\\(?:rm|bf|it|sf|tt|cal|mit|frak|bold|displaystyle|textstyle|scriptstyle|scriptscriptstyle|tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge|color|rmfamily|bfseries|itshape|sffamily|ttfamily|mdseries|upshape|normalfont)(?![A-Za-z])/;
 function relationPieces(latex, readsAlike) {
   const bounds = []; let depth = 0, after = 0;
   for (const { 0: token, index } of latex.matchAll(/\\(?:[A-Za-z]+|.)|./gs)) {
@@ -223,7 +224,10 @@ function relationPieces(latex, readsAlike) {
     }
     const text = latex.slice(from, part.to).trim();
     if (text) cuts.push({ latex: text, gap: part.gap, spoken: true, relation: next });
-    if (next === relation || readsAlike(part.latex, cuts.map(cut => cut.latex))) { pieces.push(...cuts); relation = next; }
+    // A style switch such as \rm or \scriptstyle reaches to the end of its group, so a cut
+    // after it would end its scope early and change how the rest is set.
+    const switched = STYLE_SWITCH.test(part.latex);
+    if (next === relation || (!switched && readsAlike(part.latex, cuts.map(cut => cut.latex)))) { pieces.push(...cuts); relation = next; }
     else pieces.push({ latex: part.latex, gap: part.gap, spoken: true, relation });
     if (bounds.some(bound => bound.at >= part.to && bound.at < part.next)) relation++;
   }

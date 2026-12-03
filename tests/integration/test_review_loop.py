@@ -2664,3 +2664,27 @@ def test_a_changed_pending_verdict_that_is_not_an_object_is_refused_for_repair(
 
     with pytest.raises(loop.AnswerError):
         loop.record(project, response, "fresh")
+
+
+@pytest.mark.parametrize("shape", ["number", "check-list", "scalar-verdict"])
+def test_a_changed_item_with_a_malformed_finding_is_refused_for_repair(
+    project: Path, shape: str
+) -> None:
+    # Release gate: on a changed item, a finding of 17, a finding whose check is a list and a
+    # finding linked to a verdict given as a string crashed recording instead of being
+    # reported for the checker to repair.
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    key = packet["items"][0]["item"]
+    response = answer(packet, fail={key: "clarity.one_reading"})
+    item = response["items"][0]
+    if shape == "number":
+        item["findings"][0] = 17
+    elif shape == "check-list":
+        item["findings"][0]["check"] = []
+    else:
+        item["checks"]["clarity.one_reading"] = "fail"
+    edit_first_block(project)
+
+    with pytest.raises(loop.AnswerError):
+        loop.record(project, response, "fresh")
