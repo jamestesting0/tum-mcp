@@ -4,6 +4,11 @@ A figure earns its place when the student understands the idea faster from it th
 text. It shows one message, such as "the agent sees only its own room". Leave out
 everything that does not serve that message.
 
+A picture taken from a source page is cropped with `tum-mcp study figure`
+([representations](representations.md)), which records the crop; `study report` flags an image
+without that record (`figure_without_provenance`); an image that is not a page crop, such
+as a generated drawing, needs no record.
+
 ## Workflow
 
 Shapes come first and labels last: placing both at once makes every move break something
