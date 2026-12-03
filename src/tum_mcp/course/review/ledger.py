@@ -51,7 +51,8 @@ class Finding(Frozen):
     fix: Text
     score: Literal[1, 2] = 2
     source: Literal["checker", "user", "report"] = "checker"
-    status: Literal["open", "fixed", "verified", "reopened", "rejected", "kept"] = "open"
+    # advice: a verify pass found it outside the blocks it judged; it does not hold the gate.
+    status: Literal["open", "fixed", "verified", "reopened", "rejected", "kept", "advice"] = "open"
     reason: Text | None = None
     opened: int = Field(ge=0)
     closed: int | None = None

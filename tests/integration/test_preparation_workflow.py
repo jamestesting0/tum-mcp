@@ -395,10 +395,11 @@ def test_prepared_review_uses_current_build_and_scope(project: Path) -> None:
 
     target = scope["demands"][0]["target"]
     old_reason = target["reason"]
-    target["reason"] = "A changed mapping makes the packet stale."
+    target["reason"] = "A changed mapping leaves the packet's coverage verdicts stale."
     write(path, scope)
-    with pytest.raises(CampusError, match="content changed since the packet"):
-        loop.record(project, answer(sent[0]), "fresh")
+    loop.record(project, answer(sent[0]), "fresh")
+    kept = loop.load(project).record("study/graphs").checks
+    assert not [c for c in kept if c.startswith("coverage.") or c == "correctness.source_match"]
     target["reason"] = old_reason
     write(path, scope)
     for packet in sent:

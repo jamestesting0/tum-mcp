@@ -29,8 +29,8 @@ def test_a_changed_check_version_invalidates_an_unchanged_content_verdict(
 @pytest.mark.parametrize(
     ("template", "fields"),
     [
-        (runner.PROMPT, {"packet"}),
-        (runner.REPAIR_PROMPT, {"packet", "answer", "problems"}),
+        (runner.PROMPT, {"packet", "tools"}),
+        (runner.REPAIR_PROMPT, {"packet", "answer", "problems", "tools"}),
         (runner.PLAN_PROMPT, {"packet"}),
     ],
     ids=["review", "repair", "plan"],

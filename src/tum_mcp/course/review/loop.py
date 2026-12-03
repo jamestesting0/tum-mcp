@@ -70,6 +70,8 @@ REPAIR_GUIDANCE = (
     "Judge each listed check on the changed blocks and how they fit the surrounding "
     "passages; read the rest as context, "
     "not for a second review. "
+    "Locate a defect a change causes at the changed block, quoting its text: a new finding "
+    "on another block is stored as advice when its check was already judged there. "
     "Read every changed block against its cited source pages and the reference selection. "
     "A finding demanding an added worked example must name the decision the existing runs "
     "cannot show; otherwise it is not a defect."
@@ -575,8 +577,10 @@ def start(
 CONCEPT_CHECK = "intuition.concepts_instanced"
 
 
-def _concepts(root: Path, item: ReviewItem) -> list[dict[str, JsonValue]]:
-    """Keep selected examples beside the actual block that is meant to teach each one."""
+def _concepts(
+    root: Path, item: ReviewItem, lines: list[tuple[str, str]]
+) -> list[dict[str, JsonValue]]:
+    """Point selected examples at the actual block that is meant to teach each one."""
     plan = read_plan(root, item.key)
     return [
         {"name": c.name, "kind": c.kind, "instance": c.instance, "blocks": list(c.blocks)}
@@ -585,7 +589,7 @@ def _concepts(root: Path, item: ReviewItem) -> list[dict[str, JsonValue]]:
                 "example": c.example.model_dump(mode="json"),
                 "example_block": next(
                     (
-                        {"location": f"blocks[{index}]", "content": block}
+                        {"location": f"blocks[{index}]", "lines": _line_range(lines, index)}
                         for index, block in enumerate(item.value.get("blocks", []))
                         if block.get("key") == c.example.block
                     ),
@@ -599,8 +603,54 @@ def _concepts(root: Path, item: ReviewItem) -> list[dict[str, JsonValue]]:
     ]
 
 
-def _passages(item: ReviewItem) -> list[dict[str, str]]:
-    return [{"path": path, "text": text} for path, text in item.passages()]
+# Leaves that name nodes, cells or layout rather than text a student reads. In the FAI round
+# they were most of the 5,822 passages of one lesson. Quotes are still checked against all.
+STRUCTURE = frozenset(
+    {
+        "start",
+        "end",
+        "shape",
+        "layout",
+        "state_labels",
+        "active",
+        "frontier",
+        "visited",
+        "cutoff",
+        "discarded",
+        "visible_nodes",
+        "grid",
+        "cell",
+        "mark",
+    }
+)
+
+
+def _passages(item: ReviewItem) -> list[tuple[str, str]]:
+    return [
+        (path, text)
+        for path, text in item.passages()
+        if re.sub(r"\[\d+\]", "", path.rsplit(".", 1)[-1]) not in STRUCTURE
+    ]
+
+
+def _passages_name(key: str) -> str:
+    return private_name(Path("."), f"review/passages/{key}.txt")
+
+
+def _passage_file(lines: list[tuple[str, str]]) -> bytes:
+    """One passage per line, path and text split by a tab; the text is escaped as in a JSON
+    string, so a checker can page and search it and copy it into its answer unchanged."""
+    # JSON leaves these two line separators unescaped; line readers would split on them.
+    separators = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029"})
+    return "".join(
+        f"{path}\t{json.dumps(text, ensure_ascii=False)[1:-1].translate(separators)}\n"
+        for path, text in lines
+    ).encode()
+
+
+def _line_range(lines: list[tuple[str, str]], index: int) -> list[int]:
+    numbers = [n for n, (path, _) in enumerate(lines, 1) if path.startswith(f"blocks[{index}].")]
+    return [numbers[0], numbers[-1]] if numbers else []
 
 
 def _snapshot_name(key: str) -> str:
@@ -617,6 +667,28 @@ def _changed(root: Path, item: ReviewItem) -> list[str]:
         for block in seen.keys() | item.blocks.keys()
         if seen.get(block) != item.blocks.get(block)
     )
+
+
+def _settled(root: Path, item: ReviewItem, record: ItemRecord, changed: list[str]) -> list[str]:
+    """The checks a verify pass asks again only because blocks in `changed` were edited: each
+    had a pass or fail of its version that the reviewed blocks still match. A new finding
+    outside the changed blocks is advice only for these. A check judged afresh (uncertain, a
+    new version or preparation) has nothing settled, and neither has an edit to list order,
+    glossary, plan or answer key, which no finding's block can name."""
+    body = read_bytes(confined(root, _snapshot_name(item.key)))
+    if body is None or not changed or any(block.startswith("@") for block in changed):
+        return []
+    if {"teaching-plan", "answer-key"} & set(changed):
+        return []
+    then = replace(item, blocks=json.loads(body))
+    return [
+        check.id
+        for check in registry.judged(item.profile)
+        if (verdict := record.checks.get(check.id)) is not None
+        and verdict.verdict != "uncertain"
+        and verdict.version == check.version
+        and verdict.fingerprint == covered(then, verdict.covers, check.id)
+    ]
 
 
 def _cited(value: object, found: set[str]) -> set[str]:
@@ -885,6 +957,9 @@ def _packets(
     sheets = current_sheets(context.root) if context.visuals else {}
     read_digest = _digest_reader(context.root)
     groups: dict[str, list[dict[str, JsonValue]]] = {}
+    writes: list[Write] = []
+    # The size of each item's passage file: what its checker reads besides the packet.
+    sizes: dict[str, int] = {}
     for key in state.scope:
         if key not in context.items:
             continue
@@ -894,6 +969,12 @@ def _packets(
             tasks["needs"] = [check.id for check in registry.judged(item.profile)]
         if not (tasks["needs"] or tasks["verify"] or tasks["visuals"] or tasks["rule"]):
             continue
+        lines = _passages(item)
+        name = _passages_name(key)
+        changed = _changed(context.root, item)
+        body = _passage_file(lines)
+        writes.append(Write(name, read_bytes(confined(context.root, name)), body))
+        sizes[key] = len(body)
         groups.setdefault(item.profile, []).append(
             {
                 "item": key,
@@ -907,6 +988,7 @@ def _packets(
                             "cutoff": context.preparation.cutoff,
                             "demands": context.preparation.items[key],
                             "item_order": list(state.scope),
+                            "fingerprint": item.preparation,
                         }
                     }
                     if context.preparation
@@ -948,28 +1030,34 @@ def _packets(
                     )
                     for flag in context.flags_by_item.get(key, [])
                 ],
-                "changed": _changed(context.root, item),
+                "changed": changed,
+                # Fixed at packet time: recording a split batch replaces the block snapshot.
+                **(
+                    {"settled": _settled(context.root, item, record, changed)}
+                    if verify and key not in full_items
+                    else {}
+                ),
                 "answer_key": next(
                     (entry for entry in context.answer_keys if entry["item"] == key), None
                 ),
                 "digests": _digests(context.root, item.value, read_digest),
                 "source_pages": _page_evidence(context.root, item.value),
                 **_study_context(context, item),
-                "concepts": _concepts(context.root, item),
-                "blocks": sorted(item.blocks),
-                "passages": _passages(item),
+                "concepts": _concepts(context.root, item, lines),
+                # Block fingerprints as written, so an answer survives edits to other blocks.
+                "blocks": dict(sorted(item.blocks.items())),
+                "passages": {"path": name, "lines": len(lines)},
                 **({"evidence": item.evidence} if item.evidence else {}),
                 **({"annotations": item.annotations} if item.annotations else {}),
             }
         )
     packets: list[str] = []
-    writes: list[Write] = []
     for profile, entries in groups.items():
         batch: list[dict[str, JsonValue]] = []
         size = verdicts = 0
         batches: list[list[dict[str, JsonValue]]] = []
         for entry in entries:
-            length = len(json.dumps(entry["passages"]))
+            length = sizes[entry["item"]]
             asked = sum(len(entry[task]) for task in ("needs", "verify", "visuals", "rule"))
             if batch and (size + length > PACKET_CHARS or verdicts + asked > PACKET_VERDICTS):
                 batches.append(batch)
@@ -993,7 +1081,7 @@ def _packets(
             ]
             # An item longer than one packet's text leaves less room per verdict, so it is
             # asked fewer checks at a time (a 125 KB pattern lost verdicts at 30).
-            length = len(json.dumps(items[0]["passages"]))
+            length = sizes[items[0]["item"]]
             limit = max(
                 PACKET_VERDICTS // 3, PACKET_VERDICTS * PACKET_CHARS // max(length, PACKET_CHARS)
             )
@@ -1155,6 +1243,14 @@ def _at(passages: list[tuple[str, str]], location: str) -> list[tuple[str, str]]
     return [(path, text) for path, text in passages if path == location]
 
 
+def _located(passages: list[tuple[str, str]], quote: str, location: str) -> str | None:
+    """Where a quote is: at its given location, else in the one passage that holds it."""
+    if quoted(quote, _at(passages, location)):
+        return location
+    matches = [path for path, text in passages if quoted(quote, [(path, text)])]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _block(item: ReviewItem, location: str) -> str:
     head = location.split(".", 1)[0]
     if "[" in head:
@@ -1211,7 +1307,8 @@ def record(
     asked = {entry["item"]: entry for entry in packet["items"]}
     problems: list[dict[str, str]] = []
     opened = resolved = 0
-    recorded_items = set()
+    # The blocks each recorded item was reviewed as: a later verify pass asks what changed since.
+    reviewed: dict[str, dict[str, str]] = {}
     if partial:
         for key, entry in asked.items():
             previous = context.record(key)
@@ -1241,8 +1338,10 @@ def record(
                 }
             )
             continue
-        item = context.items.get(key)
-        if item is None or packet_fingerprint(item) != asked[key]["fingerprint"]:
+        item, entry = context.items.get(key), asked[key]
+        changed = item is not None and packet_fingerprint(item) != entry["fingerprint"]
+        # A packet written before block fingerprints were kept cannot tell which verdicts hold.
+        if item is None or (changed and not isinstance(entry["blocks"], dict)):
             problems.append(
                 {
                     "item": key,
@@ -1252,8 +1351,10 @@ def record(
                 }
             )
             continue
-        recorded = _record_item(context, item, asked[key], answer, number, provenance, problems)
-        recorded_items.add(key)
+        if changed:
+            entry, answer = _unchanged_part(item, entry, answer)
+        recorded = _record_item(context, item, entry, answer, number, provenance, problems)
+        reviewed[key] = entry["blocks"] if changed else item.blocks
         opened += recorded[0]
         resolved += recorded[1]
     missing = sorted(set(asked) - {answer.get("item") for answer in answers.get("items", [])})
@@ -1288,9 +1389,9 @@ def record(
                 Write(
                     name,
                     read_bytes(confined(context.root, name)),
-                    json.dumps(context.items[key].blocks, sort_keys=True).encode(),
+                    json.dumps(blocks, sort_keys=True).encode(),
                 )
-                for key in recorded_items
+                for key, blocks in reviewed.items()
                 for name in (_snapshot_name(key),)
             ),
             _state_write(
@@ -1301,6 +1402,74 @@ def record(
     if problems:
         raise AnswerError(problems)
     return {"recorded": sorted(asked), "opened": opened, "resolved": resolved}
+
+
+def _unchanged_part(item: ReviewItem, asked: dict, answer: dict) -> tuple[dict, dict]:
+    """What still holds of an answer whose item changed after its packet was written: verdicts
+    whose covered blocks kept their fingerprints, and findings and fixes on unchanged blocks.
+    Rulings and visual scores cover the whole item. The rest is asked again by review verify."""
+    then = replace(
+        item,
+        blocks=asked["blocks"],
+        annotations=asked.get("annotations", {}),
+        preparation=(asked.get("preparation") or {}).get("fingerprint"),
+    )
+    checks = {check.id: check for check in registry.judged(item.profile)}
+    given = answer.get("checks", {})
+    passages = item.passages()
+
+    def same(block: str) -> bool:
+        return then.blocks.get(block) == item.blocks.get(block)
+
+    # Locations are packet-time indices; a block inserted ahead shifts them, so each quote is
+    # found again in the current passages.
+    findings, dropped = [], set()
+    for raw in answer.get("findings", []):
+        location = _located(passages, str(raw.get("quote", "")), str(raw.get("location", "")))
+        if location is not None and same(_block(item, location)):
+            findings.append(raw | {"location": location})
+        else:
+            dropped.update((raw.get("check"), *(raw.get("also") or ())))
+    replies = {}
+    needs = []
+    for check_id in asked["needs"]:
+        reply = given.get(check_id) or {}
+        covers = (
+            tuple(reply.get("covers") or ("*",)) if checks[check_id].scope == "block" else ("*",)
+        )
+        # A fail verdict holds only with the findings it rests on.
+        if check_id in dropped or covered(then, covers, check_id) != covered(
+            item, covers, check_id
+        ):
+            continue
+        if reply.get("verdict") in {"pass", "uncertain"}:
+            location = _located(
+                passages, str(reply.get("quote", "")), str(reply.get("location", ""))
+            )
+            if location is None:
+                continue
+            reply = reply | {"location": location}
+        needs.append(check_id)
+        if check_id in given:
+            replies[check_id] = reply
+    verify = [finding for finding in asked["verify"] if same(finding["block"])]
+    whole = then.blocks == item.blocks
+    return asked | {
+        "needs": needs,
+        "verify": verify,
+        "rule": asked["rule"] if whole else [],
+        "visuals": asked["visuals"] if whole else [],
+    }, answer | {
+        "checks": replies,
+        "findings": findings,
+        "verify": [
+            entry
+            for entry in verify_answers(answer)
+            if entry.get("finding") in {finding["id"] for finding in verify}
+        ],
+        "flags": answer.get("flags", []) if whole else [],
+        "visuals": answer.get("visuals", []) if whole else [],
+    }
 
 
 def _same_defect(left: Finding, right: Finding) -> bool:
@@ -1318,6 +1487,9 @@ def _record_item(
     provenance: str,
     problems: list[dict[str, str]],
 ) -> tuple[int, int]:
+    """Record one item's answer. In a verify pass, a new finding outside the changed blocks
+    whose checks were all settled before it is stored as advice: it neither opens nor holds
+    the gate."""
     key = item.key
     record = context.record(key)
     passages = item.passages()
@@ -1357,16 +1529,13 @@ def _record_item(
             and link in asked["needs"]
             and answer.get("checks", {}).get(link, {}).get("verdict") == "fail"
         ]
-        if not quoted(quote, _at(passages, location)):
-            matches = [path for path, text in passages if quoted(quote, [(path, text)])]
-            if len(matches) != 1:
-                problem(
-                    "finding",
-                    str(index),
-                    f"{key}: finding quote for {check.id} is not at {location}.",
-                )
-                continue
-            location = matches[0]
+        located = _located(passages, quote, location)
+        if located is None:
+            problem(
+                "finding", str(index), f"{key}: finding quote for {check.id} is not at {location}."
+            )
+            continue
+        location = located
         if not raw.get("why") or not raw.get("fix"):
             problem("finding", str(index), f"{key}: finding for {check.id} needs why and fix.")
             continue
@@ -1384,6 +1553,9 @@ def _record_item(
             score=score,
             opened=number,
             block=block,
+            status="advice"
+            if {check.id, *also} <= set(asked.get("settled", ())) and block not in asked["changed"]
+            else "open",
             blocks_at_open=dict(item.blocks),
             late=previous is not None
             and previous.verdict == "pass"
@@ -1437,6 +1609,7 @@ def _record_item(
         else:
             new.append(candidate)
             reported.append(candidate)
+    opened = sum(finding.status == "open" for finding in new)
     failed = {check_id for finding in reported for check_id in (finding.check, *finding.also)}
     missing = [
         check_id for check_id in asked["needs"] if answer.get("checks", {}).get(check_id) is None
@@ -1666,7 +1839,7 @@ def _record_item(
             "rulings": rulings,
         }
     )
-    return len(new), resolved
+    return opened, resolved
 
 
 def verify_answers(answer: dict) -> list[dict]:
@@ -1784,6 +1957,12 @@ def item_gate(context: Context, key: str) -> list[str]:
         else:
             if check.teaching and verdict.verdict != "pass":
                 related = {finding.id: finding for finding in record.findings}
+                # A verify pass's advice, outside the blocks it judged, does not hold the check.
+                held = [
+                    finding_id
+                    for finding_id in verdict.finding_ids
+                    if finding_id not in related or related[finding_id].status != "advice"
+                ]
                 if (
                     verdict.provenance == "user"
                     or not verdict.finding_ids
@@ -1794,7 +1973,7 @@ def item_gate(context: Context, key: str) -> list[str]:
                         or related[finding_id].closed is None
                         or related[finding_id].closed < verdict.round
                         or related[finding_id].verified_provenance != "fresh"
-                        for finding_id in verdict.finding_ids
+                        for finding_id in held
                     )
                 ):
                     problems.append(f"{check.id}: teaching check not passed")
@@ -1871,7 +2050,7 @@ def close_round(root: Path, *, incomplete: bool = False) -> dict[str, JsonValue]
         entry = RoundEntry(
             round=number,
             scores=record.scores(dims),
-            opened=sum(f.opened == number for f in record.findings),
+            opened=sum(f.opened == number and f.status != "advice" for f in record.findings),
             closed=sum(f.closed == number for f in record.findings),
         )
         history = tuple(h for h in record.history if h.round != number) + (entry,)
@@ -2124,8 +2303,9 @@ def status(root: Path) -> dict[str, JsonValue]:
     elif open_round:
         if stale:
             action = (
-                f"Items in {', '.join(stale)} changed after the packet was written, so its "
-                "answer will be refused. Leave items unchanged while their packets are pending."
+                f"Items in {', '.join(stale)} changed after the packet was written. Record the "
+                "pending packets anyway: verdicts on changed blocks are left out, and review "
+                "verify asks them again."
             )
         elif pending:
             action = "Record the pending packets, fix findings, then run review verify."
@@ -2154,7 +2334,8 @@ def status(root: Path) -> dict[str, JsonValue]:
 
 
 def _stale_packets(context: Context, pending: list[str]) -> list[str]:
-    """Pending packets that ask about an item changed since they were written."""
+    """Pending packets that ask about an item changed since they were written: their verdicts
+    on the changed blocks are left out when recorded."""
     stale = []
     for packet_id in pending:
         path = confined(context.root, private_name(Path("."), f"review/packets/{packet_id}.json"))
