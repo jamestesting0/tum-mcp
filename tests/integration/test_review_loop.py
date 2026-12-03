@@ -272,6 +272,32 @@ def test_finding_refuses_malformed_also(project: Path) -> None:
     assert not loop.load(project).record(key).findings
 
 
+@pytest.mark.parametrize("also", [1, "clarity.case_observable"], ids=["number", "text"])
+def test_a_changed_pending_finding_with_malformed_also_is_refused_for_repair(
+    project: Path, also: object
+) -> None:
+    # Release gate: when a pending packet's block changed, a finding with "also": 1 crashed
+    # recording while its stale finding was dropped, before the checker could repair it.
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    key = packet["items"][0]["item"]
+    response = answer(packet, fail={key: "clarity.one_reading"})
+    finding = response["items"][0]["findings"][0]
+    assert finding["location"].startswith("blocks[0].")
+    finding["also"] = also
+    assert edit_first_block(project) == key
+
+    with pytest.raises(loop.AnswerError, match="malformed also list") as refused:
+        loop.record(project, response, "fresh")
+    assert [problem["kind"] for problem in refused.value.problems] == ["finding"]
+    assert not loop.load(project).record(key).findings
+
+    # The repaired answer records: the finding on the edited block is asked again.
+    finding["also"] = []
+    loop.record(project, response, "fresh")
+    assert not loop.load(project).record(key).findings
+
+
 def test_also_drops_current_profile_check_not_asked_in_packet(project: Path) -> None:
     from tum_mcp.course.review.ledger import read_record
 
@@ -2606,3 +2632,35 @@ def test_a_long_required_page_range_no_lesson_cites_asks_for_a_ruling(project: P
     uncited_page_flags(project, content, lambda item, kind, detail: found.append((item, detail)))
     # Pages 3-9 run seven pages without a citation; pages 1-2 are cited.
     assert [item for item, _ in found] == [f"study/{unit.key}"] and "Pages 3-9" in found[0][1]
+
+
+@pytest.mark.parametrize("covers", [1, [1], "blocks:0"])
+def test_a_changed_pending_verdict_with_malformed_covers_is_refused_for_repair(
+    project: Path, covers: object
+) -> None:
+    # Release gate: a malformed `covers` crashed recording of a changed item's packet before
+    # the checker could repair its answer.
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    key = packet["items"][0]["item"]
+    response = answer(packet)
+    check = next(iter(response["items"][0]["checks"]))
+    response["items"][0]["checks"][check]["covers"] = covers
+    assert edit_first_block(project) == key
+
+    with pytest.raises(loop.AnswerError):
+        loop.record(project, response, "fresh")
+
+
+def test_a_changed_pending_verdict_that_is_not_an_object_is_refused_for_repair(
+    project: Path,
+) -> None:
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    response = answer(packet)
+    check = next(iter(response["items"][0]["checks"]))
+    response["items"][0]["checks"][check] = "pass"
+    edit_first_block(project)
+
+    with pytest.raises(loop.AnswerError):
+        loop.record(project, response, "fresh")

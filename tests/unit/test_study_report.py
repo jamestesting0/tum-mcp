@@ -1642,6 +1642,43 @@ def test_solved_files_and_part_labels_are_not_read_as_maths() -> None:
     assert f"{exercise['key']}/{step['key']}" in {str(f["item"]) for f in typed()}
 
 
+def test_guide_prose_that_is_exactly_a_part_label_is_still_maths() -> None:
+    # Release gate: the part-label exemption hid an authored hint reading exactly "δ" while a
+    # "λ" hint in the same field was flagged. Only the fields that render part labels skip.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+    labels = ["δ", "θ"]
+    exercise["parts"] = labels
+    exercise["part_blocks"] = {label: f"part-{n}" for n, label in enumerate(labels)}
+    exercise["statement"][1:1] = [
+        {
+            "kind": "text",
+            "key": f"part-{n}",
+            "title": label,
+            "sources": [source],
+            "paragraphs": ["Compute this quantity from the four readings."],
+        }
+        for n, label in enumerate(labels)
+    ]
+    answer = exercise["solution"]["answers"][0]
+    exercise["solution"]["answers"] = [answer | {"label": label} for label in labels]
+    steps = exercise["steps"][: len(labels)]
+    exercise["steps"] = steps
+    for step, label in zip(steps, labels, strict=True):
+        step["part"] = label
+
+    def typed(hint: str) -> set[str]:
+        steps[1]["hints"] = [hint]
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        return {str(f["item"]) for f in flags if f["flag"] == "plain_math"}
+
+    owner = f"{exercise['key']}/{steps[1]['key']}"
+    assert owner not in typed("Start from the first reading.")
+    assert owner in typed("λ")
+    assert owner in typed("θ")
+
+
 def test_guide_working_is_checked_but_a_released_statement_keeps_its_words() -> None:
     guided = exercises()
     exercise = guided["sets"][0]["exercises"][0]

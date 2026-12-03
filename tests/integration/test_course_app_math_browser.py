@@ -202,7 +202,12 @@ def test_a_formula_of_several_relations_wraps_only_between_them(
                 const right = equation.getBoundingClientRect().right;
                 const parts = [...equation.querySelectorAll('.tex-part')];
                 return { parts: parts.length,
-                  broken: parts.filter(part => part.getClientRects().length > 1).length,
+                  // A relation of several pieces has a box per piece; it is broken when one
+                  // starts below the first line.
+                  broken: parts.filter(part => {
+                    const [first, ...rest] = part.getClientRects();
+                    return rest.some(box => box.top >= first.bottom - 1);
+                  }).length,
                   overflow: Math.max(...parts.map(part => part.getBoundingClientRect().right))
                     - right };
               }).concat([{ page: document.documentElement.scrollWidth - innerWidth }]);
@@ -215,6 +220,69 @@ def test_a_formula_of_several_relations_wraps_only_between_them(
         assert measured["broken"] == broken, (latex, measured)
         assert measured["overflow"] <= 1, (latex, measured)
     assert page_overflow["page"] <= 0
+
+
+# The text 0.29.1 read from each formula for comments, recorded from that release: a comma
+# cut, a comma inside a relation, a relation a ket hides from the cuts and a connective cut.
+# A saved comment quotes this text, so grouping relations for layout must read the same.
+RELEASED_FORMULA_TEXT = [
+    (r"x, y \quad z", "x, y z"),
+    (
+        r"g(n) = g(n-1) + 1 \quad \text{with } g(0) = 0, g(1) = 1",
+        "g(n)=g(n\u22121)+1 with g(0)=0, g(1)=1",
+    ),
+    (
+        r"M_0=\lvert1\rangle\langle0\rvert,\qquad M_1=\lvert0\rangle\langle1\rvert",
+        "M0\u200b=\u22231\u27e9\u27e80\u2223,M1\u200b=\u22230\u27e9\u27e81\u2223",
+    ),
+    (
+        r"R_1: A \Leftrightarrow (B \lor C), \quad R_2: \neg A",
+        "R1\u200b:A \u21d4(B\u2228C), R2\u200b:\u00acA",
+    ),
+    # A \quad that only the relations cut, inside brackets, a set, a ket or a floor: a ~ or \
+    # space after it reads as a space, and a part with an infix \over or a cut KaTeX rejects
+    # reads whole.
+    (r"f(a,\quad~b)", "f(a, b)"),
+    (r"S = \{x \mid x > 0,\quad~x \in \mathbb{Z}\}", "S={x\u2223x>0, x\u2208Z}"),
+    (
+        r"M_0=\lvert1\rangle\langle0\rvert,\qquad\ M_1=\lvert0\rangle\langle1\rvert",
+        "M0\u200b=\u22231\u27e9\u27e80\u2223, M1\u200b=\u22230\u27e9\u27e81\u2223",
+    ),
+    (r"\lfloor x \quad~ y \rfloor", "\u230ax y\u230b"),
+    (r"[a, b \quad\ c]", "[a,b c]"),
+    (r"f(a\ \quad b), c", "f(a b), c"),
+    (r"\sqrt[n \quad m]{x}, \quad y", "nmx\u200b, y"),
+    (r"x = (a \over b \quad c)", "bc)x=(a\u200b"),
+]
+
+
+def test_a_formula_of_several_relations_reads_as_the_released_app_read_it(
+    course_browser: Browser, example_url: str
+) -> None:
+    # Release gate: "x, y \quad z" read "x,y z" once its relations were grouped, so a comment
+    # 0.29.1 saved on it was reported gone and deleted.
+    with course_browser.new_page(viewport={"width": 1280, "height": 900}) as page:
+        page.goto(example_url + "#study/components/content")
+        expect(page.locator(".tex-equation .katex").first).to_be_visible()
+        located = page.evaluate(
+            """async cases => {
+              const { texElement } = await import('./runtime/reading/mathml.mjs');
+              const { annotateExam, locatePassage } =
+                await import('./runtime/comments/anchors.mjs');
+              const root = document.createElement('div'); document.body.append(root);
+              return cases.map(([latex, quote], index) => {
+                const item = `question:q${index}`;
+                const material = annotateExam(
+                  document.createElement('div'), item, 'r', 'statement');
+                material.append(texElement(latex, { display: true })); root.append(material);
+                const found = locatePassage(root, null, { view: 'exam', item_key: item,
+                  field: 'statement', quote, prefix: '', suffix: '' });
+                return found?.range ? 'found' : found?.gone ? 'gone' : 'unplaced';
+              });
+            }""",
+            RELEASED_FORMULA_TEXT,
+        )
+    assert located == ["found"] * len(RELEASED_FORMULA_TEXT)
 
 
 @pytest.mark.parametrize("native", [False, True])

@@ -351,8 +351,15 @@ def test_anchor_versions_from_the_development_build_load_and_are_not_written_bac
 
 @pytest.mark.parametrize(
     "extra",
-    [{"version": 3}, {"version": True}, {"version": "2"}, {"revision": 2}],
-    ids=["unknown-version", "boolean", "text", "other-field"],
+    [
+        {"version": 3},
+        {"version": True},
+        {"version": "2"},
+        {"revision": 2},
+        # Release gate: a damaged view raised TypeError before validation could report it.
+        {"view": ["content"], "version": 2},
+    ],
+    ids=["unknown-version", "boolean", "text", "other-field", "array-view"],
 )
 def test_only_the_known_anchor_version_is_ignored(project: Path, extra: dict[str, object]) -> None:
     change_comment(project, operation(project))
@@ -360,6 +367,21 @@ def test_only_the_known_anchor_version_is_ignored(project: Path, extra: dict[str
     document = json.loads(raw.read_bytes())
     document["comments"][0]["anchor"] |= extra
     raw.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(CampusError) as caught:
+        read_comments(project)
+    assert caught.value.code == Code.INVALID_RESPONSE
+
+
+def test_a_deeply_nested_comment_file_is_reported_invalid(project: Path) -> None:
+    # Release gate review: the legacy-version migration parsed the file itself and let
+    # RecursionError escape, so the usual invalid-file error was never returned.
+    change_comment(project, operation(project))
+    raw = project / ".tum-mcp/comments.json"
+    document = json.loads(raw.read_bytes())
+    saved = json.dumps(document)
+    nested = saved.replace('"comments": [', '"comments": [' + "[" * 20_000 + "]" * 20_000 + ", ", 1)
+    assert nested != saved
+    raw.write_text(nested, encoding="utf-8")
     with pytest.raises(CampusError) as caught:
         read_comments(project)
     assert caught.value.code == Code.INVALID_RESPONSE

@@ -1,5 +1,5 @@
 // The pieces a line may not break inside: KaTeX's groups, or a whole relation.
-export const katexGroups = '.tex-part:not(.whole) .katex-html > .katex-base, .tex-part.whole > .katex';
+export const katexGroups = '.tex-part:not(.whole) .katex-html > .katex-base, .tex-part.whole';
 
 export function mathSizeFloor(element, rem) {
   // Graphs already keep their smallest label at 12px when the drawing has to scale.
@@ -24,12 +24,12 @@ function fit(elements) {
     const relations = [...expression.querySelectorAll('.tex-part.relation')];
     for (const part of relations) part.classList.add('whole');
     let groups = [...expression.querySelectorAll(katexGroups)];
-    const ink = groups[0] || (expression.matches('math') ? expression : expression.querySelector('math'));
+    const ink = expression.querySelector('.katex-html > .katex-base') || (expression.matches('math') ? expression : expression.querySelector('math'));
     if (!ink) return '';
     const size = parseFloat(getComputedStyle(expression).fontSize);
     const rendered = parseFloat(getComputedStyle(ink).fontSize);
     const minimum = mathSizeFloor(element, rem) * size / rendered;
-    const cramped = relations.filter(part => part.firstElementChild.getBoundingClientRect().width * minimum / size > width - .5);
+    const cramped = relations.filter(part => part.getBoundingClientRect().width * minimum / size > width - .5);
     for (const part of cramped) part.classList.remove('whole');
     if (cramped.length) groups = [...expression.querySelectorAll(katexGroups)];
     const widest = groups.length

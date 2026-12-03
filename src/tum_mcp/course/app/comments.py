@@ -44,13 +44,14 @@ def _without_development_versions(before: bytes) -> bytes:
     try:
         document = json.loads(before)
         anchors = [comment["anchor"] for comment in document.get("comments", [])]
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return before
     legacy = [
         anchor
         for anchor in anchors
         if isinstance(anchor, dict)
-        and anchor.get("view") in {"content", "flashcards", "practice", "exercises", "exam"}
+        and isinstance(view := anchor.get("view"), str)
+        and view in {"content", "flashcards", "practice", "exercises", "exam"}
         and type(anchor.get("version")) is int
         and anchor["version"] in {1, 2}
     ]

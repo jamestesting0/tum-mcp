@@ -2583,35 +2583,62 @@ def _code_answer(value: dict[str, JsonValue], field: str) -> bool:
     )
 
 
-def _prose(
-    value: JsonValue, item: str = "", labels: tuple[str, ...] = ()
-) -> Iterator[tuple[str, str]]:
+def _prose(value: JsonValue, item: str = "") -> Iterator[tuple[str, str]]:
     """Rendered text with the unit or exercise it belongs to; drawings, code and an exercise's
     part labels are skipped."""
     match value:
         case str():
-            if value not in labels:
-                yield item, value
+            yield item, value
         case list():
             for entry in value:
-                yield from _prose(entry, item, labels)
+                yield from _prose(entry, item)
         case dict() if value.get("kind") not in DRAWN:
             key = value.get("key") if "blocks" in value or "statement" in value else None
             # A nested step or question stays under the unit or exercise it belongs to.
             owner = (f"{item}/{key}" if item else key) if isinstance(key, str) else item
-            # An exercise's part labels (δ, ΔT) are the sheet's names for its parts wherever
-            # they repeat: the part's heading, its steps and its answer.
-            if "steps" in value and isinstance(parts := value.get("parts"), list):
-                labels = tuple(part for part in parts if isinstance(part, str))
+            if "steps" in value and isinstance(value.get("parts"), list):
+                value = _without_part_labels(value)
             for field, entry in value.items():
                 if (
                     field not in LITERAL_FIELDS
                     and field not in NON_PROSE
                     and not _code_answer(value, field)
                 ):
-                    yield from _prose(entry, owner, labels)
+                    yield from _prose(entry, owner)
         case _:
             return
+
+
+def _without_part_labels(exercise: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    """The exercise without the fields that render its part labels (δ, ΔT), the sheet's names
+    for its parts: the parts, each step's part, each answer's label and the titles of the
+    statement headings the parts start at. The same label typed anywhere else is prose."""
+    parts = exercise["parts"]
+    labels: set[object] = (
+        {part for part in parts if isinstance(part, str)} if isinstance(parts, list) else set()
+    )
+    mapped = exercise.get("part_blocks")
+    headings: set[object] = set(mapped.values()) if isinstance(mapped, dict) else set()
+
+    def drop(entries: JsonValue, field: str, keyed: bool = False) -> JsonValue:
+        if not isinstance(entries, list):
+            return entries
+        return [
+            {name: inner for name, inner in entry.items() if name != field}
+            if isinstance(entry, dict)
+            and entry.get(field) in labels
+            and (not keyed or entry.get("key") in headings)
+            else entry
+            for entry in entries
+        ]
+
+    trimmed = {name: entry for name, entry in exercise.items() if name != "parts"}
+    trimmed["steps"] = drop(exercise["steps"], "part")
+    if "statement" in exercise:
+        trimmed["statement"] = drop(exercise["statement"], "title", keyed=True)
+    if isinstance(solution := exercise.get("solution"), dict) and "answers" in solution:
+        trimmed["solution"] = solution | {"answers": drop(solution["answers"], "label")}
+    return trimmed
 
 
 SLIDE_RATIOS = (4 / 3, 16 / 9, 16 / 10)

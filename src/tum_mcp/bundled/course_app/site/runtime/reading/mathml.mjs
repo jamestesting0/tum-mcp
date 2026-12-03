@@ -177,8 +177,9 @@ const SPACING = /^(?:\s|~|\\[,:;! ]|\\q?quad(?![A-Za-z]))+/;
 export function formulaParts(latex) {
   const parts = []; let start = 0;
   const cut = (end, quad) => {
-    const space = latex.slice(end).match(SPACING)?.[0] || '', text = latex.slice(start, end).trim();
-    if (text) parts.push({ latex: text, gap: /qquad/.test(space) ? 'qquad' : /quad/.test(space) || quad ? 'quad' : 'space' });
+    const space = latex.slice(end).match(SPACING)?.[0] || '', raw = latex.slice(start, end), text = raw.trim();
+    const from = start + raw.length - raw.trimStart().length;
+    if (text) parts.push({ latex: text, gap: /qquad/.test(space) ? 'qquad' : /quad/.test(space) || quad ? 'quad' : 'space', from, to: from + text.length, next: end + space.length });
     start = end + space.length;
   };
   for (const { index, token, depth } of topTokens(latex)) {
@@ -187,30 +188,46 @@ export function formulaParts(latex) {
     else if (token === ',') cut(index + 1, false);
     else if (index > start && CONNECTIVES.has(token)) cut(index, false);
   }
-  const last = latex.slice(start).trim();
-  if (last) parts.push({ latex: last, gap: null });
+  const raw = latex.slice(start), last = raw.trim(), from = start + raw.length - raw.trimStart().length;
+  if (last) parts.push({ latex: last, gap: null, from, to: from + last.length, next: latex.length });
   else if (parts.length) parts.at(-1).gap = null;
   return parts;
 }
 
 // Relations set apart by a top-level \quad or \qquad, such as "D_i = d_i - a_i, \qquad R_i = f_i - a_i".
 // A fitted formula keeps each on one line, shrunk to fit when it alone is too wide (math-fit.mjs).
-// Only braces, \left...\right
-// and environments nest here: a bar-delimited ket such as \lvert0\rangle never hides a separator.
-function relationParts(latex) {
-  const parts = []; let start = 0, depth = 0;
+// Only braces, \left...\right and environments nest here: a bar-delimited ket such as
+// \lvert0\rangle never hides a separator. The pieces are formulaParts' parts, cut again where a
+// relation ends inside one, each with the relation it belongs to. A gap formulaParts made keeps
+// its space; a cut of its own reads no text. Saved comments quote the text 0.29.1 read, so a
+// part is cut only when `readsAlike(part, pieces)` finds its pieces read exactly as the whole
+// part did; otherwise (a ~ or \ space at the cut, an infix \over, a cut KaTeX rejects) it
+// stays whole.
+function relationPieces(latex, readsAlike) {
+  const bounds = []; let depth = 0, after = 0;
   for (const { 0: token, index } of latex.matchAll(/\\(?:[A-Za-z]+|.)|./gs)) {
     if (/^(?:\{|\\left|\\begin)$/.test(token)) depth++;
     else if (/^(?:\}|\\right|\\end)$/.test(token)) depth--;
-    if (depth || index < start || !/^\\q?quad$/.test(token)) continue;
-    const space = latex.slice(index).match(SPACING)[0], text = latex.slice(start, index).trim();
-    if (text) parts.push({ latex: text, gap: /qquad/.test(space) ? 'qquad' : 'quad' });
-    start = index + space.length;
+    if (depth || index < after || !/^\\q?quad$/.test(token)) continue;
+    const space = latex.slice(index).match(SPACING)[0];
+    bounds.push({ at: index, end: index + space.length, gap: /qquad/.test(space) ? 'qquad' : 'quad' });
+    after = index + space.length;
   }
-  const last = latex.slice(start).trim();
-  if (last) parts.push({ latex: last, gap: null });
-  else if (parts.length) parts.at(-1).gap = null;
-  return parts;
+  const pieces = []; let relation = 0;
+  for (const part of formulaParts(latex)) {
+    const cuts = []; let from = part.from, next = relation;
+    for (const bound of bounds.filter(bound => bound.at >= part.from && bound.at < part.to)) {
+      const text = latex.slice(from, bound.at).trim();
+      if (text) cuts.push({ latex: text, gap: bound.gap, spoken: false, relation: next });
+      next++; from = bound.end;
+    }
+    const text = latex.slice(from, part.to).trim();
+    if (text) cuts.push({ latex: text, gap: part.gap, spoken: true, relation: next });
+    if (next === relation || readsAlike(part.latex, cuts.map(cut => cut.latex))) { pieces.push(...cuts); relation = next; }
+    else pieces.push({ latex: part.latex, gap: part.gap, spoken: true, relation });
+    if (bounds.some(bound => bound.at >= part.to && bound.at < part.next)) relation++;
+  }
+  return new Set(pieces.map(piece => piece.relation)).size > 1 ? pieces : null;
 }
 
 // Relations a derivation line aligns on.
@@ -247,10 +264,41 @@ export function inlineExpression(latex, mathml = null) {
   return span;
 }
 
+function gapElement(kind) {
+  const gap = document.createElement('span'); gap.className = `tex-gap ${kind}`; gap.textContent = ' ';
+  return gap;
+}
+// Each relation is one .tex-part.relation holding its pieces and the gaps between them, which
+// follow its white-space: math-fit.mjs sets it whole (unbroken) unless it cannot fit. A cut
+// only the relations make has no space to read: it is an empty gap as wide as its \quad,
+// with a break opportunity after it.
+function appendRelations(span, katex, pieces, display, symbols, seen) {
+  let group = null;
+  pieces.forEach((piece, index) => {
+    if (!group || group.dataset.relation !== String(piece.relation)) {
+      group = document.createElement('span'); group.className = 'tex-part relation';
+      group.dataset.relation = piece.relation; span.append(group);
+    }
+    const element = typeset(katex, piece.latex, display, symbols, seen);
+    element.className = 'tex-piece'; group.append(element);
+    if (!piece.gap) return;
+    const inside = pieces[index + 1]?.relation === piece.relation;
+    if (piece.spoken) {
+      const gap = gapElement(piece.gap);
+      if (inside) gap.style.whiteSpace = 'inherit';
+      (inside ? group : span).append(gap);
+    } else {
+      const gap = document.createElement('span');
+      gap.className = `tex-gap ${piece.gap}`; gap.style.paddingInlineStart = piece.gap === 'qquad' ? '2em' : '1em';
+      gap.append(document.createElement('wbr')); span.append(gap);
+    }
+  });
+}
+
 // Mathematics is typeset by KaTeX (vendored, MIT), as in Notion: TeX fonts, spacing, radicals
 // and text-size inline matrices. Only LaTeX the build already validated reaches it, with
 // trust off. `display` sets display style in KaTeX's inline layout. Display equations break
-// between the parts from formulaParts, or only between relations from relationParts. KaTeX keeps a MathML copy for screen readers; its LaTeX annotation is
+// between the parts from formulaParts, or only between relations from relationPieces. KaTeX keeps a MathML copy for screen readers; its LaTeX annotation is
 // dropped so the page text stays the mathematics. When KaTeX is missing or rejects the
 // input, the build's MathML is shown.
 export function texElement(latex, { display = false, mathml = null, symbols = null, seen = new Set() } = {}) {
@@ -261,15 +309,19 @@ export function texElement(latex, { display = false, mathml = null, symbols = nu
     try {
       // Keep authored display breaks as well as KaTeX's break opportunities within a part;
       // separate relations break only between each other.
-      const relations = display ? relationParts(latex) : [], related = relations.length > 1;
-      const parts = related ? relations : display ? formulaParts(latex) : [{ latex, gap: null }];
-      for (const part of parts) {
-        const piece = typeset(katex, part.latex, display, symbols, seen);
-        if (related) piece.classList.add('relation');
-        span.append(piece);
+      const read = source => {
+        const part = typeset(katex, source, display);
+        for (const copy of part.querySelectorAll('.katex-mathml')) copy.remove();
+        return part.textContent;
+      };
+      const readsAlike = (whole, pieces) => { try { return read(whole) === pieces.map(read).join(''); } catch { return false; } };
+      const pieces = display && relationPieces(latex, readsAlike);
+      if (pieces) appendRelations(span, katex, pieces, display, symbols, seen);
+      else for (const part of display ? formulaParts(latex) : [{ latex, gap: null }]) {
+        span.append(typeset(katex, part.latex, display, symbols, seen));
         // A real space is the break opportunity; it vanishes at a line end, so a wrapped part
         // starts flush. Its width keeps the authored \quad or \qquad.
-        if (part.gap) { const gap = document.createElement('span'); gap.className = `tex-gap ${part.gap}`; gap.textContent = ' '; span.append(gap); }
+        if (part.gap) span.append(gapElement(part.gap));
       }
       return span;
     } catch {

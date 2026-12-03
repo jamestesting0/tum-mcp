@@ -1205,6 +1205,82 @@ def test_a_note_saved_on_a_definition_by_a_development_build_hides_no_other_note
     assert requests == []
 
 
+@pytest.mark.parametrize(
+    ("latex", "quote"),
+    [
+        (r"x, y \quad z", "x, y z"),
+        # A \quad hidden from the line breaks by the parentheses, then a ~ space KaTeX draws.
+        (r"f(x,\quad~y)", "f(x, y)"),
+    ],
+)
+def test_a_note_saved_on_a_formula_by_the_released_app_survives_an_unchanged_reload(
+    course_browser: Browser, project: Path, latex: str, quote: str
+) -> None:
+    # Release gate: 0.29.1 read "x, y \quad z" as "x, y z" and saved that quote. Grouping the
+    # formula's relations for layout read it as "x,y z", so the unchanged note was reported
+    # gone, a delete request was posted and the note was removed from storage. Cutting
+    # "f(x,\quad~y)" between its relations likewise dropped the space of its ~.
+    from tum_mcp.course.app.build import read_content, unit_revision
+    from tum_mcp.course.app.comment_models import Anchor, Create
+    from tum_mcp.course.app.comments import change_comment, read_comments
+
+    _rebuild_with_blocks(
+        project,
+        [
+            {
+                "kind": "formula",
+                "title": "Coordinate pairs",
+                "latex": latex,
+                "plain": "x, y and z",
+                "symbols": [{"symbol": r"\(x\)", "meaning": "the first coordinate"}],
+            }
+        ],
+    )
+    unit = next(item for item in read_content(project).units if item.key == "graphs")
+    current = read_comments(project)
+    saved = change_comment(
+        project,
+        Create(
+            op="create",
+            id=uuid4(),
+            course_identity=current["course_identity"],
+            expected_revision=current["revision"],
+            text="Why a quad here?",
+            anchor=Anchor(
+                unit_key=unit.key,
+                unit_revision=unit_revision(unit),
+                block_index=len(unit.blocks) - 1,
+                block_title="Coordinate pairs",
+                # As 0.29.1 saved a selection of the whole formula.
+                quote=quote,
+            ),
+        ),
+    )
+    requests: list[str] = []
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.on(
+                "request",
+                lambda request: (
+                    requests.append(request.post_data or "") if request.method == "POST" else None
+                ),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.locator(".tex-equation .katex").last).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
+            [anchor] = [item["anchor"] for item in saved["comments"]]
+            located = page.evaluate(LOCATE_STUDY_PASSAGE, anchor)
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    assert requests == []
+    assert located == {"gone": False, "text": located["text"], "section": located["section"]}
+    assert [item["text"] for item in read_comments(project)["comments"]] == ["Why a quad here?"]
+
+
 def test_the_outline_shows_a_heading_with_math_once(course_browser: Browser, project: Path) -> None:
     # U2: QC's outline read "Decode ∣ 𝛽 11 ⟩ ∣β 11⟩": innerText also read KaTeX's MathML copy.
     _rebuild_with_blocks(

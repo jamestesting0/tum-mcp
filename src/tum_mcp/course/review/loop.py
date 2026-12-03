@@ -1552,18 +1552,33 @@ def _unchanged_part(item: ReviewItem, asked: dict, answer: dict) -> tuple[dict, 
 
     findings, dropped = [], set()
     for index, raw in enumerate(answer.get("findings", [])):
+        if not isinstance(raw, dict):
+            findings.append(raw)
+            continue
+        also = raw.get("also", [])
+        if not isinstance(also, list) or any(not isinstance(link, str) for link in also):
+            # Kept as answered, so recording reports it for the checker to repair.
+            findings.append(raw | {ANSWER_INDEX: index})
+            continue
         location = place(str(raw.get("quote", "")), str(raw.get("location", "")))
         if location is not None and same(_block(item, location)):
             findings.append(raw | {"location": location, ANSWER_INDEX: index})
         else:
-            dropped.update((raw.get("check"), *(raw.get("also") or ())))
+            dropped.update((raw.get("check"), *also))
     replies = {}
     needs = []
     for check_id in asked["needs"]:
         reply = given.get(check_id) or {}
-        covers = (
-            tuple(reply.get("covers") or ("*",)) if checks[check_id].scope == "block" else ("*",)
-        )
+        raw_covers = reply.get("covers") if isinstance(reply, dict) else None
+        if not isinstance(reply, dict) or not (
+            raw_covers is None
+            or (isinstance(raw_covers, list) and all(isinstance(b, str) for b in raw_covers))
+        ):
+            # Kept as answered, so recording reports the malformed verdict for repair.
+            needs.append(check_id)
+            replies[check_id] = reply
+            continue
+        covers = tuple(raw_covers or ("*",)) if checks[check_id].scope == "block" else ("*",)
         # A fail verdict holds only with the findings it rests on.
         if (
             check_id in dropped
@@ -1759,8 +1774,17 @@ def _record_item(
         given = answer.get("checks", {}).get(check_id)
         if given is None:
             continue
+        if not isinstance(given, dict):
+            problem("check", check_id, f"{key}: {check_id} must be an object with a verdict.")
+            continue
         verdict = given.get("verdict")
-        covers = tuple(given.get("covers") or ("*",)) if check.scope == "block" else ("*",)
+        raw_covers = given.get("covers")
+        if raw_covers is not None and not (
+            isinstance(raw_covers, list) and all(isinstance(block, str) for block in raw_covers)
+        ):
+            problem("check", check_id, f"{key}: {check_id} covers must be a list of block names.")
+            continue
+        covers = tuple(raw_covers or ("*",)) if check.scope == "block" else ("*",)
         if any(block != "*" and block not in item.blocks for block in covers):
             problem("check", check_id, f"{key}: {check_id} covers unknown blocks.")
             continue
