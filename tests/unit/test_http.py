@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import filelock._api
 import httpx2
 import pytest
-from filelock import FileLock
+from filelock import FileLock, Timeout
 from keyring.backend import KeyringBackend
 
 from tum_mcp.moodle import auth, http_client
@@ -538,3 +538,97 @@ def test_a_waiting_logout_stops_queued_calls_and_waits_only_for_the_one_in_fligh
     assert rate_limit_waits == []
     with pytest.raises(MoodleError, match="AUTH_REQUIRED"):
         _ = store.load()
+
+
+class TimedOutRequestWait:
+    """The request lock as a logout sees it when a request stays in flight past its wait."""
+
+    def __init__(self) -> None:
+        self.waiting: threading.Event = threading.Event()
+        self.runs_out: threading.Event = threading.Event()
+
+    def __call__(self, _timeout: float) -> "TimedOutRequestWait":
+        return self
+
+    def acquire(self) -> None:
+        self.waiting.set()
+        assert self.runs_out.wait(5)
+        raise Timeout("requests.lock")
+
+    def release(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("replaced", [True, False], ids=["replacement-sign-in", "same-sign-in"])
+def test_a_timed_out_logout_cannot_change_the_session_during_a_send_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend, replaced: bool
+) -> None:
+    # Gate review: a send checked the generation and then the logout-pending marker outside the
+    # session lock. A logout whose request wait ran out could finish in between: removing an
+    # older sign-in's marker after the check found it raised FileNotFoundError for a request
+    # using the replacement sign-in, and removing the current session let a send go ahead.
+    store = make_store(tmp_path, monkeypatch)
+    request_wait = TimedOutRequestWait()
+    monkeypatch.setattr(store, "requests_lock", request_wait)
+    blocked = threading.Event()
+    proceed = threading.Event()
+
+    def poll(_seconds: float) -> None:
+        blocked.set()  # only the logout waits for a lock here: the session lock
+        assert proceed.wait(5)
+
+    monkeypatch.setattr(
+        filelock._api,
+        "time",
+        SimpleNamespace(perf_counter=real_time.perf_counter, sleep=poll, time=real_time.time),
+    )
+    with ThreadPoolExecutor(1) as pool:
+        logging_out: Future[None] | None = None
+        if replaced:
+            # The logout wrote its marker and waits for the request; a new sign-in replaces it.
+            logging_out = pool.submit(store.logout)
+            assert request_wait.waiting.wait(5)
+            generation = store.begin_login()
+            store.save(Session(generation=generation, verified_at=1, cookies=[]))
+            between = "logout-pending"  # the logout ends after the marker was found
+        else:
+            generation = store.generation()
+            request_wait.runs_out.set()
+            between = "generation"  # the logout runs after the generation was read
+        read_text = Path.read_text
+        armed = [True]
+
+        def let_the_logout_run() -> None:
+            nonlocal logging_out
+            armed[0] = False
+            if logging_out is None:
+                logging_out = pool.submit(store.logout)
+            request_wait.runs_out.set()
+            deadline = real_time.monotonic() + 5
+            while not (blocked.is_set() or logging_out.done()):
+                assert real_time.monotonic() < deadline
+                real_time.sleep(0.001)
+
+        def interleave(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
+            hooked = path.name == between and armed[0] and threading.current_thread() is main
+            if hooked and replaced:  # before the marker it already found is read
+                let_the_logout_run()
+            text = read_text(path, encoding=encoding, errors=errors)
+            if hooked and not replaced:  # after the generation is read
+                let_the_logout_run()
+            return text
+
+        main = threading.current_thread()
+        monkeypatch.setattr(Path, "read_text", interleave)
+        try:
+            current = store.current(generation)
+            removed_during_check = logging_out is not None and logging_out.done()
+        finally:
+            proceed.set()
+        assert logging_out is not None
+        logging_out.result(timeout=5)
+        assert not armed[0]
+    # A check may allow a send only for a session that still existed when it answered.
+    assert current is replaced or not removed_during_check
+    assert not store.file("logout-pending").exists()
+    assert store.current(generation) is replaced

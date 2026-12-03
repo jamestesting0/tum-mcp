@@ -1,15 +1,29 @@
 import json
 import os
+import re
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from documents import content_file
+from playwright.sync_api import Browser, expect
+from pydantic import ValidationError
 from study_comments_data import operation
+from test_exercise_browser import LEAD_IN, LOCATE_EXERCISE_PASSAGE, exercise_url  # noqa: F401
 from typer.testing import CliRunner
 
 from tum_mcp.cli import app
-from tum_mcp.course.app.comment_models import Anchor, Create, Delete, Edit, SetStatus
+from tum_mcp.course.app.comment_models import (
+    Anchor,
+    Create,
+    Delete,
+    Edit,
+    ExerciseAnchor,
+    SetStatus,
+)
 from tum_mcp.course.app.comments import change_comment, read_comments
+from tum_mcp.course.content.exercise_data import read_exercises
+from tum_mcp.course.content.exercises import exercise_revision
 from tum_mcp.errors import CampusError, Code
 
 
@@ -279,6 +293,279 @@ def test_comments_written_now_stay_readable_by_the_released_app(project: Path) -
     # Every anchor is written with all its fields, so each kind must have only released ones.
     for name, fields in RELEASED_ANCHOR_FIELDS.items():
         assert set(getattr(comment_models, name).model_fields) == fields, name
+
+
+def test_anchor_versions_from_the_development_build_load_and_are_not_written_back(
+    project: Path,
+) -> None:
+    # Gate review: a build between 0.29.1 and this one saved "version": 1 or 2 on section,
+    # exercise and exam anchors, and a file holding one could no longer be read at all.
+    first = operation(project)
+    saved = change_comment(project, first)
+    raw = project / ".tum-mcp/comments.json"
+    document = json.loads(raw.read_bytes())
+    [content] = document["comments"]
+    revision = content["anchor"]["unit_revision"]
+    exercise = {
+        "workspace": "exercises",
+        "view": "exercises",
+        "set_key": "week-1",
+        "exercise_key": "bound",
+        "exercise_revision": revision,
+        "field": "statement",
+        "block_title": "Exercise 1",
+        "quote": "Compute the bound.",
+        "version": 2,
+    }
+    exam = {
+        "workspace": "exam",
+        "view": "exam",
+        "item_key": "pattern:bound",
+        "item_revision": revision,
+        "field": "method",
+        "block_title": "Bounds",
+        "quote": "Compute the bound.",
+        "version": 1,
+    }
+    content["anchor"]["version"] = 2
+    for anchor in (exercise, exam):
+        document["comments"].append(content | {"id": str(uuid4()), "anchor": anchor})
+    raw.write_text(json.dumps(document), encoding="utf-8")
+
+    loaded = read_comments(project)
+    assert [set(item["anchor"]) & {"version"} for item in loaded["comments"]] == [set()] * 3
+    assert loaded["revision"] != saved["revision"]  # the revision still names the file as saved
+    change_comment(
+        project,
+        Edit(
+            op="edit",
+            id=first.id,
+            course_identity=first.course_identity,
+            expected_revision=loaded["revision"],
+            text="A rewritten note",
+        ),
+    )
+    released = {
+        "content": RELEASED_ANCHOR_FIELDS["Anchor"],
+        "exercises": RELEASED_ANCHOR_FIELDS["ExerciseAnchor"],
+        "exam": RELEASED_ANCHOR_FIELDS["ExamAnchor"],
+    }
+    rewritten = json.loads(raw.read_bytes())["comments"]
+    assert [item["anchor"]["view"] for item in rewritten] == ["content", "exercises", "exam"]
+    for item in rewritten:
+        assert set(item["anchor"]) <= released[item["anchor"]["view"]]
+
+
+def split_sections(sources: list[str]) -> list[dict]:
+    """A part, a definition titled apart from its term (a section of its own in this build,
+    part of "Part one" in 0.29.1), untitled text under it, and a part with the same words."""
+    paragraphs = [LEAD_IN, "Compute the bound.", "Justify."]
+    return [
+        {"kind": "text", "title": "Part one", "sources": sources, "paragraphs": ["Use the rule."]},
+        {
+            "kind": "definition",
+            "title": "Bound rule",
+            "term": "Bound",
+            "statement": "An upper limit.",
+            "sources": sources,
+        },
+        {"kind": "text", "sources": sources, "paragraphs": list(paragraphs)},
+        {"kind": "text", "title": "Part two", "sources": sources, "paragraphs": list(paragraphs)},
+    ]
+
+
+def write_development_comments(root: Path, anchors: list[dict]) -> None:
+    """A comments file as the development build saved it: every anchor has "version"."""
+    identity = read_comments(root)["course_identity"]
+    now = "2026-12-03T18:00:00Z"
+    note = {"text": "Which bound?", "status": "open", "resolution": ""}
+    comments = [
+        note | {"id": str(uuid4()), "anchor": anchor, "created_at": now, "updated_at": now}
+        for anchor in anchors
+    ]
+    document = {"schema_version": 2, "course_identity": identity, "comments": comments}
+    path = root / ".tum-mcp/comments.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+
+# A field this build numbers by reading section; one that is not such a field names no passage.
+SECTION_FIELD = re.compile(r"(?:.+:)?(?:statement|block|solution-note):\d+(?:\+\d+)?")
+
+
+def test_development_build_section_numbers_are_read_as_this_build_numbers_them(
+    exercise_project: Path,
+) -> None:
+    # Gate review: the development build numbered every reading section in order, so a
+    # comment on a definition's split-off section was saved as statement:2. This build names
+    # that section statement:1+1 and gives statement:2 to "Part two", which repeats the
+    # commented words, so reading the saved number as this build's put the note there.
+    path = content_file(exercise_project, "exercises")
+    payload = json.loads(path.read_bytes())
+    exercise = payload["sets"][0]["exercises"][0]
+    sources = exercise["statement"][0]["sources"]
+    exercise["statement"] += split_sections(sources)
+    exercise["steps"][0]["blocks"] = split_sections(sources)
+    exercise["solution"]["notes"] = split_sections(sources)
+    path.write_text(json.dumps(payload))
+    current = read_exercises(exercise_project).sets[0].exercises[0]
+    anchor = {
+        "workspace": "exercises",
+        "view": "exercises",
+        "set_key": "sheet-1",
+        "exercise_key": "sample-relaxation",
+        "exercise_revision": exercise_revision(current),
+        "step_key": None,
+        "block_title": current.title,
+        "quote": "Compute the bound.",
+        "version": 2,
+    }
+    saved = [
+        *(anchor | {"field": f"statement:{number}"} for number in range(4)),
+        *(anchor | {"field": f"block:{n}", "step_key": "candidate"} for n in range(3)),
+        *(anchor | {"field": f"solution-note:{number}"} for number in range(3)),
+        # Saved under 0.29.1's numbers, which this build keeps.
+        anchor | {"field": "statement:2", "version": 1},
+        # The exercise changed since, or the section is no longer there: unknown which passage.
+        anchor | {"field": "statement:2", "exercise_revision": "0" * 64},
+        anchor | {"field": "statement:4"},
+    ]
+    write_development_comments(exercise_project, saved)
+
+    fields = [item["anchor"]["field"] for item in read_comments(exercise_project)["comments"]]
+
+    assert fields[:11] == [
+        "statement:0",
+        "statement:1",
+        "statement:1+1",
+        "statement:2",
+        "block:0",
+        "block:0+1",
+        "block:1",
+        "solution-note:0",
+        "solution-note:0+1",
+        "solution-note:1",
+        "statement:2",
+    ]
+    assert not any(SECTION_FIELD.fullmatch(field) for field in fields[11:]), fields[11:]
+    # A page still running the development build cannot save a number this build misreads.
+    with pytest.raises(ValidationError):
+        ExerciseAnchor.model_validate(anchor | {"field": "statement:2"})
+
+
+def test_development_build_section_numbers_of_a_guided_exam_question_are_converted(
+    tmp_path: Path,
+) -> None:
+    from material_fixture import exam_document, exam_project, with_guided_paper
+
+    from tum_mcp.course.content.exam import variant_revision
+    from tum_mcp.course.content.exam_data import read_exam
+
+    root = exam_project(tmp_path)
+    document = with_guided_paper(exam_document(root))
+    question = document["sittings"][0]["variants"][0]["questions"][0]
+    sources = question["statement"][0]["sources"]
+    question["guidance"]["steps"][0]["blocks"] = split_sections(sources)
+    question["solution"]["notes"] = split_sections(sources)
+    content_file(root, "exam").write_text(json.dumps(document))
+    variant = read_exam(root).sittings[0].variants[0]
+    step = question["guidance"]["steps"][0]["key"]
+    anchor = {
+        "workspace": "exam",
+        "view": "exam",
+        "item_key": f"question:{question['key']}",
+        "item_revision": variant_revision(variant),
+        "block_title": "Question 1",
+        "quote": "Compute the bound.",
+        "version": 2,
+    }
+    saved = [
+        *(anchor | {"field": f"{step}:block:{number}"} for number in range(3)),
+        *(anchor | {"field": f"solution-note:{number}"} for number in range(3)),
+        # An exam question's statement is shown untitled, one passage per block, in both builds.
+        anchor | {"field": "statement:2"},
+    ]
+    write_development_comments(root, saved)
+
+    fields = [item["anchor"]["field"] for item in read_comments(root)["comments"]]
+
+    assert fields == [
+        f"{step}:block:0",
+        f"{step}:block:0+1",
+        f"{step}:block:1",
+        "solution-note:0",
+        "solution-note:0+1",
+        "solution-note:1",
+        "statement:2",
+    ]
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1",
+    reason="Owned browser checks require TUM_MCP_BROWSER_INTEGRATION=1.",
+)
+def test_a_development_build_comment_on_a_split_off_section_is_highlighted_there(
+    course_browser: Browser,
+    exercise_url: str,  # noqa: F811
+    exercise_project: Path,
+) -> None:
+    # Gate review: the note saved on the "Bound rule" copy of "Compute the bound." as
+    # statement:2 was highlighted on the copy under "Part two", this build's statement:2.
+    from tum_mcp.course.app.build import build
+
+    path = content_file(exercise_project, "exercises")
+    payload = json.loads(path.read_bytes())
+    exercise = payload["sets"][0]["exercises"][0]
+    exercise["statement"] += split_sections(exercise["statement"][0]["sources"])
+    path.write_text(json.dumps(payload))
+    build(exercise_project, publish=False)
+    current = read_exercises(exercise_project).sets[0].exercises[0]
+    # What the development build saved for that selection in Chromium.
+    anchor = {
+        "workspace": "exercises",
+        "view": "exercises",
+        "set_key": "sheet-1",
+        "exercise_key": "sample-relaxation",
+        "exercise_revision": exercise_revision(current),
+        "step_key": None,
+        "field": "statement:2",
+        "block_title": current.title,
+        "quote": "Compute the bound.",
+        "prefix": LEAD_IN[-80:],
+        "suffix": "Justify.",
+        "version": 2,
+    }
+    write_development_comments(exercise_project, [anchor])
+    [loaded] = read_comments(exercise_project)["comments"]
+    context = course_browser.new_context()
+    try:
+        page = context.new_page()
+        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
+        expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        found = page.evaluate(LOCATE_EXERCISE_PASSAGE, loaded["anchor"])
+        highlighted = page.evaluate("""() => [...(CSS.highlights.get('study-comments') || [])]
+            .map(range => range.startContainer.parentElement.closest('[data-field]')
+                .dataset.field)""")
+    finally:
+        context.close()
+    assert found == {"gone": False, "text": "Compute the bound.", "field": "statement:1+1"}
+    assert highlighted == ["statement:1+1"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"version": 3}, {"version": True}, {"version": "2"}, {"revision": 2}],
+    ids=["unknown-version", "boolean", "text", "other-field"],
+)
+def test_only_the_known_anchor_version_is_ignored(project: Path, extra: dict[str, object]) -> None:
+    change_comment(project, operation(project))
+    raw = project / ".tum-mcp/comments.json"
+    document = json.loads(raw.read_bytes())
+    document["comments"][0]["anchor"] |= extra
+    raw.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(CampusError) as caught:
+        read_comments(project)
+    assert caught.value.code == Code.INVALID_RESPONSE
 
 
 def test_explore_comment_targets_reject_stale_content_and_keep_schema_version(

@@ -905,14 +905,14 @@ SELECT_PASSAGE = """([first, last]) => {
 }"""
 
 
-def test_comments_whose_passage_left_their_section_are_kept_unplaced(
+def test_comments_whose_passage_a_split_moved_on_are_placed_as_before(
     course_browser: Browser, project: Path
 ) -> None:
     # A comment anchor names the section that held its passage. Once a definition titled
     # apart from its term opened a section of its own, a passage after it left that section,
     # and one running into the definition crossed the new heading. Both were reported gone,
-    # and the app deleted the saved notes although their text was still on the page. A
-    # comment stays in its own section: it is kept unplaced, never moved to another one.
+    # and the app deleted the saved notes although their text was still on the page. 0.29.1
+    # reads the split-off section as part of the saved one, and so does placing a comment.
     from documents import content_file
 
     from tum_mcp.course.app.build import build
@@ -981,9 +981,16 @@ def test_comments_whose_passage_left_their_section_are_kept_unplaced(
     finally:
         server.shutdown()
         worker.join(timeout=3)
-    # The moved and the crossing passage are no longer in the saved section, and the one left
-    # there lost the context saved after it, so none has its place; none is gone either.
-    assert located == {"moved": None, "across": None, "before": None}
+    # Each is highlighted where 0.29.1 has it: the moved passage in the split-off section, the
+    # crossing one across its new heading, and the one left behind with the context after it.
+    across = located.pop("across")
+    assert located == {
+        "moved": {"gone": False, "text": "moved sentence", "block": "notation"},
+        "before": {"gone": False, "text": "Scheduling", "block": None},
+    }
+    assert across["gone"] is False and across["block"] is None
+    assert across["text"].startswith("starts here.Problems and metrics")
+    assert across["text"].endswith("Three-field")
     assert lost == {"gone": True, "text": None, "block": None}
     assert [item["id"] for item in read_comments(project)["comments"]] == [
         item["id"] for item in saved.values()
@@ -997,6 +1004,7 @@ def test_a_comment_from_a_section_heading_across_a_new_section_boundary_is_kept(
     # note sits in the page header, so nothing blocks it). Once a definition at its end opened
     # a section of its own, the quote held the old heading but crossed the new one, and the
     # gone check, which read the passages either all with headings or all without, deleted it.
+    # It is kept, and placed as 0.29.1 places it.
     from documents import content_file
 
     from tum_mcp.course.app.build import build
@@ -1043,25 +1051,29 @@ def test_a_comment_from_a_section_heading_across_a_new_section_boundary_is_kept(
                 """async anchor => {
                 const { locatePassage } = await import('./runtime/comments/anchors.mjs');
                 const { default: data } = await import('./data.mjs');
-                return locatePassage(document.querySelector('.commented-reading > div'),
+                const found = locatePassage(document.querySelector('.commented-reading > div'),
                     data.units.find(unit => unit.key === 'graphs'), anchor);
+                return found && { gone: Boolean(found.gone), text: found.range?.toString() };
             }""",
                 saved["anchor"],
             )
     finally:
         server.shutdown()
         worker.join(timeout=3)
-    assert found is None
+    # Placed as 0.29.1 places it, running on into the split-off section.
+    assert found["gone"] is False
+    assert found["text"].startswith(first) and found["text"].endswith("Three-field")
     assert read_comments(project)["comments"] == [saved]
 
 
 def test_a_comment_on_a_definition_section_merged_back_leaves_the_others_shown(
     course_browser: Browser, project: Path
 ) -> None:
-    # Release review: a comment saved on the section a titled definition opened names that
-    # definition's block. Once its term matched its title again, the definition rejoined the
+    # Release review: a comment saved on the section a titled definition opened named that
+    # definition's block. Once its title matched its term again, the definition rejoined the
     # section above; the saved block was a list entry with no passage of its own, locating it
-    # threw, and the unit showed none of its comments.
+    # threw, and the unit showed none of its comments. A comment there is now saved as 0.29.1
+    # saves it, under the section above, and one naming the definition stays unplaced.
     from documents import content_file
 
     from tum_mcp.course.app.build import build
@@ -1108,12 +1120,17 @@ def test_a_comment_on_a_definition_section_merged_back_leaves_the_others_shown(
                 page.get_by_role("button", name="Save", exact=True).click()
                 expect(page.locator(".comment-marker")).to_have_count(count)
             saved = read_comments(project)["comments"]
-            assert saved[0]["anchor"]["block_title"] == "Slack bound"
+            assert {item["anchor"]["block_title"] for item in saved} == {"Intro section"}
+            named = {
+                **saved[0]["anchor"],
+                "block_index": saved[0]["anchor"]["block_index"] + 1,
+                "block_title": "Slack",
+            }
             path = content_file(project, "study")
             content = json.loads(path.read_bytes())
             unit = next(item for item in content["units"] if item["key"] == "graphs")
-            next(block for block in unit["blocks"] if block.get("key") == "slack")["term"] = (
-                "Slack bound"
+            next(block for block in unit["blocks"] if block.get("key") == "slack")["title"] = (
+                "Slack"
             )
             path.write_text(json.dumps(content))
             build(project, publish=False)
@@ -1121,11 +1138,16 @@ def test_a_comment_on_a_definition_section_merged_back_leaves_the_others_shown(
             expect(page.get_by_text("Something else.")).to_be_visible()
             page.wait_for_load_state("networkidle")
             located = [page.evaluate(locate, item["anchor"]) for item in saved]
-            expect(page.locator(".comment-marker")).to_have_count(2)
+            located.append(page.evaluate(locate, named))
+            expect(page.locator('.comment-marker[data-count="2"]')).to_be_visible()
     finally:
         server.shutdown()
         worker.join(timeout=3)
-    assert located == [None, {"gone": False, "text": "starts here"}]
+    assert located == [
+        {"gone": False, "text": "spare time"},
+        {"gone": False, "text": "starts here"},
+        None,
+    ]
     assert errors == []
     assert read_comments(project)["comments"] == saved
 
@@ -1203,14 +1225,24 @@ def test_a_comment_on_an_edited_sentence_stays_off_a_parallel_section(
     assert read_comments(project)["comments"] == [saved]
 
 
-@pytest.mark.parametrize("edited", [False, True], ids=["unchanged", "edited"])
-def test_a_comment_is_not_moved_to_a_twin_left_in_its_saved_section(
-    course_browser: Browser, project: Path, edited: bool
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        # 0.29.1 reads the split-off section as part of the saved one: the copy is still unique.
+        ("none", {"gone": False, "block": "again"}),
+        # Release gate: the first copy, alone in the saved section, was taken for the edited one.
+        ("commented copy", None),
+        # Release gate: the first copy given the commented copy's context; 0.29.1 finds two.
+        ("first copy", None),
+    ],
+)
+def test_a_comment_after_a_split_is_placed_as_before_and_never_on_a_twin(
+    course_browser: Browser, project: Path, edit: str, expected: dict | None
 ) -> None:
-    # Release gate: a comment on the second of two copies, after a definition that a retitle
-    # then split off, also with that copy edited. The first copy stayed in the saved section
-    # with the context after it cut at the section's end, and was taken although the copy
-    # commented on now stands in the split-off section. The comment must stay unplaced.
+    # A comment on the second of two copies, after a definition that a retitle then split off.
+    # The first copy stayed in the saved section and was highlighted, although the copy
+    # commented on was edited away or 0.29.1 found both copies. A comment is placed as 0.29.1
+    # places it on its own sections: the saved one read on through the split-off ones.
     from documents import content_file
 
     from tum_mcp.course.app.build import build
@@ -1276,9 +1308,13 @@ def test_a_comment_is_not_moved_to_a_twin_left_in_its_saved_section(
             next(block for block in unit["blocks"] if block.get("key") == "bound")["title"] = (
                 "Bounds in general"
             )
-            if edited:
+            if edit == "commented copy":
                 again = next(block for block in unit["blocks"] if block.get("key") == "again")
                 again["paragraphs"][1] = "Compute the upper bound."
+            elif edit == "first copy":
+                # The saved context after the quote is only "Explain.", cut at the section's end.
+                example = next(block for block in unit["blocks"] if block.get("key") == "example")
+                example["paragraphs"].append("Explain.")
             path.write_text(json.dumps(content))
             build(project, publish=False)
             page.reload()
@@ -1288,8 +1324,381 @@ def test_a_comment_is_not_moved_to_a_twin_left_in_its_saved_section(
     finally:
         server.shutdown()
         worker.join(timeout=3)
-    assert found is None
+    assert found == expected
     assert read_comments(project)["comments"] == [saved]
+
+
+# Saves an anchor with the runtime at `path` on each of: both copies of "Compute the bound.",
+# the definition's statement and, where shown, the title of the section the definition opens.
+SAVE_AROUND_DEFINITION = """async path => {
+    const { selectedPassage } = await import(path);
+    const { default: data } = await import('./data.mjs');
+    const root = document.querySelector('.commented-reading > div');
+    const unit = data.units.find(unit => unit.key === 'graphs');
+    const copies = [...root.querySelectorAll('p')]
+        .filter(p => p.textContent === 'Compute the bound.');
+    const titles = [...root.querySelectorAll('h2, h3, h4')]
+        .filter(heading => heading.textContent === 'Bounds in general');
+    return [...copies, root.querySelector('[data-block="bound"] dd'), ...titles].map(element => {
+        const range = document.createRange(); range.selectNodeContents(element);
+        return selectedPassage(root, unit, range)?.anchor ?? null;
+    });
+}"""
+
+
+def test_a_comment_beside_a_split_off_section_is_saved_as_0291_saves_it(
+    course_browser: Browser, project: Path
+) -> None:
+    # Review: a new comment took its context from its own section alone, cut where a
+    # definition titled apart from its term now opens one, while placing reads on through
+    # that section as 0.29.1 did. A comment on the sentence before a split-off copy with the
+    # same lead-in was unplaced once saved and, after that sentence was edited, highlighted on
+    # the copy. A comment inside the split-off section named the definition's block, which
+    # 0.29.1 shows as an entry of the section above, and 0.29.1 threw on it after a rollback.
+    # Each passage is saved as 0.29.1 saves it on its own page.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+    from tum_mcp.course.app.comments import read_comments
+
+    _rebuild_with_blocks(
+        project,
+        [
+            {
+                "kind": "text",
+                "key": "example",
+                "title": "Example one",
+                "paragraphs": [LEAD_IN, "Compute the bound."],
+                "points": [],
+            },
+            {
+                "kind": "definition",
+                "key": "bound",
+                "title": "Bounds in general",
+                "term": "Bound",
+                "statement": "An upper limit.",
+            },
+            {
+                "kind": "text",
+                "key": "again",
+                "paragraphs": [LEAD_IN, "Compute the bound.", "Explain."],
+                "points": [],
+            },
+            {"kind": "text", "title": "Example two", "paragraphs": ["Other."], "points": []},
+        ],
+    )
+    locate = """async anchor => {
+        const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+        const { default: data } = await import('./data.mjs');
+        const found = locatePassage(document.querySelector('.commented-reading > div'),
+            data.units.find(unit => unit.key === 'graphs'), anchor);
+        const host = found?.range?.startContainer.parentElement;
+        return found && { gone: Boolean(found.gone),
+            block: host?.closest('[data-block]')?.dataset.block };
+    }"""
+    runtime = project / "app/runtime/comments"
+    legacy = Path(__file__).parents[1] / "fixtures/course_app/anchors-0.29.1.mjs"
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    blocks = {
+        block.get("key"): block
+        for block in next(item for item in content["units"] if item["key"] == "graphs")["blocks"]
+    }
+    errors: list[str] = []
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+
+            def rebuild(shown: str) -> None:
+                path.write_text(json.dumps(content))
+                build(project, publish=False)
+                (runtime / legacy.name).write_bytes(legacy.read_bytes())
+                page.reload()
+                expect(page.get_by_text(shown).first).to_be_visible()
+                page.wait_for_load_state("networkidle")
+
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.get_by_role("heading", name="Bounds in general")).to_be_visible()
+            page.locator('[data-block="example"] p', has_text="Compute the bound.").evaluate(
+                """element => {
+                const range = document.createRange(); range.selectNodeContents(element);
+                getSelection().removeAllRanges(); getSelection().addRange(range);
+            }"""
+            )
+            page.keyboard.press("Control+Alt+m")
+            page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
+            page.get_by_role("button", name="Save", exact=True).click()
+            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
+            [saved] = read_comments(project)["comments"]
+            placed = page.evaluate(locate, saved["anchor"])
+            split = page.evaluate(SAVE_AROUND_DEFINITION, "./runtime/comments/anchors.mjs")
+            # 0.29.1's page: this build renders a definition titled by its term as 0.29.1
+            # renders every later definition, and the data keeps the title it was saved with.
+            blocks["bound"]["title"] = "Bound"
+            rebuild("An upper limit.")
+            page.evaluate(
+                """async () => {
+                const { default: data } = await import('./data.mjs');
+                data.units.find(unit => unit.key === 'graphs').blocks
+                    .find(block => block.key === 'bound').title = 'Bounds in general';
+            }"""
+            )
+            legacy_saved = page.evaluate(
+                SAVE_AROUND_DEFINITION, f"./runtime/comments/{legacy.name}"
+            )
+            rolled_back = page.evaluate(PLACE_WITH_BOTH, [*split[:3], saved["anchor"]])
+            blocks["bound"]["title"] = "Bounds in general"
+            blocks["example"]["paragraphs"][1] = "Compute the upper bound."
+            rebuild("Compute the upper bound.")
+            edited = page.evaluate(locate, saved["anchor"])
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    # Placed once saved, on the copy commented on.
+    assert placed == {"gone": False, "block": "example"}
+    # Saved on another build of the content, so only its revision differs.
+    assert split[0] == {
+        **{key: value for key, value in saved["anchor"].items() if value is not None},
+        "unit_revision": split[0]["unit_revision"],
+    }
+    # Saved as 0.29.1 saves each passage; its section's own title has nothing to save.
+    assert split == [
+        {**anchor, "unit_revision": split[0]["unit_revision"]} for anchor in legacy_saved
+    ] + [None]
+    assert {anchor["block_title"] for anchor in split[:3]} == {"Example one"}
+    # After a rollback 0.29.1 places every one where it was saved.
+    for legacy_place, place in rolled_back:
+        assert place == legacy_place
+    assert [legacy_place and legacy_place["text"] for legacy_place, _ in rolled_back] == [
+        "Compute the bound.",
+        "Compute the bound.",
+        "An upper limit.",
+        "Compute the bound.",
+    ]
+    # The commented sentence was edited: never moved to the copy in the split-off section.
+    assert edited is None
+    assert errors == []
+    assert read_comments(project)["comments"] == [saved]
+
+
+def test_a_comment_on_a_first_definition_that_a_new_block_splits_off_stays_unplaced(
+    course_browser: Browser, project: Path
+) -> None:
+    # Review: a reading's first block always opens a section, so a comment on a definition
+    # there names that definition's block. Once a block was inserted before it, 0.29.1 showed
+    # the definition as an entry of the new block's section and placed nothing there (its
+    # content view threw); this build found the definition's own section and highlighted it.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+    from tum_mcp.course.app.comments import read_comments
+
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    unit = next(item for item in content["units"] if item["key"] == "graphs")
+    unit["blocks"][:0] = [
+        {
+            "kind": "definition",
+            "key": "bound",
+            "title": "Notation",
+            "term": "Bound",
+            "statement": "An upper limit.",
+            "sources": ["graphs"],
+        },
+        {
+            "kind": "text",
+            "key": "use",
+            "paragraphs": ["Compute the bound.", "Explain."],
+            "points": [],
+            "sources": ["graphs"],
+        },
+    ]
+    path.write_text(json.dumps(content))
+    build(project, publish=False)
+    locate = """async anchor => {
+        const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+        const { default: data } = await import('./data.mjs');
+        const found = locatePassage(document.querySelector('.commented-reading > div'),
+            data.units.find(unit => unit.key === 'graphs'), anchor);
+        return found && { gone: Boolean(found.gone), text: found.range?.toString() };
+    }"""
+    errors: list[str] = []
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.get_by_text("Compute the bound.")).to_be_visible()
+            for count, passage in enumerate(["upper limit", "Compute the bound."], start=1):
+                page.evaluate(SELECT_PASSAGE, [passage, passage])
+                page.keyboard.press("Control+Alt+m")
+                page.get_by_role("textbox", name="Comment", exact=True).fill(passage)
+                page.get_by_role("button", name="Save", exact=True).click()
+                expect(page.locator(f'.comment-marker[data-count="{count}"]')).to_be_visible()
+            saved = read_comments(project)["comments"]
+            assert {item["anchor"]["block_title"] for item in saved} == {"Notation"}
+            unit["blocks"].insert(
+                0,
+                {
+                    "kind": "text",
+                    "paragraphs": ["An introduction."],
+                    "points": [],
+                    "sources": ["graphs"],
+                },
+            )
+            path.write_text(json.dumps(content))
+            build(project, publish=False)
+            page.reload()
+            expect(page.get_by_text("An introduction.")).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            located = [page.evaluate(locate, item["anchor"]) for item in saved]
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    assert located == [None, None]
+    assert errors == []
+    assert read_comments(project)["comments"] == saved
+
+
+# Places each anchor with 0.29.1's runtime and this build's on the same page. Only placement
+# is compared: this build keeps a comment unplaced while its item still holds the quote, where
+# 0.29.1 deleted it once its own field lost the quote.
+PLACE_WITH_BOTH = """async anchors => {
+    const runtimes = [await import('./runtime/comments/anchors-0.29.1.mjs'),
+        await import('./runtime/comments/anchors.mjs')];
+    const { default: data } = await import('./data.mjs');
+    const root = document.querySelector('.commented-reading > div');
+    const unit = data.units.find(unit => unit.key === 'graphs');
+    const place = (runtime, anchor) => {
+        const found = runtime.locatePassage(root, unit, anchor);
+        const range = found?.range;
+        const owner = range?.startContainer.parentElement.closest('[data-block-index]');
+        return range ? { text: range.toString(), start: range.startOffset,
+            block: owner.dataset.blockIndex } : null;
+    };
+    return anchors.map(anchor => runtimes.map(runtime => place(runtime, anchor)));
+}"""
+
+
+def test_comments_are_placed_as_0291_places_them_where_no_section_splits(
+    course_browser: Browser, project: Path
+) -> None:
+    # The placement rule must stay 0.29.1's wherever this build renders the same sections:
+    # unique matches placed in place, repeated quotes with the same context left unplaced, an
+    # edited passage never moved to a copy elsewhere, and a block found again by its title.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+
+    blocks = [
+        {
+            "kind": "text",
+            "key": "one",
+            "title": "Example one",
+            "paragraphs": [LEAD_IN, "Compute the bound."],
+            "points": [],
+        },
+        # Titled by its own term, it continues "Example one" in both builds.
+        {
+            "kind": "definition",
+            "key": "bound",
+            "title": "Bound",
+            "term": "Bound",
+            "statement": "An upper limit.",
+        },
+        {
+            "kind": "text",
+            "key": "again",
+            "paragraphs": [LEAD_IN, "Compute the bound.", "Explain."],
+            "points": [],
+        },
+        {
+            "kind": "text",
+            "key": "two",
+            "title": "Example two",
+            "paragraphs": [LEAD_IN, "Compute the bound.", "Explain."],
+            "points": [],
+        },
+    ]
+    _rebuild_with_blocks(project, blocks)
+    runtime = project / "app/runtime/comments"
+    legacy = Path(__file__).parents[1] / "fixtures/course_app/anchors-0.29.1.mjs"
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            (runtime / legacy.name).write_bytes(legacy.read_bytes())
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.get_by_text("Explain.").first).to_be_visible()
+            # Anchors as both runtimes save them: each copy, the definition, and one passage
+            # running from a body into the definition below it.
+            anchors = page.evaluate(
+                """async () => {
+                const runtimes = [await import('./runtime/comments/anchors-0.29.1.mjs'),
+                    await import('./runtime/comments/anchors.mjs')];
+                const { default: data } = await import('./data.mjs');
+                const root = document.querySelector('.commented-reading > div');
+                const unit = data.units.find(unit => unit.key === 'graphs');
+                const copies = [...root.querySelectorAll('p')]
+                    .filter(p => p.textContent === 'Compute the bound.');
+                const whole = [...copies, root.querySelector('[data-block="bound"] dd')];
+                const ranges = whole.map(element => {
+                    const range = document.createRange();
+                    range.selectNodeContents(element); return range;
+                });
+                const across = document.createRange();
+                across.setStart(copies[0].firstChild, 8);
+                across.setEnd(root.querySelector('[data-block="bound"] dt').firstChild, 5);
+                ranges.push(across);
+                return ranges.map(range => runtimes.map(runtime =>
+                    runtime.selectedPassage(root, unit, range).anchor));
+            }"""
+            )
+            assert all(legacy_anchor == anchor for legacy_anchor, anchor in anchors)
+            saved = [anchor for _, anchor in anchors]
+            # Found again by its title after the saved block index went stale.
+            saved.append({**saved[0], "block_index": 0})
+            first = page.evaluate(PLACE_WITH_BOTH, saved)
+            path = content_file(project, "study")
+            content = json.loads(path.read_bytes())
+            unit = next(item for item in content["units"] if item["key"] == "graphs")
+            edited = {block.get("key"): block for block in unit["blocks"]}
+            # The second copy gets a twin with its context; the third copy is edited away.
+            edited["again"]["paragraphs"] += [LEAD_IN, "Compute the bound.", "Explain."]
+            edited["two"]["paragraphs"][1] = "Compute the lower bound."
+            path.write_text(json.dumps(content))
+            build(project, publish=False)
+            (runtime / legacy.name).write_bytes(legacy.read_bytes())
+            page.reload()
+            expect(page.get_by_text("Compute the lower bound.")).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            later = page.evaluate(PLACE_WITH_BOTH, saved)
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    for legacy_place, place in first + later:
+        assert place == legacy_place
+    placed = [place for _, place in first]
+    assert [item and item["text"] for item in placed] == [
+        "Compute the bound.",
+        "Compute the bound.",
+        "Compute the bound.",
+        "An upper limit.",
+        "the bound.Bound",
+        "Compute the bound.",
+    ]
+    # The second copy now has a twin with the same context; the third was edited away.
+    assert [item and item["text"] for _, item in later] == [
+        "Compute the bound.",
+        None,
+        None,
+        "An upper limit.",
+        "the bound.Bound",
+        "Compute the bound.",
+    ]
 
 
 def test_the_outline_shows_a_heading_with_math_once(course_browser: Browser, project: Path) -> None:

@@ -141,12 +141,13 @@ def test_explore_comments_are_scoped_and_survive_reload(
         expect(page.locator(".comment-marker")).to_have_count(1)
 
 
-def test_an_explore_comment_whose_passage_left_its_section_is_kept(
+def test_an_explore_comment_whose_passage_a_split_moved_on_is_placed_as_before(
     course_browser: Browser, explore_url: str, project: Path
 ) -> None:
     # Release review: 0.29.1 kept a definition titled apart from its term inside the section
     # above; this build gives it a section of its own. An unchanged passage after it left the
     # section its comment names, and the app deleted the note although the item still shows it.
+    # 0.29.1 reads the split-off section as part of the saved one, and so does placing a comment.
     import json
 
     path = content_file(project, "study")
@@ -200,8 +201,21 @@ def test_an_explore_comment_whose_passage_left_its_section_is_kept(
         found = page.evaluate(locate, saved["anchor"])
         lost = page.evaluate(locate, {**saved["anchor"], "quote": "Vanished words."})
         expect(page.locator(".comment-marker")).to_have_count(1)
-    assert found is None
+        # Review: a passage in the split-off section is saved as 0.29.1 saved it, under the
+        # section it continued there and with the same context, not under the definition.
+        anchor = page.evaluate(
+            """async () => {
+            const { selectedPassage } = await import('./runtime/comments/anchors.mjs');
+            const { default: data } = await import('./data.mjs');
+            const range = document.createRange();
+            range.selectNodeContents(document.querySelector('[data-block="later"] p'));
+            return selectedPassage(document.querySelector('.commented-reading > div'),
+                data.units.find(unit => unit.key === 'bfs'), range).anchor;
+        }"""
+        )
+    assert found == {"gone": False, "text": "The moved sentence lives here."}
     assert lost == {"gone": True, "text": None}
+    assert anchor == {**saved["anchor"], "semantic_revision": anchor["semantic_revision"]}
     assert read_comments(project)["comments"] == [saved]
 
 

@@ -265,13 +265,13 @@ LOCATE_EXERCISE_PASSAGE = """async anchor => {
 }"""
 
 
-def test_an_exercise_comment_whose_passage_left_its_statement_section_is_kept(
+def test_an_exercise_comment_whose_passage_a_split_moved_on_is_placed_as_before(
     course_browser: Browser, exercise_url: str, exercise_project: Path
 ) -> None:
     # Statement passages are numbered by section. A definition titled apart from its term
     # opened a section of its own (statement:1+1), so an unchanged passage after it left
     # statement:1; the comment found statement:1 without its quote and deleted the note.
-    # A comment stays on its own field: it is kept unplaced, never moved to another one.
+    # 0.29.1 reads statement:1+1 as part of statement:1, and so does placing a comment.
     from tum_mcp.course.app.comments import read_comments
 
     path = content_file(exercise_project, "exercises")
@@ -317,10 +317,12 @@ def test_an_exercise_comment_whose_passage_left_its_statement_section_is_kept(
         page.reload()
         expect(page.get_by_role("heading", name="Relaxation rule")).to_be_visible()
         page.wait_for_load_state("networkidle")
-        # The moved passage left statement:1, and the one left there lost the context saved
-        # after it: neither has its place, and neither is gone.
+        # Each is highlighted where 0.29.1 has it, the moved one in the split-off section.
         found = [page.evaluate(LOCATE_EXERCISE_PASSAGE, item["anchor"]) for item in (saved, before)]
-        assert found == [None, None]
+        assert found == [
+            {"gone": False, "text": "Keep the smaller distance for B.", "field": "statement:1+1"},
+            {"gone": False, "text": "Compare first.", "field": "statement:1"},
+        ]
         assert read_comments(exercise_project)["comments"] == [saved, before]
     finally:
         context.close()
@@ -332,6 +334,223 @@ LEAD_IN = (
     "Take the jobs in the order given above, schedule each as early as its release allows,"
     " and keep the machine busy."
 )
+
+
+# Saves an anchor with the runtime at `path` on the passage from the start of `first` to the
+# end of `last` (the `nth` element holding `first`) in the statement.
+SAVE_EXERCISE_PASSAGE = """async ([path, first, last, nth]) => {
+    const { selectedPassage } = await import(path);
+    const root = document.querySelector('.commented-reading > div');
+    const holding = part => [...root.querySelectorAll('#exercise-question :is(p, dd)')]
+        .filter(element => element.textContent.includes(part));
+    const start = holding(first)[nth], end = holding(last).find(element => element === start
+        || start.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const text = (element, part) => [...element.childNodes].find(node => node.data?.includes(part));
+    const range = document.createRange();
+    range.setStart(text(start, first), text(start, first).data.indexOf(first));
+    range.setEnd(text(end, last), text(end, last).data.indexOf(last) + last.length);
+    return selectedPassage(root, { title: 'Exercise' }, range)?.anchor ?? null;
+}"""
+
+
+@pytest.mark.parametrize(
+    ("blocks", "passage", "expected"),
+    [
+        # Two copies with the same context: 0.29.1 finds both and places neither, and the
+        # label must not tell the copy commented on from the other.
+        (
+            [
+                {"kind": "text", "title": "(a)", "paragraphs": [LEAD_IN, "Compute.", "Justify."]},
+                {"kind": "definition", "key": "bound", "term": "Bound", "statement": LEAD_IN},
+                {"kind": "text", "paragraphs": ["Compute.", "Justify."]},
+            ],
+            ["Compute.", "Compute.", 1],
+            None,
+        ),
+        # Running from the definition into the text after it: 0.29.1 places it.
+        (
+            [
+                {"kind": "text", "title": "(a)", "paragraphs": ["Use the rule."]},
+                {
+                    "kind": "definition",
+                    "key": "bound",
+                    "term": "Bound",
+                    "statement": "An upper limit.",
+                },
+                {"kind": "text", "paragraphs": ["Compute the bound.", "Justify."]},
+            ],
+            ["upper limit.", "Compute", 0],
+            {"gone": False, "text": "upper limit.b.Compute", "field": "statement:1+1"},
+        ),
+    ],
+    ids=["twin", "across"],
+)
+def test_a_question_label_on_a_split_off_definition_is_not_read_as_passage_text(
+    course_browser: Browser,
+    exercise_url: str,
+    exercise_project: Path,
+    blocks: list[dict],
+    passage: list,
+    expected: dict | None,
+) -> None:
+    # Review: a statement section titled like "(b)" shows the label "b." before its text.
+    # Once a definition titled "(b)" opened a section of its own, it got that label, which
+    # 0.29.1 never showed, inside the text placing reads as 0.29.1 read it. A comment on the
+    # second of two copies was then highlighted on the first, and one running from the
+    # definition into the next text was reported gone, which deletes the note.
+    path = content_file(exercise_project, "exercises")
+    payload = json.loads(path.read_bytes())
+    exercise = payload["sets"][0]["exercises"][0]
+    sources = exercise["statement"][0]["sources"]
+    added = [{"sources": sources, **block} for block in blocks]
+    added[1]["title"] = "Bound"
+    exercise["statement"] += added
+    path.write_text(json.dumps(payload))
+    build(exercise_project, publish=False)
+    runtime = exercise_project / "app/runtime/comments"
+    legacy = Path(__file__).parents[1] / "fixtures/course_app/anchors-0.29.1.mjs"
+    (runtime / legacy.name).write_bytes(legacy.read_bytes())
+    context = course_browser.new_context()
+    try:
+        page = context.new_page()
+        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
+        expect(page.get_by_text("Justify.").first).to_be_visible()
+        # Saved by 0.29.1, which shows this page as this build does while the definition is
+        # titled by its own term.
+        anchor = page.evaluate(
+            SAVE_EXERCISE_PASSAGE, [f"./runtime/comments/{legacy.name}", *passage]
+        )
+        assert anchor["field"] == "statement:1"
+        added[1]["title"] = "(b)"
+        path.write_text(json.dumps(payload))
+        build(exercise_project, publish=False)
+        page.reload()
+        expect(page.locator(".question-label", has_text="b.")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        assert page.evaluate(LOCATE_EXERCISE_PASSAGE, anchor) == expected
+    finally:
+        context.close()
+
+
+def test_an_exercise_comment_beside_a_split_off_section_is_saved_as_0291_saves_it(
+    course_browser: Browser, exercise_url: str, exercise_project: Path
+) -> None:
+    # Review: a new comment took its context from its own statement section alone, cut where a
+    # definition titled apart from its term now opens one (statement:1+1), while placing reads
+    # on through it. A comment before a split-off copy with the same lead-in was unplaced once
+    # saved and, after the sentence was edited, highlighted on the copy. Each passage is saved
+    # as 0.29.1 saves it: under statement:1, with the context running on.
+    path = content_file(exercise_project, "exercises")
+    payload = json.loads(path.read_bytes())
+    exercise = payload["sets"][0]["exercises"][0]
+    sources = exercise["statement"][0]["sources"]
+    exercise["statement"] += [
+        {
+            "kind": "text",
+            "title": "First",
+            "sources": sources,
+            "paragraphs": [LEAD_IN, "Compute the bound."],
+        },
+        {
+            "kind": "definition",
+            "key": "bound",
+            "title": "Bounds in general",
+            "term": "Bound",
+            "statement": "An upper limit.",
+            "sources": sources,
+        },
+        {
+            "kind": "text",
+            "sources": sources,
+            "paragraphs": [LEAD_IN, "Compute the bound.", "Explain."],
+        },
+    ]
+    path.write_text(json.dumps(payload))
+    build(exercise_project, publish=False)
+    own = "./runtime/comments/anchors.mjs"
+    context = course_browser.new_context()
+    try:
+        page = context.new_page()
+        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
+        expect(page.get_by_role("heading", name="Bounds in general")).to_be_visible()
+        saved = [
+            page.evaluate(
+                SAVE_EXERCISE_PASSAGE, [own, "Compute the bound.", "Compute the bound.", nth]
+            )
+            for nth in (0, 1)
+        ]
+        assert [anchor["field"] for anchor in saved] == ["statement:1", "statement:1"]
+        assert saved[0]["suffix"].startswith("BoundAn upper limit.")
+        placed = [page.evaluate(LOCATE_EXERCISE_PASSAGE, anchor) for anchor in saved]
+        assert placed == [
+            {"gone": False, "text": "Compute the bound.", "field": "statement:1"},
+            {"gone": False, "text": "Compute the bound.", "field": "statement:1+1"},
+        ]
+        exercise["statement"][-3]["paragraphs"][1] = "Compute the upper bound."
+        path.write_text(json.dumps(payload))
+        build(exercise_project, publish=False)
+        page.reload()
+        expect(page.get_by_text("Compute the upper bound.")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        # Never moved to the copy in the split-off section.
+        assert page.evaluate(LOCATE_EXERCISE_PASSAGE, saved[0]) is None
+    finally:
+        context.close()
+
+
+def test_a_development_comment_on_a_split_off_field_is_never_moved_to_the_field_above(
+    course_browser: Browser, exercise_url: str, exercise_project: Path
+) -> None:
+    # Only a development build saved comments on a split-off field (statement:1+1), with the
+    # context cut at that section's end. Such a comment is read as 0.29.1 reads statement:1,
+    # so a copy above with the same context makes it ambiguous; once the commented copy was
+    # edited away, the copy above must not be taken for it.
+    path = content_file(exercise_project, "exercises")
+    payload = json.loads(path.read_bytes())
+    exercise = payload["sets"][0]["exercises"][0]
+    sources = exercise["statement"][0]["sources"]
+    paragraphs = [LEAD_IN, "Compute the bound.", "Justify."]
+    exercise["statement"] += [
+        {"kind": "text", "title": "Part one", "sources": sources, "paragraphs": list(paragraphs)},
+        {
+            "kind": "definition",
+            "title": "Bounds in general",
+            "term": "Bound",
+            "statement": "An upper limit.",
+            "sources": sources,
+        },
+        {"kind": "text", "sources": sources, "paragraphs": list(paragraphs)},
+    ]
+    path.write_text(json.dumps(payload))
+    build(exercise_project, publish=False)
+    anchor = {
+        "workspace": "exercises",
+        "view": "exercises",
+        "set_key": "sheet-1",
+        "exercise_key": "sample-relaxation",
+        "step_key": None,
+        "field": "statement:1+1",
+        "quote": "Compute the bound.",
+        "prefix": LEAD_IN[-80:],
+        "suffix": "Justify.",
+    }
+    context = course_browser.new_context()
+    try:
+        page = context.new_page()
+        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
+        expect(page.get_by_role("heading", name="Bounds in general")).to_be_visible()
+        both = page.evaluate(LOCATE_EXERCISE_PASSAGE, anchor)
+        exercise["statement"][-1]["paragraphs"][1] = "Compute the upper bound."
+        path.write_text(json.dumps(payload))
+        build(exercise_project, publish=False)
+        page.reload()
+        expect(page.get_by_text("Compute the upper bound.")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        edited = page.evaluate(LOCATE_EXERCISE_PASSAGE, anchor)
+    finally:
+        context.close()
+    # 0.29.1's rule finds both copies in statement:1, and then only the one above.
+    assert (both, edited) == (None, None)
 
 
 @pytest.mark.parametrize(

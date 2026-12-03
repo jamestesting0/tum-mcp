@@ -149,7 +149,10 @@ class SessionStore:
 
     def current(self, generation: str) -> bool:
         """Whether requests may still be sent for this sign-in."""
-        return generation == self.generation() and not self._logging_out(generation)
+        # Under the lock, so a logout cannot write or remove its marker and the generation
+        # between these two reads.
+        with self.lock:
+            return generation == self.generation() and not self._logging_out(generation)
 
     def _logging_out(self, generation: str) -> bool:
         path = self.file("logout-pending")
