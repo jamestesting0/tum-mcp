@@ -1018,6 +1018,12 @@ LOCATE_STUDY_PASSAGE = """async anchor => {
 MARKED_PASSAGES = """() => [...(CSS.highlights.get('study-comments') || [])]
     .map(range => range.toString())"""
 
+# Whether a note's popover or a definition heading's term bubble is open.
+CLICK_STATE = """() => ({
+    popover: Boolean(document.querySelector('.comment-popover:popover-open')),
+    bubble: Boolean(document.querySelector('.definition-heading .term-bubble')),
+})"""
+
 # Saves an anchor from the passage the page selection (SELECT_PASSAGE) holds.
 SELECTED_ANCHOR = """async () => {
     const { selectedPassage } = await import('./runtime/comments/anchors.mjs');
@@ -1132,6 +1138,24 @@ def test_comments_around_a_titled_definition_are_placed_and_saved_as_before(
             page.evaluate(SELECT_PASSAGE, list(notes["across"]))
             across_term = page.evaluate(SELECTED_ANCHOR)
             marked_term = page.evaluate(MARKED_PASSAGES)
+            page.evaluate("getSelection().removeAllRanges()")
+            # Clicks on the heading reach it: its term opens, and no note opens.
+            heading = page.locator(".definition-heading")
+            heading.locator("button").click()
+            term_click = page.evaluate(CLICK_STATE)
+            page.mouse.click(5, 5)
+            box = heading.bounding_box()
+            assert box
+            page.mouse.click(box["x"] + 5, box["y"] + box["height"] / 2)
+            heading_click = page.evaluate(CLICK_STATE)
+            page.mouse.click(5, 5)
+            # A click on a note's own text still opens it.
+            x, y = page.evaluate("""() => {
+                const box = [...CSS.highlights.get('study-comments')][0].getClientRects()[0];
+                return [box.left + 2, box.top + box.height / 2];
+            }""")
+            page.mouse.click(x, y)
+            passage_click = page.evaluate(CLICK_STATE)
     finally:
         server.shutdown()
         worker.join(timeout=3)
@@ -1156,6 +1180,9 @@ def test_comments_around_a_titled_definition_are_placed_and_saved_as_before(
     for drawn in (marked, marked_term):
         assert not any("Problems" in text for text in drawn)
         assert all(word in "".join(drawn) for word in ("starts here", "moved", "Three-field"))
+    assert term_click == {"popover": False, "bubble": True}
+    assert heading_click == {"popover": False, "bubble": False}
+    assert passage_click["popover"]
     assert across_term is not None
     assert across_term["quote"] == saved["across"]["anchor"]["quote"]
 

@@ -301,8 +301,8 @@ question, lecture entry, course): the checks with a pass and a fail example each
 (`review checklist --profile P`), the items' block ids, the report flags, the answer
 keys' results and the cited sources' digests. Each item's passages are written once to
 `.tum-mcp/review/passages/ITEM.txt`, one per line (path, a tab, the text escaped as in a
-JSON string), so a checker with only file reading and search can page and grep them;
-node keys, shapes, layout and grid cells are left out. An oversized item is split at
+JSON string), so a checker with only file reading and search can page and grep them.
+An oversized item is split at
 30 requested checks, visual scores, fixes and rulings per batch, and at 10 to 30 for an
 item longer than one packet's text. Every batch points at the item's one passage file
 and keeps its outline, sources and captures, with the same content fingerprint.

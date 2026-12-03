@@ -2122,3 +2122,32 @@ def test_a_part_instruction_is_checked_when_only_its_label_is_reused() -> None:
         )
 
     assert typed("(a) Compute ΔT using the two readings.") > typed("(a)")
+
+
+def test_a_solved_file_is_still_checked_for_wrong_arithmetic() -> None:
+    # Pre-gate review: exempting solved files from maths notation must not hide a wrong
+    # result in their comments, which blocks on 0.29.1.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+    exercise["statement"].append(
+        {
+            "kind": "files",
+            "key": "project",
+            "sources": [source],
+            "description": "Single-file C program.",
+            "origin": "authored",
+            "files": [
+                {
+                    "path": "main.c",
+                    "code": "/* TODO */\n",
+                    "editable": True,
+                    "solution": "/* Expected count after three ticks: 2 + 3 = 6 */\n",
+                }
+            ],
+        }
+    )
+    flags = quality_flags(None, ExerciseContent.model_validate(payload))
+    assert [f["detail"] for f in flags if f["flag"] == "arithmetic"] == [
+        "2 + 3 = 6 (computes to 5)"
+    ]

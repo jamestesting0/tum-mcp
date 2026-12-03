@@ -1,7 +1,7 @@
 import { node, button, focusHeading, confirmAction, SECTION_HEADING } from '../shell/dom.mjs';
 import data from '../../data.mjs';
 import { iconGlyph } from '../shell/navigation.mjs';
-import { selectedPassage, locatePassage, highlightPassages } from './anchors.mjs';
+import { selectedPassage, locatePassage, highlightPassages, passageRects, passageBox } from './anchors.mjs';
 import { commentStore } from './comment-store.mjs';
 import { commentComposer, createCommentsList } from './comment-ui.mjs';
 import { commentPopover } from './comment-popover.mjs';
@@ -120,7 +120,7 @@ export function renderCommentedView(unit, view, activity, activate) {
   reading.addEventListener('study-activity-change', () => { hide(); popup.hide(); paint(); }, { signal });
   reading.addEventListener('click', event => {
     if (event.target.closest('[data-comment-ui],a,input,textarea,select,summary') || !getSelection()?.isCollapsed) return;
-    const item = (store.value?.comments || []).find(item => relevant(item) && item.status === 'open' && [...(locate(item)?.range?.getClientRects() || [])].some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
+    const item = (store.value?.comments || []).find(item => relevant(item) && item.status === 'open' && (locate(item)?.range ? passageRects(locate(item).range) : []).some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
     if (item) { event.preventDefault(); event.stopPropagation(); show(item); }
   }, { signal, capture: true });
   document.addEventListener('keydown', event => {
@@ -155,10 +155,10 @@ export function renderCommentedView(unit, view, activity, activate) {
     message.textContent = found?.pending && view === 'practice' ? 'Check an answer first.' : '';
     // A passage not shown yet anchors the popup to the marker, which must then be on screen.
     const anchor = found?.range ? found.range.startContainer.parentElement : state.marker;
-    const rect = (found?.range || anchor).getBoundingClientRect();
+    const rect = found?.range ? passageBox(found.range) : anchor.getBoundingClientRect();
     if (rect.bottom < 0 || rect.top > innerHeight) anchor.scrollIntoView({ block: 'center', behavior: 'instant' });
     paintList();
-    popup.show(state.marker, () => locations.get(selectedId)?.range?.getBoundingClientRect() || state.marker.getBoundingClientRect());
+    popup.show(state.marker, () => { const range = locations.get(selectedId)?.range; return range ? passageBox(range) : state.marker.getBoundingClientRect(); });
     highlightPassages(openRanges(), found?.range ? [found.range] : []);
   }
   function openRanges() {

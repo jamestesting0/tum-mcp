@@ -557,7 +557,7 @@ def _strings(value: JsonValue, path: str = "") -> Iterator[tuple[str, str]]:
                 yield from _strings(item, f"{path}[{index}]")
         case dict():
             for key, item in value.items():
-                if key not in LITERAL_FIELDS and not _code_answer(value, key):
+                if key not in LITERAL_FIELDS and not _code_model_answer(value, key):
                     yield from _strings(item, f"{path}.{key}" if path else key)
         case _:
             return
@@ -2578,9 +2578,13 @@ def slash_quotients(latex: str) -> list[str]:
 
 def _code_answer(value: dict[str, JsonValue], field: str) -> bool:
     """A code-format answer or a project file's solved code: literal code, not prose or maths."""
-    return (field == "model_answer" and value.get("format") == "code") or (
-        field == "solution" and "path" in value
-    )
+    return _code_model_answer(value, field) or (field == "solution" and "path" in value)
+
+
+def _code_model_answer(value: dict[str, JsonValue], field: str) -> bool:
+    """A code-format self-check answer. A solved project file is still read for arithmetic:
+    a wrong result in its comments blocks as before."""
+    return field == "model_answer" and value.get("format") == "code"
 
 
 def _prose(value: JsonValue, item: str = "") -> Iterator[tuple[str, str]]:

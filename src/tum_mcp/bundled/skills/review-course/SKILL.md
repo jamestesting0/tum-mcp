@@ -48,8 +48,7 @@ scores.
       already rejected with their reasons. Each item's `passages` names one text file,
       one passage per line: its path, a tab, the text escaped as in a JSON string. A
       checker reads it a page of lines at a time and finds a passage by searching it;
-      a concept's `example_block` gives its first and last line. Node keys, shapes,
-      layout and grid cells are left out of it. A `run-checker` session for Claude
+      a concept's `example_block` holds the block itself. A `run-checker` session for Claude
       loads only Read, Grep and Glob: no shell, write tools, MCP servers, skills or
       user, project and local settings, and no hooks. A Codex session gets a read-only
       shell and skips the user's Codex config, execpolicy rules, hooks, plugins, apps

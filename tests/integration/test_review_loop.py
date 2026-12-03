@@ -1537,8 +1537,9 @@ def test_a_packet_asks_no_more_verdicts_than_one_checker_reply_can_hold(
             assert [v for e in entries for v in e[task]] == tasks[task]
         for entry in entries:
             assert entry["fingerprint"] == loop.packet_fingerprint(context.items[key])
-            assert [(p["path"], p["text"]) for p in entry["passages"]] == loop._passages(
-                context.items[key]
+            # The passage file holds every passage 0.29.1 put in the packet itself.
+            assert [(p["path"], p["text"]) for p in entry["passages"]] == (
+                context.items[key].passages()
             )
             for field in ("outline", "earlier_terms", "source_pages", "digests", "visual_sheets"):
                 assert entry.get(field) == entries[0].get(field)
@@ -1932,24 +1933,11 @@ def test_selected_examples_reach_review_with_their_actual_teaching_blocks(projec
     entry = packet["items"][0]
     actual = next(u for u in read_content(project).units if u.key == unit["key"])
     paired = zip(entry["concepts"], examples, actual.blocks[-2:], strict=True)
-    # R1 (FAI round): concept example blocks were inlined beside the passages (182 KB in one
-    # packet); the packet points at the block's lines instead, and the passages file keeps
-    # the prose of the walkthroughs but not their node keys, shapes and grid cells.
-    lines = entry["passages"]
-    paths = [passage["path"] for passage in lines]
-    structural = r"\.(start|end|shape|frontier|visited|active|cutoff|grid|cell)(\[\d+\])*$"
-    assert not [path for path in paths if re.search(structural, path)]
-    assert any(re.search(r"\.steps\[\d+\]\.why$", path) for path in paths)
-    assert any(re.search(r"\.nodes\[\d+\]\.label$", path) for path in paths)
     for concept, expected, block in paired:
         assert concept["example"] == expected["example"]
-        assert "content" not in concept["example_block"]
+        assert concept["example_block"]["content"] == block.model_dump(mode="json")
         index = len(unit["blocks"]) - 2 + examples.index(expected)
         assert concept["example_block"]["location"] == f"blocks[{index}]"
-        first, last = concept["example_block"]["lines"]
-        shown = lines[first - 1 : last]
-        assert shown and all(p["path"].startswith(f"blocks[{index}].") for p in shown)
-        assert any(p["text"] == block.steps[0].action for p in shown)
     response = answer(packet)
     checks = response["items"][0]["checks"]
     checks["intuition.concepts_instanced"]["evidence"] = "Goal test; Heat accumulation."

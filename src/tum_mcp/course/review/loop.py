@@ -575,10 +575,8 @@ def start(
 CONCEPT_CHECK = "intuition.concepts_instanced"
 
 
-def _concepts(
-    root: Path, item: ReviewItem, lines: list[tuple[str, str]]
-) -> list[dict[str, JsonValue]]:
-    """Point selected examples at the actual block that is meant to teach each one."""
+def _concepts(root: Path, item: ReviewItem) -> list[dict[str, JsonValue]]:
+    """Keep selected examples beside the actual block that is meant to teach each one."""
     plan = read_plan(root, item.key)
     return [
         {"name": c.name, "kind": c.kind, "instance": c.instance, "blocks": list(c.blocks)}
@@ -587,7 +585,7 @@ def _concepts(
                 "example": c.example.model_dump(mode="json"),
                 "example_block": next(
                     (
-                        {"location": f"blocks[{index}]", "lines": _line_range(lines, index)}
+                        {"location": f"blocks[{index}]", "content": block}
                         for index, block in enumerate(item.value.get("blocks", []))
                         if block.get("key") == c.example.block
                     ),
@@ -599,41 +597,6 @@ def _concepts(
         )
         for c in (plan.concepts if plan else ())
     ]
-
-
-# Leaves that name nodes, cells or layout rather than text a student reads. In the FAI round
-# they were most of the 5,822 passages of one lesson. Quotes are still checked against all.
-STRUCTURE = frozenset(
-    {
-        "start",
-        "end",
-        "shape",
-        "layout",
-        "state_labels",
-        "active",
-        "frontier",
-        "visited",
-        "cutoff",
-        "discarded",
-        "visible_nodes",
-        "grid",
-        "cell",
-        "mark",
-    }
-)
-
-
-# Fields keyed by node names rather than field names: a node named `active` holds read text.
-NODE_MAPS = frozenset({"node_values"})
-
-
-def _passages(item: ReviewItem) -> list[tuple[str, str]]:
-    def structure(path: str) -> bool:
-        *parents, leaf = path.split(".")
-        named = re.sub(r"\[\d+\]", "", leaf) in STRUCTURE
-        return named and not (parents and re.sub(r"\[\d+\]", "", parents[-1]) in NODE_MAPS)
-
-    return [(path, text) for path, text in item.passages() if not structure(path)]
 
 
 def _passages_name(key: str) -> str:
@@ -649,11 +612,6 @@ def _passage_file(lines: list[tuple[str, str]]) -> bytes:
         f"{path}\t{json.dumps(text, ensure_ascii=False)[1:-1].translate(separators)}\n"
         for path, text in lines
     ).encode()
-
-
-def _line_range(lines: list[tuple[str, str]], index: int) -> list[int]:
-    numbers = [n for n, (path, _) in enumerate(lines, 1) if path.startswith(f"blocks[{index}].")]
-    return [numbers[0], numbers[-1]] if numbers else []
 
 
 def _snapshot_name(key: str) -> str:
@@ -950,7 +908,7 @@ def _packets(
             tasks["needs"] = [check.id for check in registry.judged(item.profile)]
         if not (tasks["needs"] or tasks["verify"] or tasks["visuals"] or tasks["rule"]):
             continue
-        lines = _passages(item)
+        lines = item.passages()
         name = _passages_name(key)
         body = _passage_file(lines)
         writes.append(Write(name, read_bytes(confined(context.root, name)), body))
@@ -1016,7 +974,7 @@ def _packets(
                 "digests": _digests(context.root, item.value, read_digest),
                 "source_pages": _page_evidence(context.root, item.value),
                 **_study_context(context, item),
-                "concepts": _concepts(context.root, item, lines),
+                "concepts": _concepts(context.root, item),
                 "blocks": sorted(item.blocks),
                 "passages": {"path": name, "lines": len(lines)},
                 **({"evidence": item.evidence} if item.evidence else {}),

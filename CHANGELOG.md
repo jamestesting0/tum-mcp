@@ -29,10 +29,8 @@ Fundamentals of AI).
   exercise guide step without a check (`step_without_check`). Code, solved files and part
   labels are no longer flagged as untypeset math.
 - Make review packets readable by a checker: each item's passages go once into a text
-  file beside the packets, without node keys and layout, and a concept's example block
-  is referenced by location. On the Fundamentals of AI course a round's packets shrank
-  from 22.2 MB to 4.9 MB, with no Study packet over 94 KB. Checkers are told which tools
-  they have.
+  file beside the packets, one per line, instead of into every packet of the item.
+  Checkers are told which tools they have.
 - Refuse a checker answer with a malformed finding or verdict and report what to repair,
   instead of failing with an internal error.
 - Queue concurrent Moodle requests instead of reporting `OFFLINE` after 60 s of waiting

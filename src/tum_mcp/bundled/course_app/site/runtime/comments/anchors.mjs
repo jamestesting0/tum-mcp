@@ -172,7 +172,7 @@ export function locatePassage(root, unit, anchor, indexes = new Map()) {
 }
 // A passage marked across a definition's heading leaves the heading unmarked: the heading is
 // no passage text, and 0.29.1 drew no heading there.
-function passageRanges(range) {
+export function passageRanges(range) {
   const common = range.commonAncestorContainer;
   const container = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
   const parts = []; let rest = range.cloneRange();
@@ -184,6 +184,18 @@ function passageRanges(range) {
   }
   if (!rest.collapsed) parts.push(rest);
   return parts;
+}
+// The client rects of a passage, without a definition heading drawn inside it.
+export function passageRects(range) {
+  return passageRanges(range).flatMap(part => [...part.getClientRects()]);
+}
+// The box around a passage's own text, for placing what points at it.
+export function passageBox(range) {
+  const boxes = passageRanges(range).map(part => part.getBoundingClientRect());
+  if (boxes.length < 2) return boxes[0] || range.getBoundingClientRect();
+  const left = Math.min(...boxes.map(box => box.left)), top = Math.min(...boxes.map(box => box.top));
+  const right = Math.max(...boxes.map(box => box.right)), bottom = Math.max(...boxes.map(box => box.bottom));
+  return new DOMRect(left, top, right - left, bottom - top);
 }
 export function highlightPassages(ranges, focused = []) {
   if (!globalThis.CSS?.highlights || !globalThis.Highlight) return;
