@@ -43,11 +43,17 @@ scores.
 2. **Each round.**
    1. `tum-mcp review next PROJECT` writes bounded packets per profile under
       `.tum-mcp/review/packets/`. Each holds its checks with a pass and a fail example,
-      the items with their passages and block ids, the report flags, the answer key's
+      the items with their block ids, the report flags, the answer key's
       result, the digests of the cited sources, the findings to verify and the findings
-      already rejected with their reasons. An oversized item is split into batches of
-      checks, visuals, fixes and rulings. Each retains the full passages, outline, sources
-      and captures; every batch must be recorded before its scores are current.
+      already rejected with their reasons. Each item's `passages` names one text file,
+      one passage per line: its path, a tab, the text escaped as in a JSON string. A
+      checker reads it with Read (offset and limit) and finds a passage with Grep -n;
+      a concept's `example_block` gives its first and last line. Node keys, shapes,
+      layout and grid cells are left out of it. A `run-checker` session for Claude has
+      only Read, Grep and Glob, no shell. An oversized item is split into batches of
+      checks, visuals, fixes and rulings. Each points at the same passage file and keeps
+      the outline, sources and captures; every batch must be recorded before its scores
+      are current.
       The weakness is partial review presented as complete. Splitting a packet changes
       its workload, not its context or the checks required for a pass.
       For items that need visual scores,
@@ -110,8 +116,9 @@ scores.
       Also inspect concepts added after planning; adding a glossary paragraph to justify
       new flashcards does not teach those concepts. For objectives, cite the actual
       source outcome or developed explanation, not an illustrative aside.
-   3. `tum-mcp review record PROJECT --file ANSWER --provenance fresh`. It refuses answers
-      for content that changed since the packet, unknown blocks and unquoted passages.
+   3. `tum-mcp review record PROJECT --file ANSWER --provenance fresh`. It refuses
+      unknown blocks and unquoted passages. For an item changed since the packet, it keeps
+      verdicts whose covered blocks are unchanged; `review verify` asks the rest again.
    4. Group findings that share a cause and make one coherent repair. Rewrite the whole
       passage a finding sits in, never splice a sentence
       ([writing](../prepare-study/references/writing.md#fix-the-passage-not-the-sentence)).
@@ -149,7 +156,11 @@ scores.
       `tum-mcp review verify PROJECT` in the open round. Give its packets to fresh
       checkers and record every batch. For items marked `full_item`, judge the assigned
       checks on the entire new item and its cited sources. For other items, judge the
-      changed blocks and how they fit their surroundings. Read each changed block
+      changed blocks and how they fit their surroundings. Locate a defect a change causes
+      at the changed block, quoting its text. A new finding on another block, for a check
+      an earlier pass already judged there, is stored as advice and does not hold the gate;
+      a check judged for the first time, or an edit to list order, glossary, plan or answer
+      key, opens findings as usual. Read each changed block
       against its cited source pages and the reference selection. A finding demanding
       another worked example must name the missing understanding or decision the existing examples cannot show;
       otherwise it is not a defect. The weakness is repetition added without a teaching

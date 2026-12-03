@@ -483,8 +483,8 @@ def test_combined_round_includes_full_recording_selection_and_invalidates_change
     assert "coverage.lecture_selection" in item["needs"]
     value["decisions"][0]["reason"] = "A changed omission decision needs a fresh reader."
     write_selection(prepared, value)
-    with pytest.raises(CampusError, match="content changed"):
-        loop.record(prepared.root, answer(packet), "fresh")
+    loop.record(prepared.root, answer(packet), "fresh")
+    assert not loop.load(prepared.root).record("lecture/bfs-lecture").checks
 
 
 def test_repair_may_remove_a_lecture_entry_while_its_selection_stays_in_review(

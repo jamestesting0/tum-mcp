@@ -297,14 +297,20 @@ check phone and narrow layouts as well. It then asks before the review loop.
 Ask `review-course` to run the review loop (Phase B, `tum-mcp review`). Each round writes
 bounded packets per kind of item (study unit, exercise, exam pattern, cheatsheet, mock
 question, lecture entry, course): the checks with a pass and a fail example each
-(`review checklist --profile P`), the items' passages with block ids, the report flags,
-the answer keys' results and the cited sources' digests. An oversized item is split at
-60 requested checks, visual scores, fixes and rulings per batch. Every batch keeps the
-item's full passages, outline, sources and captures, with the same content fingerprint.
+(`review checklist --profile P`), the items' block ids, the report flags, the answer
+keys' results and the cited sources' digests. Each item's passages are written once to
+`.tum-mcp/review/passages/ITEM.txt`, one per line (path, a tab, the text escaped as in a
+JSON string), so a checker with only file reading and search can page and grep them;
+node keys, shapes, layout and grid cells are left out. An oversized item is split at
+60 requested checks, visual scores, fixes and rulings per batch. Every batch points at
+the item's one passage file and keeps its outline, sources and captures, with the same
+content fingerprint.
 All batches must be recorded before the item has current scores or passes the gate.
 Fresh checkers, sessions that did
 not write the content, answer with a verdict per check and quoted findings; `review
-record` refuses answers for changed content or unquoted passages. In a Codex session,
+record` refuses unquoted passages. When an item changed after its packet was written, it
+keeps the verdicts whose covered blocks are unchanged and leaves the rest, with rulings
+and visual scores, for `review verify`. In a Codex session,
 `review record` and `review plan-record` refuse `--provenance fresh`: Codex spawned agents
 replay the author's conversation, so fresh verdicts there come from `review run-checker`.
 The maker fixes by
@@ -315,7 +321,11 @@ defect is filed once, under the check that owns it, with the other checks it fai
 to it. Reworded retries with the same owner, location and quote keep the existing
 open or fixed finding. Finish all original findings and draft repairs before `review verify`:
 fresh checkers confirm or reopen each fix and judge again every check the repairs made
-stale, so the round can close with current verdicts. After that pass, repair only findings
+stale, so the round can close with current verdicts. A verify pass judges the changed
+blocks: a new finding on another block, for a check an earlier pass already judged there,
+is stored as advice, which neither opens a finding nor holds the gate. A check judged for
+the first time (uncertain before, a new check version or preparation) and an edit to list
+order, glossary, plan or answer key open findings as usual. After that pass, repair only findings
 it opened, then run `review verify` again. This second pass asks everything stale only
 for items changed since the first pass, including checks, visuals, fixed findings and
 rulings. Each round permits at most two verify passes. Repairs after the second remain
@@ -360,7 +370,7 @@ every drawn state, including unmarked, shaded and not-yet-reached states when pr
 Keep one continuous process in one walkthrough with phases grouped by `subgoal`.
 Consecutive walkthroughs that repeat a stage need a ruling: a split process must be
 joined, while different inputs or decisions can justify separate blocks.
-Review packets retain each planned example beside its actual teaching block.
+Review packets point each planned example at its actual teaching block's lines.
 The checker compares inputs, representation, decisive working and tests, and the endpoint
 or comparison against the source and rendering. A concept mention or different example
 does not satisfy that selection. Changing a teaching plan invalidates its earlier review.

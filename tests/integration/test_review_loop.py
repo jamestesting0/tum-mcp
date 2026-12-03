@@ -24,11 +24,20 @@ def one_packet_per_item(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(loop, "PACKET_VERDICTS", 100)
 
 
+def read_packet(project: Path, name: str) -> dict:
+    """A packet with each item's passages read from its passage file, as a checker reads them."""
+    packet = json.loads((project / name).read_text(encoding="utf-8"))
+    for entry in packet["items"]:
+        lines = (project / entry["passages"]["path"]).read_text(encoding="utf-8")
+        entry["passages"] = [
+            {"path": path, "text": json.loads(f'"{text}"')}
+            for path, _, text in (line.partition("\t") for line in lines.splitlines())
+        ]
+    return packet
+
+
 def packets(project: Path, opened: dict) -> list[dict]:
-    return [
-        json.loads((project / entry["path"]).read_text(encoding="utf-8"))
-        for entry in opened["packets"]
-    ]
+    return [read_packet(project, entry["path"]) for entry in opened["packets"]]
 
 
 def answer(packet: dict, fail: dict[str, str] | None = None, covers: dict | None = None) -> dict:
@@ -806,6 +815,29 @@ def test_partial_checker_repair_preserves_other_verdicts_and_logs_problems(
     }
 
 
+def test_the_claude_checker_is_told_which_tools_it_has(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # R2 (FAI round): about 390 of 850 failed checker tool calls were python, jq or compound
+    # shell that the Claude host never allows; the brief did not say which tools exist.
+    from tum_mcp.course.review import runner
+
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    prompts = []
+
+    def checker(_root, prompt, _host, _command):
+        prompts.append(prompt)
+        return answer(packet)
+
+    monkeypatch.setattr(runner, "_ask", checker)
+    runner.run(project, packet["id"], "claude")
+
+    template = runner.HOSTS["claude"]
+    allowed = template[template.index("--allowedTools") + 1].split(",")
+    assert all(re.search(rf"\b{tool}\b", prompts[0]) for tool in allowed)
+
+
 @pytest.mark.parametrize(
     "missing",
     [
@@ -1021,7 +1053,9 @@ def test_visual_packet_links_the_current_captures(project: Path, evidence: str) 
     assert entry.get("visual_sheets", {}) == ({} if evidence == "stale-draft" else expected)
 
 
-def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> None:
+def test_reordering_named_blocks_voids_the_item_wide_verdicts_of_an_open_packet(
+    project: Path,
+) -> None:
     path = content_file(project, "study")
     document = json.loads(path.read_bytes())
     blocks = document["units"][0]["blocks"]
@@ -1039,8 +1073,221 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
             check.update(quote=unchanged["text"], location=unchanged["path"])
     blocks[0], blocks[1] = blocks[1], blocks[0]
     path.write_text(json.dumps(document))
-    with pytest.raises(CampusError, match="content changed since the packet"):
+    loop.record(project, response, "fresh")
+    assert not loop.load(project).record(f"study/{document['units'][0]['key']}").checks
+
+
+def test_an_edit_keeps_pending_verdicts_on_unchanged_blocks(project: Path) -> None:
+    # R4 (FAI round): edits made while packets were pending voided whole answers, so the round
+    # could not finish. Only verdicts covering a changed block need asking again.
+    loop.start(project, workspaces=("study",))
+    sent = packets(project, loop.next_round(project))
+    entry = sent[0]["items"][0]
+    key, pinned = entry["item"], "correctness.source_match"
+    untouched = [block for block in entry["blocks"] if block.startswith("blocks:")][-1]
+    response = answer(sent[0], covers={key: {pinned: [untouched]}})
+    assert edit_first_block(project) == key
+    first = json.loads(content_file(project, "study").read_bytes())["units"][0]["blocks"][0]
+    edited = f"blocks:{first.get('key', 0)}"
+    assert edited != untouched
+
+    loop.record(project, response, "fresh")
+    for packet in sent[1:]:
+        loop.record(project, answer(packet), "fresh")
+
+    needs = loop.item_tasks(loop.load(project), key)["needs"]
+    assert pinned not in needs and "clarity.one_reading" in needs
+    assert "stale_packets" not in loop.status(project)
+    # The edit made while the packet was pending was never reviewed, so it still counts as
+    # changed for the verify pass.
+    verification = packets(project, loop.verify_round(project))
+    changed = next(e["changed"] for p in verification for e in p["items"] if e["item"] == key)
+    assert edited in changed
+
+
+def test_a_verify_pass_keeps_new_findings_outside_changed_blocks_as_advice(
+    project: Path,
+) -> None:
+    # R3 (FAI round): the verification pass opened 338 new findings, many on blocks nobody had
+    # changed, so the round never converged. A verify pass judges what changed.
+    loop.start(project, workspaces=("study",))
+    for packet in packets(project, loop.next_round(project)):
+        loop.record(project, answer(packet), "fresh")
+    key = edit_first_block(project)
+    verification = packets(project, loop.verify_round(project))
+    packet = next(p for p in verification if any(e["item"] == key for e in p["items"]))
+    entry = next(e for e in packet["items"] if e["item"] == key)
+    assert "title" not in entry["changed"]
+    response = answer(packet, fail={key: "clarity.one_reading"})
+    item = next(i for i in response["items"] if i["item"] == key)
+    title = next(p for p in entry["passages"] if p["path"] == "title")
+    # A teaching check, whose fail verdict would otherwise hold the gate.
+    item["checks"]["intuition.reasons"] = {"verdict": "fail", "method": "read"}
+    item["findings"].append(
+        {
+            "check": "intuition.reasons",
+            "quote": title["text"],
+            "location": "title",
+            "why": "Synthetic defect in a block the repair did not touch.",
+            "fix": "Rename the unit.",
+        }
+    )
+    for other in verification:
+        if other is not packet:
+            loop.record(project, answer(other), "fresh")
+
+    result = loop.record(project, response, "fresh")
+
+    assert result["opened"] == 1
+    findings = loop.load(project).record(key).findings
+    assert {f.check: f.status for f in findings} == {
+        "clarity.one_reading": "open",
+        "intuition.reasons": "advice",
+    }
+    assert not any("intuition.reasons" in p for p in loop.item_gate(loop.load(project), key))
+    loop.close_round(project, incomplete=True)
+    assert loop.load(project).record(key).history[-1].opened == 1
+
+
+@pytest.mark.parametrize("before", ["uncertain", "reordered"])
+def test_a_verify_pass_opens_findings_of_a_check_nothing_settled(
+    project: Path, before: str
+) -> None:
+    # Review of R3: advice is only for a check an earlier pass judged on the unchanged blocks.
+    # A check left uncertain is first judged by the verify pass, and a reorder changes no block a
+    # finding can sit on; their findings were stored as advice and the item passed the gate.
+    path = content_file(project, "study")
+    document = json.loads(path.read_bytes())
+    blocks = document["units"][0]["blocks"]
+    for index, block in enumerate(blocks):
+        block.setdefault("key", f"block-{index}")
+    path.write_text(json.dumps(document))
+    key, check = f"study/{document['units'][0]['key']}", "intuition.reasons"
+    loop.start(project, workspaces=("study",))
+    for packet in packets(project, loop.next_round(project)):
+        response = answer(packet)
+        for reply in response["items"]:
+            if reply["item"] == key and before == "uncertain":
+                reply["checks"][check] |= {
+                    "verdict": "uncertain",
+                    "missing": "The cited recording at 12:00 cannot be opened offline.",
+                }
         loop.record(project, response, "fresh")
+    if before == "uncertain":
+        assert edit_first_block(project) == key
+    else:
+        blocks[0], blocks[1] = blocks[1], blocks[0]
+        path.write_text(json.dumps(document))
+    verification = packets(project, loop.verify_round(project))
+    packet = next(p for p in verification if any(e["item"] == key for e in p["items"]))
+    entry = next(e for e in packet["items"] if e["item"] == key)
+    assert check in entry["needs"] and "title" not in entry["changed"]
+    response = answer(packet)
+    item = next(i for i in response["items"] if i["item"] == key)
+    item["checks"][check] = {"verdict": "fail", "method": "read"}
+    title = next(p for p in entry["passages"] if p["path"] == "title")
+    item["findings"].append(
+        {
+            "check": check,
+            "quote": title["text"],
+            "location": "title",
+            "why": "Synthetic defect the earlier pass never judged.",
+            "fix": "Rename the unit.",
+        }
+    )
+
+    assert loop.record(project, response, "fresh")["opened"] == 1
+    (finding,) = loop.load(project).record(key).findings
+    assert finding.status == "open"
+    assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
+
+
+def test_a_gloss_added_while_a_packet_is_pending_drops_only_glossed_verdicts(
+    project: Path,
+) -> None:
+    # Review of R4: the packet-time item had no glossary terms; reading its fingerprint looked
+    # up the current item's annotations block and record crashed with KeyError '@annotations'.
+    loop.start(project, workspaces=("study",))
+    sent = packets(project, loop.next_round(project))
+    entry = sent[0]["items"][0]
+    key = entry["item"]
+    prose = next(p["text"] for p in entry["passages"] if p["path"].endswith("paragraphs[0]"))
+    term = max(re.findall(r"[A-Za-z]+", prose), key=len)
+    (project / "app/terms.json").write_text(
+        json.dumps({"glosses": [{"term": term, "meaning": "A synthetic gloss."}]})
+    )
+    assert loop.load(project).items[key].annotations
+    block = next(block for block in entry["blocks"] if block.startswith("blocks:"))
+    kept, glossed = "representation.shown_not_described", "correctness.source_match"
+
+    loop.record(
+        project, answer(sent[0], covers={key: dict.fromkeys((kept, glossed), [block])}), "fresh"
+    )
+
+    checks = loop.load(project).record(key).checks
+    assert kept in checks and glossed not in checks
+
+
+def test_a_pending_fail_whose_finding_sits_on_an_edited_block_is_asked_again(
+    project: Path,
+) -> None:
+    # Review of R4: the verdict covered an unchanged block, so it was kept, but its finding on
+    # the edited block was dropped; record then refused the answer for a fail with no finding.
+    loop.start(project, workspaces=("study",))
+    sent = packets(project, loop.next_round(project))
+    entry = sent[0]["items"][0]
+    key, pinned = entry["item"], "correctness.source_match"
+    untouched = [block for block in entry["blocks"] if block.startswith("blocks:")][-1]
+    response = answer(sent[0], fail={key: pinned})
+    reply = next(i for i in response["items"] if i["item"] == key)
+    reply["checks"][pinned]["covers"] = [untouched]
+    assert edit_first_block(project) == key
+
+    loop.record(project, response, "fresh")
+
+    record = loop.load(project).record(key)
+    assert pinned not in record.checks and not record.findings
+    assert pinned in loop.item_tasks(loop.load(project), key)["needs"]
+
+
+@pytest.mark.parametrize("verdict", ["pass", "fail"])
+def test_inserting_a_block_while_pending_keeps_verdicts_on_the_moved_block(
+    project: Path, verdict: str
+) -> None:
+    # Review of R4: a pending answer names passages by packet-time index. Inserting a block
+    # ahead shifts them, so a kept verdict's quote or finding was looked up in the new block and
+    # the whole answer was refused.
+    path = content_file(project, "study")
+    document = json.loads(path.read_bytes())
+    blocks = document["units"][0]["blocks"]
+    for index, block in enumerate(blocks):
+        block.setdefault("key", f"block-{index}")
+    path.write_text(json.dumps(document))
+    loop.start(project, workspaces=("study",))
+    sent = packets(project, loop.next_round(project))
+    key, pinned = sent[0]["items"][0]["item"], "correctness.source_match"
+    covers = [f"blocks:{blocks[0]['key']}"]
+    response = answer(sent[0], fail={key: pinned} if verdict == "fail" else None)
+    reply = next(i for i in response["items"] if i["item"] == key)
+    reply["checks"][pinned]["covers"] = covers
+    inserted = json.loads(json.dumps(blocks[0])) | {
+        "key": "inserted",
+        "paragraphs": ["A new opening paragraph."],
+    }
+    blocks.insert(0, inserted)
+    path.write_text(json.dumps(document))
+
+    loop.record(project, response, "fresh")
+    for packet in sent[1:]:
+        loop.record(project, answer(packet), "fresh")
+
+    record = loop.load(project).record(key)
+    assert record.checks[pinned].verdict == verdict
+    if verdict == "fail":
+        (finding,) = record.findings
+        assert (finding.location, finding.status) == ("blocks[1].paragraphs[0]", "open")
+    else:
+        assert record.checks[pinned].closest.location == "blocks[1].paragraphs[0]"
 
 
 def test_every_v1_check_is_kept_merged_or_retired_with_a_reason() -> None:
@@ -1279,7 +1526,9 @@ def test_a_packet_asks_no_more_verdicts_than_one_checker_reply_can_hold(
             assert [v for e in entries for v in e[task]] == tasks[task]
         for entry in entries:
             assert entry["fingerprint"] == loop.packet_fingerprint(context.items[key])
-            assert entry["passages"] == loop._passages(context.items[key])
+            assert [(p["path"], p["text"]) for p in entry["passages"]] == loop._passages(
+                context.items[key]
+            )
             for field in ("outline", "earlier_terms", "source_pages", "digests", "visual_sheets"):
                 assert entry.get(field) == entries[0].get(field)
             assert {flag["key"] for flag in entry["report"] if flag.get("needs_ruling")} == set(
@@ -1292,6 +1541,32 @@ def test_a_packet_asks_no_more_verdicts_than_one_checker_reply_can_hold(
         assert {c for e in packet["items"] for c in e["needs"]} <= briefed
         assert briefed | indexed == {c.id for c in registry.judged(packet["profile"])}
         assert not briefed & indexed
+
+
+def test_split_batches_of_one_item_share_one_passages_file(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # R1 (FAI round): 90 of 556 packets were over 256 KB, the largest 1,169 KB, because each
+    # inlined the item's passages and every split batch repeated them; checkers could not
+    # Read such files and sliced them with a shell they did not have.
+    monkeypatch.setattr(loop, "PACKET_VERDICTS", 8)
+    loop.start(project, workspaces=("study",))
+    opened = loop.next_round(project)
+    refs: dict[str, list] = {}
+    for listed in opened["packets"]:
+        for entry in json.loads((project / listed["path"]).read_bytes())["items"]:
+            refs.setdefault(entry["item"], []).append(entry["passages"])
+    key = next(key for key, found in refs.items() if len(found) > 1)
+    ref = refs[key][0]
+    assert isinstance(ref, dict), "passages are inlined in the packet"
+    assert all(other == ref for other in refs[key])
+    lines = (project / ref["path"]).read_text(encoding="utf-8").splitlines()
+    assert len(lines) == ref["lines"]
+    # Each line decodes to the passage a quote is checked against.
+    passages = dict(loop.load(project).items[key].passages())
+    for line in lines:
+        path, _, text = line.partition("\t")
+        assert passages[path] == json.loads(f'"{text}"')
 
 
 @pytest.mark.parametrize("bound", [1, len(registry.judged("study-unit"))])
@@ -1429,9 +1704,10 @@ def test_a_headless_checker_is_recorded_as_fresh(project: Path, tmp_path: Path) 
     script.write_text(
         "import json, re, sys\n"
         f"sys.path[:0] = [{str(Path(__file__).parent)!r}, {str(Path(__file__).parents[1])!r}]\n"
-        "from test_review_loop import answer\n"
+        "from pathlib import Path\n"
+        "from test_review_loop import answer, read_packet\n"
         "path = re.search(r'at (\\S+\\.json)', sys.argv[1]).group(1)\n"
-        "print(json.dumps(answer(json.load(open(path, encoding='utf-8')))))\n"
+        "print(json.dumps(answer(read_packet(Path('.'), path))))\n"
     )
     result = CliRunner().invoke(
         app,
@@ -1637,11 +1913,24 @@ def test_selected_examples_reach_review_with_their_actual_teaching_blocks(projec
     entry = packet["items"][0]
     actual = next(u for u in read_content(project).units if u.key == unit["key"])
     paired = zip(entry["concepts"], examples, actual.blocks[-2:], strict=True)
+    # R1 (FAI round): concept example blocks were inlined beside the passages (182 KB in one
+    # packet); the packet points at the block's lines instead, and the passages file keeps
+    # the prose of the walkthroughs but not their node keys, shapes and grid cells.
+    lines = entry["passages"]
+    paths = [passage["path"] for passage in lines]
+    structural = r"\.(start|end|shape|frontier|visited|active|cutoff|grid|cell)(\[\d+\])*$"
+    assert not [path for path in paths if re.search(structural, path)]
+    assert any(re.search(r"\.steps\[\d+\]\.why$", path) for path in paths)
+    assert any(re.search(r"\.nodes\[\d+\]\.label$", path) for path in paths)
     for concept, expected, block in paired:
         assert concept["example"] == expected["example"]
-        assert concept["example_block"]["content"] == block.model_dump(mode="json")
+        assert "content" not in concept["example_block"]
         index = len(unit["blocks"]) - 2 + examples.index(expected)
         assert concept["example_block"]["location"] == f"blocks[{index}]"
+        first, last = concept["example_block"]["lines"]
+        shown = lines[first - 1 : last]
+        assert shown and all(p["path"].startswith(f"blocks[{index}].") for p in shown)
+        assert any(p["text"] == block.steps[0].action for p in shown)
     response = answer(packet)
     checks = response["items"][0]["checks"]
     checks["intuition.concepts_instanced"]["evidence"] = "Goal test; Heat accumulation."
@@ -1681,10 +1970,10 @@ def test_a_refused_checker_answer_repairs_or_reports_saved_partial_results(
     script.write_text(
         "import json, re, sys\n"
         f"sys.path[:0] = [{str(Path(__file__).parent)!r}, {str(Path(__file__).parents[1])!r}]\n"
-        "from test_review_loop import answer\n"
+        "from pathlib import Path\n"
+        "from test_review_loop import answer, read_packet\n"
         "prompt = sys.argv[1]\n"
-        "packet = json.load(open(re.search(r'packet at (\\S+\\.json)', prompt).group(1), "
-        "encoding='utf-8'))\n"
+        "packet = read_packet(Path('.'), re.search(r'packet at (\\S+\\.json)', prompt).group(1))\n"
         "result = answer(packet)\n"
         "if 'were refused' not in prompt:\n"
         "    result['items'][0]['checks'].pop(next(iter(result['items'][0]['checks'])))\n"
