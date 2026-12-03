@@ -328,10 +328,8 @@ to it. Reworded retries with the same owner, location and quote keep the existin
 open or fixed finding. Finish all original findings and draft repairs before `review verify`:
 fresh checkers confirm or reopen each fix and judge again every check the repairs made
 stale, so the round can close with current verdicts. A verify pass judges the changed
-blocks: a new finding on another block, for a check an earlier pass already judged there,
-is stored as advice, which neither opens a finding nor holds the gate. A check judged for
-the first time (uncertain before, a new check version or preparation) and an edit to list
-order, glossary, plan or answer key open findings as usual. After that pass, repair only findings
+blocks and how they fit their surroundings; a defect an edit causes elsewhere opens a
+finding like any other. After that pass, repair only findings
 it opened, then run `review verify` again. This second pass asks everything stale only
 for items changed since the first pass, including checks, visuals, fixed findings and
 rulings. Each round permits at most two verify passes. Repairs after the second remain

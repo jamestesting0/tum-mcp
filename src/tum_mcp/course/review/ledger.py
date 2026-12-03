@@ -8,7 +8,7 @@ from operator import not_
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import BeforeValidator, Field, ValidationError, model_validator
 
 from tum_mcp.course.content.study import Text
 from tum_mcp.course.project.store import Write, apply, confined, private_name, read_bytes
@@ -51,8 +51,12 @@ class Finding(Frozen):
     fix: Text
     score: Literal[1, 2] = 2
     source: Literal["checker", "user", "report"] = "checker"
-    # advice: a verify pass found it outside the blocks it judged; it does not hold the gate.
-    status: Literal["open", "fixed", "verified", "reopened", "rejected", "kept", "advice"] = "open"
+    # Intermediate builds of 0.30 stored some verify findings as "advice"; they hold the gate
+    # like any open finding.
+    status: Annotated[
+        Literal["open", "fixed", "verified", "reopened", "rejected", "kept"],
+        BeforeValidator(lambda value: "open" if value == "advice" else value),
+    ] = "open"
     reason: Text | None = None
     opened: int = Field(ge=0)
     closed: int | None = None

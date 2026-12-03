@@ -8,7 +8,7 @@ import datetime
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Container, Iterable
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field, replace
 from functools import cache
 from importlib.resources import files
@@ -78,8 +78,6 @@ REPAIR_GUIDANCE = (
     "Judge each listed check on the changed blocks and how they fit the surrounding "
     "passages; read the rest as context, "
     "not for a second review. "
-    "Locate a defect a change causes at the changed block, quoting its text: a new finding "
-    "on another block is stored as advice when its check was already judged there. "
     "Read every changed block against its cited source pages and the reference selection. "
     "A finding demanding an added worked example must name the decision the existing runs "
     "cannot show; otherwise it is not a defect."
@@ -677,43 +675,6 @@ def _changed(root: Path, item: ReviewItem) -> list[str]:
     )
 
 
-def _settled(
-    root: Path, item: ReviewItem, record: ItemRecord, changed: list[str]
-) -> dict[str, list[str]]:
-    """The checks a verify pass asks again only because blocks in `changed` were edited, each
-    with the blocks its earlier verdict covered: each had a pass or fail of its version that
-    the reviewed blocks still match. A new finding outside the changed blocks is advice only
-    for these, and only on a block that verdict covered. A check judged afresh (uncertain, a
-    new version or preparation) has nothing settled, and neither has an edit to list order,
-    glossary, plan or answer key, which no finding's block can name."""
-    body = read_bytes(confined(root, _snapshot_name(item.key)))
-    if body is None or not changed or any(block.startswith("@") for block in changed):
-        return {}
-    if {"teaching-plan", "answer-key"} & set(changed):
-        return {}
-    then = replace(item, blocks=json.loads(body))
-    return {
-        check.id: list(verdict.covers)
-        for check in registry.judged(item.profile)
-        if (verdict := record.checks.get(check.id)) is not None
-        and verdict.verdict != "uncertain"
-        and verdict.version == check.version
-        and verdict.fingerprint == covered(then, verdict.covers, check.id)
-    }
-
-
-def _settled_on(settled: object, checks: Iterable[str], block: str) -> bool:
-    """Whether every check had an earlier verdict that judged `block`. A packet written before
-    the covered blocks were kept lists check ids only; it settles nothing, since a verdict
-    that never judged the block cannot vouch for it."""
-    if not isinstance(settled, dict):
-        return False
-    return all(
-        isinstance(covers := settled.get(check), list) and ("*" in covers or block in covers)
-        for check in checks
-    )
-
-
 def _cited(value: object, found: set[str]) -> set[str]:
     if isinstance(value, dict):
         for source in value.get("sources", ()) if isinstance(value.get("sources"), list) else ():
@@ -1054,12 +1015,6 @@ def _packets(
                     for flag in context.flags_by_item.get(key, [])
                 ],
                 "changed": changed,
-                # Fixed at packet time: recording a split batch replaces the block snapshot.
-                **(
-                    {"settled": _settled(context.root, item, record, changed)}
-                    if verify and key not in full_items
-                    else {}
-                ),
                 "answer_key": next(
                     (entry for entry in context.answer_keys if entry["item"] == key), None
                 ),
@@ -1693,9 +1648,7 @@ def _record_item(
     provenance: str,
     problems: list[dict[str, str]],
 ) -> tuple[int, int]:
-    """Record one item's answer. In a verify pass, a new finding outside the changed blocks
-    whose checks were all settled before it is stored as advice: it neither opens nor holds
-    the gate."""
+    """Record one item's answer."""
     key = item.key
     record = context.record(key)
     passages = item.passages()
@@ -1764,10 +1717,6 @@ def _record_item(
             score=score,
             opened=number,
             block=block,
-            status="advice"
-            if _settled_on(asked.get("settled"), (check.id, *also), block)
-            and block not in asked["changed"]
-            else "open",
             blocks_at_open=dict(item.blocks),
             late=previous is not None
             and previous.verdict == "pass"
@@ -1793,9 +1742,6 @@ def _record_item(
                 "id": duplicate.id,
                 "also": linked,
                 "score": min(f.score for f in merged),
-                # Advice only when every merged check settled the block: one open part, such
-                # as a link to a check that never judged it, keeps the merged finding open.
-                "status": "open" if any(f.status == "open" for f in merged) else owner.status,
             }
         )
         candidates = [f for f in candidates if f not in duplicates[1:]]
@@ -2182,12 +2128,6 @@ def item_gate(context: Context, key: str) -> list[str]:
         else:
             if check.teaching and verdict.verdict != "pass":
                 related = {finding.id: finding for finding in record.findings}
-                # A verify pass's advice, outside the blocks it judged, does not hold the check.
-                held = [
-                    finding_id
-                    for finding_id in verdict.finding_ids
-                    if finding_id not in related or related[finding_id].status != "advice"
-                ]
                 if (
                     verdict.provenance == "user"
                     or not verdict.finding_ids
@@ -2198,7 +2138,7 @@ def item_gate(context: Context, key: str) -> list[str]:
                         or related[finding_id].closed is None
                         or related[finding_id].closed < verdict.round
                         or related[finding_id].verified_provenance != "fresh"
-                        for finding_id in held
+                        for finding_id in verdict.finding_ids
                     )
                 ):
                     problems.append(f"{check.id}: teaching check not passed")
@@ -2275,7 +2215,7 @@ def close_round(root: Path, *, incomplete: bool = False) -> dict[str, JsonValue]
         entry = RoundEntry(
             round=number,
             scores=record.scores(dims),
-            opened=sum(f.opened == number and f.status != "advice" for f in record.findings),
+            opened=sum(f.opened == number for f in record.findings),
             closed=sum(f.closed == number for f in record.findings),
         )
         history = tuple(h for h in record.history if h.round != number) + (entry,)

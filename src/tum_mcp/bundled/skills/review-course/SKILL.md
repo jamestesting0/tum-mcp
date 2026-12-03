@@ -162,12 +162,8 @@ scores.
       `tum-mcp review verify PROJECT` in the open round. Give its packets to fresh
       checkers and record every batch. For items marked `full_item`, judge the assigned
       checks on the entire new item and its cited sources. For other items, judge the
-      changed blocks and how they fit their surroundings. Locate a defect a change causes
-      at the changed block, quoting its text. A new finding on another block, for a check
-      an earlier pass already judged there (`settled` names the blocks each such verdict
-      covered), is stored as advice and does not hold the gate;
-      a check judged for the first time, or an edit to list order, glossary, plan or answer
-      key, opens findings as usual. Read each changed block
+      changed blocks and how they fit their surroundings. A defect a change causes in
+      another block opens a finding there like any other. Read each changed block
       against its cited source pages and the reference selection. A finding demanding
       another worked example must name the missing understanding or decision the existing examples cannot show;
       otherwise it is not a defect. The weakness is repetition added without a teaching

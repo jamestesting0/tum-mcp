@@ -33,9 +33,8 @@ Fundamentals of AI).
   is referenced by location. On the Fundamentals of AI course a round's packets shrank
   from 22.2 MB to 4.9 MB, with no Study packet over 94 KB. Checkers are told which tools
   they have.
-- A verification pass stores a new finding on an unchanged block as advice when its
-  check was already judged there, and recording a packet whose item changed meanwhile
-  keeps the verdicts on unchanged blocks instead of refusing the whole answer.
+- Recording a packet whose item changed meanwhile keeps the verdicts on unchanged blocks
+  instead of refusing the whole answer; a malformed answer is still refused whole.
 - Queue concurrent Moodle requests instead of reporting `OFFLINE` after 60 s of waiting
   for the request lock; a request's 60 s limit starts once it runs, and a queue longer
   than 10 minutes is reported as rate limited.

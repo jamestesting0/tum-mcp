@@ -1222,57 +1222,13 @@ def test_an_edit_keeps_pending_verdicts_on_unchanged_blocks(project: Path) -> No
     assert edited in changed
 
 
-def test_a_verify_pass_keeps_new_findings_outside_changed_blocks_as_advice(
-    project: Path,
-) -> None:
-    # R3 (FAI round): the verification pass opened 338 new findings, many on blocks nobody had
-    # changed, so the round never converged. A verify pass judges what changed.
-    loop.start(project, workspaces=("study",))
-    for packet in packets(project, loop.next_round(project)):
-        loop.record(project, answer(packet), "fresh")
-    key = edit_first_block(project)
-    verification = packets(project, loop.verify_round(project))
-    packet = next(p for p in verification if any(e["item"] == key for e in p["items"]))
-    entry = next(e for e in packet["items"] if e["item"] == key)
-    assert "title" not in entry["changed"]
-    response = answer(packet, fail={key: "clarity.one_reading"})
-    item = next(i for i in response["items"] if i["item"] == key)
-    title = next(p for p in entry["passages"] if p["path"] == "title")
-    # A teaching check, whose fail verdict would otherwise hold the gate.
-    item["checks"]["intuition.reasons"] = {"verdict": "fail", "method": "read"}
-    item["findings"].append(
-        {
-            "check": "intuition.reasons",
-            "quote": title["text"],
-            "location": "title",
-            "why": "Synthetic defect in a block the repair did not touch.",
-            "fix": "Rename the unit.",
-        }
-    )
-    for other in verification:
-        if other is not packet:
-            loop.record(project, answer(other), "fresh")
-
-    result = loop.record(project, response, "fresh")
-
-    assert result["opened"] == 1
-    findings = loop.load(project).record(key).findings
-    assert {f.check: f.status for f in findings} == {
-        "clarity.one_reading": "open",
-        "intuition.reasons": "advice",
-    }
-    assert not any("intuition.reasons" in p for p in loop.item_gate(loop.load(project), key))
-    loop.close_round(project, incomplete=True)
-    assert loop.load(project).record(key).history[-1].opened == 1
-
-
-@pytest.mark.parametrize("before", ["uncertain", "reordered"])
-def test_a_verify_pass_opens_findings_of_a_check_nothing_settled(
+@pytest.mark.parametrize("before", ["passed", "uncertain", "reordered"])
+def test_a_verify_pass_opens_a_new_finding_on_an_unchanged_block(
     project: Path, before: str
 ) -> None:
-    # Review of R3: advice is only for a check an earlier pass judged on the unchanged blocks.
-    # A check left uncertain is first judged by the verify pass, and a reorder changes no block a
-    # finding can sit on; their findings were stored as advice and the item passed the gate.
+    # PR 86 gate: an edit can make an unchanged block wrong, such as an objective whose
+    # definitions were removed. A verify pass stored such a finding as advice when the earlier
+    # pass had judged its check there, and the item passed the gate. It opens and holds it.
     path = content_file(project, "study")
     document = json.loads(path.read_bytes())
     blocks = document["units"][0]["blocks"]
@@ -1290,7 +1246,7 @@ def test_a_verify_pass_opens_findings_of_a_check_nothing_settled(
                     "missing": "The cited recording at 12:00 cannot be opened offline.",
                 }
         loop.record(project, response, "fresh")
-    if before == "uncertain":
+    if before in {"passed", "uncertain"}:
         assert edit_first_block(project) == key
     else:
         blocks[0], blocks[1] = blocks[1], blocks[0]
@@ -1319,58 +1275,10 @@ def test_a_verify_pass_opens_findings_of_a_check_nothing_settled(
     assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
 
 
-def test_a_verify_pass_opens_a_finding_on_a_block_the_earlier_verdict_never_covered(
-    project: Path,
-) -> None:
-    # PR 86 gate: a source_match pass covering only the first block was settled once that block
-    # was edited, and a source mismatch on the second block, which no checker had ever judged,
-    # became advice and passed the gate.
-    check = "correctness.source_match"
-    loop.start(project, workspaces=("study",))
-    for packet in packets(project, loop.next_round(project)):
-        first = {
-            entry["item"]: {check: [next(b for b in entry["blocks"] if b.startswith("blocks:"))]}
-            for entry in packet["items"]
-        }
-        loop.record(project, answer(packet, covers=first), "fresh")
-    key = edit_first_block(project)
-    verification = packets(project, loop.verify_round(project))
-    packet = next(p for p in verification if any(e["item"] == key for e in p["items"]))
-    entry = next(e for e in packet["items"] if e["item"] == key)
-    first_block = next(b for b in entry["blocks"] if b.startswith("blocks:"))
-    second = next(p for p in entry["passages"] if p["path"].startswith("blocks[1]."))
-    response = answer(packet)
-    item = next(i for i in response["items"] if i["item"] == key)
-    item["checks"][check] = {"verdict": "fail", "method": "read"}
-    item["findings"].append(
-        {
-            "check": check,
-            "quote": second["text"][:40],
-            "location": second["path"],
-            "why": "Synthetic source mismatch on a block no checker judged.",
-            "fix": "Match the cited page.",
-        }
-    )
-    for other in verification:
-        if other is not packet:
-            loop.record(project, answer(other), "fresh")
-
-    loop.record(project, response, "fresh")
-
-    (finding,) = loop.load(project).record(key).findings
-    assert finding.block != first_block and finding.status == "open"
-    assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
-    # The packet names what the earlier verdict covered, so the checker sees the same limit.
-    assert entry["settled"][check] == [first_block]
-
-
 @pytest.mark.parametrize("open_first", [False, True])
-def test_merging_an_advice_finding_with_an_open_one_keeps_it_open(
-    project: Path, open_first: bool
-) -> None:
-    # PR 86 gate: two findings on the same unchanged quote, one advice and one open because it
-    # linked a check that never judged the block, merged into one advice finding and nothing
-    # held the gate, in either answer order.
+def test_merged_findings_on_an_unchanged_block_stay_open(project: Path, open_first: bool) -> None:
+    # PR 86 gate: two findings on the same unchanged quote merged into one finding that held
+    # nothing at the gate, in either answer order. Merged findings stay open.
     settled, unjudged = "intuition.reasons", "correctness.source_match"
     loop.start(project, workspaces=("study",))
     for packet in packets(project, loop.next_round(project)):
@@ -1396,8 +1304,8 @@ def test_merging_an_advice_finding_with_an_open_one_keeps_it_open(
         "why": "Synthetic defect on an unchanged block.",
         "fix": "Rename the unit.",
     }
-    advice, opened = defect, defect | {"also": [unjudged]}
-    item["findings"].extend([opened, advice] if open_first else [advice, opened])
+    plain, linked = defect, defect | {"also": [unjudged]}
+    item["findings"].extend([linked, plain] if open_first else [plain, linked])
     for other in verification:
         if other is not packet:
             loop.record(project, answer(other), "fresh")
@@ -1584,64 +1492,6 @@ def test_swapping_identical_blocks_while_pending_keeps_a_finding_on_its_block(
         assert (finding.location, finding.block) == ("blocks[1].paragraphs[0]", original)
 
 
-def test_an_untraceable_pending_finding_is_never_recorded_as_advice(project: Path) -> None:
-    # PR 86 gate follow-up: a verify packet written before block keys were kept cannot tell
-    # which block a reordered index named, so a finding that would be advice on a settled,
-    # unchanged block is refused with the changed item and its check asked again.
-    path = content_file(project, "study")
-    document = json.loads(path.read_bytes())
-    blocks = document["units"][0]["blocks"]
-    for index, block in enumerate(blocks):
-        block.setdefault("key", f"block-{index}")
-    # A quote no other passage holds, so only the text can place it after the swap.
-    blocks[1]["title"] = "A title no other passage shares"
-    path.write_text(json.dumps(document))
-    loop.start(project, workspaces=("study",))
-    for packet in packets(project, loop.next_round(project)):
-        loop.record(project, answer(packet), "fresh")
-    key, check = edit_first_block(project), "intuition.reasons"
-    opened = loop.verify_round(project)
-    verification = packets(project, opened)
-    index = next(i for i, p in enumerate(verification) if any(e["item"] == key for e in p["items"]))
-    packet = verification[index]
-    entry = next(e for e in packet["items"] if e["item"] == key)
-    assert entry["settled"][check] == ["*"]
-    assert f"blocks:{blocks[1]['key']}" not in entry["changed"]
-    second = next(p for p in entry["passages"] if p["path"] == "blocks[1].title")
-    response = answer(packet)
-    item = next(i for i in response["items"] if i["item"] == key)
-    item["checks"][check] = {"verdict": "fail", "method": "read"}
-    item["findings"].append(
-        {
-            "check": check,
-            "quote": second["text"][:40],
-            "location": second["path"],
-            "why": "Synthetic defect on a settled, unchanged block.",
-            "fix": "Give the reason.",
-        }
-    )
-    for other in verification:
-        if other is not packet:
-            loop.record(project, answer(other), "fresh")
-    name = project / opened["packets"][index]["path"]
-    stored = json.loads(name.read_text(encoding="utf-8"))
-    for stored_entry in stored["items"]:
-        del stored_entry["block_keys"]
-    name.write_text(json.dumps(stored), encoding="utf-8")
-    document = json.loads(path.read_bytes())
-    blocks = document["units"][0]["blocks"]
-    blocks[0], blocks[1] = blocks[1], blocks[0]
-    path.write_text(json.dumps(document))
-
-    with pytest.raises(loop.AnswerError, match="close-round PROJECT --incomplete"):
-        loop.record(project, response, "fresh")
-
-    assert [f for f in loop.load(project).record(key).findings if f.check == check] == []
-    assert check in loop.item_tasks(loop.load(project), key)["needs"]
-
-
-# Block keys: named, numeric keys that look like list positions, no keys at all, and a first
-# block keyed "1" before unkeyed blocks, whose second block sits at index 1.
 KEYINGS = {
     "named": ("block-0", "twin"),
     "numeric": ("0", "1"),
@@ -1727,56 +1577,6 @@ def test_editing_a_block_keyed_like_a_later_index_reopens_its_checks(project: Pa
     edit_first_block(project)
 
     assert "intuition.reasons" in loop.item_tasks(loop.load(project), key)["needs"]
-
-
-@pytest.mark.parametrize("keying", sorted(KEYINGS))
-def test_a_verify_finding_on_a_deleted_block_is_not_advice_on_its_twin(
-    project: Path, keying: str
-) -> None:
-    # PR 86 review: a verify-pass finding on the edited block would be open. Deleting that block
-    # while the packet waited moved it to the untouched twin, where its settled check made it
-    # advice and the gate opened nothing. It is dropped and its check is asked again. Third
-    # gate: keys "0" and "1" looked like positions, so the packet kept no trace of them and the
-    # finding again became advice on the twin; unkeyed twins did the same.
-    path, _, blocks = twin_blocks(project, keying)
-    # The twin's block name once the first block is deleted: unkeyed blocks are renamed by
-    # their new index.
-    twin = "blocks:" + str(blocks[1].get("key", 0))
-    loop.start(project, workspaces=("study",))
-    for packet in packets(project, loop.next_round(project)):
-        loop.record(project, answer(packet), "fresh")
-    key, check = edit_first_block(project), "intuition.reasons"
-    opened = loop.verify_round(project)
-    verification = packets(project, opened)
-    packet = next(p for p in verification if any(e["item"] == key for e in p["items"]))
-    entry = next(e for e in packet["items"] if e["item"] == key)
-    assert entry["settled"][check] == ["*"]
-    first = next(p for p in entry["passages"] if p["path"] == "blocks[0].paragraphs[0]")
-    response = answer(packet)
-    item = next(i for i in response["items"] if i["item"] == key)
-    item["checks"][check] = {"verdict": "fail", "method": "read"}
-    item["findings"].append(
-        {
-            "check": check,
-            "quote": first["text"][:40],
-            "location": first["path"],
-            "why": "Synthetic defect on the edited block.",
-            "fix": "Give the reason.",
-        }
-    )
-    for other in verification:
-        if other is not packet:
-            loop.record(project, answer(other), "fresh")
-    document = json.loads(path.read_bytes())
-    del document["units"][0]["blocks"][0]
-    path.write_text(json.dumps(document))
-
-    loop.record(project, response, "fresh")
-
-    findings = [f for f in loop.load(project).record(key).findings if f.check == check]
-    assert [f for f in findings if f.block == twin] == []
-    assert [f for f in findings if f.status == "advice"] == []
-    assert check in loop.item_tasks(loop.load(project), key)["needs"]
 
 
 @pytest.mark.parametrize("older", [False, True], ids=["current", "older-packet"])
