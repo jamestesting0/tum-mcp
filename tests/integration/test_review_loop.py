@@ -277,7 +277,7 @@ def test_a_changed_pending_finding_with_malformed_also_is_refused_for_repair(
     project: Path, also: object
 ) -> None:
     # Release gate: when a pending packet's block changed, a finding with "also": 1 crashed
-    # recording while its stale finding was dropped, before the checker could repair it.
+    # recording while its stale finding was dropped.
     loop.start(project, workspaces=("study",))
     packet = packets(project, loop.next_round(project))[0]
     key = packet["items"][0]["item"]
@@ -287,9 +287,10 @@ def test_a_changed_pending_finding_with_malformed_also_is_refused_for_repair(
     finding["also"] = also
     assert edit_first_block(project) == key
 
-    with pytest.raises(loop.AnswerError, match="malformed also list") as refused:
+    # A malformed answer on a changed item is refused whole, as before partial recording.
+    with pytest.raises(loop.AnswerError, match="content changed since the packet") as refused:
         loop.record(project, response, "fresh")
-    assert [problem["kind"] for problem in refused.value.problems] == ["finding"]
+    assert [problem["kind"] for problem in refused.value.problems] == ["item"]
     assert not loop.load(project).record(key).findings
 
     # The repaired answer records: the finding on the edited block is asked again.
@@ -2687,4 +2688,32 @@ def test_a_changed_item_with_a_malformed_finding_is_refused_for_repair(
     edit_first_block(project)
 
     with pytest.raises(loop.AnswerError):
+        loop.record(project, response, "fresh")
+
+
+@pytest.mark.parametrize(
+    "shape", ["linked-scalar-verdict", "list-verdict", "null-verify", "unicode-index"]
+)
+def test_a_changed_item_with_a_malformed_answer_is_refused_whole(project: Path, shape: str) -> None:
+    # Release gate: on a changed item these shapes crashed recording; origin/main refuses the
+    # changed item with a structured error, and so does partial recording now.
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    key = packet["items"][0]["item"]
+    response = answer(packet, fail={key: "clarity.one_reading"})
+    item = response["items"][0]
+    finding = item["findings"][0]
+    other = next(check for check in item["checks"] if check != finding["check"])
+    if shape == "linked-scalar-verdict":
+        finding["also"] = [other]
+        item["checks"][other] = "fail"
+    elif shape == "list-verdict":
+        item["checks"][other] = []
+    elif shape == "null-verify":
+        item["verify"] = None
+    else:
+        finding["location"] = "blocks[\u00b2].paragraphs[0]"
+    edit_first_block(project)
+
+    with pytest.raises(loop.AnswerError, match="content changed since the packet"):
         loop.record(project, response, "fresh")

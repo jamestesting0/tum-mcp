@@ -1714,6 +1714,9 @@ def test_a_part_named_with_its_instruction_is_still_checked_as_prose() -> None:
     named, _ = found("(a) Compute δ for i = 0.")
     assert named > bare
     assert "markdown_markup" in found("(a) **Estimate the cost**.")[1]
+    # A short name is not a label either when it is markup or a formula.
+    assert "markdown_markup" in found("**Cost**")[1]
+    assert found("x=0")[0] > bare
 
 
 def test_guide_working_is_checked_but_a_released_statement_keeps_its_words() -> None:

@@ -1467,7 +1467,23 @@ def record(
             )
             continue
         if changed:
-            entry, answer = _unchanged_part(item, entry, answer)
+            # Keeping part of a changed item's answer needs a well-formed answer; otherwise the
+            # whole item is refused as before this partial recording, and taken again.
+            try:
+                if not _well_formed(answer):
+                    raise ValueError
+                entry, answer = _unchanged_part(item, entry, answer)
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+                problems.append(
+                    {
+                        "item": key,
+                        "kind": "item",
+                        "id": key,
+                        "message": f"{key}: the content changed since the packet; "
+                        "take a new round.",
+                    }
+                )
+                continue
         recorded = _record_item(context, item, entry, answer, number, provenance, problems)
         reviewed[key] = entry["blocks"] if changed else item.blocks
         opened += recorded[0]
@@ -1517,6 +1533,45 @@ def record(
     if problems:
         raise AnswerError(problems)
     return {"recorded": sorted(asked), "opened": opened, "resolved": resolved}
+
+
+LOCATION = re.compile(r"[A-Za-z_]+(?:\[[0-9]+\])?(?:\.[A-Za-z_]+(?:\[[0-9]+\])?)*")
+
+
+def _well_formed(answer: dict) -> bool:
+    """Whether an item's answer has the shapes partial recording reads: finding and verdict
+    objects with string checks, quotes and locations, and lists of string links and blocks."""
+
+    def strings(value: object) -> bool:
+        return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
+
+    def located(entry: dict) -> bool:
+        location = entry.get("location", "")
+        return isinstance(location, str) and (not location or bool(LOCATION.fullmatch(location)))
+
+    findings, checks = answer.get("findings", []), answer.get("checks", {})
+    verify = answer.get("verify", [])
+    return (
+        isinstance(findings, list)
+        and all(
+            isinstance(finding, dict)
+            and isinstance(finding.get("check"), str)
+            and isinstance(finding.get("quote", ""), str)
+            and strings(finding.get("also", []))
+            and located(finding)
+            for finding in findings
+        )
+        and isinstance(checks, dict)
+        and all(
+            isinstance(reply, dict)
+            and isinstance(reply.get("quote", ""), str)
+            and (reply.get("covers") is None or strings(reply.get("covers")))
+            and located(reply)
+            for reply in checks.values()
+        )
+        and isinstance(verify, list)
+        and all(isinstance(entry, dict) for entry in verify)
+    )
 
 
 def _unchanged_part(item: ReviewItem, asked: dict, answer: dict) -> tuple[dict, dict]:

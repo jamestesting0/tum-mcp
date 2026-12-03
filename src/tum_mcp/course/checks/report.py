@@ -2610,12 +2610,15 @@ def _prose(value: JsonValue, item: str = "") -> Iterator[tuple[str, str]]:
 
 
 PART_LABEL_CHARS = 8
+# Letters and digits in any script, joined by dots or followed by a prime, in optional
+# parentheses: (a), δ, ΔT, 2.1.3, b'. Markup, operators and spaces make it prose.
+PART_LABEL = re.compile(r"\(?[^\W_]+(?:\.[^\W_]+)*['′]?\)?")
 
 
 def _bare_label(part: str) -> bool:
     """A part name that is only an identifier, such as (a), δ, ΔT or 2.1.3."""
     name = part.strip()
-    return 0 < len(name.strip("()")) <= PART_LABEL_CHARS and not any(c.isspace() for c in name)
+    return len(name.strip("()")) <= PART_LABEL_CHARS and bool(PART_LABEL.fullmatch(name))
 
 
 def _without_part_labels(exercise: dict[str, JsonValue]) -> dict[str, JsonValue]:
