@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from documents import content_file
 from relations_fixture import fidelity_project
 from typer.testing import CliRunner
 
@@ -76,6 +77,21 @@ def test_items_come_back_after_a_miss_and_later_successes_push_them_out(course: 
     record.record(course, "attempt", item=PRACTICE, outcome="solved", on=days(1))
     assert record.brief(course)["due"] == []
     assert record.due(record.events(course), days(-6)) == {PRACTICE: (days(-6), "solved")}
+
+
+def test_a_numeric_practice_question_is_an_item_its_attempts_are_recorded_on(course: Path):
+    # F4: a practice question that asks for a computed value must be a course item like a
+    # choice question, so a wrong attempt on it comes back for review.
+    path = content_file(course, "study")
+    study = json.loads(path.read_bytes())
+    question = study["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": 3, "feedback": "Count every observer."}
+    path.write_text(json.dumps(study), encoding="utf-8")
+    item = "study/unit/observer/question/q1"
+    record.record(on(course), "attempt", item=item, outcome="wrong", on=days(1))
+    assert [(row.item, row.outcome) for row in record.events(course)] == [(item, "wrong")]
+    assert [row["item"] for row in record.brief(course)["due"]] == [item]
 
 
 def test_items_solved_at_the_first_try_are_never_scheduled(course: Path):

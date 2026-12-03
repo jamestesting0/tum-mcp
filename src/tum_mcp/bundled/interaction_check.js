@@ -321,15 +321,20 @@ async ({ query, study, exercise, lectureRoute, firstLecture, previewOnly }) => {
         document.querySelector('#panel-flashcards [data-card-action="next"]').click();
       }
     }
-    if (mathText(unit.questions)) {
+    // A numeric question is answered even without math, so the app must accept its typed value.
+    if (mathText(unit.questions) || unit.questions.some(item => item.answer)) {
       await tab('practice');
       for (const [index, question] of unit.questions.entries()) {
         const panel = document.querySelector('#panel-practice'), context = `Practice question ${index + 1}`;
-        if (mathText(question)) {
+        if (mathText(question) || question.answer) {
           panel.querySelector('.card-actions .secondary')?.click();
           await inspectReading(panel, context);
-          panel.querySelector(`input[value="${CSS.escape(question.correct)}"]`).click();
-          panel.querySelector('button[type="submit"]').click(); await frame();
+          if (question.answer) {
+            const input = panel.querySelector('.practice-question input');
+            input.value = String(question.answer.answer); input.dispatchEvent(new Event('input'));
+          } else panel.querySelector(`input[value="${CSS.escape(question.correct)}"]`).click();
+          panel.querySelector('button[type="submit"]').click(); await frame(); used++;
+          if (panel.querySelector('.feedback h3')?.textContent !== 'Correct') say(context, 'the authored answer was not accepted as correct');
           await inspectReading(panel, `${context} · feedback`);
         }
         panel.querySelector('.practice-navigation [aria-label="Next question"]').click();

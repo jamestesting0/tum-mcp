@@ -4,6 +4,16 @@ import { iconButton, iconGlyph } from '../shell/navigation.mjs';
 import { renderBlockBody } from '../reading/reading.mjs';
 import { itemKey } from './revision.mjs';
 import { optionExplanations } from '../exercises/exercise-response.mjs';
+import { numeric } from '../exercises/graph-response.mjs';
+
+// A numeric question accepts exactly its answer, typed as a plain number; the prompt states
+// any rounding, and the unit is shown beside the field rather than typed. The minus sign
+// copied from rendered math (U+2212) is the same minus. A decimal comma stays unread, since
+// "1,000" could mean either 1 or 1000.
+const plain = typed => (typed ?? '').replaceAll('\u2212', '-');
+export const valueTyped = typed => numeric(plain(typed));
+export const valueRight = (check, typed) => valueTyped(typed) && Number(plain(typed)) === check.answer;
+export const valueText = check => `${check.answer}${check.unit ? ` ${check.unit}` : ''}`;
 
 export function reviewQuestion(context) {
   const { unit, question, answer, trigger, position } = context;
@@ -19,8 +29,22 @@ export function reviewQuestion(context) {
   const order = shuffled(question.options, itemKey(unit, question));
   const choices = node('div', 'question-review-options'); choices.setAttribute('role', 'list');
   const explanation = node('div', 'question-review-explanation');
+  const row = (text, state) => {
+    const item = append(node('div', 'option'), append(node('span', 'option-body'), studyText('span', '', text)));
+    item.setAttribute('role', 'listitem'); item.dataset.state = state; return item;
+  };
   function reveal(show) {
     choices.replaceChildren(); explanation.replaceChildren();
+    if (question.answer) {
+      const typed = answer?.checked ? answer.selected.trim() : null, right = typed !== null && valueRight(question.answer, typed);
+      if (typed !== null) choices.append(row(`Your answer: ${typed}`, right ? 'correct' : 'incorrect'));
+      if (show && !right) choices.append(row(`Correct answer: ${valueText(question.answer)}`, 'correct'));
+      if (show) {
+        if (typed !== null && !right) explanation.append(studyText('p', '', question.answer.feedback));
+        explanation.append(studyText('p', '', question.explanation), sourcesNote(question.sources, data.sources, data.course.synthetic));
+      } else explanation.append(button('Show answer', () => { reveal(true); explanation.focus(); }, 'quiet'));
+      return;
+    }
     for (const option of order) {
       const row = node('div', 'option'); row.setAttribute('role', 'listitem');
       const correct = show && option.key === question.correct;
