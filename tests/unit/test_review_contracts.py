@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from string import Formatter
 
@@ -41,3 +42,14 @@ def test_checker_templates_accept_only_the_fields_supplied_by_the_runner(
     parsed = {field for _, field, _, _ in Formatter().parse(template) if field is not None}
     assert parsed == fields
     _ = template.format(**dict.fromkeys(fields, "synthetic-packet.json"))
+
+
+def test_the_passage_file_keeps_one_line_per_passage_with_line_breaks_in_paths() -> None:
+    # Gate review: a part's own text names its statement block, so a path may hold a line
+    # break; written raw, it split one passage over two lines and shifted its location.
+    lines = [
+        ("part_blocks.(a) Compute the time.\nUse two readings.", "part-a"),
+        ("caption", "Next\u0085line and\tmore"),
+    ]
+    rows = loop._passage_file(lines).decode().splitlines()
+    assert [tuple(json.loads(f'"{cell}"') for cell in row.split("\t")) for row in rows] == lines

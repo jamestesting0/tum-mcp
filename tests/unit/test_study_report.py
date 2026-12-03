@@ -2151,3 +2151,8 @@ def test_a_solved_file_is_still_checked_for_wrong_arithmetic() -> None:
     assert [f["detail"] for f in flags if f["flag"] == "arithmetic"] == [
         "2 + 3 = 6 (computes to 5)"
     ]
+    # Gate review: so is markup that blocks on 0.29.1.
+    project = exercise["statement"][-1]["files"][0]
+    project["solution"] = "# **Loop invariant**\nint main(void) { return 0; }\n"
+    flags = quality_flags(None, ExerciseContent.model_validate(payload))
+    assert any(f["flag"] == "markdown_markup" for f in flags)

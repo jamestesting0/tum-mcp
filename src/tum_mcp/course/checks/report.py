@@ -1192,13 +1192,14 @@ def _prose_text_flags(value: JsonValue, item: str, flag: Flag, *, plain: bool = 
     tall: dict[str, list[str]] = {}
     copied: dict[str, list[str]] = {}
     marked: dict[str, list[str]] = {}
+    for owner, text in _prose(value, item, solved=False):
+        if found := _typed_math(text):
+            typed.setdefault(owner, []).append(found[0])
     for owner, text in _prose(value, item):
         if bold := MARKDOWN_BOLD.search(CODE_OR_MATH.sub("", text)):
             marked.setdefault(owner, []).append(bold[0])
         if reused := _long_sentences(text) & _exemplar_sentences():
             copied.setdefault(owner, []).extend(sorted(reused))
-        if found := _typed_math(text):
-            typed.setdefault(owner, []).append(found[0])
         if spelled := DESCRIBED_OBJECT.search(text):
             described.setdefault(owner, []).append(spelled[0])
         for expression in INLINE_SPANS.finditer(text):
@@ -2563,7 +2564,7 @@ def math_word_flag(item: str, words: list[str]) -> dict[str, JsonValue]:
 
 def plain_math(value: JsonValue) -> list[str]:
     """Mathematics typed as characters or words in the rendered text of any content."""
-    return [found[0] for _, text in _prose(value) if (found := _typed_math(text))]
+    return [found[0] for _, text in _prose(value, solved=False) if (found := _typed_math(text))]
 
 
 # A quotient written with a slash in displayed mathematics, outside units and derivatives.
@@ -2587,15 +2588,16 @@ def _code_model_answer(value: dict[str, JsonValue], field: str) -> bool:
     return field == "model_answer" and value.get("format") == "code"
 
 
-def _prose(value: JsonValue, item: str = "") -> Iterator[tuple[str, str]]:
+def _prose(value: JsonValue, item: str = "", *, solved: bool = True) -> Iterator[tuple[str, str]]:
     """Rendered text with the unit or exercise it belongs to; drawings, code and an exercise's
-    part labels are skipped."""
+    part labels are skipped. Without `solved`, project files' solved code is skipped too: it
+    is code, not untypeset maths, yet it is read for markup and every other prose check."""
     match value:
         case str():
             yield item, value
         case list():
             for entry in value:
-                yield from _prose(entry, item)
+                yield from _prose(entry, item, solved=solved)
         case dict() if value.get("kind") not in DRAWN:
             key = value.get("key") if "blocks" in value or "statement" in value else None
             # A nested step or question stays under the unit or exercise it belongs to.
@@ -2606,9 +2608,10 @@ def _prose(value: JsonValue, item: str = "") -> Iterator[tuple[str, str]]:
                 if (
                     field not in LITERAL_FIELDS
                     and field not in NON_PROSE
-                    and not _code_answer(value, field)
+                    and not _code_model_answer(value, field)
+                    and (solved or not _code_answer(value, field))
                 ):
-                    yield from _prose(entry, owner)
+                    yield from _prose(entry, owner, solved=solved)
         case _:
             return
 

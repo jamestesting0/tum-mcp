@@ -91,8 +91,8 @@ VISUAL_GUIDANCE = (
 PROMPT = (
     "You are a fresh course reviewer. You did not write this content. Read the review packet "
     "at {packet} and the course files it names. {tools}Each item's `passages` names a text "
-    "file with one passage per line: its path, a tab, then its text escaped as in a JSON "
-    "string, so \\n is a line break. Read it a page of lines at a time, or find a passage "
+    "file with one passage per line: its path, a tab, then its text, each escaped as in a "
+    "JSON string, so \\n is a line break. Read it a page of lines at a time, or find a passage "
     "by searching its words or its path (escape [ and ]). Copy quotes and "
     "locations from that file into your answer unchanged. An older packet lists `passages` "
     "inline instead, each with its path and text; use them the same way. For cited PDF "

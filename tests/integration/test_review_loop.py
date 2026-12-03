@@ -32,7 +32,7 @@ def read_packet(project: Path, name: str) -> dict:
     for entry in packet["items"]:
         lines = (project / entry["passages"]["path"]).read_text(encoding="utf-8")
         entry["passages"] = [
-            {"path": path, "text": json.loads(f'"{text}"')}
+            {"path": json.loads(f'"{path}"'), "text": json.loads(f'"{text}"')}
             for path, _, text in (line.partition("\t") for line in lines.splitlines())
         ]
     return packet
@@ -1173,6 +1173,24 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
         (lambda reply, first, _: reply["checks"].update({first: "pass"}), "with a verdict"),
         (lambda reply, first, _: reply["checks"][first].update(covers="units"), "list of block"),
         (lambda reply, first, _: reply["checks"][first].update(verdict=[]), "must be pass"),
+        # A finding whose why is not text.
+        (
+            lambda reply, first, _: (
+                reply["checks"][first].update(verdict="fail"),
+                reply.update(
+                    findings=[
+                        {
+                            "check": first,
+                            "quote": reply["checks"][first]["quote"],
+                            "location": reply["checks"][first]["location"],
+                            "why": ["Missing input"],
+                            "fix": "Name the input.",
+                        }
+                    ]
+                ),
+            ),
+            "needs why and fix",
+        ),
         # A finding linking a check whose verdict is not an object.
         (
             lambda reply, first, second: (
@@ -1187,6 +1205,7 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
         "verdict-not-object",
         "covers-not-list",
         "verdict-not-text",
+        "why-not-text",
         "linked-verdict-not-object",
     ],
 )

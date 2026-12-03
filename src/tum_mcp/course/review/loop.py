@@ -604,14 +604,16 @@ def _passages_name(key: str) -> str:
 
 
 def _passage_file(lines: list[tuple[str, str]]) -> bytes:
-    """One passage per line, path and text split by a tab; the text is escaped as in a JSON
-    string, so a checker can page and search it and copy it into its answer unchanged."""
-    # JSON leaves these two line separators unescaped; line readers would split on them.
-    separators = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029"})
-    return "".join(
-        f"{path}\t{json.dumps(text, ensure_ascii=False)[1:-1].translate(separators)}\n"
-        for path, text in lines
-    ).encode()
+    """One passage per line, path and text split by a tab; each is escaped as in a JSON
+    string, so a checker can page and search them and copy them into its answer unchanged.
+    A path may hold a line break: a part's own text names its statement block."""
+    # JSON leaves these line separators unescaped; line readers would split on them.
+    separators = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029", "\x85": "\\u0085"})
+
+    def escaped(value: str) -> str:
+        return json.dumps(value, ensure_ascii=False)[1:-1].translate(separators)
+
+    return "".join(f"{escaped(path)}\t{escaped(text)}\n" for path, text in lines).encode()
 
 
 def _snapshot_name(key: str) -> str:
@@ -1396,22 +1398,26 @@ def _record_item(
         score = 1 if str(raw.get("score")) == "1" else 2
         block = _block(item, location)
         previous = verdicts.get(check.id)
-        candidate = Finding(
-            id=f"F{next_id + index}",
-            check=check.id,
-            also=tuple(dict.fromkeys(also)),
-            quote=quote,
-            location=location,
-            why=raw["why"],
-            fix=raw["fix"],
-            score=score,
-            opened=number,
-            block=block,
-            blocks_at_open=dict(item.blocks),
-            late=previous is not None
-            and previous.verdict == "pass"
-            and is_current(previous, check, item),
-        )
+        try:
+            candidate = Finding(
+                id=f"F{next_id + index}",
+                check=check.id,
+                also=tuple(dict.fromkeys(also)),
+                quote=quote,
+                location=location,
+                why=raw["why"],
+                fix=raw["fix"],
+                score=score,
+                opened=number,
+                block=block,
+                blocks_at_open=dict(item.blocks),
+                late=previous is not None
+                and previous.verdict == "pass"
+                and is_current(previous, check, item),
+            )
+        except ValidationError:
+            problem("finding", str(index), f"{key}: finding for {check.id} needs why and fix text.")
+            continue
         duplicates = [f for f in candidates if _same_defect(f, candidate)]
         if not duplicates:
             candidates.append(candidate)
