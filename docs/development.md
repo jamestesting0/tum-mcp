@@ -523,9 +523,9 @@ every discarded view. No persistent cache or new runtime dependency is introduce
 
 The learning record (`course/learner/`) reads item ids through
 `relations.store.read_inputs`. Its decisions are deterministic and covered by
-`tests/integration/test_learner_record.py`: consent from setup only, refusal while off,
-dedupe, forget, the revisit schedule, brief selection and byte cap, owner-only files and
-the `study init --learner` requirement. Agent behaviour (asking nothing, recording in the
+`tests/integration/test_learner_record.py`: consent off by default at `study init` and on
+only by explicit request, a decided consent kept by later init and sync, refusal while off,
+dedupe, forget, the revisit schedule, brief selection and byte cap, and owner-only files. Agent behaviour (asking nothing, recording in the
 same turn, staying out of unrelated chats, correcting a recorded mistake) is not part of
 the automated suite.
 

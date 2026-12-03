@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, append, sourcesNote } from './dom.mjs';
+import { node, studyText, append, sourcesNote, opensSection } from './dom.mjs';
 import { renderReading, renderBlockBody } from '../reading/reading.mjs';
 import { iconButton } from './navigation.mjs';
 
@@ -36,10 +36,10 @@ export function openPanel({ eyebrow, title, sources, body, more }, trigger) {
 // (formula, figure, derivation) and deeper subsections, up to the next heading at its level.
 function sectionBlocks(unit, block) {
   const start = unit.blocks.findIndex(item => item === block || (block.key && item.key === block.key));
-  if (start < 0 || !block.title) return [block];
+  if (start < 0 || !opensSection(block)) return [block];
   const level = block.level || 1, blocks = [block];
   for (const next of unit.blocks.slice(start + 1)) {
-    if (next.title && next.kind !== 'definition' && (next.level || 1) <= level) break;
+    if (opensSection(next) && (next.level || 1) <= level) break;
     blocks.push(next);
   }
   return blocks;
@@ -57,7 +57,7 @@ export function openReference(unit, block, trigger) {
   const section = block && sectionBlocks(unit, block);
   // The title cites the section's opening (the block and its untitled continuations) once;
   // its subsections keep their own citations.
-  const cut = section ? section.findIndex((item, i) => i > 0 && item.title) : -1;
+  const cut = section ? section.findIndex((item, i) => i > 0 && opensSection(item)) : -1;
   const head = section ? section.slice(0, cut < 0 ? section.length : cut) : [];
   const cited = [...new Set(head.flatMap(item => item.sources || []))];
   openPanel({

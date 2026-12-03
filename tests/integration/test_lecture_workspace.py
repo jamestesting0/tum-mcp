@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
@@ -306,3 +307,69 @@ def test_missing_routes_images_and_untrusted_copy_are_readable(
             context.close()
             server.shutdown()
             thread.join(timeout=3)
+
+
+# A second recording of the same day, as FAI recorded each lecture in two parts.
+SAME_DAY = """async () => {
+    const { default: data } = await import('./data.mjs');
+    const [first] = data.lectures.lectures;
+    const later = structuredClone(first);
+    later.key = 'continued'; later.title = 'Synthetic lecture: continued';
+    later.recording.recording_id = first.recording.recording_id + 1;
+    data.lectures.lectures.push(later);
+    dispatchEvent(new CustomEvent('course-data'));
+}"""
+
+
+def test_recordings_of_one_day_are_labelled_by_part(
+    course_browser: Browser, lecture_url: str
+) -> None:
+    # U4d: FAI's two recordings of a day showed the same date in the index and sidebar.
+    with course_browser.new_page(viewport={"width": 1440, "height": 900}) as page:
+        page.goto(lecture_url + "#lectures")
+        expect(page.locator(".topic-row")).to_have_count(1)
+        page.evaluate(SAME_DAY)
+        rows = page.locator(".topic-row")
+        expect(rows.filter(has_text="Part 1")).to_contain_text("why FIFO")
+        expect(rows.filter(has_text="Part 2")).to_contain_text("continued")
+        # Newest first, as across days; Next still follows the course from Part 1 to Part 2.
+        expect(rows.nth(0)).to_contain_text("Part 2")
+        page.goto(lecture_url + "#lectures/continued")
+        dates = page.locator(".unit-list .unit-link > .small")
+        expect(dates).to_have_text([re.compile(r"· Part 2$"), re.compile(r"· Part 1$")])
+        expect(page.locator(".unit-header .eyebrow")).to_have_text(re.compile(r"· Part 2$"))
+        page.goto(lecture_url + "#lectures/bfs-lecture")
+        expect(
+            page.get_by_role("navigation", name="Up next").get_by_role("link")
+        ).to_have_attribute("href", "#lectures/continued")
+
+
+def test_a_wrapped_step_title_keeps_the_body_line_height(
+    course_browser: Browser, lecture_url: str
+) -> None:
+    # U4e: a highlight step title opening with its time link spread its wrapped lines apart.
+    with course_browser.new_page(viewport={"width": 390, "height": 844}) as page:
+        page.goto(lecture_url + "#lectures")
+        expect(page.locator(".topic-row")).to_have_count(1)
+        page.evaluate(
+            """async () => {
+                const { default: data } = await import('./data.mjs');
+                const highlight = data.lectures.lectures[0].highlights[0];
+                const step = at => ({ at, url: `${highlight.url.split('?')[0]}?t=${at}`,
+                    action: 'Compare the distance of every vertex in the queue with the next layer',
+                    why: 'The queue holds two layers at most.' });
+                highlight.steps = [step(20), step(40)];
+                dispatchEvent(new CustomEvent('course-data'));
+            }"""
+        )
+        page.locator(".topic-row a").click()
+        action = page.locator(".lecture-step-action").first
+        expect(action).to_be_visible()
+        pitch, line = action.evaluate(
+            """title => {
+                const lines = title.querySelector(':scope > span').getClientRects();
+                const line = parseFloat(getComputedStyle(title).lineHeight);
+                return [lines[1].top - lines[0].top, line];
+            }"""
+        )
+        assert pitch <= line + 1, (pitch, line)

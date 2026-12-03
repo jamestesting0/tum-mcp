@@ -44,6 +44,9 @@ export function plainText(text) {
   for (const hidden of element.querySelectorAll('.katex-mathml')) hidden.remove();
   return element.textContent;
 }
+// Whether a Study block opens a section under its own heading. A definition's title defaults
+// to its term, so only a title of its own does; Study, search, references and Recall agree.
+export const opensSection = block => Boolean(block.title) && !(block.kind === 'definition' && block.title === block.term);
 // A small bubble beside its trigger (a toggletip): one click or Enter shows it, Escape, a
 // second click or moving on hides it. Terms, Recall chips and insights share it. The bubble
 // is built on demand, so the text a trigger contributes elsewhere (labels, outlines) is its own.

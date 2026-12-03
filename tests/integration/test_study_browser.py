@@ -802,3 +802,195 @@ def test_grid_arrows_and_labels_never_cover_a_cell_value(
     finally:
         server.shutdown()
         worker.join(timeout=3)
+
+
+def _rebuild_with_blocks(project: Path, blocks: list[dict]) -> None:
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    unit = next(item for item in content["units"] if item["key"] == "graphs")
+    unit["blocks"] += [{"sources": ["graphs"], **block} for block in blocks]
+    path.write_text(json.dumps(content))
+    build(project, publish=False)
+
+
+def test_a_definition_titled_apart_from_its_term_opens_a_section(
+    course_browser: Browser, project: Path
+) -> None:
+    # U1: RtS scheduling lost 4 of its 10 headings ("Problems and metrics" among them) because
+    # a definition's own section title was never shown and the block joined the section above.
+    statement = "A short statement."
+    _rebuild_with_blocks(
+        project,
+        [
+            {
+                "kind": "definition",
+                "key": "notation",
+                "title": "Problems and metrics",
+                "term": "Three-field notation",
+                "statement": statement,
+            },
+            {
+                "kind": "definition",
+                "key": "lateness",
+                "title": "Lateness",
+                "term": "Lateness",
+                "statement": statement,
+            },
+            {"kind": "definition", "key": "tardiness", "term": "Tardiness", "statement": statement},
+        ],
+    )
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            section = page.locator('section.read-section[data-block="notation"]')
+            expect(section.get_by_role("heading", name="Problems and metrics")).to_be_visible()
+            # A definition titled by its own term, or untitled, still joins the list above.
+            expect(section.locator("dl.definitions dt")).to_have_text(
+                ["Three-field notation", "Lateness", "Tardiness"]
+            )
+            expect(page.get_by_role("heading", name="Lateness")).to_have_count(0)
+            outline = page.locator(".page-outline a")
+            expect(outline.filter(has_text="Problems and metrics")).to_have_count(1)
+            expect(outline.filter(has_text="Lateness")).to_have_count(0)
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_a_comment_saved_before_a_definition_opened_its_section_still_finds_its_passage(
+    course_browser: Browser, project: Path
+) -> None:
+    # A comment anchor names the section that held its passage. Once a definition titled
+    # apart from its term opened a section of its own, the passage after it left that
+    # section, and the comment was reported gone and deleted.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+
+    _rebuild_with_blocks(
+        project,
+        [
+            {
+                "kind": "text",
+                "title": "Intro section",
+                "paragraphs": ["Scheduling starts here."],
+                "points": [],
+            },
+            {
+                "kind": "definition",
+                "key": "notation",
+                "title": "Three-field notation",
+                "term": "Three-field notation",
+                "statement": "A short statement.",
+            },
+            {"kind": "text", "paragraphs": ["The moved sentence lives here."], "points": []},
+        ],
+    )
+    save = """async () => {
+        const { selectedPassage } = await import('./runtime/comments/anchors.mjs');
+        const { default: data } = await import('./data.mjs');
+        const root = document.querySelector('.commented-reading > div');
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let text; while ((text = walker.nextNode()) && !text.data.includes('moved sentence'));
+        const range = document.createRange(), at = text.data.indexOf('moved sentence');
+        range.setStart(text, at); range.setEnd(text, at + 'moved sentence'.length);
+        return selectedPassage(root, data.units.find(unit => unit.key === 'graphs'), range).anchor;
+    }"""
+    locate = """async anchor => {
+        const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+        const { default: data } = await import('./data.mjs');
+        const root = document.querySelector('.commented-reading > div');
+        const unit = data.units.find(unit => unit.key === 'graphs');
+        const found = locatePassage(root, unit, anchor);
+        const lost = locatePassage(root, unit, { ...anchor, quote: 'vanished words' });
+        return { gone: Boolean(found?.gone), text: found?.range?.toString(),
+            block: found?.section?.dataset.block, lost: Boolean(lost?.gone) };
+    }"""
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.get_by_text("The moved sentence lives here.")).to_be_visible()
+            anchor = page.evaluate(save)
+            assert anchor["block_title"] == "Intro section", anchor
+            path = content_file(project, "study")
+            content = json.loads(path.read_bytes())
+            unit = next(item for item in content["units"] if item["key"] == "graphs")
+            next(block for block in unit["blocks"] if block.get("key") == "notation")["title"] = (
+                "Problems and metrics"
+            )
+            path.write_text(json.dumps(content))
+            build(project, publish=False)
+            page.reload()
+            expect(page.get_by_role("heading", name="Problems and metrics")).to_be_visible()
+            result = page.evaluate(locate, anchor)
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    assert result == {"gone": False, "text": "moved sentence", "block": "notation", "lost": True}
+
+
+def test_the_outline_shows_a_heading_with_math_once(course_browser: Browser, project: Path) -> None:
+    # U2: QC's outline read "Decode ∣ 𝛽 11 ⟩ ∣β 11⟩": innerText also read KaTeX's MathML copy.
+    _rebuild_with_blocks(
+        project,
+        [
+            {
+                "kind": "text",
+                "title": r"Decode \(\lvert\beta_{11}\rangle\)",
+                "paragraphs": ["Apply the inverse circuit."],
+                "points": [],
+            }
+        ],
+    )
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.locator(".read-section h2 .katex").first).to_be_visible()
+            entry = page.locator(".page-outline a").filter(has_text="Decode")
+            expect(entry).to_have_count(1)
+            text = entry.evaluate("link => link.textContent")
+            assert text.count("β") == 1 and text.count("⟩") == 1, text
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_a_tree_node_whose_value_repeats_its_label_shows_it_once(
+    course_browser: Browser, project: Path
+) -> None:
+    # U4a: the RtS Bratley tree's root read "start start": its value repeated its label.
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
+            page.locator("[data-block-index]").first.wait_for()
+            page.evaluate(
+                """async () => {
+                    const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+                    const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
+                        nodes: [{ key: 'r', label: 'start' }, { key: 'a', label: 'T1' }],
+                        edges: [{ start: 'r', end: 'a', directed: true }] };
+                    const step = { action: 'Expand the root.', why: 'It is first.',
+                        active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
+                        node_values: { r: 'start', a: 'f = 2' } };
+                    const walk = renderWalkthrough({ stage, steps: [step] }, () => null);
+                    document.querySelector('main').replaceChildren(walk);
+                }"""
+            )
+            expect(page.locator('[data-node-key="a"] .node-value')).to_have_text("f = 2")
+            expect(page.locator('[data-node-key="r"] .node-value')).to_have_count(0)
+            expect(page.locator('[data-node-key="r"]')).to_have_text("start")
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)

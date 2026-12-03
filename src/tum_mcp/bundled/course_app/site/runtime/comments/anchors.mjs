@@ -110,8 +110,10 @@ function sourceText(anchor) {
   const [kind, key] = anchor.field.split(':'); const option = item.options.find(value => value.key === key);
   return option?.[kind === 'option' ? 'text' : 'feedback'];
 }
+const words = text => text.replace(/\s+/g, ' ').trim();
 export function locatePassage(root, unit, anchor, indexes = new Map()) {
-  const view = anchor.view || 'content'; let section, material;
+  const view = anchor.view || 'content'; let section, material, context = anchor;
+  const indexOf = element => { if (!indexes.has(element)) indexes.set(element, textIndex(element)); return indexes.get(element); };
   if (view === 'explore') {
     if (unit.key !== anchor.unit_key) return null;
     const item = root.querySelector(`[data-explore-key="${CSS.escape(anchor.item_key)}"]`);
@@ -145,6 +147,19 @@ export function locatePassage(root, unit, anchor, indexes = new Map()) {
       [section] = matching;
     }
     material = section.querySelector('.reading-material');
+    // A definition titled apart from its term opens a section of its own and takes the blocks
+    // after it, so an anchor saved earlier can name a section that no longer holds its passage.
+    // The passage is then looked for in the unit's other sections, by its context first and
+    // else by the quote alone, before it counts as gone.
+    const holds = item => words(indexOf(item).text).includes(words(anchor.quote));
+    if (!holds(material)) {
+      const elsewhere = sections.map(item => item.querySelector('.reading-material')).filter(item => item && holds(item));
+      const found = given => elsewhere.flatMap(item => offsets(indexOf(item).text, given).map(() => item));
+      let hits = found(anchor);
+      if (!hits.length) { context = { ...anchor, prefix: '', suffix: '' }; hits = found(context); }
+      if (hits.length > 1) return null;
+      if (hits.length) { [material] = hits; section = material.closest('[data-block-index]'); }
+    }
   } else {
     material = [...root.querySelectorAll('[data-comment-target]')].find(item => item.dataset.unitKey === anchor.unit_key && item.dataset.itemKey === anchor.item_key && item.dataset.field === anchor.field && !item.closest('[hidden],[aria-hidden="true"]'));
     const source = sourceText(anchor);
@@ -152,10 +167,8 @@ export function locatePassage(root, unit, anchor, indexes = new Map()) {
     if (!material) return { pending: true };
     section = material;
   }
-  if (!indexes.has(material)) indexes.set(material, textIndex(material));
-  const index = indexes.get(material), matches = offsets(index.text, anchor);
+  const index = indexOf(material), matches = offsets(index.text, context);
   // The field is shown but its text no longer holds the quote: the passage is gone.
-  const words = text => text.replace(/\s+/g, ' ').trim();
   if (!matches.length && !words(index.text).includes(words(anchor.quote))) return { gone: true };
   if (matches.length !== 1) return null;
   const start = index.starts[matches[0]], end = index.ends[matches[0] + anchor.quote.length - 1];
