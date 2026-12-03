@@ -1,7 +1,12 @@
 """A fresh checker for hosts without subagents: an installed agent CLI run headless.
 
 The checker gets read-only tools and answers on standard output, so it can read the packet
-and the course but write nothing; its answers are recorded as fresh.
+and the course but write nothing; its answers are recorded as fresh. The launch also turns
+off the hooks, plugins, skills, MCP servers and Codex execpolicy rules the user or project
+configured, since those run commands outside the model's tools or its sandbox. What an
+administrator enforces cannot be turned off by a user process: Claude managed settings and
+the hooks of managed plugins, and Codex managed hooks and exec policy in requirements.toml.
+Only an OS-level read-only sandbox around the whole process would bind those too.
 """
 
 import json
@@ -20,13 +25,21 @@ from tum_mcp.errors import CampusError, Code
 # --allowedTools alone only preapproves tools, so a host whose settings also allow writes,
 # shell or MCP servers would hand them to the checker. --tools sets the built-in tools that
 # exist at all, --strict-mcp-config without --mcp-config loads no MCP server, and dontAsk
-# denies anything not preapproved instead of following a configured bypass mode.
+# denies anything not preapproved instead of following a configured bypass mode. Command
+# hooks run outside those tools: --restricted skips the user, project and local settings
+# (their hooks, plugins and permissions) and confines file tools to the project,
+# disableAllHooks drops any hook left outside managed policy, and --disable-slash-commands
+# loads no skill, whose frontmatter can carry hooks too.
 CLAUDE_TOOLS = "Read,Grep,Glob"
 HOSTS = {
     "claude": [
         "claude",
         "-p",
         "{prompt}",
+        "--restricted",
+        "--settings",
+        '{"disableAllHooks": true}',
+        "--disable-slash-commands",
         "--tools",
         CLAUDE_TOOLS,
         "--allowedTools",
@@ -35,13 +48,21 @@ HOSTS = {
         "--permission-mode",
         "dontAsk",
     ],
-    # --sandbox read-only confines only the shell; MCP servers, plugins and connected apps
-    # from the user's config.toml run outside it, so the checker loads none of them. Skipping
-    # config.toml also skips its model choice: the checker runs Codex's default model.
+    # --sandbox read-only confines only the shell; MCP servers, plugins, connected apps and
+    # hooks run outside it, so the checker loads none of them. --ignore-user-config skips
+    # config.toml (and with it the project trust that loads .codex/ config), but hooks.json
+    # files in other layers still load, so hooks are disabled as a feature. --ignore-rules
+    # skips the user and project execpolicy .rules files: a command an allow rule matches
+    # runs outside the sandbox, so a rule allowing `mkdir -p` or `curl` would let the
+    # checker write. Skipping config.toml also skips its model choice: the checker runs
+    # Codex's default model.
     "codex": [
         "codex",
         "exec",
         "--ignore-user-config",
+        "--ignore-rules",
+        "--disable",
+        "hooks",
         "--disable",
         "plugins",
         "--disable",
@@ -291,8 +312,15 @@ def _ask(root: Path, prompt: str, host: str, command: str | None) -> dict:
     template = shlex.split(command) if command else HOSTS[host]
     argv = [part.replace("{prompt}", prompt) for part in template]
     try:
+        # No stdin: codex exec appends a piped stdin to the prompt and waits for it to close.
         done = subprocess.run(  # noqa: S603 - argv is a fixed host CLI or the caller's template
-            argv, cwd=root, capture_output=True, text=True, timeout=1800, check=False
+            argv,
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            check=False,
         )
     except FileNotFoundError:
         raise CampusError(

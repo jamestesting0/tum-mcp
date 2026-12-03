@@ -25,6 +25,7 @@ from tum_mcp.course.content.study import (
     ExploreMaterial,
     StudyContent,
     Unit,
+    as_authored,
     compile_formulas,
     resolve_meanings,
 )
@@ -221,6 +222,9 @@ def stale_units(root: Path, state: StudyState, content: StudyContent) -> tuple[s
 
 
 def unit_revision(unit: Unit) -> str:
+    # Ratings and comment anchors are stored under this revision, so a definition shown at a
+    # corrected level must hash as authored.
+    unit = unit.model_copy(update={"blocks": as_authored(unit.blocks)})
     return digest(
         unit.model_dump_json(
             exclude={"path", "lectures", "explore"}, exclude_none=True, exclude_defaults=True
@@ -230,6 +234,7 @@ def unit_revision(unit: Unit) -> str:
 
 def explore_revision(material: ExploreMaterial) -> str:
     """Full optional passage identity, independent of core practice progress."""
+    material = material.model_copy(update={"blocks": as_authored(material.blocks)})
     return digest(material.model_dump_json().encode())
 
 

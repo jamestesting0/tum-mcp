@@ -562,6 +562,33 @@ def test_search_ignores_discarded_node_keys(course_browser: Browser, project: Pa
         worker.join(timeout=3)
 
 
+def test_search_finds_a_definition_by_its_section_title_and_its_term(
+    course_browser: Browser, project: Path
+) -> None:
+    # Release gate: a definition titled apart from its term opens a section under that title,
+    # yet search indexed only the term, so the heading on the page found nothing.
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context() as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
+            page.locator("[data-block-index]").first.wait_for()
+            titles = page.evaluate("""async () => {
+                const { default: data } = await import('./data.mjs');
+                data.units[0].blocks.push({ kind: 'definition', key: 'threshold',
+                    title: 'Frontier threshold', term: 'Relaxation',
+                    statement: 'Lower a distance estimate.', sources: [] });
+                const { search } = await import('./runtime/shell/search.mjs');
+                return ['Frontier threshold', 'Relaxation'].map(query =>
+                    search(query)[0]?.title);
+            }""")
+            # Each is a title hit, so it ranks first.
+            assert titles == ["Frontier threshold", "Relaxation"]
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
 LONG_WALK = """async ({ count, long }) => {
     const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
     const why = long ? 'This reason is long on purpose. '.repeat(40) : 'Deepest first.';
@@ -1016,6 +1043,64 @@ def test_a_comment_from_a_section_heading_across_a_new_section_boundary_is_kept(
             page.reload()
             expect(page.get_by_role("heading", name="Problems and metrics")).to_be_visible()
             expect(page.locator(".comment-marker")).to_have_count(1)
+            page.wait_for_load_state("networkidle")
+            found = page.evaluate(
+                """async anchor => {
+                const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+                const { default: data } = await import('./data.mjs');
+                return locatePassage(document.querySelector('.commented-reading > div'),
+                    data.units.find(unit => unit.key === 'graphs'), anchor);
+            }""",
+                saved["anchor"],
+            )
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    assert found is None
+    assert read_comments(project)["comments"] == [saved]
+
+
+def test_a_comment_on_an_edited_sentence_stays_off_a_parallel_section(
+    course_browser: Browser, project: Path
+) -> None:
+    # Review: two worked examples used the same words under different headings. Once the
+    # sentence was edited in the first, its comment moved to the second, although the saved
+    # context names the first example, whose section still stands. It must stay unplaced.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+    from tum_mcp.course.app.comments import read_comments
+
+    paragraphs = ["Compute the bound.", "Justify your answer."]
+    _rebuild_with_blocks(
+        project,
+        [
+            {"kind": "text", "title": title, "paragraphs": list(paragraphs), "points": []}
+            for title in ("Example one", "Example two")
+        ],
+    )
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.get_by_role("heading", name="Example two")).to_be_visible()
+            page.evaluate(SELECT_PASSAGE, ["Compute the bound.", "Compute the bound."])
+            page.keyboard.press("Control+Alt+m")
+            page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
+            page.get_by_role("button", name="Save", exact=True).click()
+            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
+            [saved] = read_comments(project)["comments"]
+            assert saved["anchor"]["block_title"] == "Example one"
+            path = content_file(project, "study")
+            content = json.loads(path.read_bytes())
+            unit = next(item for item in content["units"] if item["key"] == "graphs")
+            edited = next(block for block in unit["blocks"] if block.get("title") == "Example one")
+            edited["paragraphs"][0] = "Compute the lower bound."
+            path.write_text(json.dumps(content))
+            build(project, publish=False)
+            page.reload()
+            expect(page.get_by_text("Compute the lower bound.")).to_be_visible()
             page.wait_for_load_state("networkidle")
             found = page.evaluate(
                 """async anchor => {

@@ -1061,6 +1061,9 @@ def _packets(
                 "concepts": _concepts(context.root, item, lines),
                 # Block fingerprints as written, so an answer survives edits to other blocks.
                 "blocks": dict(sorted(item.blocks.items())),
+                # Which block each keyed list index named, so a pending answer's index can be
+                # traced to its block after a reorder.
+                "positions": _positions(item),
                 "passages": {"path": name, "lines": len(lines)},
                 **({"evidence": item.evidence} if item.evidence else {}),
                 **({"annotations": item.annotations} if item.annotations else {}),
@@ -1292,6 +1295,43 @@ LEGACY_RECOVERY = (
 )
 # A finding's index in the checker's own answer, kept when an edit drops earlier findings.
 ANSWER_INDEX = "_answer_index"
+# Marks a finding whose packet-time block cannot be traced after a reorder: it stays open.
+UNTRACED = "_untraced"
+
+
+def _positions(item: ReviewItem) -> dict[str, list[str]]:
+    """Each list's block names in index order, for lists with a keyed element."""
+    result = {}
+    for name, value in item.value.items():
+        if isinstance(value, list):
+            names = [_block(item, f"{name}[{index}]") for index in range(len(value))]
+            if names != [f"{name}:{index}" for index in range(len(value))]:
+                result[name] = names
+    return result
+
+
+def _traced(then: ReviewItem, positions: object, item: ReviewItem, location: str) -> str | None:
+    """A packet-time location moved to the index its block has now: a reorder can put a block
+    with the same text at the old index, so the quote alone cannot tell them apart. A block
+    that is gone gets an index past the list. None when a packet without positions saw the
+    list in another order, so the index cannot be traced."""
+    head, dot, rest = location.partition(".")
+    name, bracket, index = head.partition("[")
+    if not bracket or not index.endswith("]") or not index[:-1].isdigit():
+        return location
+    if not isinstance(positions, dict):
+        order = f"@{name}:order"
+        return location if then.blocks.get(order) == item.blocks.get(order) else None
+    then_names, now_names = positions.get(name), _positions(item).get(name)
+    position = int(index[:-1])
+    block = (
+        then_names[position]
+        if isinstance(then_names, list) and position < len(then_names)
+        else f"{name}:{position}"
+    )
+    current = now_names or [f"{name}:{i}" for i in range(len(item.value.get(name) or []))]
+    moved = current.index(block) if block in current else len(current)
+    return f"{name}[{moved}]{dot}{rest}"
 
 
 class AnswerError(CampusError):
@@ -1458,14 +1498,40 @@ def _unchanged_part(item: ReviewItem, asked: dict, answer: dict) -> tuple[dict, 
     def same(block: str) -> bool:
         return then.blocks.get(block) == item.blocks.get(block)
 
-    # Locations are packet-time indices; a block inserted ahead shifts them, so each quote is
-    # found again in the current passages. A kept finding keeps its index in the checker's
-    # answer: a problem names it by that index, and a repair replaces the finding there.
+    # Locations are packet-time indices; an insert or reorder moves blocks, so each location is
+    # traced to its block's current index before its quote is found. A kept finding keeps its
+    # index in the checker's answer: a problem names it by that index, and a repair replaces
+    # the finding there. One that cannot be traced is kept open, never advice.
+    positions = asked.get("positions")
+
+    def place(quote: str, named: str, traced: str | None) -> str | None:
+        # A block traced by its key that is now gone or changed places nothing: its quote found
+        # elsewhere would be another block's, such as a twin with the same text.
+        name, bracket, _ = named.partition(".")[0].partition("[")
+        if (
+            traced is not None
+            and bracket
+            and isinstance(positions, dict)
+            and isinstance(positions.get(name), list)
+        ):
+            moved = traced.partition(".")[0].partition("[")[2][:-1]
+            if moved.isdigit() and (
+                int(moved) >= len(item.value.get(name) or []) or not same(_block(item, traced))
+            ):
+                return None
+        return _located(passages, quote, traced or named)
+
     findings, dropped = [], set()
     for index, raw in enumerate(answer.get("findings", [])):
-        location = _located(passages, str(raw.get("quote", "")), str(raw.get("location", "")))
+        named = str(raw.get("location", ""))
+        traced = _traced(then, positions, item, named)
+        location = place(str(raw.get("quote", "")), named, traced)
         if location is not None and same(_block(item, location)):
-            findings.append(raw | {"location": location, ANSWER_INDEX: index})
+            findings.append(
+                raw
+                | {"location": location, ANSWER_INDEX: index}
+                | ({UNTRACED: True} if traced is None else {})
+            )
         else:
             dropped.update((raw.get("check"), *(raw.get("also") or ())))
     replies = {}
@@ -1481,8 +1547,9 @@ def _unchanged_part(item: ReviewItem, asked: dict, answer: dict) -> tuple[dict, 
         ):
             continue
         if reply.get("verdict") in {"pass", "uncertain"}:
-            location = _located(
-                passages, str(reply.get("quote", "")), str(reply.get("location", ""))
+            named = str(reply.get("location", ""))
+            location = place(
+                str(reply.get("quote", "")), named, _traced(then, positions, item, named)
             )
             if location is None:
                 continue
@@ -1595,6 +1662,7 @@ def _record_item(
             status="advice"
             if _settled_on(asked.get("settled"), (check.id, *also), block)
             and block not in asked["changed"]
+            and not raw.get(UNTRACED)
             else "open",
             blocks_at_open=dict(item.blocks),
             late=previous is not None
@@ -1606,11 +1674,12 @@ def _record_item(
             candidates.append(candidate)
             continue
         duplicate = duplicates[0]
+        merged = (*duplicates, candidate)
         owner = candidate if duplicate.check in candidate.also else duplicate
         linked = tuple(
             dict.fromkeys(
                 link
-                for finding in (*duplicates, candidate)
+                for finding in merged
                 for link in (finding.check, *finding.also)
                 if link != owner.check
             )
@@ -1619,7 +1688,10 @@ def _record_item(
             update={
                 "id": duplicate.id,
                 "also": linked,
-                "score": min(f.score for f in (*duplicates, candidate)),
+                "score": min(f.score for f in merged),
+                # Advice only when every merged check settled the block: one open part, such
+                # as a link to a check that never judged it, keeps the merged finding open.
+                "status": "open" if any(f.status == "open" for f in merged) else owner.status,
             }
         )
         candidates = [f for f in candidates if f not in duplicates[1:]]

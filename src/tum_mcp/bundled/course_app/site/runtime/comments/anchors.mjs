@@ -123,11 +123,40 @@ function clipped(text, anchor) {
   }
   return matches;
 }
+// Where a passage's own text starts: after its section heading, which a split puts in front.
+function bodyStart(item, text) {
+  const heading = item.querySelector(':scope > .section-heading');
+  const head = heading ? textIndex(heading).text.trim() : '';
+  let at = text.length - text.trimStart().length;
+  if (head && text.startsWith(head, at)) at += head.length;
+  while (text[at] === ' ') at++;
+  return at;
+}
+// The quote's matches in another passage whose context agrees with the saved one as far as
+// that passage reaches, with the context cut where its heading or its end now stands. The same
+// words recur across problems, so the agreeing context must hold a word of its own: the quote
+// alone never shows that this passage is the one the comment was written on. The cut-off part
+// must still be on the page where a split put it, the prefix's head in the text read just before
+// this passage (`precedes`) and the suffix's tail just after it (`follows`): parallel problems
+// share wording under different headings, and a saved heading that still stands over another
+// passage says the comment was written there, not here.
+function corroborated(item, text, anchor, precedes, follows) {
+  const start = bodyStart(item, text), matches = [];
+  for (let at = text.indexOf(anchor.quote); at !== -1; at = text.indexOf(anchor.quote, at + 1)) {
+    const end = at + anchor.quote.length, from = at < start ? 0 : start;
+    const prefix = text.slice(Math.max(from, at - anchor.prefix.length), at), suffix = text.slice(end, end + anchor.suffix.length);
+    if (anchor.prefix.endsWith(prefix) && anchor.suffix.startsWith(suffix) && /[\p{L}\p{N}]/u.test(prefix + suffix) &&
+      precedes(anchor.prefix.slice(0, anchor.prefix.length - prefix.length)) && follows(anchor.suffix.slice(suffix.length))) {
+      matches.push({ ...anchor, prefix, suffix });
+    }
+  }
+  return matches;
+}
 // Rendering can move a passage out of the section, or the numbered field, its anchor names: a
 // definition titled apart from its term opens a section of its own and takes the blocks after
 // it. The passage is then looked for in the item's other passages of that kind (`kin`, in page
-// order), by its context first and else by the quote alone, and a single match carries the
-// comment over. A passage that stayed keeps its place when its context now ends at the split.
+// order) by its corroborating context, and a single match carries the comment over. A passage
+// that stayed keeps its place when its context now ends at the split.
 // Deleting is irreversible, so a comment is gone only when its own field is shown and no kin
 // passage holds the quote, even read from one passage on through the later ones without the
 // headings such a split put inside it; anything else leaves the comment unplaced, as saved.
@@ -138,12 +167,6 @@ function relocate(material, kin, anchor, indexOf) {
     const fits = clipped(indexOf(material).text, anchor);
     return { material, context: fits.length === 1 ? fits[0] : anchor };
   }
-  const elsewhere = kin.filter(item => item !== material && holds(item));
-  const found = given => elsewhere.flatMap(item => offsets(indexOf(item).text, given).map(() => item));
-  let context = anchor, hits = found(anchor);
-  if (!hits.length) { context = { ...anchor, prefix: '', suffix: '' }; hits = found(context); }
-  if (hits.length === 1) return { material: hits[0], context };
-  if (!material || hits.length) return null;
   const quote = bare(anchor.quote), texts = kin.map(item => bare(indexOf(item).text));
   // A section heading is the first thing in its passage, so its text is where the body starts.
   // A quote may begin in any passage, its heading included, and run on through later bodies.
@@ -151,6 +174,15 @@ function relocate(material, kin, anchor, indexOf) {
     const heading = item.querySelector(':scope > .section-heading');
     return heading ? texts[at].slice(bare(textIndex(heading).text).length) : texts[at];
   });
+  // The text a split left around passage `at`, read the same way: before it, one passage whole
+  // and the bodies after it; after it, the later bodies.
+  const precedes = at => cut => !bare(cut) ||
+    texts.slice(0, at).some((text, from) => (text + bodies.slice(from + 1, at).join('')).endsWith(bare(cut)));
+  const follows = at => cut => bodies.slice(at + 1).join('').startsWith(bare(cut));
+  const hits = kin.flatMap((item, at) => item === material || !holds(item) ? [] :
+    corroborated(item, indexOf(item).text, anchor, precedes(at), follows(at)).map(context => ({ material: item, context })));
+  if (hits.length === 1) return hits[0];
+  if (!material || hits.length) return null;
   const kept = texts.some((text, at) => (text + bodies.slice(at + 1).join('')).includes(quote));
   return kept || texts.join('').includes(quote) ? null : { gone: true };
 }

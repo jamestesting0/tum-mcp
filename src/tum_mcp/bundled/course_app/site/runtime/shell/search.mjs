@@ -48,6 +48,8 @@ function build() {
     unit.blocks.forEach((block, position) => {
       const titled = opensSection(block);
       if (titled) heading = plain(block.title);
+      // A definition titled apart from its term heads its own section: the page shows both.
+      if (titled && block.kind === 'definition') entries.push(entry('Study', plain(unit.title), heading, [], `#${unit.key}/content`, `[data-block-index="${position}"]`));
       const title = block.kind === 'definition' ? plain(block.term) : heading;
       entries.push(entry('Study', plain(unit.title), title, strings({ ...block, title: undefined, term: undefined }), `#${unit.key}/content`, `[data-block-index="${position}"]`, titled || block.kind === 'definition'));
     });

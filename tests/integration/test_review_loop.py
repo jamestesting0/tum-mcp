@@ -846,6 +846,10 @@ def test_the_claude_checker_launch_loads_only_read_tools(
     # allow writes, shell or MCP servers still handed them to the checker. The launch must set
     # the tool set itself. A real `claude -p` with this argv listed only Glob, Grep and Read
     # and could not create a file (checked once by hand; CI has no Claude login).
+    # Second PR 86 gate: configured command hooks still ran in the checker session. By hand
+    # (2.1.326), a project .claude/settings.json whose SessionStart and UserPromptSubmit hooks
+    # touch marker files wrote both under the earlier argv and neither under this one, which
+    # still read a file in the project.
     from tum_mcp.course.review import runner
 
     launched = []
@@ -862,6 +866,10 @@ def test_the_claude_checker_launch_loads_only_read_tools(
         "claude",
         "-p",
         "Check the packet.",
+        "--restricted",
+        "--settings",
+        '{"disableAllHooks": true}',
+        "--disable-slash-commands",
         "--tools",
         "Read,Grep,Glob",
         "--allowedTools",
@@ -871,6 +879,7 @@ def test_the_claude_checker_launch_loads_only_read_tools(
         "dontAsk",
     ]
     assert "--mcp-config" not in argv and options["cwd"] == tmp_path
+    assert options["stdin"] == subprocess.DEVNULL
 
 
 def test_the_codex_checker_launch_loads_no_user_tools(
@@ -880,6 +889,14 @@ def test_the_codex_checker_launch_loads_no_user_tools(
     # loaded MCP servers (the tum server offers logout and downloads), plugins and connected
     # apps, which run outside that sandbox. A real `codex exec` (0.172.0) with this argv saw
     # no MCP server and could not create a file (checked once by hand; CI has no Codex login).
+    # Second PR 86 gate: hooks still load from the remaining config layers and run outside the
+    # sandbox. By hand, a CODEX_HOME hooks.json (trust bypassed) wrote its SessionStart and
+    # UserPromptSubmit markers under the earlier argv and none with --disable hooks. Codex
+    # also appends a piped stdin to the prompt and waits for it to close.
+    # Third PR 86 review: the user's execpolicy rules (~/.codex/rules/*.rules) still loaded,
+    # and a command an allow rule matches runs outside the sandbox. By hand, with a real
+    # `mkdir -p` allow rule, this argv without --ignore-rules created a directory in the
+    # working directory; with it, mkdir exited 1 and nothing was created.
     from tum_mcp.course.review import runner
 
     launched = []
@@ -896,6 +913,9 @@ def test_the_codex_checker_launch_loads_no_user_tools(
         "codex",
         "exec",
         "--ignore-user-config",
+        "--ignore-rules",
+        "--disable",
+        "hooks",
         "--disable",
         "plugins",
         "--disable",
@@ -905,7 +925,7 @@ def test_the_codex_checker_launch_loads_no_user_tools(
         "--skip-git-repo-check",
         "Check the packet.",
     ]
-    assert options["cwd"] == tmp_path
+    assert options["cwd"] == tmp_path and options["stdin"] == subprocess.DEVNULL
 
 
 @pytest.mark.parametrize(
@@ -1317,6 +1337,51 @@ def test_a_verify_pass_opens_a_finding_on_a_block_the_earlier_verdict_never_cove
     assert entry["settled"][check] == [first_block]
 
 
+@pytest.mark.parametrize("open_first", [False, True])
+def test_merging_an_advice_finding_with_an_open_one_keeps_it_open(
+    project: Path, open_first: bool
+) -> None:
+    # PR 86 gate: two findings on the same unchanged quote, one advice and one open because it
+    # linked a check that never judged the block, merged into one advice finding and nothing
+    # held the gate, in either answer order.
+    settled, unjudged = "intuition.reasons", "correctness.source_match"
+    loop.start(project, workspaces=("study",))
+    for packet in packets(project, loop.next_round(project)):
+        first = {
+            entry["item"]: {unjudged: [next(b for b in entry["blocks"] if b.startswith("blocks:"))]}
+            for entry in packet["items"]
+        }
+        loop.record(project, answer(packet, covers=first), "fresh")
+    key = edit_first_block(project)
+    verification = packets(project, loop.verify_round(project))
+    packet = next(p for p in verification if any(e["item"] == key for e in p["items"]))
+    entry = next(e for e in packet["items"] if e["item"] == key)
+    assert {settled, unjudged} <= set(entry["needs"]) and "title" not in entry["changed"]
+    title = next(p for p in entry["passages"] if p["path"] == "title")
+    response = answer(packet)
+    item = next(i for i in response["items"] if i["item"] == key)
+    for check in (settled, unjudged):
+        item["checks"][check] = {"verdict": "fail", "method": "read"}
+    defect = {
+        "check": settled,
+        "quote": title["text"],
+        "location": "title",
+        "why": "Synthetic defect on an unchanged block.",
+        "fix": "Rename the unit.",
+    }
+    advice, opened = defect, defect | {"also": [unjudged]}
+    item["findings"].extend([opened, advice] if open_first else [advice, opened])
+    for other in verification:
+        if other is not packet:
+            loop.record(project, answer(other), "fresh")
+
+    assert loop.record(project, response, "fresh")["opened"] == 1
+
+    (finding,) = loop.load(project).record(key).findings
+    assert (finding.status, finding.check, finding.also) == ("open", settled, (unjudged,))
+    assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
+
+
 def test_a_gloss_added_while_a_packet_is_pending_drops_only_glossed_verdicts(
     project: Path,
 ) -> None:
@@ -1441,6 +1506,185 @@ def test_inserting_a_block_while_pending_keeps_verdicts_on_the_moved_block(
         assert (finding.location, finding.status) == ("blocks[1].paragraphs[0]", "open")
     else:
         assert record.checks[pinned].closest.location == "blocks[1].paragraphs[0]"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_swapping_identical_blocks_while_pending_keeps_a_finding_on_its_block(
+    project: Path, legacy: bool
+) -> None:
+    # PR 86 gate: two keyed blocks with the same text were swapped while a packet waited. The
+    # finding on the first block stayed at its packet-time index and was recorded against the
+    # other block. A packet written before it kept block positions cannot trace the index, so
+    # the finding stays open on the quoted passage rather than being dropped or turned advice.
+    path = content_file(project, "study")
+    document = json.loads(path.read_bytes())
+    blocks = document["units"][0]["blocks"]
+    for index, block in enumerate(blocks):
+        block.setdefault("key", f"block-{index}")
+    blocks[1] = json.loads(json.dumps(blocks[0])) | {"key": "twin"}
+    original = f"blocks:{blocks[0]['key']}"
+    path.write_text(json.dumps(document))
+    loop.start(project, workspaces=("study",))
+    opened = loop.next_round(project)
+    sent = packets(project, opened)
+    key, pinned = sent[0]["items"][0]["item"], "correctness.source_match"
+    response = answer(sent[0], fail={key: pinned})
+    reply = next(i for i in response["items"] if i["item"] == key)
+    reply["checks"][pinned]["covers"] = [original]
+    assert reply["findings"][0]["location"] == "blocks[0].paragraphs[0]"
+    if legacy:
+        name = project / opened["packets"][0]["path"]
+        stored = json.loads(name.read_text(encoding="utf-8"))
+        for entry in stored["items"]:
+            del entry["positions"]
+        name.write_text(json.dumps(stored), encoding="utf-8")
+    blocks[0], blocks[1] = blocks[1], blocks[0]
+    path.write_text(json.dumps(document))
+
+    loop.record(project, response, "fresh")
+
+    (finding,) = loop.load(project).record(key).findings
+    assert finding.status == "open"
+    if not legacy:
+        assert (finding.location, finding.block) == ("blocks[1].paragraphs[0]", original)
+
+
+def test_an_untraceable_pending_finding_is_never_recorded_as_advice(project: Path) -> None:
+    # PR 86 gate follow-up: a verify packet written before block positions were kept cannot
+    # tell which block a reordered index named, so a finding that would be advice on a settled,
+    # unchanged block stays open instead.
+    path = content_file(project, "study")
+    document = json.loads(path.read_bytes())
+    blocks = document["units"][0]["blocks"]
+    for index, block in enumerate(blocks):
+        block.setdefault("key", f"block-{index}")
+    # A quote no other passage holds, so only the text can place it after the swap.
+    blocks[1]["title"] = "A title no other passage shares"
+    path.write_text(json.dumps(document))
+    loop.start(project, workspaces=("study",))
+    for packet in packets(project, loop.next_round(project)):
+        loop.record(project, answer(packet), "fresh")
+    key, check = edit_first_block(project), "intuition.reasons"
+    opened = loop.verify_round(project)
+    verification = packets(project, opened)
+    index = next(i for i, p in enumerate(verification) if any(e["item"] == key for e in p["items"]))
+    packet = verification[index]
+    entry = next(e for e in packet["items"] if e["item"] == key)
+    assert entry["settled"][check] == ["*"]
+    assert f"blocks:{blocks[1]['key']}" not in entry["changed"]
+    second = next(p for p in entry["passages"] if p["path"] == "blocks[1].title")
+    response = answer(packet)
+    item = next(i for i in response["items"] if i["item"] == key)
+    item["checks"][check] = {"verdict": "fail", "method": "read"}
+    item["findings"].append(
+        {
+            "check": check,
+            "quote": second["text"][:40],
+            "location": second["path"],
+            "why": "Synthetic defect on a settled, unchanged block.",
+            "fix": "Give the reason.",
+        }
+    )
+    for other in verification:
+        if other is not packet:
+            loop.record(project, answer(other), "fresh")
+    name = project / opened["packets"][index]["path"]
+    stored = json.loads(name.read_text(encoding="utf-8"))
+    for stored_entry in stored["items"]:
+        del stored_entry["positions"]
+    name.write_text(json.dumps(stored), encoding="utf-8")
+    document = json.loads(path.read_bytes())
+    blocks = document["units"][0]["blocks"]
+    blocks[0], blocks[1] = blocks[1], blocks[0]
+    path.write_text(json.dumps(document))
+
+    loop.record(project, response, "fresh")
+
+    (finding,) = [f for f in loop.load(project).record(key).findings if f.check == check]
+    assert (finding.status, finding.block) == ("open", f"blocks:{blocks[0]['key']}")
+
+
+def twin_blocks(project: Path) -> tuple[Path, dict, list]:
+    """A study unit whose first two keyed blocks have the same text."""
+    path = content_file(project, "study")
+    document = json.loads(path.read_bytes())
+    blocks = document["units"][0]["blocks"]
+    for index, block in enumerate(blocks):
+        block.setdefault("key", f"block-{index}")
+    blocks[1] = json.loads(json.dumps(blocks[0])) | {"key": "twin"}
+    path.write_text(json.dumps(document))
+    return path, document, blocks
+
+
+@pytest.mark.parametrize("change", ["delete", "rewrite"])
+def test_a_pending_finding_on_a_gone_block_never_moves_to_its_twin(
+    project: Path, change: str
+) -> None:
+    # PR 86 review: once a finding's block was traced by its key, a block deleted or rewritten
+    # while the packet waited left the quote to be searched for anywhere, and it was recorded
+    # against the untouched block with the same text. Its checks are asked again instead.
+    path, document, blocks = twin_blocks(project)
+    original = f"blocks:{blocks[0]['key']}"
+    loop.start(project, workspaces=("study",))
+    sent = packets(project, loop.next_round(project))
+    key, pinned = sent[0]["items"][0]["item"], "correctness.source_match"
+    response = answer(sent[0], fail={key: pinned})
+    reply = next(i for i in response["items"] if i["item"] == key)
+    reply["checks"][pinned]["covers"] = [original]
+    assert reply["findings"][0]["location"] == "blocks[0].paragraphs[0]"
+    if change == "delete":
+        del blocks[0]
+    else:
+        blocks[0]["paragraphs"] = ["A rewritten paragraph no other block holds."]
+    path.write_text(json.dumps(document))
+
+    loop.record(project, response, "fresh")
+
+    record = loop.load(project).record(key)
+    assert [f for f in record.findings if f.check == pinned] == []
+    assert pinned not in record.checks
+
+
+def test_a_verify_finding_on_a_deleted_block_is_not_advice_on_its_twin(project: Path) -> None:
+    # PR 86 review: a verify-pass finding on the edited block would be open. Deleting that block
+    # while the packet waited moved it to the untouched twin, where its settled check made it
+    # advice and the gate opened nothing. It is dropped and its check is asked again.
+    path, _, blocks = twin_blocks(project)
+    twin = f"blocks:{blocks[1]['key']}"
+    loop.start(project, workspaces=("study",))
+    for packet in packets(project, loop.next_round(project)):
+        loop.record(project, answer(packet), "fresh")
+    key, check = edit_first_block(project), "intuition.reasons"
+    opened = loop.verify_round(project)
+    verification = packets(project, opened)
+    packet = next(p for p in verification if any(e["item"] == key for e in p["items"]))
+    entry = next(e for e in packet["items"] if e["item"] == key)
+    assert entry["settled"][check] == ["*"]
+    first = next(p for p in entry["passages"] if p["path"] == "blocks[0].paragraphs[0]")
+    response = answer(packet)
+    item = next(i for i in response["items"] if i["item"] == key)
+    item["checks"][check] = {"verdict": "fail", "method": "read"}
+    item["findings"].append(
+        {
+            "check": check,
+            "quote": first["text"][:40],
+            "location": first["path"],
+            "why": "Synthetic defect on the edited block.",
+            "fix": "Give the reason.",
+        }
+    )
+    for other in verification:
+        if other is not packet:
+            loop.record(project, answer(other), "fresh")
+    document = json.loads(path.read_bytes())
+    del document["units"][0]["blocks"][0]
+    path.write_text(json.dumps(document))
+
+    loop.record(project, response, "fresh")
+
+    findings = [f for f in loop.load(project).record(key).findings if f.check == check]
+    assert [f for f in findings if f.block == twin] == []
+    assert [f for f in findings if f.status == "advice"] == []
 
 
 def test_every_v1_check_is_kept_merged_or_retired_with_a_reason() -> None:

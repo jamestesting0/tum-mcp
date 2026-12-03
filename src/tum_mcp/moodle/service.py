@@ -24,7 +24,7 @@ class Service:
         self.store = SessionStore(Paths.default())
         session = self.store.load()
         self.generation = session.generation
-        self.http = MoodleHTTP(self.store)
+        self.http = MoodleHTTP(self.store, session.generation)
         self.moodle = Moodle(self.http)
         self.library = Library(self.store.paths, session.generation)
 

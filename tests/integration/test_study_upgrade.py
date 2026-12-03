@@ -43,6 +43,46 @@ def test_a_lesson_saved_before_definition_headings_still_validates_and_builds(
     assert (opening["title"], opening["level"]) == ("Keeping the cheaper route", 1)
 
 
+def test_a_saved_shallow_definition_inside_a_subsection_builds_a_valid_outline(
+    project: Path,
+) -> None:
+    # Saved lessons often left a titled definition at the default level 1 inside a level-2
+    # subsection, with a level-3 heading after it. Its title now opens a section, so the
+    # built app must not show the outline 1, 2, 1, 3, which jumps back and skips a level.
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    unit = content["units"][0]
+    sources = unit["blocks"][0]["sources"]
+    text = {"kind": "text", "sources": sources, "paragraphs": ["Each update lowers a distance."]}
+    unit["blocks"] = [
+        text | {"title": "Shortest paths", "level": 1},
+        text | {"title": "Relaxing edges", "level": 2},
+        {
+            "kind": "definition",
+            "title": "Keeping the cheaper route",
+            "term": "Relaxation",
+            "statement": "Relaxation keeps the cheaper of the stored and the offered distance.",
+            "sources": sources,
+        },
+        text | {"title": "Why it ends", "level": 3},
+    ]
+    path.write_text(json.dumps(content), encoding="utf-8")
+
+    read_content(project)
+    build(project, publish=False)
+    data = json.loads(
+        (project / "app/data.mjs")
+        .read_text(encoding="utf-8")
+        .removeprefix("export default ")
+        .removesuffix(";\n")
+    )
+    levels = [block["level"] for block in data["units"][0]["blocks"] if block.get("title")]
+    # Each heading starts at level 1 and goes at most one level deeper than the one before.
+    assert levels[0] == 1
+    assert all(level <= before + 1 for before, level in zip(levels, levels[1:], strict=False))
+    assert levels == [1, 2, 2, 3]
+
+
 def test_a_lesson_saved_before_definition_headings_raises_no_new_gate_defects(
     project: Path,
 ) -> None:

@@ -9,6 +9,7 @@ from pydantic import (
     Field,
     FiniteFloat,
     JsonValue,
+    PrivateAttr,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -171,6 +172,10 @@ class DefinitionBlock(Sourced):
     term: Label
     statement: Text
     conditions: tuple[Text, ...] = Field(default=(), max_length=6)
+    # The authored level when check_heading_levels shows the definition at another one. It is
+    # never serialized; revisions use it, because learners' saved progress is stored under
+    # them and must survive showing an unchanged saved lesson's outline differently.
+    _authored_level: int | None = PrivateAttr(default=None)
 
 
 class FormulaBlock(Sourced):
@@ -1475,8 +1480,9 @@ def opens_section(block: Block) -> bool:
 
 def check_heading_levels(blocks: tuple[Block, ...]) -> tuple[Block, ...]:
     """Titled blocks form an outline: it starts at level 1 and descends one level at a time.
-    Returns the blocks with any definition heading that skips a level shown one level below
-    the heading above it."""
+    Returns the blocks with each definition heading shown at a level that keeps that outline:
+    one that skips a level sits one level below the heading above it, and a shallower one
+    sits no more than one level above the heading after it."""
     previous, outline = 0, list(blocks)
     for position, block in enumerate(blocks):
         if not opens_section(block):
@@ -1489,7 +1495,7 @@ def check_heading_levels(blocks: tuple[Block, ...]) -> tuple[Block, ...]:
             if block.level <= previous + 1:
                 previous = max(previous, block.level)
             else:
-                outline[position] = block.model_copy(update={"level": previous + 1})
+                outline[position] = _shown_at(block, previous + 1)
             continue
         if block.level > previous + 1:
             raise ValueError(
@@ -1497,7 +1503,52 @@ def check_heading_levels(blocks: tuple[Block, ...]) -> tuple[Block, ...]:
                 "headings start at level 1 and go one level deeper at a time."
             )
         previous = block.level
+    # A shallower definition leaves the depth above it open, so a deeper heading may follow
+    # it (1, 2, then a level-1 definition, then 3). Show such a definition one level above
+    # the next heading, so the outline never jumps back and then skips a level. Walking
+    # backwards raises a definition no deeper than a definition after it that was saved no
+    # deeper, so saved siblings in a run stay siblings instead of becoming parent and child.
+    # A raised level never exceeds the depth before it: the next heading was checked against
+    # that depth.
+    following: tuple[Block, int] | None = None
+    for position in reversed(range(len(outline))):
+        block = outline[position]
+        if not opens_section(block):
+            continue
+        level = block.level
+        if isinstance(block, DefinitionBlock) and following is not None:
+            saved, shown = following
+            sibling = isinstance(saved, DefinitionBlock) and block.level >= saved.level
+            level = max(block.level, shown if sibling else shown - 1)
+            if level != block.level:
+                outline[position] = _shown_at(block, level)
+        following = block, level
     return tuple(outline)
+
+
+def _shown_at(block: DefinitionBlock, level: int) -> DefinitionBlock:
+    shown = block.model_copy(update={"level": level})
+    shown._authored_level = block._authored_level or block.level
+    return shown
+
+
+def authored_levels(blocks: tuple[Block, ...], dumped: list[dict[str, JsonValue]]) -> None:
+    """Restore the authored level of each definition shown at another level in a dump of
+    `blocks`, so a revision hashed from it matches the saved content."""
+    for block, value in zip(blocks, dumped, strict=True):
+        if isinstance(block, DefinitionBlock) and block._authored_level is not None:
+            value["level"] = block._authored_level
+
+
+def as_authored(blocks: tuple[Block, ...]) -> tuple[Block, ...]:
+    """`blocks` with each definition back at its authored level, for hashes that must match
+    the saved content."""
+    return tuple(
+        block.model_copy(update={"level": block._authored_level})
+        if isinstance(block, DefinitionBlock) and block._authored_level is not None
+        else block
+        for block in blocks
+    )
 
 
 def render_blocks(blocks: tuple[Block, ...]) -> list[dict[str, JsonValue]]:

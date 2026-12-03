@@ -85,8 +85,11 @@ class Download:
 
 
 class MoodleHTTP:
-    def __init__(self, store: SessionStore) -> None:
+    def __init__(self, store: SessionStore, generation: str | None = None) -> None:
         self.store = store
+        # Every request belongs to the sign-in current when the call began, not when it is sent:
+        # a tool call makes several requests and must not finish them with a replacement login.
+        self.generation = store.generation() if generation is None else generation
         self._sesskey: str | None = None
 
     def get(self, url: str) -> Download:
@@ -131,6 +134,9 @@ class MoodleHTTP:
                 # Load only once it is this call's turn: a logout while it was queued must stop
                 # it before any request carries the old cookies.
                 session = self.store.load()
+                # A new sign-in while it was queued must not lend this call its session either.
+                if session.generation != self.generation:
+                    raise MoodleError(ErrorCode.SESSION_EXPIRED, "The session was disconnected.")
                 deadline = time.monotonic() + 60
                 public_address()
                 with httpx2.Client(

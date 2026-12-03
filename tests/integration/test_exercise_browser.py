@@ -332,6 +332,82 @@ def test_an_exercise_comment_follows_its_passage_into_a_new_statement_section(
         context.close()
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        # Release gate: the other problem has the same sentence after different words.
+        (
+            ["The release time is 3.", "Compute the bound."],
+            ["The deadline is 7.", "Compute the bound."],
+        ),
+        # Review: parallel problems with the same words that differ only by their heading.
+        (
+            ["Use the schedule above.", "Compute the bound."],
+            ["Use the schedule above.", "Compute the bound."],
+        ),
+        (
+            ["Compute the bound.", "Justify your answer."],
+            ["Compute the bound.", "Justify your answer."],
+        ),
+    ],
+    ids=["different-lead-in", "same-lead-in", "shared-follow-on"],
+)
+def test_a_comment_on_an_edited_sentence_is_not_moved_to_the_same_words_elsewhere(
+    course_browser: Browser,
+    exercise_url: str,
+    exercise_project: Path,
+    first: list[str],
+    second: list[str],
+) -> None:
+    # A comment on "Compute the bound." in one statement section was moved, after that
+    # sentence was edited, to another problem that used the same sentence. The saved context
+    # names the first problem's heading, which still stands, so it is no evidence of a move.
+    from tum_mcp.course.app.comments import read_comments
+
+    path = content_file(exercise_project, "exercises")
+    payload = json.loads(path.read_bytes())
+    exercise = payload["sets"][0]["exercises"][0]
+    sources = exercise["statement"][0]["sources"]
+    exercise["statement"] += [
+        {"kind": "text", "title": "First bound", "sources": sources, "paragraphs": first},
+        {"kind": "text", "title": "Second bound", "sources": sources, "paragraphs": second},
+    ]
+    path.write_text(json.dumps(payload))
+    build(exercise_project, publish=False)
+    context = course_browser.new_context()
+    try:
+        page = context.new_page()
+        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
+        page.locator('[data-field="statement:1"] p', has_text="Compute the bound.").evaluate(
+            """element => {
+            const range = document.createRange(); range.selectNodeContents(element);
+            getSelection().removeAllRanges(); getSelection().addRange(range);
+        }"""
+        )
+        page.keyboard.press("Control+Alt+m")
+        page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
+        page.get_by_role("button", name="Save", exact=True).click()
+        expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
+        [saved] = read_comments(exercise_project)["comments"]
+        assert (saved["anchor"]["field"], saved["anchor"]["quote"]) == (
+            "statement:1",
+            "Compute the bound.",
+        )
+        edited = first.index("Compute the bound.")
+        exercise["statement"][-2]["paragraphs"][edited] = "Compute the lower bound."
+        path.write_text(json.dumps(payload))
+        build(exercise_project, publish=False)
+        page.reload()
+        expect(page.get_by_text("Compute the lower bound.")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        found = page.evaluate(LOCATE_EXERCISE_PASSAGE, saved["anchor"])
+        # Unplaced, never attached to the second problem, and kept for the author to resolve.
+        assert found is None
+        assert read_comments(exercise_project)["comments"] == [saved]
+    finally:
+        context.close()
+
+
 def test_a_comment_on_an_edited_hint_is_gone_not_moved_to_another_hint(
     course_browser: Browser, exercise_url: str, exercise_project: Path
 ) -> None:

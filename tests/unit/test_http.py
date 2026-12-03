@@ -1,5 +1,6 @@
 import threading
 import time as real_time
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -203,11 +204,35 @@ def test_a_download_queued_too_long_reports_the_queue_not_an_outage(
         waiting.result(timeout=5)
 
 
-def test_logout_while_a_call_is_queued_sends_no_request(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+def sign_in_again(store: SessionStore) -> None:
+    store.logout()
+    store.save(
+        Session(
+            generation=store.begin_login(),
+            verified_at=0,
+            cookies=[Cookie(name="MoodleSession", value="replacement", domain="www.moodle.tum.de")],
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("change_session", "error"),
+    [
+        # Gate review: a call queued behind the request lock had already loaded the session, so
+        # after logout it still sent the old cookies once and only then reported SESSION_EXPIRED.
+        pytest.param(SessionStore.logout, "AUTH_REQUIRED", id="logout"),
+        # Gate review: loading at the call's turn then picked up the replacement login, so a call
+        # issued for the old sign-in ran with the new session's cookies.
+        pytest.param(sign_in_again, "SESSION_EXPIRED", id="logout-and-sign-in"),
+    ],
+)
+def test_a_session_change_while_a_call_is_queued_sends_no_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    memory_keyring: KeyringBackend,
+    change_session: Callable[[SessionStore], None],
+    error: str,
 ) -> None:
-    # Gate review: a call queued behind the request lock had already loaded the session, so after
-    # logout it still sent the old cookies once and only then reported SESSION_EXPIRED.
     store = make_store(tmp_path, monkeypatch)
     requests: list[httpx2.Request] = []
     client_class = httpx2.Client
@@ -236,7 +261,7 @@ def test_logout_while_a_call_is_queued_sends_no_request(
         with FileLock(store.paths.file("requests.lock")):
             waiting = pool.submit(http_client.MoodleHTTP(store).get, "/pluginfile.php/1/a.pdf")
             assert polled.wait(5)  # the call is queued behind the request lock
-            store.logout()
-        with pytest.raises(MoodleError, match="AUTH_REQUIRED"):
+            change_session(store)
+        with pytest.raises(MoodleError, match=error):
             _ = waiting.result(timeout=5)
     assert requests == []

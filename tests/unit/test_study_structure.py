@@ -1,15 +1,17 @@
 import copy
 import json
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
+from tum_mcp.course.app.build import unit_revision
 from tum_mcp.course.checks import report, structure
 from tum_mcp.course.checks.structure import course_map, structure_flags, structure_revision
-from tum_mcp.course.content.exam import Concept, ExamContent
-from tum_mcp.course.content.exercises import ExerciseContent
-from tum_mcp.course.content.study import StudyContent
+from tum_mcp.course.content.exam import Concept, ExamContent, variant_revision
+from tum_mcp.course.content.exercises import ExerciseContent, exercise_revision
+from tum_mcp.course.content.study import Block, StudyContent
 from tum_mcp.course.lecture.content import LectureContent
 from tum_mcp.course.review.models import INVARIANT_FLAGS
 
@@ -166,7 +168,141 @@ def test_a_legacy_definition_heading_never_narrows_the_outline_after_it() -> Non
         | {"statement": PASSAGE, "sources": [source]},
         text | {"title": "Why it ends", "level": 3},
     ]
-    StudyContent.model_validate(content)
+    parsed = StudyContent.model_validate(content)
+    # Its heading shows no shallower than one level above the next heading, so the app's
+    # outline stays a hierarchy (1, 2, 2, 3) instead of jumping back to 1 and skipping to 3.
+    headings = course_map(parsed, None, None, None)["study"]["units"][0]["headings"]
+    assert [heading["level"] for heading in headings] == [1, 2, 2, 3]
+    assert [block.level for block in parsed.units[0].blocks] == [1, 2, 2, 3]
+    # Two such definitions in a row stay siblings: both show one level above the next heading,
+    # rather than the first jumping back to level 1 above the second.
+    unit["blocks"].insert(3, unit["blocks"][2] | {"title": "Never raising a distance"})
+    parsed = StudyContent.model_validate(content)
+    assert [block.level for block in parsed.units[0].blocks] == [1, 2, 2, 2, 3]
+    del unit["blocks"][3]
+    # When the next heading leaves room for it, the definition keeps its authored level.
+    unit["blocks"][3]["level"] = 2
+    parsed = StudyContent.model_validate(content)
+    assert [block.level for block in parsed.units[0].blocks] == [1, 2, 1, 2]
+
+
+def test_showing_a_legacy_definition_at_another_level_keeps_the_unit_revision() -> None:
+    # Flashcard and question ratings and comment anchors are stored under the unit revision,
+    # so showing an unchanged saved definition at another level must not change it.
+    content = study()
+    unit = content["units"][0]
+    source = unit["sources"][0]["key"]
+    text = {"kind": "text", "sources": [source], "paragraphs": [PASSAGE]}
+    unit["blocks"] = [
+        text | {"title": "Shortest paths", "level": 1},
+        text | {"title": "Relaxing edges", "level": 2},
+        {"kind": "definition", "title": "Keeping the cheaper route", "term": "Relaxation"}
+        | {"statement": PASSAGE, "sources": [source]},
+        text | {"title": "Why it ends", "level": 3},
+    ]
+    parsed = StudyContent.model_validate(content).units[0]
+    assert [block.level for block in parsed.blocks] == [1, 2, 2, 3]
+    authored = tuple(TypeAdapter(Block).validate_python(block) for block in unit["blocks"])
+    assert unit_revision(parsed) == unit_revision(parsed.model_copy(update={"blocks": authored}))
+
+
+@pytest.mark.parametrize(
+    ("levels", "shown"),
+    [
+        # A shallow definition before a deeper heading, as in a saved lesson.
+        ((1, 2, 1, 3), (1, 2, 2, 3)),
+        # A definition that skips a level shows one level below the heading above it.
+        ((1, 3, 2), (1, 2, 2)),
+    ],
+)
+def test_an_exercise_statement_shows_definition_headings_in_a_valid_outline(
+    levels: tuple[int, ...], shown: tuple[int, ...]
+) -> None:
+    # Exercise statements, guide steps and solution notes accept the same saved definition
+    # levels as lessons, so they must render the same corrected outline as the authored one.
+    sheets = exercises()
+    exercise = sheets["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"]
+    definition = {"kind": "definition", "term": "Relaxation", "statement": PASSAGE}
+    blocks = [
+        (
+            definition | {"title": f"Heading {index}"}
+            if index == len(levels) - 2
+            else {"kind": "text", "title": f"Heading {index}", "paragraphs": [PASSAGE]}
+        )
+        | {"level": level, "sources": source}
+        for index, level in enumerate(levels)
+    ]
+    exercise["statement"] = exercise["steps"][0]["blocks"] = exercise["solution"]["notes"] = blocks
+    parsed = ExerciseContent.model_validate(sheets)
+    exercise = parsed.sets[0].exercises[0]
+    for outline in (exercise.statement, exercise.steps[0].blocks, exercise.solution.notes):
+        assert tuple(block.level for block in outline) == shown
+    # Saved attempts are stored under the exercise revision, so showing a saved definition at
+    # another level must leave the revision as it was for the authored blocks. The authored
+    # blocks are parsed on their own, so they carry nothing the outline check recorded, and
+    # model_copy swaps them in without running it.
+    authored = tuple(TypeAdapter(Block).validate_python(block) for block in blocks)
+    assert tuple(block.level for block in authored) == levels
+    saved = exercise.model_copy(
+        update={
+            "statement": authored,
+            "steps": (
+                exercise.steps[0].model_copy(update={"blocks": authored}),
+                *exercise.steps[1:],
+            ),
+            "solution": exercise.solution.model_copy(update={"notes": authored}),
+        }
+    )
+    assert exercise_revision(exercise) == exercise_revision(saved)
+
+
+def test_exam_guides_and_solutions_keep_their_saved_outline() -> None:
+    # Exam questions reuse the exercise guide and solution models, but their outline was never
+    # checked. Saved exams must keep validating, and a definition keeps its saved level,
+    # because guided past-question attempts are stored under the variant's revision.
+    exam = json.loads((files("tum_mcp") / "bundled/course_app/example/exam.json").read_bytes())
+    question = exam["sittings"][0]["variants"][0]["questions"][0]
+    sources = question["statement"][0]["sources"]
+    steps = question["guidance"]["steps"]
+    steps[0]["blocks"] = [
+        {"kind": "text", "title": "Setting up", "level": 2, "sources": sources}
+        | {"paragraphs": [PASSAGE]}
+    ]
+    steps.append(
+        copy.deepcopy(steps[0])
+        | {
+            "key": "with-definition",
+            "blocks": [
+                {"kind": "text", "title": "Queues", "level": 1, "sources": sources}
+                | {"paragraphs": [PASSAGE]},
+                {"kind": "definition", "title": "First in, first out", "term": "Queue"}
+                | {"level": 3, "statement": PASSAGE, "sources": sources},
+            ],
+        }
+    )
+    variant = ExamContent.model_validate(exam).sittings[0].variants[0]
+    guidance = variant.questions[0].guidance
+    assert guidance is not None
+    assert [block.level for block in guidance.steps[-1].blocks] == [1, 3]
+    authored = tuple(TypeAdapter(Block).validate_python(block) for block in steps[-1]["blocks"])
+    saved = guidance.model_copy(
+        update={
+            "steps": (
+                *guidance.steps[:-1],
+                guidance.steps[-1].model_copy(update={"blocks": authored}),
+            )
+        }
+    )
+    shown = variant.model_copy(
+        update={
+            "questions": (
+                variant.questions[0].model_copy(update={"guidance": saved}),
+                *variant.questions[1:],
+            )
+        }
+    )
+    assert variant_revision(variant) == variant_revision(shown)
 
 
 def test_flags_teaching_and_practice_repeated_across_units() -> None:
