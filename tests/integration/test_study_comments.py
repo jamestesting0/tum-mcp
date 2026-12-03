@@ -199,6 +199,88 @@ def test_activity_targets_remain_filterable_and_legacy_content_notes_load(projec
     assert saved["comments"][0]["anchor"]["view"] == "practice"
 
 
+# The anchor fields the released 0.29.1 app reads. It forbids any other key and then rejects
+# the whole comments file, so a field this build writes beyond these breaks a rollback.
+RELEASED_ANCHOR_FIELDS = {
+    "Anchor": {
+        "view",
+        "unit_key",
+        "unit_revision",
+        "block_index",
+        "block_title",
+        "item_key",
+        "field",
+        "quote",
+        "prefix",
+        "suffix",
+    },
+    "ExploreAnchor": {
+        "view",
+        "unit_key",
+        "item_key",
+        "block_key",
+        "semantic_revision",
+        "quote",
+        "prefix",
+        "suffix",
+    },
+    "ExerciseAnchor": {
+        "workspace",
+        "view",
+        "set_key",
+        "exercise_key",
+        "exercise_revision",
+        "step_key",
+        "field",
+        "block_title",
+        "quote",
+        "prefix",
+        "suffix",
+    },
+    "ExamAnchor": {
+        "workspace",
+        "view",
+        "item_key",
+        "item_revision",
+        "field",
+        "block_title",
+        "quote",
+        "prefix",
+        "suffix",
+    },
+    "LectureAnchor": {
+        "view",
+        "lecture_key",
+        "section_key",
+        "semantic_revision",
+        "quote",
+        "prefix",
+        "suffix",
+    },
+}
+
+
+def test_comments_written_now_stay_readable_by_the_released_app(project: Path) -> None:
+    from tum_mcp.course.app import comment_models
+
+    first = operation(project)
+    saved = change_comment(project, first)
+    edit = Edit(
+        op="edit",
+        id=first.id,
+        course_identity=first.course_identity,
+        expected_revision=saved["revision"],
+        text="A rewritten note",
+    )
+    change_comment(project, edit)
+    document = json.loads((project / ".tum-mcp/comments.json").read_bytes())
+    [written] = document["comments"]
+    assert set(written["anchor"]) <= RELEASED_ANCHOR_FIELDS["Anchor"]
+    # Every anchor is written with all its fields, so each kind must have only released ones.
+    for name, fields in RELEASED_ANCHOR_FIELDS.items():
+        assert set(getattr(comment_models, name).model_fields) == fields, name
+
+
 def test_explore_comment_targets_reject_stale_content_and_keep_schema_version(
     project: Path,
 ) -> None:

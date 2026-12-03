@@ -1289,15 +1289,22 @@ def _block(item: ReviewItem, location: str) -> str:
 
 
 # Status and record give this one path for a pending packet written before block fingerprints
-# were kept whose item changed: nothing in it shows which verdicts still hold.
+# and block keys were kept whose item changed: nothing in it shows which block a verdict named.
 LEGACY_RECOVERY = (
-    "A packet written before block fingerprints cannot record answers for a changed item: run "
+    "A packet written before block keys cannot record answers for a changed item: run "
     "tum-mcp review close-round PROJECT --incomplete, then tum-mcp review next PROJECT for "
     "fresh packets. If that spends the budget, report the scorecard and offer another round; "
     "run tum-mcp review extend PROJECT --rounds 1 only at the student's request."
 )
 # A finding's index in the checker's own answer, kept when an edit drops earlier findings.
 ANSWER_INDEX = "_answer_index"
+
+
+def _identified(entry: dict) -> bool:
+    """Whether a packet entry keeps the block fingerprints and keys that trace its verdicts to
+    blocks after an edit. Without keys, a delete and an append keep every position name, and a
+    verdict on a gone block would land on its twin."""
+    return isinstance(entry["blocks"], dict) and isinstance(entry.get("block_keys"), dict)
 
 
 def _block_keys(item: ReviewItem) -> dict[str, list[str | None]]:
@@ -1312,19 +1319,11 @@ def _block_keys(item: ReviewItem) -> dict[str, list[str | None]]:
 def _moved(asked: dict, then: ReviewItem, item: ReviewItem, name: str, index: int) -> int | None:
     """The current index of the block a packet-time list index named, or None when it cannot
     be traced: its key is gone or repeated, or it was named by its index and the list's keys
-    changed (twins with the same text cannot be told apart then). A packet without block keys
-    traces an index only while the list kept its order."""
-    keys = asked.get("block_keys")
+    changed (twins with the same text cannot be told apart then)."""
     now = item.value.get(name)
     if not isinstance(now, list):
         return None
-    if not isinstance(keys, dict):
-        order = f"@{name}:order"
-        if then.blocks.get(order) != item.blocks.get(order) or index >= len(now):
-            return None
-        names = [block for block, _ in list_blocks(name, now)]
-        return None if _twin_moved(then, item, names, index) else index
-    then_keys = keys.get(name)
+    then_keys = asked["block_keys"].get(name)
     if not isinstance(then_keys, list) or index >= len(then_keys):
         return None
     now_keys = [key for _, key in list_blocks(name, now)]
@@ -1363,11 +1362,7 @@ def _traced_block(asked: dict, then: ReviewItem, item: ReviewItem, block: str) -
     name, colon, _ = block.partition(":")
     if not colon or block.startswith("@"):
         return True
-    keys = asked.get("block_keys")
-    if not isinstance(keys, dict):
-        order = f"@{name}:order"
-        return then.blocks.get(order) == item.blocks.get(order)
-    then_keys, now = keys.get(name), item.value.get(name)
+    then_keys, now = asked["block_keys"].get(name), item.value.get(name)
     if not isinstance(then_keys, list) or not isinstance(now, list):
         return False
     names = block_names(name, then_keys)
@@ -1460,8 +1455,8 @@ def record(
                 }
             )
             continue
-        # A packet written before block fingerprints were kept cannot tell which verdicts hold.
-        if changed and not isinstance(entry["blocks"], dict):
+        # A packet written before block fingerprints and keys cannot tell which verdicts hold.
+        if changed and not _identified(entry):
             problems.append(
                 {
                     "item": key,
@@ -2483,7 +2478,7 @@ def status(root: Path) -> dict[str, JsonValue]:
 def _stale_packets(context: Context, pending: list[str], *, legacy: bool = False) -> list[str]:
     """Pending packets that ask about an item changed since they were written: their verdicts
     on the changed blocks are left out when recorded. With `legacy`, only those written before
-    block fingerprints were kept, which record refuses for a changed item."""
+    block fingerprints and keys were kept, which record refuses for a changed item."""
     stale = []
     for packet_id in pending:
         path = confined(context.root, private_name(Path("."), f"review/packets/{packet_id}.json"))
@@ -2493,7 +2488,7 @@ def _stale_packets(context: Context, pending: list[str], *, legacy: bool = False
         if any(
             entry["item"] in context.items
             and packet_fingerprint(context.items[entry["item"]]) != entry["fingerprint"]
-            and (not legacy or not isinstance(entry["blocks"], dict))
+            and (not legacy or not _identified(entry))
             for entry in entries
         ):
             stale.append(packet_id)

@@ -1514,8 +1514,8 @@ def test_swapping_identical_blocks_while_pending_keeps_a_finding_on_its_block(
 ) -> None:
     # PR 86 gate: two keyed blocks with the same text were swapped while a packet waited. The
     # finding on the first block stayed at its packet-time index and was recorded against the
-    # other block. A packet written before it kept block keys cannot trace the index once the
-    # order changed, so the finding is dropped and its check asked again, never moved.
+    # other block. A packet written before it kept block keys cannot trace the index, so it is
+    # refused for the changed item and its check asked again, never moved.
     path = content_file(project, "study")
     document = json.loads(path.read_bytes())
     blocks = document["units"][0]["blocks"]
@@ -1541,7 +1541,11 @@ def test_swapping_identical_blocks_while_pending_keeps_a_finding_on_its_block(
     blocks[0], blocks[1] = blocks[1], blocks[0]
     path.write_text(json.dumps(document))
 
-    loop.record(project, response, "fresh")
+    if legacy:
+        with pytest.raises(loop.AnswerError, match="close-round PROJECT --incomplete"):
+            loop.record(project, response, "fresh")
+    else:
+        loop.record(project, response, "fresh")
 
     record = loop.load(project).record(key)
     if legacy:
@@ -1556,7 +1560,7 @@ def test_swapping_identical_blocks_while_pending_keeps_a_finding_on_its_block(
 def test_an_untraceable_pending_finding_is_never_recorded_as_advice(project: Path) -> None:
     # PR 86 gate follow-up: a verify packet written before block keys were kept cannot tell
     # which block a reordered index named, so a finding that would be advice on a settled,
-    # unchanged block is dropped and its check asked again, never stored as advice.
+    # unchanged block is refused with the changed item and its check asked again.
     path = content_file(project, "study")
     document = json.loads(path.read_bytes())
     blocks = document["units"][0]["blocks"]
@@ -1602,7 +1606,8 @@ def test_an_untraceable_pending_finding_is_never_recorded_as_advice(project: Pat
     blocks[0], blocks[1] = blocks[1], blocks[0]
     path.write_text(json.dumps(document))
 
-    loop.record(project, response, "fresh")
+    with pytest.raises(loop.AnswerError, match="close-round PROJECT --incomplete"):
+        loop.record(project, response, "fresh")
 
     assert [f for f in loop.load(project).record(key).findings if f.check == check] == []
     assert check in loop.item_tasks(loop.load(project), key)["needs"]
@@ -1747,14 +1752,17 @@ def test_a_verify_finding_on_a_deleted_block_is_not_advice_on_its_twin(
     assert check in loop.item_tasks(loop.load(project), key)["needs"]
 
 
+@pytest.mark.parametrize("older", [False, True], ids=["current", "older-packet"])
 @pytest.mark.parametrize("append", [False, True], ids=["delete", "delete-append"])
 def test_a_finding_under_verification_stays_open_when_its_block_cannot_be_traced(
-    project: Path, append: bool
+    project: Path, append: bool, older: bool
 ) -> None:
     # PR 86 third gate: unkeyed blocks are named by position. Deleting the first of two
     # identical blocks while a verify packet waited left the twin at the finding's index with
     # the same fingerprint, so the verdict on the gone block was recorded against the twin.
     # Appending another block as well keeps the list's length, so its keys look unchanged.
+    # Fourth gate: a packet written before block keys were kept (the d65ad4ff format) still
+    # verified the finding on the twin; it is refused for the changed item instead.
     path, _, _ = twin_blocks(project, "unkeyed")
     loop.start(project, workspaces=("study",))
     sent = packets(project, loop.next_round(project))
@@ -1771,16 +1779,30 @@ def test_a_finding_under_verification_stays_open_when_its_block_cannot_be_traced
     loop.change(project, key, finding.id, "fixed")
     verification = packets(project, loop.verify_round(project))
     assert [f["id"] for p in verification for e in p["items"] for f in e["verify"]] == [finding.id]
+    if older:
+        for name in (project / ".tum-mcp/review/packets").glob("*.json"):
+            stored = json.loads(name.read_text(encoding="utf-8"))
+            if "items" in stored:
+                for entry in stored["items"]:
+                    del entry["block_keys"]
+                name.write_text(json.dumps(stored), encoding="utf-8")
     del blocks[0]
     if append:
         blocks.append(distinct_block(blocks[-1]))
     path.write_text(json.dumps(document))
+    if older:
+        assert "close-round PROJECT --incomplete" in loop.status(project)["next"]
 
     for packet in verification:
-        loop.record(project, answer(packet), "fresh")
+        if older and any(e["item"] == key for e in packet["items"]):
+            with pytest.raises(loop.AnswerError, match="close-round PROJECT --incomplete"):
+                loop.record(project, answer(packet), "fresh")
+        else:
+            loop.record(project, answer(packet), "fresh")
 
     (kept,) = loop.load(project).record(key).findings
     assert kept.status == "fixed"
+    assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
 
 
 def test_every_v1_check_is_kept_merged_or_retired_with_a_reason() -> None:

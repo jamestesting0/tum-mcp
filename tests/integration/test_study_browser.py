@@ -905,29 +905,14 @@ SELECT_PASSAGE = """([first, last]) => {
 }"""
 
 
-def _saved_before_the_upgrade(project: Path) -> list[dict]:
-    """The saved comments as a build before titled definitions opened sections wrote them.
-
-    Such a build saved no anchor version, so its anchors may still name the section that a
-    split has since divided; anchors saved now carry version 2 and name their own section.
-    """
-    from tum_mcp.course.app.comments import read_comments
-
-    path = project / ".tum-mcp/comments.json"
-    document = json.loads(path.read_bytes())
-    for item in document["comments"]:
-        assert item["anchor"].pop("version") == 2
-    path.write_text(json.dumps(document, indent=2))
-    return read_comments(project)["comments"]
-
-
-def test_comments_saved_before_a_definition_opened_its_section_survive_the_rebuild(
+def test_comments_whose_passage_left_their_section_are_kept_unplaced(
     course_browser: Browser, project: Path
 ) -> None:
     # A comment anchor names the section that held its passage. Once a definition titled
     # apart from its term opened a section of its own, a passage after it left that section,
     # and one running into the definition crossed the new heading. Both were reported gone,
-    # and the app deleted the saved notes although their text was still on the page.
+    # and the app deleted the saved notes although their text was still on the page. A
+    # comment stays in its own section: it is kept unplaced, never moved to another one.
     from documents import content_file
 
     from tum_mcp.course.app.build import build
@@ -978,7 +963,7 @@ def test_comments_saved_before_a_definition_opened_its_section_survive_the_rebui
                 page.get_by_role("textbox", name="Comment", exact=True).fill(text)
                 page.get_by_role("button", name="Save", exact=True).click()
                 expect(page.locator(f'.comment-marker[data-count="{count}"]')).to_be_visible()
-            saved = {item["text"]: item for item in _saved_before_the_upgrade(project)}
+            saved = {item["text"]: item for item in read_comments(project)["comments"]}
             assert {item["anchor"]["block_title"] for item in saved.values()} == {"Intro section"}
             path = content_file(project, "study")
             content = json.loads(path.read_bytes())
@@ -990,25 +975,15 @@ def test_comments_saved_before_a_definition_opened_its_section_survive_the_rebui
             build(project, publish=False)
             page.reload()
             expect(page.get_by_role("heading", name="Problems and metrics")).to_be_visible()
-            # One marker by the section the moved passage is now in, one by the section the
-            # crossing passage was saved in; a deletion would be under way once they show.
-            expect(page.locator(".comment-marker")).to_have_count(2)
             page.wait_for_load_state("networkidle")
-            moved = page.evaluate(locate, saved["moved"]["anchor"])
-            across = page.evaluate(locate, saved["across"]["anchor"])
-            before = page.evaluate(locate, saved["before"]["anchor"])
+            located = {text: page.evaluate(locate, item["anchor"]) for text, item in saved.items()}
             lost = page.evaluate(locate, {**saved["moved"]["anchor"], "quote": "vanished words"})
-            # An anchor saved by this build names the section it was written in, so the same
-            # move is an edit by the author: the comment stays unplaced and is kept.
-            current = page.evaluate(locate, {**saved["moved"]["anchor"], "version": 2})
     finally:
         server.shutdown()
         worker.join(timeout=3)
-    assert moved == {"gone": False, "text": "moved sentence", "block": "notation"}
-    assert current is None
-    # The crossing passage has no single place now, so it stays unplaced rather than gone.
-    assert across is None
-    assert before is not None and (before["gone"], before["text"]) == (False, "Scheduling")
+    # The moved and the crossing passage are no longer in the saved section, and the one left
+    # there lost the context saved after it, so none has its place; none is gone either.
+    assert located == {"moved": None, "across": None, "before": None}
     assert lost == {"gone": True, "text": None, "block": None}
     assert [item["id"] for item in read_comments(project)["comments"]] == [
         item["id"] for item in saved.values()
@@ -1055,7 +1030,7 @@ def test_a_comment_from_a_section_heading_across_a_new_section_boundary_is_kept(
             page.get_by_role("textbox", name="Comment", exact=True).fill("whole section")
             page.get_by_role("button", name="Save", exact=True).click()
             expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
-            [saved] = _saved_before_the_upgrade(project)
+            [saved] = read_comments(project)["comments"]
             assert saved["anchor"]["quote"].startswith(first)
             unit["blocks"][1]["title"] = "Problems and metrics"
             path.write_text(json.dumps(content))
@@ -1080,6 +1055,81 @@ def test_a_comment_from_a_section_heading_across_a_new_section_boundary_is_kept(
     assert read_comments(project)["comments"] == [saved]
 
 
+def test_a_comment_on_a_definition_section_merged_back_leaves_the_others_shown(
+    course_browser: Browser, project: Path
+) -> None:
+    # Release review: a comment saved on the section a titled definition opened names that
+    # definition's block. Once its term matched its title again, the definition rejoined the
+    # section above; the saved block was a list entry with no passage of its own, locating it
+    # threw, and the unit showed none of its comments.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+    from tum_mcp.course.app.comments import read_comments
+
+    _rebuild_with_blocks(
+        project,
+        [
+            {
+                "kind": "text",
+                "title": "Intro section",
+                "paragraphs": ["Scheduling starts here."],
+                "points": [],
+            },
+            {
+                "kind": "definition",
+                "key": "slack",
+                "title": "Slack bound",
+                "term": "Slack",
+                "statement": "The slack of a job is its spare time.",
+            },
+            {"kind": "text", "title": "Later", "paragraphs": ["Something else."], "points": []},
+        ],
+    )
+    locate = """async anchor => {
+        const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+        const { default: data } = await import('./data.mjs');
+        const found = locatePassage(document.querySelector('.commented-reading > div'),
+            data.units.find(unit => unit.key === 'graphs'), anchor);
+        return found && { gone: Boolean(found.gone), text: found.range?.toString() };
+    }"""
+    errors: list[str] = []
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.get_by_role("heading", name="Slack bound")).to_be_visible()
+            for count, passage in enumerate(["spare time", "starts here"], start=1):
+                page.evaluate(SELECT_PASSAGE, [passage, passage])
+                page.keyboard.press("Control+Alt+m")
+                page.get_by_role("textbox", name="Comment", exact=True).fill(passage)
+                page.get_by_role("button", name="Save", exact=True).click()
+                expect(page.locator(".comment-marker")).to_have_count(count)
+            saved = read_comments(project)["comments"]
+            assert saved[0]["anchor"]["block_title"] == "Slack bound"
+            path = content_file(project, "study")
+            content = json.loads(path.read_bytes())
+            unit = next(item for item in content["units"] if item["key"] == "graphs")
+            next(block for block in unit["blocks"] if block.get("key") == "slack")["term"] = (
+                "Slack bound"
+            )
+            path.write_text(json.dumps(content))
+            build(project, publish=False)
+            page.reload()
+            expect(page.get_by_text("Something else.")).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            located = [page.evaluate(locate, item["anchor"]) for item in saved]
+            expect(page.locator(".comment-marker")).to_have_count(2)
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    assert located == [None, {"gone": False, "text": "starts here"}]
+    assert errors == []
+    assert read_comments(project)["comments"] == saved
+
+
 # Release gate: a lead-in longer than the 80 saved characters, so the saved prefix no longer
 # reaches the heading, and the same follow-on; nothing in the context tells the two apart.
 LEAD_IN = (
@@ -1088,20 +1138,17 @@ LEAD_IN = (
 )
 
 
-@pytest.mark.parametrize("legacy", [False, True], ids=["saved-now", "saved-before-upgrade"])
 @pytest.mark.parametrize(
     "paragraphs",
     [["Compute the bound.", "Justify your answer."], [LEAD_IN, "Compute the bound.", "Justify."]],
     ids=["short-lead-in", "same-long-lead-in"],
 )
 def test_a_comment_on_an_edited_sentence_stays_off_a_parallel_section(
-    course_browser: Browser, project: Path, paragraphs: list[str], legacy: bool
+    course_browser: Browser, project: Path, paragraphs: list[str]
 ) -> None:
     # Review: two worked examples used the same words under different headings. Once the
     # sentence was edited in the first, its comment moved to the second, although the saved
-    # context names the first example, whose section still stands. It must stay unplaced,
-    # also when the anchor predates the section split: the second example was a section of
-    # its own before the split too, so nothing could have moved the passage there.
+    # context names the first example, whose section still stands. It must stay unplaced.
     from documents import content_file
 
     from tum_mcp.course.app.build import build
@@ -1125,9 +1172,7 @@ def test_a_comment_on_an_edited_sentence_stays_off_a_parallel_section(
             page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
             page.get_by_role("button", name="Save", exact=True).click()
             expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
-            [saved] = (
-                _saved_before_the_upgrade(project) if legacy else read_comments(project)["comments"]
-            )
+            [saved] = read_comments(project)["comments"]
             assert saved["anchor"]["block_title"] == "Example one"
             assert len(LEAD_IN) > 80 and saved["anchor"]["quote"] == "Compute the bound."
             path = content_file(project, "study")
@@ -1158,13 +1203,14 @@ def test_a_comment_on_an_edited_sentence_stays_off_a_parallel_section(
     assert read_comments(project)["comments"] == [saved]
 
 
-def test_a_legacy_comment_is_not_moved_to_a_twin_left_in_its_saved_section(
-    course_browser: Browser, project: Path
+@pytest.mark.parametrize("edited", [False, True], ids=["unchanged", "edited"])
+def test_a_comment_is_not_moved_to_a_twin_left_in_its_saved_section(
+    course_browser: Browser, project: Path, edited: bool
 ) -> None:
-    # Review: a comment saved before the upgrade on the second of two copies, after a
-    # definition that a retitle then split off. The first copy stayed in the saved section
-    # with its context cut at the section's end, and was taken although the copy commented on
-    # now stands in the split-off section. Two candidates in the old span: stay unplaced.
+    # Release gate: a comment on the second of two copies, after a definition that a retitle
+    # then split off, also with that copy edited. The first copy stayed in the saved section
+    # with the context after it cut at the section's end, and was taken although the copy
+    # commented on now stands in the split-off section. The comment must stay unplaced.
     from documents import content_file
 
     from tum_mcp.course.app.build import build
@@ -1221,7 +1267,7 @@ def test_a_legacy_comment_is_not_moved_to_a_twin_left_in_its_saved_section(
             page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
             page.get_by_role("button", name="Save", exact=True).click()
             expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
-            [saved] = _saved_before_the_upgrade(project)
+            [saved] = read_comments(project)["comments"]
             assert saved["anchor"]["block_title"] == "Example one"
             assert page.evaluate(locate, saved["anchor"]) == {"gone": False, "block": "again"}
             path = content_file(project, "study")
@@ -1230,6 +1276,9 @@ def test_a_legacy_comment_is_not_moved_to_a_twin_left_in_its_saved_section(
             next(block for block in unit["blocks"] if block.get("key") == "bound")["title"] = (
                 "Bounds in general"
             )
+            if edited:
+                again = next(block for block in unit["blocks"] if block.get("key") == "again")
+                again["paragraphs"][1] = "Compute the upper bound."
             path.write_text(json.dumps(content))
             build(project, publish=False)
             page.reload()

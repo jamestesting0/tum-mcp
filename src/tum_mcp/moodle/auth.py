@@ -119,6 +119,8 @@ class SessionStore:
     def begin_login(self) -> str:
         with self.lock:
             self.file("session.verification.json").unlink(missing_ok=True)
+            # The previous record can no longer load or be saved; never leave its cookies behind.
+            self.file("session.enc").unlink(missing_ok=True)
             generation = uuid4().hex
             private_write(self.file("generation"), generation.encode())
             return generation
@@ -171,7 +173,8 @@ class SessionStore:
         # see this marker and give up the request lock. A marker left by a crashed logout stops
         # matching at the next sign-in, which changes the generation.
         with self.lock:
-            private_write(self.file("logout-pending"), self.generation().encode())
+            generation = self.generation()
+            private_write(self.file("logout-pending"), generation.encode())
         # Then wait only for the request in flight, so none is sent with the session this
         # removes. If the wait runs out, remove it anyway: every send rechecks the sign-in.
         request = self.requests_lock(LOGOUT_REQUEST_WAIT)
@@ -180,12 +183,18 @@ class SessionStore:
         except Timeout:
             pass
         try:
-            self._remove()
+            self._remove(generation)
         finally:
             request.release()
 
-    def _remove(self) -> None:
+    def _remove(self, generation: str) -> None:
         with self.lock:
+            if self.generation() != generation:
+                # A sign-in during the wait replaced the session this logout was for (begin_login
+                # removed its record): keep the newer sign-in.
+                if self._logging_out(generation):
+                    self.file("logout-pending").unlink()
+                return
             self.file("session.verification.json").unlink(missing_ok=True)
             private_write(self.file("generation"), uuid4().hex.encode())
             self.file("session.enc").unlink(missing_ok=True)

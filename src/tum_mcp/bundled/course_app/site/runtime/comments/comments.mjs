@@ -203,7 +203,8 @@ export function renderCommentedView(unit, view, activity, activate) {
     const items = (store.value?.comments || []).filter(relevant); signature = JSON.stringify(items);
     const indexes = new Map(); locations = new Map(items.map(item => [item.id, locatePassage(reading, unit, item.anchor, indexes)]));
     // A comment whose passage text is gone from its whole item is stale: it is deleted, not left
-    // as "Passage unavailable" (locatePassage decides, and keeps any passage that only moved).
+    // as "Passage unavailable". One whose quote left its own field but stands elsewhere in the
+    // item stays, unplaced (locatePassage decides).
     const gone = items.filter(item => locations.get(item.id)?.gone && !removing.has(item.id));
     for (const item of gone) { locations.set(item.id, null); removing.add(item.id); }
     if (gone.length) queueMicrotask(async () => { for (const item of gone) await mutate({ op: 'delete', id: item.id }, item); });

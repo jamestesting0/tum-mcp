@@ -10,8 +10,9 @@ Fundamentals of AI).
   longer asks about it. An existing choice is kept by later `init` and `sync`.
 - Show the heading of a definition whose title differs from its term. Such a definition
   now opens its own section and Contents entry instead of joining the section above
-  (the scheduling lesson had lost 4 of its 10 headings). Comments on passages that move
-  into the new section are found again rather than deleted.
+  (the scheduling lesson had lost 4 of its 10 headings). A comment is kept while its quote
+  still exists anywhere in the lesson or exercise; one whose passage moved into the new
+  section is listed as unplaced instead of being deleted.
 - Show math in a Contents entry once instead of twice.
 - Wrap a formula of several relations, such as `a = b, \qquad c = d`, only between its
   relations, so no relation breaks across lines; a relation too wide even when shrunk

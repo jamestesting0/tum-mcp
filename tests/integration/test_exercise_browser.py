@@ -265,28 +265,13 @@ LOCATE_EXERCISE_PASSAGE = """async anchor => {
 }"""
 
 
-def saved_before_the_upgrade(project: Path) -> list[dict]:
-    """The saved comments as a build before titled definitions opened sections wrote them.
-
-    Such a build saved no anchor version, so its numbered fields count the sections of that
-    time; anchors saved now carry version 2 and name their own field.
-    """
-    from tum_mcp.course.app.comments import read_comments
-
-    path = project / ".tum-mcp/comments.json"
-    document = json.loads(path.read_bytes())
-    for item in document["comments"]:
-        assert item["anchor"].pop("version") == 2
-    path.write_text(json.dumps(document, indent=2))
-    return read_comments(project)["comments"]
-
-
-def test_an_exercise_comment_follows_its_passage_into_a_new_statement_section(
+def test_an_exercise_comment_whose_passage_left_its_statement_section_is_kept(
     course_browser: Browser, exercise_url: str, exercise_project: Path
 ) -> None:
     # Statement passages are numbered by section. A definition titled apart from its term
-    # opened a section of its own, so an unchanged passage after it moved from statement:1
-    # to statement:2; the comment found statement:1 without its quote and deleted the note.
+    # opened a section of its own (statement:1+1), so an unchanged passage after it left
+    # statement:1; the comment found statement:1 without its quote and deleted the note.
+    # A comment stays on its own field: it is kept unplaced, never moved to another one.
     from tum_mcp.course.app.comments import read_comments
 
     path = content_file(exercise_project, "exercises")
@@ -312,7 +297,7 @@ def test_an_exercise_comment_follows_its_passage_into_a_new_statement_section(
         page = context.new_page()
         page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
         # The second passage stays in statement:1, but its saved context ran on into the
-        # definition that the split moves to statement:2.
+        # definition that the split moves to statement:1+1.
         for count, passage in enumerate(["Keep the smaller", "Compare first"], start=1):
             page.locator('[data-field="statement:1"] p', has_text=passage).evaluate(
                 """element => {
@@ -324,29 +309,18 @@ def test_an_exercise_comment_follows_its_passage_into_a_new_statement_section(
             page.get_by_role("textbox", name="Comment", exact=True).fill(passage)
             page.get_by_role("button", name="Save", exact=True).click()
             expect(page.locator(f'.comment-marker[data-count="{count}"]')).to_be_visible()
-        saved, before = saved_before_the_upgrade(exercise_project)
+        saved, before = read_comments(exercise_project)["comments"]
         assert {saved["anchor"]["field"], before["anchor"]["field"]} == {"statement:1"}
         exercise["statement"][2]["title"] = "Relaxation rule"
         path.write_text(json.dumps(payload))
         build(exercise_project, publish=False)
         page.reload()
         expect(page.get_by_role("heading", name="Relaxation rule")).to_be_visible()
-        # Each comment's marker sits by the heading of the section that shows its passage.
-        expect(page.locator(".comment-marker")).to_have_count(2)
         page.wait_for_load_state("networkidle")
-        found, kept = [
-            page.evaluate(LOCATE_EXERCISE_PASSAGE, item["anchor"]) for item in (saved, before)
-        ]
-        # Saved by this build, statement:1 names the section it was written in, so the move
-        # is the author's edit: the comment stays unplaced and is kept.
-        current = page.evaluate(LOCATE_EXERCISE_PASSAGE, {**saved["anchor"], "version": 2})
-        assert current is None
-        assert found == {
-            "gone": False,
-            "text": "Keep the smaller distance for B.",
-            "field": "statement:2",
-        }
-        assert kept == {"gone": False, "text": "Compare first.", "field": "statement:1"}
+        # The moved passage left statement:1, and the one left there lost the context saved
+        # after it: neither has its place, and neither is gone.
+        found = [page.evaluate(LOCATE_EXERCISE_PASSAGE, item["anchor"]) for item in (saved, before)]
+        assert found == [None, None]
         assert read_comments(exercise_project)["comments"] == [saved, before]
     finally:
         context.close()
@@ -360,7 +334,6 @@ LEAD_IN = (
 )
 
 
-@pytest.mark.parametrize("legacy", [False, True], ids=["saved-now", "saved-before-upgrade"])
 @pytest.mark.parametrize(
     ("first", "second"),
     [
@@ -391,7 +364,6 @@ def test_a_comment_on_an_edited_sentence_is_not_moved_to_the_same_words_elsewher
     exercise_project: Path,
     first: list[str],
     second: list[str],
-    legacy: bool,
 ) -> None:
     # A comment on "Compute the bound." in one statement section was moved, after that
     # sentence was edited, to another problem that used the same sentence. The saved context
@@ -422,11 +394,7 @@ def test_a_comment_on_an_edited_sentence_is_not_moved_to_the_same_words_elsewher
         page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
         page.get_by_role("button", name="Save", exact=True).click()
         expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
-        [saved] = (
-            saved_before_the_upgrade(exercise_project)
-            if legacy
-            else read_comments(exercise_project)["comments"]
-        )
+        [saved] = read_comments(exercise_project)["comments"]
         assert (saved["anchor"]["field"], saved["anchor"]["quote"]) == (
             "statement:1",
             "Compute the bound.",
@@ -446,101 +414,41 @@ def test_a_comment_on_an_edited_sentence_is_not_moved_to_the_same_words_elsewher
         context.close()
 
 
-@pytest.mark.parametrize("same", [False, True], ids=["distinct-parts", "parallel-parts"])
-@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
-def test_a_comment_saved_before_the_upgrade_keeps_its_section_after_the_project_leaves(
-    course_browser: Browser, exercise_project: Path, same: bool
-) -> None:
-    # Review: statement sections are numbered before a coding exercise's project section
-    # leaves the page, so the shown fields skip its number. Legacy anchors were matched by
-    # their place among the shown sections, one too far: unplaced with distinct parts, and
-    # attached to Part two when it repeats Part one, with no edit and no section split.
-    from tum_mcp.course.app.comments import read_comments
-
-    path = content_file(exercise_project, "exercises")
-    payload = json.loads(path.read_bytes())
-    exercise = next(
-        item
-        for group in payload["sets"]
-        for item in group["exercises"]
-        if item["key"] == "project-files"
-    )
-    sources = exercise["statement"][0]["sources"]
-    first = [LEAD_IN, "Compute the bound.", "Justify your answer."]
-    second = list(first) if same else ["The deadline is 7.", "Find the slack."]
-    exercise["statement"] += [
-        {"kind": "text", "title": "Part one", "sources": sources, "paragraphs": first},
-        {"kind": "text", "title": "Part two", "sources": sources, "paragraphs": second},
-    ]
-    path.write_text(json.dumps(payload))
-    build(exercise_project, publish=False)
-    with PreviewServer(
-        ("127.0.0.1", 0), partial(Handler, directory=str(exercise_project / "app"))
-    ) as server:
-        thread = Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        context = course_browser.new_context(viewport={"width": 1440, "height": 900})
-        try:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#exercises/responses/project-files")
-            page.locator('[data-field="statement:2"] p', has_text="Compute the bound.").evaluate(
-                """element => {
-                const range = document.createRange(); range.selectNodeContents(element);
-                getSelection().removeAllRanges(); getSelection().addRange(range);
-            }"""
-            )
-            page.keyboard.press("Control+Alt+m")
-            page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
-            page.get_by_role("button", name="Save", exact=True).click()
-            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
-            fields = page.evaluate(
-                """() => [...document.querySelectorAll('[data-comment-target="exercises"]')]
-                .map(item => item.dataset.field).filter(field => field.startsWith('statement:'))"""
-            )
-            assert fields == ["statement:0", "statement:2", "statement:3"]
-            [current] = read_comments(exercise_project)["comments"]
-            [legacy] = saved_before_the_upgrade(exercise_project)
-            # Before the upgrade the project section was numbered too, so the field is the same.
-            assert legacy["anchor"]["field"] == "statement:2"
-            found = [
-                page.evaluate(LOCATE_EXERCISE_PASSAGE, item["anchor"]) for item in (current, legacy)
-            ]
-        finally:
-            context.close()
-            server.shutdown()
-            thread.join(timeout=3)
-    placed = {"gone": False, "text": "Compute the bound.", "field": "statement:2"}
-    assert found == [placed, placed]
-
-
-def test_a_comment_saved_before_the_upgrade_finds_its_section_after_a_labelled_definition(
+def test_a_later_statement_section_keeps_its_number_when_a_definition_opens_a_section(
     course_browser: Browser, exercise_url: str, exercise_project: Path
 ) -> None:
-    # Review: a definition titled with a question label such as "(b)" now opens a section,
-    # and its label is put in front of its definition list. The old section numbers count
-    # it with the section above, so a legacy comment on the section after it must map one on.
+    # Release review: 0.29.1 kept a definition titled apart from its term inside the section
+    # above; this build gives it a section of its own. Numbering that new section shifted every
+    # later statement field up by one, so a comment saved on "Part two" as statement:2 was
+    # placed on the definition's section, which now held the same words under statement:2.
     from tum_mcp.course.app.comments import read_comments
 
+    locate = """async anchor => {
+        const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+        const root = document.querySelector('.commented-reading > div');
+        const found = locatePassage(root, null, anchor);
+        const host = found?.range?.startContainer.parentElement?.closest('.reading-material');
+        return found && { gone: Boolean(found.gone), text: found.range?.toString(),
+            heading: host?.querySelector('.section-heading :is(h2, h3, h4)')?.textContent };
+    }"""
     path = content_file(exercise_project, "exercises")
     payload = json.loads(path.read_bytes())
     exercise = payload["sets"][0]["exercises"][0]
     sources = exercise["statement"][0]["sources"]
+    paragraphs = [LEAD_IN, "Compute the bound.", "Justify."]
     exercise["statement"] += [
-        {"kind": "text", "title": "Setup", "sources": sources, "paragraphs": ["Use the jobs."]},
+        {"kind": "text", "title": "Part one", "sources": sources, "paragraphs": ["Use the rule."]},
+        # Titled by its own term, it joins "Part one", as every definition did in 0.29.1.
         {
             "kind": "definition",
-            "key": "slack",
-            "title": "(b)",
-            "term": "Slack",
-            "statement": "The slack of a job.",
+            "key": "bound",
+            "title": "Bound",
+            "term": "Bound",
+            "statement": "An upper limit.",
             "sources": sources,
         },
-        {
-            "kind": "text",
-            "title": "Later work",
-            "sources": sources,
-            "paragraphs": ["Compute the bound.", "Justify your answer."],
-        },
+        {"kind": "text", "sources": sources, "paragraphs": list(paragraphs)},
+        {"kind": "text", "title": "Part two", "sources": sources, "paragraphs": list(paragraphs)},
     ]
     path.write_text(json.dumps(payload))
     build(exercise_project, publish=False)
@@ -548,33 +456,43 @@ def test_a_comment_saved_before_the_upgrade_finds_its_section_after_a_labelled_d
     try:
         page = context.new_page()
         page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
-        page.locator('[data-field="statement:3"] p', has_text="Compute the bound.").evaluate(
-            """element => {
+        part_two = page.locator('[data-comment-target="exercises"]', has_text="Part two")
+        part_two.locator("p", has_text="Compute the bound.").evaluate("""element => {
             const range = document.createRange(); range.selectNodeContents(element);
             getSelection().removeAllRanges(); getSelection().addRange(range);
-        }"""
-        )
+        }""")
         page.keyboard.press("Control+Alt+m")
         page.get_by_role("textbox", name="Comment", exact=True).fill("Which bound?")
         page.get_by_role("button", name="Save", exact=True).click()
         expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
-        [saved] = saved_before_the_upgrade(exercise_project)
-        assert saved["anchor"]["field"] == "statement:3"
-        # The build before the upgrade put the definition in "Setup": one section fewer.
-        legacy = {**saved["anchor"], "field": "statement:2"}
-        found = page.evaluate(LOCATE_EXERCISE_PASSAGE, legacy)
-        assert found == {"gone": False, "text": "Compute the bound.", "field": "statement:3"}
-        assert read_comments(exercise_project)["comments"] == [saved]
+        [saved] = read_comments(exercise_project)["comments"]
+        assert saved["anchor"]["field"] == "statement:2"
+        # The same content as 0.29.1 wrote it, rendered by this build's section rule.
+        exercise["statement"][-3]["title"] = "Bound rule"
+        path.write_text(json.dumps(payload))
+        build(exercise_project, publish=False)
+        page.reload()
+        expect(page.get_by_role("heading", name="Bound rule")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        found = page.evaluate(locate, saved["anchor"])
+        fields = page.locator('#exercise-question [data-comment-target="exercises"]').evaluate_all(
+            "items => items.map(item => item.dataset.field)"
+        )
     finally:
         context.close()
+    # The definition's new section is numbered after the one it split from; 0.29.1 finds no
+    # such field after a rollback and leaves a comment on it unplaced.
+    assert fields == ["statement:0", "statement:1", "statement:1+1", "statement:2"]
+    assert found == {"gone": False, "text": "Compute the bound.", "heading": "Part two"}
+    assert read_comments(exercise_project)["comments"] == [saved]
 
 
-def test_a_comment_on_an_edited_hint_is_gone_not_moved_to_another_hint(
+def test_a_comment_on_an_edited_hint_is_kept_while_another_hint_holds_its_words(
     course_browser: Browser, exercise_url: str, exercise_project: Path
 ) -> None:
-    # Hints are numbered by their place in the list, which a section split never changes.
-    # A hint edited to drop the passage keeps its number, so the comment on it is stale even
-    # when another hint now holds the same words.
+    # A hint edited to drop the passage no longer holds it, but another hint of the same
+    # exercise now does. Deleting is irreversible, so the comment is kept unplaced, never
+    # moved to the other hint; it is gone only once no shown passage of the exercise holds it.
     from tum_mcp.course.app.comments import read_comments
 
     context = course_browser.new_context()
@@ -611,9 +529,12 @@ def test_a_comment_on_an_edited_hint_is_gone_not_moved_to_another_hint(
         page.get_by_role("button", name="Hint", exact=True).click()
         expect(page.locator('[data-field="hint:1"]')).to_contain_text("Add the distance")
         found = page.evaluate(LOCATE_EXERCISE_PASSAGE, saved["anchor"])
+        lost = page.evaluate(LOCATE_EXERCISE_PASSAGE, {**saved["anchor"], "quote": "Vanished."})
     finally:
         context.close()
-    assert found == {"gone": True, "text": None, "field": None}
+    assert found is None
+    assert lost == {"gone": True, "text": None, "field": None}
+    assert read_comments(exercise_project)["comments"] == [saved]
 
 
 def test_blocked_storage_keeps_the_current_session_usable(

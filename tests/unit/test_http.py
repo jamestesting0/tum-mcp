@@ -12,7 +12,7 @@ from filelock import FileLock
 from keyring.backend import KeyringBackend
 
 from tum_mcp.moodle import auth, http_client
-from tum_mcp.moodle.auth import Cookie, Session, SessionStore
+from tum_mcp.moodle.auth import Cookie, LoginProgress, Session, SessionStore
 from tum_mcp.moodle.config import Paths, private_write
 from tum_mcp.moodle.errors import MoodleError
 
@@ -366,6 +366,53 @@ def test_logout_waits_for_the_request_in_flight(
     assert store.generation() != generation
     with pytest.raises(MoodleError, match="AUTH_REQUIRED"):
         _ = store.load()
+
+
+@pytest.mark.parametrize("saved", [True, False], ids=["sign-in-saved", "sign-in-begun"])
+def test_a_logout_waiting_for_a_request_keeps_a_newer_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend, saved: bool
+) -> None:
+    # Gate review: logout removed whatever session existed when its wait for the request lock
+    # ended, so a sign-in completed during that wait was erased and status became AUTH_REQUIRED.
+    # Review: a sign-in only begun during the wait must not keep the logged-out cookies on disk.
+    store = make_store(tmp_path, monkeypatch)
+    logout_queued = threading.Event()
+
+    def poll(_seconds: float) -> None:
+        logout_queued.set()
+        real_time.sleep(0.001)
+
+    monkeypatch.setattr(
+        filelock._api,
+        "time",
+        SimpleNamespace(perf_counter=real_time.perf_counter, sleep=poll, time=real_time.time),
+    )
+    with ThreadPoolExecutor(1) as pool:
+        with FileLock(store.paths.file("requests.lock")):
+            logging_out = pool.submit(store.logout)
+            assert logout_queued.wait(5)  # the marker is written; logout waits for the lock
+            generation = store.begin_login()
+            progress = LoginProgress(
+                operation_id=generation, state="authenticating", started_at=real_time.time()
+            )
+            store.set_progress(progress)
+            replacement = Session(
+                generation=generation,
+                verified_at=1,
+                cookies=[
+                    Cookie(name="MoodleSession", value="replacement", domain="www.moodle.tum.de")
+                ],
+            )
+            if saved:
+                store.save(replacement)
+        logging_out.result(timeout=5)
+    assert store.generation() == generation
+    assert store.progress() == progress
+    assert not store.file("logout-pending").exists()
+    if saved:
+        assert store.load() == replacement
+    else:
+        assert not store.file("session.enc").exists()
 
 
 def test_a_logout_from_elsewhere_during_the_rate_limit_wait_sends_nothing(
