@@ -4,7 +4,7 @@ import { renderBlockBody } from '../reading/reading.mjs';
 import { arrowPaging, iconButton, iconGlyph } from '../shell/navigation.mjs';
 import { itemKey } from './revision.mjs';
 import { annotate } from '../comments/anchors.mjs';
-import { reviewQuestion } from './question-review.mjs';
+import { reviewQuestion, valueRight, valueText, valueTyped } from './question-review.mjs';
 import { optionExplanations } from '../exercises/exercise-response.mjs';
 
 export function renderPractice(unit, ui, progress, persist) {
@@ -20,7 +20,32 @@ export function renderPractice(unit, ui, progress, persist) {
   group.append(annotate(studyText('legend', '', question.prompt), unit, question, 'practice', 'prompt'));
   // The picture the question is about sits with it, so pooled Revision needs nothing from the lesson.
   if (question.blocks?.length) group.append(append(node('div', 'question-context'), ...question.blocks.map(block => renderBlockBody(block))));
-  const labels = new Map(), order = shuffled(question.options, key);
+  const labels = new Map(), order = shuffled(question.options, key), value = question.answer;
+  // A numeric question takes the student's own number; `selected` then holds the typed text.
+  const answerable = () => value ? Boolean(state.selected?.trim()) : state.selected !== null;
+  const right = () => value ? valueRight(value, state.selected) : state.selected === question.correct;
+  // Check stays available for any typed text, so text it cannot read is explained, not ignored.
+  const unread = node('p', 'small', 'Enter a number such as -1 or 2.5, with a point for decimals.');
+  unread.id = `unread-${key}`; unread.hidden = true;
+  let input;
+  const readable = ok => {
+    unread.hidden = ok;
+    if (ok) { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); }
+    else { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', unread.id); announce(unread.textContent); }
+  };
+  if (value) {
+    const label = node('label'); input = node('input');
+    // The plain keyboard: a phone's decimal pad may lack the minus key or type only a comma.
+    input.type = 'text'; input.autocomplete = 'off'; input.maxLength = 200;
+    input.value = state.selected ?? ''; input.disabled = state.checked;
+    input.addEventListener('input', () => {
+      state.selected = input.value; check.disabled = !answerable();
+      if (!unread.hidden && (valueTyped(input.value) || !answerable())) readable(true);
+    });
+    label.append(node('span', '', 'Your answer'), ...(value.unit ? [studyText('span', 'small', ` (${value.unit})`)] : []), input);
+    // The exercise answer field's look, so typed answers match across the app.
+    group.append(append(node('div', 'exercise-response'), label, unread));
+  }
   for (const option of order) {
     const label = node('label', 'option');
     const radio = node('input'); radio.type = 'radio'; radio.name = 'answer'; radio.value = option.key;
@@ -36,7 +61,7 @@ export function renderPractice(unit, ui, progress, persist) {
     labels.set(option.key, label); group.append(label);
   }
   const check = node('button', 'primary', 'Check');
-  check.type = 'submit'; check.disabled = state.selected === null;
+  check.type = 'submit'; check.disabled = !answerable();
   const actions = append(node('div', 'card-actions'), check); actions.hidden = state.checked;
   const hint = studyText('p', 'question-hint', question.hint || ''); hint.hidden = !question.hint || !state.hint;
   if (question.hint && !state.hint) {
@@ -88,18 +113,24 @@ export function renderPractice(unit, ui, progress, persist) {
   }
   function showFeedback() {
     mark();
-    const correct = state.selected === question.correct;
-    const chosen = question.options.find(option => option.key === state.selected);
-    const correctChoice = question.options.find(option => option.key === question.correct);
+    const correct = right();
     const panel = node('section', `feedback${correct ? '' : ' incorrect'}`);
     const title = node('h3', '', correct ? 'Correct' : 'Not quite'); title.tabIndex = -1;
-    panel.append(title, annotate(studyText('p', '', chosen.feedback), unit, question, 'practice', `feedback:${chosen.key}`));
-    // The marked option already shows the answer; screen readers also hear it with the feedback.
-    if (!correct) {
-      const answer = node('p', 'visually-hidden', 'Correct answer: '); answer.append(annotate(studyText('span', '', correctChoice.text), unit, question, 'practice', 'correct')); panel.append(answer);
+    panel.append(title);
+    if (value) {
+      // Nothing else on screen shows the value, so it is stated for everyone.
+      if (!correct) panel.append(studyText('p', '', value.feedback), studyText('p', '', `Correct answer: ${valueText(value)}`));
+    } else {
+      const chosen = question.options.find(option => option.key === state.selected);
+      const correctChoice = question.options.find(option => option.key === question.correct);
+      panel.append(annotate(studyText('p', '', chosen.feedback), unit, question, 'practice', `feedback:${chosen.key}`));
+      // The marked option already shows the answer; screen readers also hear it with the feedback.
+      if (!correct) {
+        const answer = node('p', 'visually-hidden', 'Correct answer: '); answer.append(annotate(studyText('span', '', correctChoice.text), unit, question, 'practice', 'correct')); panel.append(answer);
+      }
     }
     panel.append(annotate(studyText('p', '', question.explanation), unit, question, 'practice', 'explanation'));
-    panel.append(optionExplanations(order, question.correct, state.selected, (element, field) => annotate(element, unit, question, 'practice', field)));
+    if (!value) panel.append(optionExplanations(order, question.correct, state.selected, (element, field) => annotate(element, unit, question, 'practice', field)));
     const next = node('div', 'cluster feedback-actions');
     // A retry after seeing the answer is practice, not new evidence: the first result stays
     // saved, so a miss remains in To review until a later fresh attempt gets it right.
@@ -115,9 +146,10 @@ export function renderPractice(unit, ui, progress, persist) {
     return title;
   }
   form.addEventListener('submit', event => {
-    event.preventDefault(); if (state.selected === null || state.checked) return;
+    event.preventDefault(); if (!answerable() || state.checked) return;
+    if (value && !valueTyped(state.selected)) { readable(false); input.focus(); return; }
     state.checked = true;
-    if (!state.retry) progress.questions[key] = state.selected === question.correct;
+    if (!state.retry) progress.questions[key] = right();
     persist();
     group.querySelectorAll('input').forEach(input => { input.disabled = true; });
     actions.hidden = true; showFeedback().focus();

@@ -762,6 +762,29 @@ def test_a_case_sentence_in_a_table_and_shared_option_feedback_are_flagged() -> 
     assert ("repeated_feedback", item) not in flags
 
 
+def test_a_numeric_question_is_reported_without_option_flags_or_a_crash() -> None:
+    # F4: report checks read a question's options and correct key; a question that asks for a
+    # computed value has neither and must neither crash the report nor be flagged for them.
+    from tum_mcp.course.checks.structure import structure_flags
+
+    content = study()
+    unit = content["units"][0]
+    question = unit["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": 12, "feedback": "Each edge adds two."}
+    model = StudyContent.model_validate(content)
+    item = f"{unit['key']}/{question['key']}"
+    flags = {(flag["flag"], flag["item"]) for flag in quality_flags(model, None)}
+    assert not {kind for kind, where in flags if where == item} & {
+        "thin_feedback",
+        "repeated_feedback",
+        "all_of_above",
+        "key_longest",
+        "stem_key_overlap",
+    }
+    structure_flags(model, None, None, None)
+
+
 def test_flags_flowing_procedures_and_calculation_chains_in_prose() -> None:
     # Given the value-iteration paragraph a student could not study: three sentences of
     # procedure, and a policy evaluation computed inside a sentence.

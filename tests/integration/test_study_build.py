@@ -65,3 +65,24 @@ def test_inline_notation_is_compiled_once_while_code_and_currency_stay_literal(
     assert "literal code" not in data["inlineMath"]
     assert data["units"][0]["summary"] == unit["summary"]
     assert json.loads(path.read_text(encoding="utf-8")) == json.loads(original)
+
+
+def test_a_numeric_practice_question_reaches_the_app_with_its_answer(project: Path) -> None:
+    # F4: a question that asks for a computed value must build into the app data, carrying the
+    # value Practice checks and no choice fields.
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    answer = {"kind": "numeric", "answer": 12, "feedback": "Each edge adds two to the sum."}
+    question["answer"] = answer
+    path.write_text(json.dumps(content), encoding="utf-8")
+    build(project, publish=False)
+    data = json.loads(
+        (project / "app/data.mjs")
+        .read_text(encoding="utf-8")
+        .removeprefix("export default ")
+        .removesuffix(";\n")
+    )
+    built = data["units"][0]["questions"][0]
+    assert built["answer"] == answer and "correct" not in built and not built["options"]

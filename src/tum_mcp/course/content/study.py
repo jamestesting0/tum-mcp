@@ -1536,10 +1536,22 @@ class Option(Frozen):
     feedback: Text
 
 
+class NumericCheck(Frozen):
+    """A number worked out on paper, then compared with the shown answer; a practice question
+    checks the typed value instead. The feedback names the usual slip."""
+
+    kind: Literal["numeric"]
+    answer: FiniteFloat = Field(strict=True)
+    unit: Text | None = None
+    feedback: Text
+
+
 class Question(Frozen):
     """One stand-alone question on what the lesson taught: its blocks show the situation (graph,
     table, code, formula) and the prompt only asks. It needs a new input or decision, never
-    a replay of a worked case; four options by default; feedback names the reasoning break."""
+    a replay of a worked case. It offers options (four by default) whose feedback names the
+    reasoning break, or asks for a numeric `answer` the student computes and types; Practice
+    accepts exactly that value, so the prompt states any rounding."""
 
     key: Key
     objective: Key
@@ -1548,16 +1560,22 @@ class Question(Frozen):
     # The situation the question is about, shown beside it in Practice and Revision.
     # Every question needs one that carries information; a text-only question holds readiness.
     blocks: tuple[Block, ...] = Field(default=(), max_length=3)
-    options: tuple[Option, ...] = Field(min_length=3, max_length=5)
-    correct: Key
+    options: tuple[Option, ...] = Field(default=(), max_length=5)
+    correct: Key | None = None
+    # Left out when absent so the review revisions of existing choice questions stay the same.
+    answer: NumericCheck | None = Field(default=None, exclude_if=lambda value: value is None)
     explanation: Text
     hint: Text | None = None
     sources: tuple[Key, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
     def choices(self) -> "Question":
+        if self.answer is not None and (self.options or self.correct is not None):
+            raise ValueError("A question takes options or a numeric answer, not both.")
+        if self.answer is None and len(self.options) < 3:
+            raise ValueError("Question needs three to five options or a numeric answer.")
         ids = {item.key for item in self.options}
-        if len(ids) != len(self.options) or self.correct not in ids:
+        if self.options and (len(ids) != len(self.options) or self.correct not in ids):
             raise ValueError("Question needs distinct options and one correct key.")
         if len({item.text.strip().casefold() for item in self.options}) != len(ids):
             raise ValueError("Question options must have different meanings/text.")

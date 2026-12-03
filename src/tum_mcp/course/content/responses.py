@@ -8,6 +8,7 @@ from tum_mcp.course.content.study import (
     Block,
     DiagramBlock,
     FilePath,
+    NumericCheck,
     Option,
     PlotBlock,
     SolvedLines,
@@ -32,16 +33,6 @@ class ChoiceCheck(Frozen):
         if len(keys) != 4 or len(texts) != 4 or self.correct not in keys:
             raise ValueError("Use four distinct choices and a declared correct key.")
         return self
-
-
-class NumericCheck(Frozen):
-    """A number worked out on paper, then compared with the shown answer. The feedback names
-    the usual slip."""
-
-    kind: Literal["numeric"]
-    answer: FiniteFloat = Field(strict=True)
-    unit: Text | None = None
-    feedback: Text
 
 
 class SelfCheck(Frozen):

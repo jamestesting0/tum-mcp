@@ -177,6 +177,28 @@ def test_question_schema_rejects_an_answer_key_missing_from_its_options() -> Non
         StudyContent.model_validate(content)
 
 
+def test_a_question_asks_for_a_computed_value_or_a_choice_but_not_both() -> None:
+    # F4: every practice question was multiple choice because a question required options,
+    # so a lesson that computes a value could only ask the student to pick among values.
+    path = files("tum_mcp") / "bundled/course_app/example/content.json"
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    choice = {"options": question.pop("options"), "correct": question.pop("correct")}
+    answer = {"kind": "numeric", "answer": 12, "unit": "ms", "feedback": "Count both ends."}
+
+    question["answer"] = answer
+    numeric = StudyContent.model_validate(content).units[0].questions[0]
+    assert numeric.answer is not None and numeric.answer.answer == 12
+    assert not numeric.options and numeric.correct is None
+
+    question.update(choice)
+    with pytest.raises(ValidationError, match="not both"):
+        StudyContent.model_validate(content)
+    del question["answer"], question["options"], question["correct"]
+    with pytest.raises(ValidationError, match="numeric answer"):
+        StudyContent.model_validate(content)
+
+
 def test_source_links_cannot_embed_credentials() -> None:
     with pytest.raises(ValidationError):
         Resource(

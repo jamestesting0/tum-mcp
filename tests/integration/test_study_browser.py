@@ -802,3 +802,103 @@ def test_grid_arrows_and_labels_never_cover_a_cell_value(
     finally:
         server.shutdown()
         worker.join(timeout=3)
+
+
+def test_a_numeric_practice_question_checks_the_entered_value(
+    course_browser: Browser, project: Path
+) -> None:
+    # F4: a lesson that computes a value could only offer four precomputed values to pick
+    # from; Practice must take the student's own number and say whether it is right.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    slip = "Each edge has two endpoints, so it adds two to the degree sum, not one."
+    question["answer"] = {"kind": "numeric", "answer": 12, "unit": "degrees", "feedback": slip}
+    path.write_text(json.dumps(content), encoding="utf-8")
+    build(project, publish=False)
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 390, "height": 800}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/practice")
+            value = page.get_by_role("textbox", name="Your answer")
+            check = page.get_by_role("button", name="Check", exact=True)
+            value.fill("twelve")
+            check.click()
+            # Text that is not a number is explained instead of silently keeping Check off.
+            expect(page.locator(".practice-question")).to_contain_text("Enter a number such as")
+            expect(value).to_have_attribute("aria-invalid", "true")
+            assert page.locator(".feedback").count() == 0
+            value.fill("6")
+            expect(value).not_to_have_attribute("aria-invalid", "true")
+            check.click()
+            expect(page.get_by_role("heading", name="Not quite", exact=True)).to_be_focused()
+            feedback = page.locator(".feedback")
+            expect(feedback).to_contain_text(slip)
+            expect(feedback).to_contain_text("Correct answer: 12 degrees")
+            expect(feedback).to_contain_text(question["explanation"].split("\\(")[0])
+            expect(value).to_be_disabled()
+            page.get_by_role("button", name="Try again", exact=True).click()
+            value = page.get_by_role("textbox", name="Your answer")
+            expect(value).to_have_value("")
+            value.fill(" 12.0 ")
+            page.get_by_role("button", name="Check", exact=True).click()
+            expect(page.get_by_role("heading", name="Correct", exact=True)).to_be_visible()
+            expect(page.locator(".feedback")).not_to_contain_text(slip)
+            assert page.locator(".option-explanations").count() == 0
+            # The first, wrong attempt stays the saved result, so the set's summary offers it
+            # for review with the value the student typed.
+            page.get_by_role("button", name="Next question", exact=True).last.click()
+            page.locator(".practice-question .option").first.click()
+            page.get_by_role("button", name="Check", exact=True).click()
+            page.locator(".summary-item").first.click()
+            dialog = page.get_by_role("dialog")
+            expect(dialog).to_contain_text("Your answer: 12.0")
+            expect(dialog).to_contain_text(question["explanation"].split("\\(")[0])
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_a_negative_numeric_answer_can_be_typed_and_a_decimal_comma_is_explained(
+    course_browser: Browser, project: Path
+) -> None:
+    # Review of F4: the field opened the phone decimal pad, which may have no minus key and
+    # types a comma in German locales; a comma or the minus sign copied from rendered math
+    # (U+2212) left Check disabled with no message, so a negative lateness could not be entered.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": -1.5, "feedback": "Lateness is C - d."}
+    path.write_text(json.dumps(content), encoding="utf-8")
+    build(project, publish=False)
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 390, "height": 800}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/practice")
+            value = page.get_by_role("textbox", name="Your answer")
+            expect(value).not_to_have_attribute("inputmode", "decimal")
+            value.fill("-1,5")
+            value.press("Enter")
+            expect(page.locator(".practice-question")).to_contain_text(
+                "Enter a number such as -1 or 2.5, with a point for decimals."
+            )
+            expect(value).to_have_attribute("aria-invalid", "true")
+            assert page.locator(".feedback").count() == 0
+            value.fill("\u22121.5")
+            value.press("Enter")
+            expect(page.get_by_role("heading", name="Correct", exact=True)).to_be_visible()
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
