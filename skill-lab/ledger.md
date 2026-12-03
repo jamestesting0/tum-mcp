@@ -569,3 +569,47 @@ Kept. Recall is the points-weighted share of the held-out real exam's parts the 
 - Not shipped: count only a mock question's primary pattern in the recurring-pattern flag (one
   run cleared the flag by a label alone). The plan-check rule moved into prepare-exams after the
   loop sentence did not change behaviour; it is not yet confirmed by a run.
+
+## rr0-rr2 (2026-12-03)
+
+- scenarios: rts-scheduling-ptp (Lecture 6 lesson, PTP exercises), rts-scheduling-ptp-review
+  (review turn resumed from rr1/candidate-1@2 with planted defects)
+- authors: claude:claude-opus-5-5:medium, codex:gpt-6.2-sol:medium; four blind judges at xhigh
+  (two per author, labels shuffled, run outside `lab judge` because no baseline completed)
+- base: f617773 (0.29.1); candidate: PR #86 `src/` without the Moodle client
+
+### Weakness
+
+A review of three real course runs (RtS, QC, FAI; harness 0.26-0.29.0) found traces without
+their inputs, thin recipe lessons, multiple-choice-only practice (142 of 142 questions),
+check-less exercise steps, hand-cropped figures, a learning record turned on by inference,
+and a review round that never converged (556 packets, 90 over 256 KB, 920 findings). On 0.29.1
+with these authors at medium, most did not reproduce: both baselines showed each trace's task
+table and had checked exercises. Practice was still 100 % multiple choice.
+
+### Edits
+
+Course app heading, math and comment fixes; learning record off by default; numeric practice
+questions; report signals `trace_without_inputs`, `thin_for_minutes`, `long_lesson`,
+`step_without_check`; review packets with passage files, verify passes limited to what
+changed, read-only checker launches; queued Moodle requests.
+
+### Lesson
+
+- Numeric questions were used by Claude (5 of 18) and not by Codex (0 of 15): an optional form
+  in the schema plus one guidance paragraph moved one author only.
+- All four judges preferred the candidate, for worked examples followable from the screen
+  (timeline stages, task tables) and, for Claude, compute-it practice. Both candidates lost on
+  practice hints (none) and on coverage of the Spring heuristics and utility curves.
+- `figure_without_provenance` was dropped before shipping: 92 flags on generated drawings in
+  a live Codex run, while hand crops without a record did not recur.
+- Review on one planted checkpoint: 16/16 planted defects found by both arms; the candidate
+  took 64 min against 92, wrote 2.3 MB of packets against 10 MB (none over 256 KB against 17)
+  and ran 42 checker sessions against 54 (-22 %, short of the planned -40 %).
+- Codex at medium was slow on this scenario: 25-96 min for the lesson turn, often in a long
+  reply after asking a question.
+
+### Decision
+
+Kept (PR #86). Next round candidates: hints on practice questions; a check that numeric
+practice exists where a lesson computes values; coverage of every outcome by practice.
