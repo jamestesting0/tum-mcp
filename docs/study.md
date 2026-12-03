@@ -309,9 +309,7 @@ and keeps its outline, sources and captures, with the same content fingerprint.
 All batches must be recorded before the item has current scores or passes the gate.
 Fresh checkers, sessions that did
 not write the content, answer with a verdict per check and quoted findings; `review
-record` refuses unquoted passages. When an item changed after its packet was written, it
-keeps the verdicts whose covered blocks are unchanged and leaves the rest, with rulings
-and visual scores, for `review verify`. In a Codex session,
+record` refuses answers for changed content or unquoted passages. In a Codex session,
 `review record` and `review plan-record` refuse `--provenance fresh`: Codex spawned agents
 replay the author's conversation, so fresh verdicts there come from `review run-checker`.
 Its headless checker runs with read-only tools and without the user's or project's

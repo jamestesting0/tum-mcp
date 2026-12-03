@@ -51,37 +51,17 @@ def resolve_item(items: dict[str, ReviewItem], item: str) -> str:
     raise CampusError(Code.ACTION_REQUIRED, f"No item {item}; the items are {listed or 'none'}.")
 
 
-def list_blocks(name: str, elements: list) -> list[tuple[str, str | None]]:
-    """Each list element's block name and the key it is named by. An element without a key,
-    or whose key an earlier element took, is named by its index and has no key."""
-    keys: list[str | None] = []
-    for element in elements:
-        label = element.get("key") if isinstance(element, dict) else None
-        keys.append(label if isinstance(label, str) and label not in keys else None)
-    return list(zip(block_names(name, keys), keys, strict=True))
-
-
-def block_names(name: str, keys: list[str | None]) -> list[str]:
-    """Block names from a list's element keys, unique within the list. An element named by its
-    index takes `name:#index` when an element is keyed with that index ("1" is a valid key),
-    adding "#" until no key holds the label, so the names never collide."""
-    taken = {key for key in keys if key is not None}
-    names: list[str] = []
-    for index, key in enumerate(keys):
-        label = key if key is not None else str(index)
-        while key is None and label in taken:
-            label = "#" + label
-        names.append(f"{name}:{label}")
-    return names
-
-
 def blocks_of(value: dict) -> dict[str, str]:
     """Fingerprint each field, each list element, and the order of list elements."""
     result: dict[str, str] = {}
     for name, item in value.items():
         if isinstance(item, list):
             order = []
-            for (block, _), element in zip(list_blocks(name, item), item, strict=True):
+            for index, element in enumerate(item):
+                label = element.get("key") if isinstance(element, dict) else None
+                block = f"{name}:{label}" if isinstance(label, str) else f"{name}:{index}"
+                if block in result:
+                    block = f"{name}:{index}"
                 result[block] = digest(element)
                 order.append(block)
             result[f"@{name}:order"] = digest(order)

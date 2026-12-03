@@ -122,9 +122,8 @@ scores.
       Also inspect concepts added after planning; adding a glossary paragraph to justify
       new flashcards does not teach those concepts. For objectives, cite the actual
       source outcome or developed explanation, not an illustrative aside.
-   3. `tum-mcp review record PROJECT --file ANSWER --provenance fresh`. It refuses
-      unknown blocks and unquoted passages. For an item changed since the packet, it keeps
-      verdicts whose covered blocks are unchanged; `review verify` asks the rest again.
+   3. `tum-mcp review record PROJECT --file ANSWER --provenance fresh`. It refuses answers
+      for content that changed since the packet, unknown blocks and unquoted passages.
    4. Group findings that share a cause and make one coherent repair. Rewrite the whole
       passage a finding sits in, never splice a sentence
       ([writing](../prepare-study/references/writing.md#fix-the-passage-not-the-sentence)).

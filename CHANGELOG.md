@@ -33,8 +33,8 @@ Fundamentals of AI).
   is referenced by location. On the Fundamentals of AI course a round's packets shrank
   from 22.2 MB to 4.9 MB, with no Study packet over 94 KB. Checkers are told which tools
   they have.
-- Recording a packet whose item changed meanwhile keeps the verdicts on unchanged blocks
-  instead of refusing the whole answer; a malformed answer is still refused whole.
+- Refuse a checker answer with a malformed finding or verdict and report what to repair,
+  instead of failing with an internal error.
 - Queue concurrent Moodle requests instead of reporting `OFFLINE` after 60 s of waiting
   for the request lock; a request's 60 s limit starts once it runs, and a queue longer
   than 10 minutes is reported as rate limited.

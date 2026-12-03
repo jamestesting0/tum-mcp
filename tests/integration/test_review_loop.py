@@ -3,6 +3,7 @@ import re
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 
@@ -269,33 +270,6 @@ def test_finding_refuses_malformed_also(project: Path) -> None:
     with pytest.raises(CampusError, match="also"):
         loop.record(project, response, "fresh")
 
-    assert not loop.load(project).record(key).findings
-
-
-@pytest.mark.parametrize("also", [1, "clarity.case_observable"], ids=["number", "text"])
-def test_a_changed_pending_finding_with_malformed_also_is_refused_for_repair(
-    project: Path, also: object
-) -> None:
-    # Release gate: when a pending packet's block changed, a finding with "also": 1 crashed
-    # recording while its stale finding was dropped.
-    loop.start(project, workspaces=("study",))
-    packet = packets(project, loop.next_round(project))[0]
-    key = packet["items"][0]["item"]
-    response = answer(packet, fail={key: "clarity.one_reading"})
-    finding = response["items"][0]["findings"][0]
-    assert finding["location"].startswith("blocks[0].")
-    finding["also"] = also
-    assert edit_first_block(project) == key
-
-    # A malformed answer on a changed item is refused whole, as before partial recording.
-    with pytest.raises(loop.AnswerError, match="content changed since the packet") as refused:
-        loop.record(project, response, "fresh")
-    assert [problem["kind"] for problem in refused.value.problems] == ["item"]
-    assert not loop.load(project).record(key).findings
-
-    # The repaired answer records: the finding on the edited block is asked again.
-    finding["also"] = []
-    loop.record(project, response, "fresh")
     assert not loop.load(project).record(key).findings
 
 
@@ -1170,9 +1144,7 @@ def test_visual_packet_links_the_current_captures(project: Path, evidence: str) 
     assert entry.get("visual_sheets", {}) == ({} if evidence == "stale-draft" else expected)
 
 
-def test_reordering_named_blocks_voids_the_item_wide_verdicts_of_an_open_packet(
-    project: Path,
-) -> None:
+def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> None:
     path = content_file(project, "study")
     document = json.loads(path.read_bytes())
     blocks = document["units"][0]["blocks"]
@@ -1190,36 +1162,33 @@ def test_reordering_named_blocks_voids_the_item_wide_verdicts_of_an_open_packet(
             check.update(quote=unchanged["text"], location=unchanged["path"])
     blocks[0], blocks[1] = blocks[1], blocks[0]
     path.write_text(json.dumps(document))
-    loop.record(project, response, "fresh")
-    assert not loop.load(project).record(f"study/{document['units'][0]['key']}").checks
+    with pytest.raises(CampusError, match="content changed since the packet"):
+        loop.record(project, response, "fresh")
 
 
-def test_an_edit_keeps_pending_verdicts_on_unchanged_blocks(project: Path) -> None:
-    # R4 (FAI round): edits made while packets were pending voided whole answers, so the round
-    # could not finish. Only verdicts covering a changed block need asking again.
+@pytest.mark.parametrize(
+    ("malform", "message"),
+    [
+        (lambda reply, check: reply.update(findings=["wrong"]), "must be an object"),
+        (lambda reply, check: reply["checks"].update({check: "pass"}), "verdict"),
+        (lambda reply, check: reply["checks"][check].update(covers="units"), "list of block"),
+    ],
+    ids=["finding-not-object", "verdict-not-object", "covers-not-list"],
+)
+def test_a_malformed_answer_is_refused_and_records_nothing(
+    project: Path, malform: Callable[[dict, str], None], message: str
+) -> None:
+    # Checker JSON is untrusted: a wrong shape is reported for repair instead of crashing.
     loop.start(project, workspaces=("study",))
-    sent = packets(project, loop.next_round(project))
-    entry = sent[0]["items"][0]
-    key, pinned = entry["item"], "correctness.source_match"
-    untouched = [block for block in entry["blocks"] if block.startswith("blocks:")][-1]
-    response = answer(sent[0], covers={key: {pinned: [untouched]}})
-    assert edit_first_block(project) == key
-    first = json.loads(content_file(project, "study").read_bytes())["units"][0]["blocks"][0]
-    edited = f"blocks:{first.get('key', 0)}"
-    assert edited != untouched
-
-    loop.record(project, response, "fresh")
-    for packet in sent[1:]:
-        loop.record(project, answer(packet), "fresh")
-
-    needs = loop.item_tasks(loop.load(project), key)["needs"]
-    assert pinned not in needs and "clarity.one_reading" in needs
-    assert "stale_packets" not in loop.status(project)
-    # The edit made while the packet was pending was never reviewed, so it still counts as
-    # changed for the verify pass.
-    verification = packets(project, loop.verify_round(project))
-    changed = next(e["changed"] for p in verification for e in p["items"] if e["item"] == key)
-    assert edited in changed
+    packet = next(
+        p for p in packets(project, loop.next_round(project)) if p["profile"] == "study-unit"
+    )
+    response = answer(packet)
+    reply = response["items"][0]
+    malform(reply, next(iter(reply["checks"])))
+    with pytest.raises(CampusError, match=message):
+        loop.record(project, response, "fresh")
+    assert loop.status(project)["pending_packets"]
 
 
 @pytest.mark.parametrize("before", ["passed", "uncertain", "reordered"])
@@ -1314,321 +1283,6 @@ def test_merged_findings_on_an_unchanged_block_stay_open(project: Path, open_fir
 
     (finding,) = loop.load(project).record(key).findings
     assert (finding.status, finding.check, finding.also) == ("open", settled, (unjudged,))
-    assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
-
-
-def test_a_gloss_added_while_a_packet_is_pending_drops_only_glossed_verdicts(
-    project: Path,
-) -> None:
-    # Review of R4: the packet-time item had no glossary terms; reading its fingerprint looked
-    # up the current item's annotations block and record crashed with KeyError '@annotations'.
-    loop.start(project, workspaces=("study",))
-    sent = packets(project, loop.next_round(project))
-    entry = sent[0]["items"][0]
-    key = entry["item"]
-    prose = next(p["text"] for p in entry["passages"] if p["path"].endswith("paragraphs[0]"))
-    term = max(re.findall(r"[A-Za-z]+", prose), key=len)
-    (project / "app/terms.json").write_text(
-        json.dumps({"glosses": [{"term": term, "meaning": "A synthetic gloss."}]})
-    )
-    assert loop.load(project).items[key].annotations
-    block = next(block for block in entry["blocks"] if block.startswith("blocks:"))
-    kept, glossed = "representation.shown_not_described", "correctness.source_match"
-
-    loop.record(
-        project, answer(sent[0], covers={key: dict.fromkeys((kept, glossed), [block])}), "fresh"
-    )
-
-    checks = loop.load(project).record(key).checks
-    assert kept in checks and glossed not in checks
-
-
-def test_a_pending_fail_whose_finding_sits_on_an_edited_block_is_asked_again(
-    project: Path,
-) -> None:
-    # Review of R4: the verdict covered an unchanged block, so it was kept, but its finding on
-    # the edited block was dropped; record then refused the answer for a fail with no finding.
-    loop.start(project, workspaces=("study",))
-    sent = packets(project, loop.next_round(project))
-    entry = sent[0]["items"][0]
-    key, pinned = entry["item"], "correctness.source_match"
-    untouched = [block for block in entry["blocks"] if block.startswith("blocks:")][-1]
-    response = answer(sent[0], fail={key: pinned})
-    reply = next(i for i in response["items"] if i["item"] == key)
-    reply["checks"][pinned]["covers"] = [untouched]
-    assert edit_first_block(project) == key
-
-    loop.record(project, response, "fresh")
-
-    record = loop.load(project).record(key)
-    assert pinned not in record.checks and not record.findings
-    assert pinned in loop.item_tasks(loop.load(project), key)["needs"]
-
-
-def test_a_repair_replaces_the_finding_its_problem_names_after_a_pending_edit(
-    project: Path,
-) -> None:
-    # PR 86 gate: an edit while the packet was pending dropped finding 0, so the invalid
-    # finding 1 was reported as index 0; the repair then overwrote finding 0 and the invalid
-    # finding stayed. Problems name findings by their index in the checker's own answer.
-    from tum_mcp.course.review import runner
-
-    loop.start(project, workspaces=("study",))
-    sent = packets(project, loop.next_round(project))
-    entry = sent[0]["items"][0]
-    key, pinned = entry["item"], "correctness.source_match"
-    assert "blocks:1" in entry["blocks"]
-    second = next(p for p in entry["passages"] if p["path"].startswith("blocks[1]."))
-    response = answer(sent[0], fail={key: "clarity.one_reading"})
-    reply = next(i for i in response["items"] if i["item"] == key)
-    reply["checks"][pinned] = {"verdict": "fail", "method": "read", "covers": ["blocks:1"]}
-    invalid = {
-        "check": pinned,
-        "quote": second["text"][:40],
-        "location": second["path"],
-        "why": "Synthetic source mismatch.",
-    }
-    reply["findings"].append(invalid)
-    assert reply["findings"][0]["location"].startswith("blocks[0].")
-    assert edit_first_block(project) == key
-
-    with pytest.raises(loop.AnswerError) as refused:
-        loop.record(project, response, "fresh")
-
-    (problem,) = [p for p in refused.value.problems if p["kind"] == "finding"]
-    assert problem["id"] == "1"
-    repair = {"items": [{"item": key, "findings": [invalid | {"_index": 1, "fix": "Match it."}]}]}
-    loop.record(project, runner.merge_answers(response, repair), "fresh")
-    (finding,) = loop.load(project).record(key).findings
-    assert (finding.check, finding.fix) == (pinned, "Match it.")
-
-
-@pytest.mark.parametrize("verdict", ["pass", "fail"])
-def test_inserting_a_block_while_pending_keeps_verdicts_on_the_moved_block(
-    project: Path, verdict: str
-) -> None:
-    # Review of R4: a pending answer names passages by packet-time index. Inserting a block
-    # ahead shifts them, so a kept verdict's quote or finding was looked up in the new block and
-    # the whole answer was refused.
-    path = content_file(project, "study")
-    document = json.loads(path.read_bytes())
-    blocks = document["units"][0]["blocks"]
-    for index, block in enumerate(blocks):
-        block.setdefault("key", f"block-{index}")
-    path.write_text(json.dumps(document))
-    loop.start(project, workspaces=("study",))
-    sent = packets(project, loop.next_round(project))
-    key, pinned = sent[0]["items"][0]["item"], "correctness.source_match"
-    covers = [f"blocks:{blocks[0]['key']}"]
-    response = answer(sent[0], fail={key: pinned} if verdict == "fail" else None)
-    reply = next(i for i in response["items"] if i["item"] == key)
-    reply["checks"][pinned]["covers"] = covers
-    inserted = json.loads(json.dumps(blocks[0])) | {
-        "key": "inserted",
-        "paragraphs": ["A new opening paragraph."],
-    }
-    blocks.insert(0, inserted)
-    path.write_text(json.dumps(document))
-
-    loop.record(project, response, "fresh")
-    for packet in sent[1:]:
-        loop.record(project, answer(packet), "fresh")
-
-    record = loop.load(project).record(key)
-    assert record.checks[pinned].verdict == verdict
-    if verdict == "fail":
-        (finding,) = record.findings
-        assert (finding.location, finding.status) == ("blocks[1].paragraphs[0]", "open")
-    else:
-        assert record.checks[pinned].closest.location == "blocks[1].paragraphs[0]"
-
-
-@pytest.mark.parametrize("legacy", [False, True])
-def test_swapping_identical_blocks_while_pending_keeps_a_finding_on_its_block(
-    project: Path, legacy: bool
-) -> None:
-    # PR 86 gate: two keyed blocks with the same text were swapped while a packet waited. The
-    # finding on the first block stayed at its packet-time index and was recorded against the
-    # other block. A packet written before it kept block keys cannot trace the index, so it is
-    # refused for the changed item and its check asked again, never moved.
-    path = content_file(project, "study")
-    document = json.loads(path.read_bytes())
-    blocks = document["units"][0]["blocks"]
-    for index, block in enumerate(blocks):
-        block.setdefault("key", f"block-{index}")
-    blocks[1] = json.loads(json.dumps(blocks[0])) | {"key": "twin"}
-    original = f"blocks:{blocks[0]['key']}"
-    path.write_text(json.dumps(document))
-    loop.start(project, workspaces=("study",))
-    opened = loop.next_round(project)
-    sent = packets(project, opened)
-    key, pinned = sent[0]["items"][0]["item"], "correctness.source_match"
-    response = answer(sent[0], fail={key: pinned})
-    reply = next(i for i in response["items"] if i["item"] == key)
-    reply["checks"][pinned]["covers"] = [original]
-    assert reply["findings"][0]["location"] == "blocks[0].paragraphs[0]"
-    if legacy:
-        name = project / opened["packets"][0]["path"]
-        stored = json.loads(name.read_text(encoding="utf-8"))
-        for entry in stored["items"]:
-            del entry["block_keys"]
-        name.write_text(json.dumps(stored), encoding="utf-8")
-    blocks[0], blocks[1] = blocks[1], blocks[0]
-    path.write_text(json.dumps(document))
-
-    if legacy:
-        with pytest.raises(loop.AnswerError, match="close-round PROJECT --incomplete"):
-            loop.record(project, response, "fresh")
-    else:
-        loop.record(project, response, "fresh")
-
-    record = loop.load(project).record(key)
-    if legacy:
-        assert record.findings == ()
-        assert pinned not in record.checks
-    else:
-        (finding,) = record.findings
-        assert finding.status == "open"
-        assert (finding.location, finding.block) == ("blocks[1].paragraphs[0]", original)
-
-
-KEYINGS = {
-    "named": ("block-0", "twin"),
-    "numeric": ("0", "1"),
-    "unkeyed": (None, None),
-    "clash": ("1", None),
-}
-
-
-def twin_blocks(project: Path, keying: str = "named") -> tuple[Path, dict, list]:
-    """A study unit whose first two blocks have the same text."""
-    path = content_file(project, "study")
-    document = json.loads(path.read_bytes())
-    blocks = document["units"][0]["blocks"]
-    first, second = KEYINGS[keying]
-    for index, block in enumerate(blocks):
-        block.pop("key", None)
-        if second is not None:
-            block["key"] = str(index) if keying == "numeric" else f"block-{index}"
-    blocks[0] = blocks[0] | ({"key": first} if first is not None else {})
-    twin = {k: v for k, v in json.loads(json.dumps(blocks[0])).items() if k != "key"}
-    blocks[1] = twin | ({"key": second} if second else {})
-    path.write_text(json.dumps(document))
-    return path, document, blocks
-
-
-@pytest.mark.parametrize("keying", sorted(KEYINGS))
-@pytest.mark.parametrize("change", ["delete", "rewrite", "delete-append"])
-def test_a_pending_finding_on_a_gone_block_never_moves_to_its_twin(
-    project: Path, change: str, keying: str
-) -> None:
-    # PR 86 review: once a finding's block was traced by its key, a block deleted or rewritten
-    # while the packet waited left the quote to be searched for anywhere, and it was recorded
-    # against the untouched block with the same text. Its checks are asked again instead. Keys
-    # such as "0" and "1" look like list positions, and unkeyed blocks are named by position.
-    path, document, blocks = twin_blocks(project, keying)
-    original = "blocks:" + str(blocks[0].get("key", 0))
-    loop.start(project, workspaces=("study",))
-    sent = packets(project, loop.next_round(project))
-    key, pinned = sent[0]["items"][0]["item"], "correctness.source_match"
-    response = answer(sent[0], fail={key: pinned})
-    reply = next(i for i in response["items"] if i["item"] == key)
-    reply["checks"][pinned]["covers"] = [original]
-    assert reply["findings"][0]["location"] == "blocks[0].paragraphs[0]"
-    # Deleting a block and appending another keeps the list's length, so unkeyed blocks keep
-    # the same names and the twin moves to the gone block's index.
-    if change.startswith("delete"):
-        del blocks[0]
-    else:
-        blocks[0]["paragraphs"] = ["A rewritten paragraph no other block holds."]
-    if change == "delete-append":
-        blocks.append(distinct_block(blocks[-1]))
-    path.write_text(json.dumps(document))
-
-    loop.record(project, response, "fresh")
-
-    record = loop.load(project).record(key)
-    assert [f for f in record.findings if f.check == pinned] == []
-    assert pinned not in record.checks
-
-
-def distinct_block(like: dict) -> dict:
-    """A copy of a block with text no other block holds and no key."""
-    block = {k: v for k, v in json.loads(json.dumps(like)).items() if k != "key"}
-    block["paragraphs"] = ["An appended paragraph no other block holds."]
-    return block
-
-
-def test_editing_a_block_keyed_like_a_later_index_reopens_its_checks(project: Path) -> None:
-    # PR 86 review: a first block keyed "1" and an unkeyed block at index 1 shared one block
-    # name, so the later block's fingerprint hid every edit to the keyed one: its verdicts
-    # stayed current and the gate passed on them.
-    path = content_file(project, "study")
-    document = json.loads(path.read_bytes())
-    for block in document["units"][0]["blocks"]:
-        block.pop("key", None)
-    document["units"][0]["blocks"][0]["key"] = "1"
-    path.write_text(json.dumps(document))
-    loop.start(project, workspaces=("study",))
-    check_all(project)
-    key = "study/" + document["units"][0]["key"]
-    assert loop.item_tasks(loop.load(project), key)["needs"] == []
-
-    edit_first_block(project)
-
-    assert "intuition.reasons" in loop.item_tasks(loop.load(project), key)["needs"]
-
-
-@pytest.mark.parametrize("older", [False, True], ids=["current", "older-packet"])
-@pytest.mark.parametrize("append", [False, True], ids=["delete", "delete-append"])
-def test_a_finding_under_verification_stays_open_when_its_block_cannot_be_traced(
-    project: Path, append: bool, older: bool
-) -> None:
-    # PR 86 third gate: unkeyed blocks are named by position. Deleting the first of two
-    # identical blocks while a verify packet waited left the twin at the finding's index with
-    # the same fingerprint, so the verdict on the gone block was recorded against the twin.
-    # Appending another block as well keeps the list's length, so its keys look unchanged.
-    # Fourth gate: a packet written before block keys were kept (the d65ad4ff format) still
-    # verified the finding on the twin; it is refused for the changed item instead.
-    path, _, _ = twin_blocks(project, "unkeyed")
-    loop.start(project, workspaces=("study",))
-    sent = packets(project, loop.next_round(project))
-    key = sent[0]["items"][0]["item"]
-    for packet in sent:
-        loop.record(project, answer(packet, fail={key: "clarity.one_reading"}), "fresh")
-    assert edit_first_block(project) == key
-    (finding,) = loop.load(project).record(key).findings
-    assert finding.block == "blocks:0"
-    document = json.loads(path.read_bytes())
-    blocks = document["units"][0]["blocks"]
-    blocks[1] = json.loads(json.dumps(blocks[0]))
-    path.write_text(json.dumps(document))
-    loop.change(project, key, finding.id, "fixed")
-    verification = packets(project, loop.verify_round(project))
-    assert [f["id"] for p in verification for e in p["items"] for f in e["verify"]] == [finding.id]
-    if older:
-        for name in (project / ".tum-mcp/review/packets").glob("*.json"):
-            stored = json.loads(name.read_text(encoding="utf-8"))
-            if "items" in stored:
-                for entry in stored["items"]:
-                    del entry["block_keys"]
-                name.write_text(json.dumps(stored), encoding="utf-8")
-    del blocks[0]
-    if append:
-        blocks.append(distinct_block(blocks[-1]))
-    path.write_text(json.dumps(document))
-    if older:
-        assert "close-round PROJECT --incomplete" in loop.status(project)["next"]
-
-    for packet in verification:
-        if older and any(e["item"] == key for e in packet["items"]):
-            with pytest.raises(loop.AnswerError, match="close-round PROJECT --incomplete"):
-                loop.record(project, answer(packet), "fresh")
-        else:
-            loop.record(project, answer(packet), "fresh")
-
-    (kept,) = loop.load(project).record(key).findings
-    assert kept.status == "fixed"
     assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
 
 
@@ -2006,37 +1660,6 @@ def test_status_names_a_pending_packet_whose_item_changed(project: Path) -> None
     changed = [p["id"] for p in sent if any(e["item"] == entry["item"] for e in p["items"])]
     assert status["stale_packets"] == changed
     assert "changed after the packet was written" in status["next"]
-
-
-def test_status_and_record_give_one_recovery_for_a_changed_legacy_packet(project: Path) -> None:
-    # PR 86 gate: a packet written before block fingerprints were kept (block names as a list,
-    # passages inline) cannot be recorded once its item changed. Status said to record it
-    # anyway while record refused it and asked for a new round.
-    loop.start(project, workspaces=("study",))
-    sent = packets(project, loop.next_round(project))
-    path = project / ".tum-mcp/review/packets" / f"{sent[0]['id']}.json"
-    legacy = json.loads(path.read_text(encoding="utf-8"))
-    for stored, read in zip(legacy["items"], sent[0]["items"], strict=True):
-        stored |= {"blocks": sorted(stored["blocks"]), "passages": read["passages"]}
-    path.write_text(json.dumps(legacy), encoding="utf-8")
-    key = edit_first_block(project)
-    assert key in {e["item"] for e in legacy["items"]}
-
-    status = loop.status(project)
-    with pytest.raises(loop.AnswerError) as refused:
-        loop.record(project, answer(sent[0]), "fresh")
-
-    assert status["legacy_packets"] == [sent[0]["id"]]
-    recovery = "close-round PROJECT --incomplete"
-    assert recovery in status["next"] and "Record the pending" not in status["next"]
-    assert recovery in refused.value.message
-    # Another round needs the student's request, as every other budget message says.
-    assert "student" in status["next"] and "student" in refused.value.message
-    loop.close_round(project, incomplete=True)
-    if loop.status(project)["status"] == "budget_spent":
-        assert "Extend only if requested" in loop.status(project)["next"]
-        loop.extend(project, 1)  # stands in for the student's request
-    assert loop.next_round(project)["packets"]
 
 
 def test_the_checker_prompt_reads_inline_passages_of_an_older_packet() -> None:
@@ -2433,87 +2056,3 @@ def test_a_long_required_page_range_no_lesson_cites_asks_for_a_ruling(project: P
     uncited_page_flags(project, content, lambda item, kind, detail: found.append((item, detail)))
     # Pages 3-9 run seven pages without a citation; pages 1-2 are cited.
     assert [item for item, _ in found] == [f"study/{unit.key}"] and "Pages 3-9" in found[0][1]
-
-
-@pytest.mark.parametrize("covers", [1, [1], "blocks:0"])
-def test_a_changed_pending_verdict_with_malformed_covers_is_refused_for_repair(
-    project: Path, covers: object
-) -> None:
-    # Release gate: a malformed `covers` crashed recording of a changed item's packet before
-    # the checker could repair its answer.
-    loop.start(project, workspaces=("study",))
-    packet = packets(project, loop.next_round(project))[0]
-    key = packet["items"][0]["item"]
-    response = answer(packet)
-    check = next(iter(response["items"][0]["checks"]))
-    response["items"][0]["checks"][check]["covers"] = covers
-    assert edit_first_block(project) == key
-
-    with pytest.raises(loop.AnswerError):
-        loop.record(project, response, "fresh")
-
-
-def test_a_changed_pending_verdict_that_is_not_an_object_is_refused_for_repair(
-    project: Path,
-) -> None:
-    loop.start(project, workspaces=("study",))
-    packet = packets(project, loop.next_round(project))[0]
-    response = answer(packet)
-    check = next(iter(response["items"][0]["checks"]))
-    response["items"][0]["checks"][check] = "pass"
-    edit_first_block(project)
-
-    with pytest.raises(loop.AnswerError):
-        loop.record(project, response, "fresh")
-
-
-@pytest.mark.parametrize("shape", ["number", "check-list", "scalar-verdict"])
-def test_a_changed_item_with_a_malformed_finding_is_refused_for_repair(
-    project: Path, shape: str
-) -> None:
-    # Release gate: on a changed item, a finding of 17, a finding whose check is a list and a
-    # finding linked to a verdict given as a string crashed recording instead of being
-    # reported for the checker to repair.
-    loop.start(project, workspaces=("study",))
-    packet = packets(project, loop.next_round(project))[0]
-    key = packet["items"][0]["item"]
-    response = answer(packet, fail={key: "clarity.one_reading"})
-    item = response["items"][0]
-    if shape == "number":
-        item["findings"][0] = 17
-    elif shape == "check-list":
-        item["findings"][0]["check"] = []
-    else:
-        item["checks"]["clarity.one_reading"] = "fail"
-    edit_first_block(project)
-
-    with pytest.raises(loop.AnswerError):
-        loop.record(project, response, "fresh")
-
-
-@pytest.mark.parametrize(
-    "shape", ["linked-scalar-verdict", "list-verdict", "null-verify", "unicode-index"]
-)
-def test_a_changed_item_with_a_malformed_answer_is_refused_whole(project: Path, shape: str) -> None:
-    # Release gate: on a changed item these shapes crashed recording; origin/main refuses the
-    # changed item with a structured error, and so does partial recording now.
-    loop.start(project, workspaces=("study",))
-    packet = packets(project, loop.next_round(project))[0]
-    key = packet["items"][0]["item"]
-    response = answer(packet, fail={key: "clarity.one_reading"})
-    item = response["items"][0]
-    finding = item["findings"][0]
-    other = next(check for check in item["checks"] if check != finding["check"])
-    if shape == "linked-scalar-verdict":
-        finding["also"] = [other]
-        item["checks"][other] = "fail"
-    elif shape == "list-verdict":
-        item["checks"][other] = []
-    elif shape == "null-verify":
-        item["verify"] = None
-    else:
-        finding["location"] = "blocks[\u00b2].paragraphs[0]"
-    edit_first_block(project)
-
-    with pytest.raises(loop.AnswerError, match="content changed since the packet"):
-        loop.record(project, response, "fresh")

@@ -30,15 +30,7 @@ from tum_mcp.course.project.store import (
     read_bytes,
 )
 from tum_mcp.course.review import registry
-from tum_mcp.course.review.items import (
-    ReviewItem,
-    block_names,
-    collect,
-    course_item,
-    digest,
-    list_blocks,
-    resolve_item,
-)
+from tum_mcp.course.review.items import ReviewItem, collect, course_item, digest, resolve_item
 from tum_mcp.course.review.ledger import (
     LIVE,
     ClosestCall,
@@ -955,7 +947,6 @@ def _packets(
             continue
         lines = _passages(item)
         name = _passages_name(key)
-        changed = _changed(context.root, item)
         body = _passage_file(lines)
         writes.append(Write(name, read_bytes(confined(context.root, name)), body))
         sizes[key] = len(body)
@@ -972,7 +963,6 @@ def _packets(
                             "cutoff": context.preparation.cutoff,
                             "demands": context.preparation.items[key],
                             "item_order": list(state.scope),
-                            "fingerprint": item.preparation,
                         }
                     }
                     if context.preparation
@@ -1014,7 +1004,7 @@ def _packets(
                     )
                     for flag in context.flags_by_item.get(key, [])
                 ],
-                "changed": changed,
+                "changed": _changed(context.root, item),
                 "answer_key": next(
                     (entry for entry in context.answer_keys if entry["item"] == key), None
                 ),
@@ -1022,11 +1012,7 @@ def _packets(
                 "source_pages": _page_evidence(context.root, item.value),
                 **_study_context(context, item),
                 "concepts": _concepts(context.root, item, lines),
-                # Block fingerprints as written, so an answer survives edits to other blocks.
-                "blocks": dict(sorted(item.blocks.items())),
-                # The key each list index named (null for a block named by its index), so a
-                # pending answer's index is traced to its block after an edit.
-                "block_keys": _block_keys(item),
+                "blocks": sorted(item.blocks),
                 "passages": {"path": name, "lines": len(lines)},
                 **({"evidence": item.evidence} if item.evidence else {}),
                 **({"annotations": item.annotations} if item.annotations else {}),
@@ -1224,107 +1210,20 @@ def _at(passages: list[tuple[str, str]], location: str) -> list[tuple[str, str]]
     return [(path, text) for path, text in passages if path == location]
 
 
-def _located(passages: list[tuple[str, str]], quote: str, location: str) -> str | None:
-    """Where a quote is: at its given location, else in the one passage that holds it."""
-    if quoted(quote, _at(passages, location)):
-        return location
-    matches = [path for path, text in passages if quoted(quote, [(path, text)])]
-    return matches[0] if len(matches) == 1 else None
-
-
 def _block(item: ReviewItem, location: str) -> str:
     head = location.split(".", 1)[0]
     if "[" in head:
         name, index = head.split("[", 1)
         index = index.rstrip("]")
         element = item.value.get(name, [])
-        if index.isdigit() and isinstance(element, list) and int(index) < len(element):
-            return list_blocks(name, element)[int(index)][0]
+        if index.isdigit() and int(index) < len(element):
+            value = element[int(index)]
+            label = value.get("key") if isinstance(value, dict) else None
+            block = f"{name}:{label}" if isinstance(label, str) else f"{name}:{index}"
+            if block in item.blocks:
+                return block
+            return f"{name}:{index}"
     return head
-
-
-# Status and record give this one path for a pending packet written before block fingerprints
-# and block keys were kept whose item changed: nothing in it shows which block a verdict named.
-LEGACY_RECOVERY = (
-    "A packet written before block keys cannot record answers for a changed item: run "
-    "tum-mcp review close-round PROJECT --incomplete, then tum-mcp review next PROJECT for "
-    "fresh packets. If that spends the budget, report the scorecard and offer another round; "
-    "run tum-mcp review extend PROJECT --rounds 1 only at the student's request."
-)
-# A finding's index in the checker's own answer, kept when an edit drops earlier findings.
-ANSWER_INDEX = "_answer_index"
-
-
-def _identified(entry: dict) -> bool:
-    """Whether a packet entry keeps the block fingerprints and keys that trace its verdicts to
-    blocks after an edit. Without keys, a delete and an append keep every position name, and a
-    verdict on a gone block would land on its twin."""
-    return isinstance(entry["blocks"], dict) and isinstance(entry.get("block_keys"), dict)
-
-
-def _block_keys(item: ReviewItem) -> dict[str, list[str | None]]:
-    """Each list's element keys in index order; None for an element named by its index."""
-    return {
-        name: [key for _, key in list_blocks(name, value)]
-        for name, value in item.value.items()
-        if isinstance(value, list)
-    }
-
-
-def _moved(asked: dict, then: ReviewItem, item: ReviewItem, name: str, index: int) -> int | None:
-    """The current index of the block a packet-time list index named, or None when it cannot
-    be traced: its key is gone or repeated, or it was named by its index and the list's keys
-    changed (twins with the same text cannot be told apart then)."""
-    now = item.value.get(name)
-    if not isinstance(now, list):
-        return None
-    then_keys = asked["block_keys"].get(name)
-    if not isinstance(then_keys, list) or index >= len(then_keys):
-        return None
-    now_keys = [key for _, key in list_blocks(name, now)]
-    key = then_keys[index]
-    if key is None:
-        if now_keys != then_keys:
-            return None
-        return None if _twin_moved(then, item, block_names(name, then_keys), index) else index
-    return now_keys.index(key) if now_keys.count(key) == 1 else None
-
-
-def _twin_moved(then: ReviewItem, item: ReviewItem, names: list[str], index: int) -> bool:
-    """Whether a block named by its position may now be its twin: the packet-time list held
-    another element with the same text, and some element of the list changed. A delete and an
-    insert keep every position name, and only the twin's text would show at the old index."""
-    prints = [then.blocks.get(block) for block in names]
-    return prints.count(prints[index]) > 1 and any(
-        then.blocks.get(block) != item.blocks.get(block) for block in names
-    )
-
-
-def _traced(asked: dict, then: ReviewItem, item: ReviewItem, location: str) -> str | None:
-    """A packet-time location moved to the index its block has now, or None when its block
-    cannot be traced. Only the packet's block keys say which block an index named: a block
-    with the same text can sit at the old index after an edit."""
-    head, dot, rest = location.partition(".")
-    name, bracket, index = head.partition("[")
-    if not bracket or not index.endswith("]") or not index[:-1].isdigit():
-        return location
-    moved = _moved(asked, then, item, name, int(index[:-1]))
-    return None if moved is None else f"{name}[{moved}]{dot}{rest}"
-
-
-def _traced_block(asked: dict, then: ReviewItem, item: ReviewItem, block: str) -> bool:
-    """Whether a packet-time block name still names the block it named then."""
-    name, colon, _ = block.partition(":")
-    if not colon or block.startswith("@"):
-        return True
-    then_keys, now = asked["block_keys"].get(name), item.value.get(name)
-    if not isinstance(then_keys, list) or not isinstance(now, list):
-        return False
-    names = block_names(name, then_keys)
-    if names.count(block) != 1:
-        return False
-    moved = _moved(asked, then, item, name, names.index(block))
-    return moved is not None and list_blocks(name, now)[moved][0] == block
 
 
 class AnswerError(CampusError):
@@ -1367,8 +1266,7 @@ def record(
     asked = {entry["item"]: entry for entry in packet["items"]}
     problems: list[dict[str, str]] = []
     opened = resolved = 0
-    # The blocks each recorded item was reviewed as: a later verify pass asks what changed since.
-    reviewed: dict[str, dict[str, str]] = {}
+    recorded_items = set()
     if partial:
         for key, entry in asked.items():
             previous = context.record(key)
@@ -1398,9 +1296,8 @@ def record(
                 }
             )
             continue
-        item, entry = context.items.get(key), asked[key]
-        changed = item is not None and packet_fingerprint(item) != entry["fingerprint"]
-        if item is None:
+        item = context.items.get(key)
+        if item is None or packet_fingerprint(item) != asked[key]["fingerprint"]:
             problems.append(
                 {
                     "item": key,
@@ -1410,37 +1307,8 @@ def record(
                 }
             )
             continue
-        # A packet written before block fingerprints and keys cannot tell which verdicts hold.
-        if changed and not _identified(entry):
-            problems.append(
-                {
-                    "item": key,
-                    "kind": "item",
-                    "id": key,
-                    "message": f"{key}: changed since packet {packet_id}. {LEGACY_RECOVERY}",
-                }
-            )
-            continue
-        if changed:
-            # Keeping part of a changed item's answer needs a well-formed answer; otherwise the
-            # whole item is refused as before this partial recording, and taken again.
-            try:
-                if not _well_formed(answer):
-                    raise ValueError
-                entry, answer = _unchanged_part(item, entry, answer)
-            except (AttributeError, IndexError, KeyError, TypeError, ValueError):
-                problems.append(
-                    {
-                        "item": key,
-                        "kind": "item",
-                        "id": key,
-                        "message": f"{key}: the content changed since the packet; "
-                        "take a new round.",
-                    }
-                )
-                continue
-        recorded = _record_item(context, item, entry, answer, number, provenance, problems)
-        reviewed[key] = entry["blocks"] if changed else item.blocks
+        recorded = _record_item(context, item, asked[key], answer, number, provenance, problems)
+        recorded_items.add(key)
         opened += recorded[0]
         resolved += recorded[1]
     missing = sorted(set(asked) - {answer.get("item") for answer in answers.get("items", [])})
@@ -1475,9 +1343,9 @@ def record(
                 Write(
                     name,
                     read_bytes(confined(context.root, name)),
-                    json.dumps(blocks, sort_keys=True).encode(),
+                    json.dumps(context.items[key].blocks, sort_keys=True).encode(),
                 )
-                for key, blocks in reviewed.items()
+                for key in recorded_items
                 for name in (_snapshot_name(key),)
             ),
             _state_write(
@@ -1488,149 +1356,6 @@ def record(
     if problems:
         raise AnswerError(problems)
     return {"recorded": sorted(asked), "opened": opened, "resolved": resolved}
-
-
-LOCATION = re.compile(r"[A-Za-z_]+(?:\[[0-9]+\])?(?:\.[A-Za-z_]+(?:\[[0-9]+\])?)*")
-
-
-def _well_formed(answer: dict) -> bool:
-    """Whether an item's answer has the shapes partial recording reads: finding and verdict
-    objects with string checks, quotes and locations, and lists of string links and blocks."""
-
-    def strings(value: object) -> bool:
-        return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
-
-    def located(entry: dict) -> bool:
-        location = entry.get("location", "")
-        return isinstance(location, str) and (not location or bool(LOCATION.fullmatch(location)))
-
-    findings, checks = answer.get("findings", []), answer.get("checks", {})
-    verify = answer.get("verify", [])
-    return (
-        isinstance(findings, list)
-        and all(
-            isinstance(finding, dict)
-            and isinstance(finding.get("check"), str)
-            and isinstance(finding.get("quote", ""), str)
-            and strings(finding.get("also", []))
-            and located(finding)
-            for finding in findings
-        )
-        and isinstance(checks, dict)
-        and all(
-            isinstance(reply, dict)
-            and isinstance(reply.get("quote", ""), str)
-            and (reply.get("covers") is None or strings(reply.get("covers")))
-            and located(reply)
-            for reply in checks.values()
-        )
-        and isinstance(verify, list)
-        and all(isinstance(entry, dict) for entry in verify)
-    )
-
-
-def _unchanged_part(item: ReviewItem, asked: dict, answer: dict) -> tuple[dict, dict]:
-    """What still holds of an answer whose item changed after its packet was written: verdicts
-    whose covered blocks kept their fingerprints, and findings and fixes on unchanged blocks.
-    Rulings and visual scores cover the whole item. The rest is asked again by review verify."""
-    then = replace(
-        item,
-        blocks=asked["blocks"],
-        annotations=asked.get("annotations", {}),
-        preparation=(asked.get("preparation") or {}).get("fingerprint"),
-    )
-    checks = {check.id: check for check in registry.judged(item.profile)}
-    given = answer.get("checks", {})
-    passages = item.passages()
-
-    def same(block: str) -> bool:
-        return then.blocks.get(block) == item.blocks.get(block)
-
-    # Locations are packet-time indices; an insert or reorder moves blocks, so each location is
-    # traced through the packet's block keys to its block's current index, and its quote is
-    # looked up in that block only. A verdict or finding whose block cannot be traced, and a
-    # finding whose block changed, is dropped and its checks are asked again: placed by its
-    # quote elsewhere, it would land on another block, such as a twin with the same text. A
-    # kept finding keeps its index in the checker's answer: a problem names it by that index,
-    # and a repair replaces the finding there.
-    def place(quote: str, named: str) -> str | None:
-        traced = _traced(asked, then, item, named)
-        if traced is None:
-            return None
-        located = _located(passages, quote, traced)
-        return located if located and _block(item, located) == _block(item, traced) else None
-
-    findings, dropped = [], set()
-    for index, raw in enumerate(answer.get("findings", [])):
-        if not isinstance(raw, dict):
-            findings.append(raw)
-            continue
-        also = raw.get("also", [])
-        if (
-            not isinstance(also, list)
-            or any(not isinstance(link, str) for link in also)
-            or not isinstance(raw.get("check"), str)
-        ):
-            # Kept as answered, so recording reports it for the checker to repair.
-            findings.append(raw | {ANSWER_INDEX: index})
-            continue
-        location = place(str(raw.get("quote", "")), str(raw.get("location", "")))
-        if location is not None and same(_block(item, location)):
-            findings.append(raw | {"location": location, ANSWER_INDEX: index})
-        else:
-            dropped.update((raw.get("check"), *also))
-    replies = {}
-    needs = []
-    for check_id in asked["needs"]:
-        reply = given.get(check_id) or {}
-        raw_covers = reply.get("covers") if isinstance(reply, dict) else None
-        if not isinstance(reply, dict) or not (
-            raw_covers is None
-            or (isinstance(raw_covers, list) and all(isinstance(b, str) for b in raw_covers))
-        ):
-            # Kept as answered, so recording reports the malformed verdict for repair.
-            needs.append(check_id)
-            replies[check_id] = reply
-            continue
-        covers = tuple(raw_covers or ("*",)) if checks[check_id].scope == "block" else ("*",)
-        # A fail verdict holds only with the findings it rests on.
-        if (
-            check_id in dropped
-            or covered(then, covers, check_id) != covered(item, covers, check_id)
-            or not all(_traced_block(asked, then, item, block) for block in covers)
-        ):
-            continue
-        if reply.get("verdict") in {"pass", "uncertain"}:
-            location = place(str(reply.get("quote", "")), str(reply.get("location", "")))
-            if location is None:
-                continue
-            reply = reply | {"location": location}
-        needs.append(check_id)
-        if check_id in given:
-            replies[check_id] = reply
-    # A finding under verification whose block cannot be traced stays open for the next pass.
-    verify = [
-        finding
-        for finding in asked["verify"]
-        if same(finding["block"]) and _traced_block(asked, then, item, finding["block"])
-    ]
-    whole = then.blocks == item.blocks
-    return asked | {
-        "needs": needs,
-        "verify": verify,
-        "rule": asked["rule"] if whole else [],
-        "visuals": asked["visuals"] if whole else [],
-    }, answer | {
-        "checks": replies,
-        "findings": findings,
-        "verify": [
-            entry
-            for entry in verify_answers(answer)
-            if entry.get("finding") in {finding["id"] for finding in verify}
-        ],
-        "flags": answer.get("flags", []) if whole else [],
-        "visuals": answer.get("visuals", []) if whole else [],
-    }
 
 
 def _same_defect(left: Finding, right: Finding) -> bool:
@@ -1648,7 +1373,6 @@ def _record_item(
     provenance: str,
     problems: list[dict[str, str]],
 ) -> tuple[int, int]:
-    """Record one item's answer."""
     key = item.key
     record = context.record(key)
     passages = item.passages()
@@ -1665,21 +1389,20 @@ def _record_item(
         if not isinstance(raw, dict):
             problem("finding", str(index), f"{key}: finding {index} must be an object.")
             continue
-        position = str(raw.get(ANSWER_INDEX, index))
         check_id = raw.get("check", "")
         check = checks.get(check_id) if isinstance(check_id, str) else None
         location = str(raw.get("location", ""))
         quote = str(raw.get("quote", ""))
         if check is None:
             problem(
-                "finding", position, f"{key}: finding check {raw.get('check')} is not asked here."
+                "finding", str(index), f"{key}: finding check {raw.get('check')} is not asked here."
             )
             continue
         also = raw.get("also", [])
         if not isinstance(also, list) or any(not isinstance(link, str) for link in also):
             problem(
                 "finding",
-                position,
+                str(index),
                 f"{key}: finding for {check.id} has a malformed also list; give check ids.",
             )
             continue
@@ -1693,15 +1416,18 @@ def _record_item(
             and link in asked["needs"]
             and answer.get("checks", {}).get(link, {}).get("verdict") == "fail"
         ]
-        located = _located(passages, quote, location)
-        if located is None:
-            problem(
-                "finding", position, f"{key}: finding quote for {check.id} is not at {location}."
-            )
-            continue
-        location = located
+        if not quoted(quote, _at(passages, location)):
+            matches = [path for path, text in passages if quoted(quote, [(path, text)])]
+            if len(matches) != 1:
+                problem(
+                    "finding",
+                    str(index),
+                    f"{key}: finding quote for {check.id} is not at {location}.",
+                )
+                continue
+            location = matches[0]
         if not raw.get("why") or not raw.get("fix"):
-            problem("finding", position, f"{key}: finding for {check.id} needs why and fix.")
+            problem("finding", str(index), f"{key}: finding for {check.id} needs why and fix.")
             continue
         score = 1 if str(raw.get("score")) == "1" else 2
         block = _block(item, location)
@@ -1727,12 +1453,11 @@ def _record_item(
             candidates.append(candidate)
             continue
         duplicate = duplicates[0]
-        merged = (*duplicates, candidate)
         owner = candidate if duplicate.check in candidate.also else duplicate
         linked = tuple(
             dict.fromkeys(
                 link
-                for finding in merged
+                for finding in (*duplicates, candidate)
                 for link in (finding.check, *finding.also)
                 if link != owner.check
             )
@@ -1741,7 +1466,7 @@ def _record_item(
             update={
                 "id": duplicate.id,
                 "also": linked,
-                "score": min(f.score for f in merged),
+                "score": min(f.score for f in (*duplicates, candidate)),
             }
         )
         candidates = [f for f in candidates if f not in duplicates[1:]]
@@ -1771,7 +1496,6 @@ def _record_item(
         else:
             new.append(candidate)
             reported.append(candidate)
-    opened = sum(finding.status == "open" for finding in new)
     failed = {check_id for finding in reported for check_id in (finding.check, *finding.also)}
     missing = [
         check_id for check_id in asked["needs"] if answer.get("checks", {}).get(check_id) is None
@@ -2010,7 +1734,7 @@ def _record_item(
             "rulings": rulings,
         }
     )
-    return opened, resolved
+    return len(new), resolved
 
 
 def verify_answers(answer: dict) -> list[dict]:
@@ -2452,7 +2176,6 @@ def status(root: Path) -> dict[str, JsonValue]:
     open_round = bool(state.rounds) and state.rounds[-1].closed is None
     pending = list(state.rounds[-1].pending_packets) if open_round else []
     stale = _stale_packets(context, pending)
-    legacy = _stale_packets(context, pending, legacy=True)
     if state.status == "passed":
         action = (
             "The gate passed. Report the scorecard."
@@ -2467,13 +2190,10 @@ def status(root: Path) -> dict[str, JsonValue]:
                 "tum-mcp review extend PROJECT --rounds 1 verifies them."
             )
     elif open_round:
-        if legacy:
-            action = f"Items in {', '.join(legacy)} changed. {LEGACY_RECOVERY}"
-        elif stale:
+        if stale:
             action = (
-                f"Items in {', '.join(stale)} changed after the packet was written. Record the "
-                "pending packets anyway: verdicts on changed blocks are left out, and review "
-                "verify asks them again."
+                f"Items in {', '.join(stale)} changed after the packet was written, so its "
+                "answer will be refused. Leave items unchanged while their packets are pending."
             )
         elif pending:
             action = "Record the pending packets, fix findings, then run review verify."
@@ -2497,15 +2217,12 @@ def status(root: Path) -> dict[str, JsonValue]:
         "open_round": open_round,
         "pending_packets": pending,
         **({"stale_packets": stale} if stale else {}),
-        **({"legacy_packets": legacy} if legacy else {}),
         "next": action,
     }
 
 
-def _stale_packets(context: Context, pending: list[str], *, legacy: bool = False) -> list[str]:
-    """Pending packets that ask about an item changed since they were written: their verdicts
-    on the changed blocks are left out when recorded. With `legacy`, only those written before
-    block fingerprints and keys were kept, which record refuses for a changed item."""
+def _stale_packets(context: Context, pending: list[str]) -> list[str]:
+    """Pending packets that ask about an item changed since they were written."""
     stale = []
     for packet_id in pending:
         path = confined(context.root, private_name(Path("."), f"review/packets/{packet_id}.json"))
@@ -2515,7 +2232,6 @@ def _stale_packets(context: Context, pending: list[str], *, legacy: bool = False
         if any(
             entry["item"] in context.items
             and packet_fingerprint(context.items[entry["item"]]) != entry["fingerprint"]
-            and (not legacy or not _identified(entry))
             for entry in entries
         ):
             stale.append(packet_id)
