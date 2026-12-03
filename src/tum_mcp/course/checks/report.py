@@ -43,6 +43,7 @@ from tum_mcp.course.content.study import (
     declared_meanings,
     has_visual,
     line_span,
+    opens_section,
 )
 from tum_mcp.course.content.terms import TermList
 from tum_mcp.course.project.models import StudyState
@@ -765,10 +766,10 @@ def _words(value: JsonValue) -> int:
 
 
 def _sections(blocks: tuple) -> list[tuple[str, list]]:
-    """Blocks grouped as the app shows them: a titled block and the untitled ones after it."""
+    """Blocks grouped as the app shows them: a block that opens a section and the ones after it."""
     sections: list[tuple[str, list]] = []
     for block in blocks:
-        if block.kind != "definition" and block.title or not sections:
+        if opens_section(block) or not sections:
             sections.append((block.key or _name(block), [block]))
         else:
             sections[-1][1].append(block)
@@ -2234,14 +2235,15 @@ def quality_flags(
                     "Wrong options share one feedback or repeat the explanation shown after "
                     "Check; name the mistake behind each option.",
                 )
-            flags.extend(
-                option_flags(
-                    f"{unit.key}/{question.key}",
-                    question.prompt,
-                    question.options,
-                    question.correct,
+            if question.correct is not None:
+                flags.extend(
+                    option_flags(
+                        f"{unit.key}/{question.key}",
+                        question.prompt,
+                        question.options,
+                        question.correct,
+                    )
                 )
-            )
         for location, block in (
             *((f"{unit.key}#{i}", block) for i, block in enumerate(unit.blocks)),
             *(
@@ -2387,8 +2389,8 @@ def quality_flags(
                         "step_without_check",
                         f"Step '{step.key}' has no check, so the student has nothing to compare "
                         "their answer with. Give it the check that fits the answer: numeric, "
-                        "table, graph, choice or text, or self_check with a rubric for a proof "
-                        "or design.",
+                        "table, graph, plot, choice or text, or self_check with a rubric for a "
+                        "proof or design.",
                     )
                 blank = any(
                     isinstance(block, TableBlock)

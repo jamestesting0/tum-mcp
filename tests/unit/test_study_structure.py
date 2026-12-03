@@ -2,6 +2,10 @@ import copy
 import json
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
+from tum_mcp.course.checks import report, structure
 from tum_mcp.course.checks.structure import course_map, structure_flags, structure_revision
 from tum_mcp.course.content.exam import Concept, ExamContent
 from tum_mcp.course.content.exercises import ExerciseContent
@@ -102,6 +106,43 @@ def test_long_flat_outlines_are_reviewed_and_heading_edits_stale_the_course() ->
     for block in unit["blocks"]:
         block["level"] = 1
     assert ("flat_sections", f"study/{unit['key']}") not in flags(content)
+
+
+@pytest.mark.parametrize(
+    ("title", "opens"), [("Keeping the cheaper route", True), ("Relaxation", False), (None, False)]
+)
+def test_a_definition_opens_a_section_only_under_a_title_apart_from_its_term(
+    title: str | None, opens: bool
+) -> None:
+    # The app gives such a definition its own heading (opensSection in shell/dom.mjs), so the
+    # outline, the section checks and the heading levels must see the same sections.
+    content = study()
+    unit = content["units"][0]
+    source = unit["sources"][0]["key"]
+    definition = {
+        "kind": "definition",
+        "sources": [source],
+        "term": "Relaxation",
+        "statement": PASSAGE,
+        "level": 2,
+    } | ({"title": title} if title else {})
+    unit["blocks"] = [
+        {"kind": "text", "title": "Shortest paths", "sources": [source], "paragraphs": [PASSAGE]},
+        definition,
+    ]
+    parsed = StudyContent.model_validate(content)
+    blocks = parsed.units[0].blocks
+    headings = course_map(parsed, None, None, None)["study"]["units"][0]["headings"]
+    assert [heading["title"] for heading in headings] == ["Shortest paths"] + [title] * opens
+    assert structure._sections(blocks) == [0, int(opens)]
+    assert [len(members) for _, members in report._sections(blocks)] == ([1, 1] if opens else [2])
+    # A level-3 heading straight after level 1 skips a level only when the definition is one.
+    definition["level"] = 3
+    if opens:
+        with pytest.raises(ValidationError, match="one level deeper at a time"):
+            StudyContent.model_validate(content)
+    else:
+        StudyContent.model_validate(content)
 
 
 def test_flags_teaching_and_practice_repeated_across_units() -> None:

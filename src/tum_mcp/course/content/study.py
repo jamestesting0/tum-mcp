@@ -1465,11 +1465,19 @@ def has_visual(blocks: tuple[Block, ...]) -> bool:
     )
 
 
+def opens_section(block: Block) -> bool:
+    """A titled block opens a section, except a definition titled with its own term, which
+    stays in the section above. Mirrors opensSection in the app's shell/dom.mjs."""
+    return bool(block.title) and not (
+        isinstance(block, DefinitionBlock) and block.title == block.term
+    )
+
+
 def check_heading_levels(blocks: tuple[Block, ...]) -> None:
     """Titled blocks form an outline: it starts at level 1 and descends one level at a time."""
     previous = 0
     for block in blocks:
-        if block.kind == "definition" or not block.title:
+        if not opens_section(block):
             continue
         if block.level > previous + 1:
             raise ValueError(

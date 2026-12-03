@@ -175,8 +175,9 @@ have a Wrap lines toggle. Every unit has:
   domains) beside the drawing, marking what changed.
 - Flashcards for recall. On a keyboard, arrows move, Space flips and 1/2 rate a card.
 - Practice questions with options in a stable shuffled order, an optional hint and
-  feedback for every option. A question about a situation shows it (a graph, a
-  drawing, a table, a formula) beside the question and states each fact once.
+  feedback for every option, or a computed value the student types and checks. A
+  question about a situation shows it (a graph, a drawing, a table, a formula) beside
+  the question and states each fact once.
 
 The agent uses stored material first, so local content edits work offline. Ask for
 an upstream refresh when you want new course content; an existing check is reused
@@ -302,9 +303,9 @@ keys' results and the cited sources' digests. Each item's passages are written o
 `.tum-mcp/review/passages/ITEM.txt`, one per line (path, a tab, the text escaped as in a
 JSON string), so a checker with only file reading and search can page and grep them;
 node keys, shapes, layout and grid cells are left out. An oversized item is split at
-60 requested checks, visual scores, fixes and rulings per batch. Every batch points at
-the item's one passage file and keeps its outline, sources and captures, with the same
-content fingerprint.
+30 requested checks, visual scores, fixes and rulings per batch, and at 10 to 30 for an
+item longer than one packet's text. Every batch points at the item's one passage file
+and keeps its outline, sources and captures, with the same content fingerprint.
 All batches must be recorded before the item has current scores or passes the gate.
 Fresh checkers, sessions that did
 not write the content, answer with a verdict per check and quoted findings; `review
@@ -963,7 +964,7 @@ where the last one stopped. It is off by default and nobody asks about it at set
 `study init` records it as off unless the student explicitly asked for it
 (`study init ... --learner on`). Saying "keep a learning record for this course" (or
 `tum-mcp study learner enable .`) turns it on; after that it records without asking again.
-A later `study init` or `study sync` without `--learner` keeps the existing choice.
+A later `study init` without `--learner`, or any `study sync`, keeps the existing choice.
 
 | Stored in `.tum-mcp/learner/` | Never stored |
 | --- | --- |

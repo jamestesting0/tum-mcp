@@ -550,8 +550,12 @@ function waitForSignIn(provider, trigger) {
 
 function viewState(item) {
   const state = { route: location.hash.slice(1) };
-  const chosen = item?.material?.closest('fieldset')?.querySelector('input:checked');
+  const field = item?.material?.closest('fieldset');
+  const chosen = field?.querySelector('input:checked');
   if (chosen) state.chosen = chosen.closest('label')?.textContent.trim().slice(0, 200) || '';
+  // A numeric practice question has a typed value instead of a chosen option.
+  const typed = field?.closest('.practice-question')?.querySelector('.exercise-response input')?.value.trim();
+  if (!chosen && typed) state.chosen = typed.slice(0, 200);
   return state;
 }
 

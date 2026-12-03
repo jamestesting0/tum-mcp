@@ -42,9 +42,9 @@ not supporting material.
 | text | One short `answer`, such as a name, a value with words or one line of code (`format: code` with a language), and feedback. Not for prose with many valid phrasings; use `self_check` for those. |
 | self_check | A `model_answer` and a rubric of the essential points, with format `text` or `code`. A text model answer is a list of blocks in the shape of the answer: a filled table for cases, points for parallel items, a formula for a derivation. For code, the step writes into an editable file of the exercise's project (`file`) and points at the solved lines it produces with `solution_code` instead of a model answer. Code is never run, and nothing is graded by keywords. |
 
-For every check except `choice`, and for a step without a check, the student presses
-Compare and sees the answer, the step's `explanation` and, for checks that have one, the
-`feedback` under "If yours differs". Compare is the only reveal. The `explanation` is the
+Every step has a check ([guidance](guidance.md)). For every check except `choice`, the
+student presses Compare and sees the answer, the step's `explanation` and, for checks
+that have one, the `feedback` under "If yours differs". Compare is the only reveal. The `explanation` is the
 step's full working as blocks: it starts from the givens or an earlier step's result,
 shows every operation with its rule, and ends at the answer. A one-sentence reason is
 enough only when the answer needs no working. For a `self_check`, the model answer is the

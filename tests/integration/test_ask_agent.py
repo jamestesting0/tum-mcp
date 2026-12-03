@@ -110,6 +110,35 @@ def test_ask_agent_docks_beside_the_lesson_and_keeps_a_draft_on_resize(
         expect(docked).to_be_focused()
 
 
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_ask_agent_sees_the_value_typed_in_a_numeric_question(
+    preview: str, project: Path, tmp_path: Path, course_browser: Browser
+) -> None:
+    # A student asking why a typed answer was wrong needs the agent to see that answer.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": 12, "feedback": "Count both endpoints."}
+    path.write_text(json.dumps(content), encoding="utf-8")
+    build(project, publish=False)
+    with course_browser.new_page(viewport={"width": 1060, "height": 704}) as page:
+        page.goto(preview + "/#graphs/practice")
+        page.get_by_role("textbox", name="Your answer").fill("6")
+        page.get_by_role("button", name="Ask agent", exact=True).click()
+        page.get_by_role("textbox", name="Message").fill("Why is my answer wrong?")
+        page.get_by_role("button", name="Send", exact=True).click()
+        expect(page.get_by_text("Source: Lecture 3, p. 41")).to_be_visible()
+    prompt = (tmp_path / "prompt.txt").read_text(encoding="utf-8")
+    assert "chosen answer: 6" in prompt
+
+
 def test_requests_need_the_preview_origin_and_the_start_token(preview: str) -> None:
     status = call(preview, "status")
     assert status["provider"] == "claude"

@@ -29,7 +29,7 @@ TOOLS = {
     "piped commands and tum-mcp do not run. Your working directory is the project: use paths "
     "relative to it, such as app/study/units/X.json or .tum-mcp/review/passages/study/X.txt. "
     "Read a cited PDF's pages with Read. ",
-    "codex": "",
+    "codex": "You have a read-only shell; read and search files with it (sed -n, grep -n). ",
 }
 VISUAL_GUIDANCE = (
     "For requested visuals, open the item's current desktop captures (phone only when asked) under "
@@ -40,8 +40,8 @@ PROMPT = (
     "You are a fresh course reviewer. You did not write this content. Read the review packet "
     "at {packet} and the course files it names. {tools}Each item's `passages` names a text "
     "file with one passage per line: its path, a tab, then its text escaped as in a JSON "
-    "string, so \\n is a line break. Read it in pages with offset and limit, or find a "
-    "passage with Grep -n for its words or its path (escape [ and ]); a concept's "
+    "string, so \\n is a line break. Read it a page of lines at a time, or find a passage "
+    "by searching its words or its path (escape [ and ]); a concept's "
     "`example_block` gives its first and last line there. Node keys, shapes, layout and "
     "grid cells are left out of it; the item's file under app/ holds them. Copy quotes and "
     "locations from that file into your answer unchanged. For cited PDF pages, look up the "

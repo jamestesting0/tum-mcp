@@ -24,6 +24,7 @@ from tum_mcp.course.content.study import (
     DiagramBlock,
     StudyContent,
     TextBlock,
+    opens_section,
     term_markers,
 )
 from tum_mcp.course.lecture.content import LectureContent
@@ -249,7 +250,7 @@ def _study_map(
                 "item": f"study/{unit.key}",
                 "title": unit.title,
                 "path": list(unit.path),
-                "sections": sum(1 for block in unit.blocks if block.title),
+                "sections": sum(1 for block in unit.blocks if opens_section(block)),
                 "headings": _headings(unit.blocks),
                 "defines": sorted(_defined(unit.blocks)),
                 **(
@@ -361,9 +362,7 @@ def _defined(blocks: tuple[Block, ...]) -> set[str]:
 
 def _headings(blocks: tuple[Block, ...]) -> list[dict[str, JsonValue]]:
     return [
-        {"title": block.title, "level": block.level}
-        for block in blocks
-        if block.title and block.kind != "definition"
+        {"title": block.title, "level": block.level} for block in blocks if opens_section(block)
     ]
 
 
@@ -395,11 +394,11 @@ def _source_order(content: StudyContent, flag: Flag) -> None:
 
 
 def _sections(blocks: tuple[Block, ...]) -> list[int]:
-    """The section each block shows in: a titled block opens one, and a definition appears
-    inside the passage before it, so the passage that introduces a term may already mark it."""
+    """The section each block shows in: a titled block opens one, and a definition titled with
+    its term appears inside the passage before it, so that passage may already mark the term."""
     sections, current = [], 0
     for position, block in enumerate(blocks):
-        if position and block.title and not isinstance(block, DefinitionBlock):
+        if position and opens_section(block):
             current += 1
         sections.append(current)
     return sections

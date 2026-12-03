@@ -47,7 +47,7 @@ scores.
       result, the digests of the cited sources, the findings to verify and the findings
       already rejected with their reasons. Each item's `passages` names one text file,
       one passage per line: its path, a tab, the text escaped as in a JSON string. A
-      checker reads it with Read (offset and limit) and finds a passage with Grep -n;
+      checker reads it a page of lines at a time and finds a passage by searching it;
       a concept's `example_block` gives its first and last line. Node keys, shapes,
       layout and grid cells are left out of it. A `run-checker` session for Claude has
       only Read, Grep and Glob, no shell. An oversized item is split into batches of

@@ -383,7 +383,7 @@ def test_two_run_answer_key_example_checks_each_state_and_node_value() -> None:
     assert problems
 
 
-def test_each_kind_of_item_ships_a_valid_exemplar_the_checklist_points_to() -> None:
+def test_each_kind_of_item_ships_a_valid_exemplar_the_checklist_points_to(tmp_path: Path) -> None:
     from importlib.resources import files
 
     from tum_mcp.course.checks.report import quality_flags
@@ -398,7 +398,16 @@ def test_each_kind_of_item_ships_a_valid_exemplar_the_checklist_points_to() -> N
     study = StudyContent.model_validate_json((folder / "study.json").read_bytes())
     exercises = ExerciseContent.model_validate_json((folder / "exercises.json").read_bytes())
     check_prerequisites(exercises, study)
-    assert not {flag["flag"] for flag in quality_flags(study, exercises)} & set(INVARIANT_FLAGS)
+    found = {flag["flag"] for flag in quality_flags(study, exercises, root=tmp_path)}
+    assert not found & set(INVARIANT_FLAGS)
+    # Authors copy the exemplars' shape, so they show none of the lesson and step advisories.
+    assert not found & {
+        "trace_without_inputs",
+        "thin_for_minutes",
+        "long_lesson",
+        "step_without_check",
+        "figure_without_provenance",
+    }
     Pattern.model_validate_json((folder / "exam-pattern.json").read_bytes())
     Mock.model_validate_json((folder / "exam-mock.json").read_bytes())
     Note.model_validate_json((folder / "lecture-note.json").read_bytes())

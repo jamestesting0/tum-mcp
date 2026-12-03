@@ -115,8 +115,9 @@ examples that belong to it, and level-3 detail only when that case needs another
 For example, "Propagation" (1), "Revise an arc" (2), "An empty domain" (3), then
 "Exploit structure" (1). Use that relationship, not font size, to choose levels.
 Flattening every short passage to level 1 hides which examples support which method.
-Do not use every level by quota, add empty parent headings or give definitions their own
-sections; an untitled figure or table often belongs directly under the existing heading.
+Do not use every level by quota, add empty parent headings or give definitions sections
+they do not need (a definition titled apart from its term opens one); an untitled figure
+or table often belongs directly under the existing heading.
 Apply this outline check in all four workspaces, including rich guide and solution blocks.
 
 Optional `key` gives a block an address
@@ -127,7 +128,7 @@ on; citations open there, and later pages can differ from the printed slide numb
 | Block | Provide |
 | --- | --- |
 | text | Paragraphs, numbered `steps` and/or points; never an empty explanation. Paragraphs frame (one or two sentences); a procedure is steps and conditions are points; at most two paragraphs run in a row in a section. An item opening with a short `Label: ` shows the label in bold. A long list mixing kinds of point (idea, structure, strengths, limits, example) splits into labelled parts; parallel facts go in a table. |
-| definition | A `term`, the `statement` and optional `conditions`, placed right after the passage that introduces the term: it appears inside that section as the term above its full-width meaning, with no heading of its own. Give it a `key`. Write `{{term}}` in later text, in every workspace, to open its definition and an **Open in Study** link to the original block, including from another unit. Reuse this for earlier-concept references; the build rejects unknown terms. |
+| definition | A `term`, the `statement` and optional `conditions`, placed right after the passage that introduces the term: it appears inside that section as the term above its full-width meaning, with no heading of its own. A `title` that differs from the term opens a section with that heading instead; leave it out (or equal to the term) to stay in the section above. Give it a `key`. Write `{{term}}` in later text, in every workspace, to open its definition and an **Open in Study** link to the original block, including from another unit. Reuse this for earlier-concept references; the build rejects unknown terms. |
 | example | A worked case read whole: optional `given` lines (the setting, up to 8), `steps` (the working, up to 10) and the `result`, which the app emphasises. Math in LaTeX. |
 | callout | `tone: pitfall` with `situation`, `wrong`, `right` and `why` (shown like an Exam pattern pitfall), or `tone: note` with one `text`: a condition or limit the passage does not already state. At most one per section; never a repeat of the lead sentence. |
 | formula | LaTeX without dollar delimiters (JSON-escaped, e.g. `"\\frac{a}{b}"`), a plain-language reading and symbol definitions (see `variables.md`). A reusable rule states its domain (\(a^2+b^2 > 0\)) and when to reach for it in `conditions`; a formula of givens has none. Unsupported macros, links and unsafe markup fail validation. |
@@ -148,7 +149,8 @@ not count (`trace_without_inputs`).
 
 Flashcards use one objective plus front, back and sources. Questions use an
 objective, prompt, level, up to three context `blocks` (a figure, code, diagram, formula,
-table, tree, UML or plot block), options with individual feedback, one correct key, an
+table, tree, UML or plot block), options with individual feedback and one correct key, or
+a numeric `answer` (`kind: "numeric"`, `answer`, optional `unit`, `feedback`), an
 explanation, an optional `hint` and sources. Every question shows its situation in a
 block, a concept question too: a contrasting case, a small diagram or a formula. A
 text-only question holds readiness (`text_only_question`).

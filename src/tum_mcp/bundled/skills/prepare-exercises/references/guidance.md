@@ -46,8 +46,8 @@ hint levels, without quotas. A check's feedback repairs the earliest likely
 error; the app shows it beside the expected answer when the student compares. An optional prerequisite link
 and inline reminder can repair a gap without a separate prerequisite wizard.
 
-Every step has a `check` (`step_without_check`): numeric, table, graph, choice or text where
-the answer is short, and `self_check` with a rubric for a proof or design answer.
+Every step has a `check` (`step_without_check`): numeric, table, graph, plot, choice or text
+where the answer is short, and `self_check` with a rubric for a proof or design answer.
 Students work on paper and compare. Give a short answer where one exists: a number
 with its unit, a filled table, a node/edge/path selection, plotted sample points, or
 four options when choosing is the learning goal. The step's working on Compare follows

@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+Fixes from a review of three real course runs (Real-Time Systems, Quantum Computing,
+Fundamentals of AI).
+
+- Keep the private learning record off unless the student asks for it. `study init`
+  no longer requires `--learner` and records the record as off by default; setup no
+  longer asks about it. An existing choice is kept by later `init` and `sync`.
+- Show the heading of a definition whose title differs from its term. Such a definition
+  now opens its own section and Contents entry instead of joining the section above
+  (the scheduling lesson had lost 4 of its 10 headings). Comments on passages that move
+  into the new section are found again rather than deleted.
+- Show math in a Contents entry once instead of twice.
+- Wrap a formula of several relations, such as `a = b, \qquad c = d`, only between its
+  relations, so no relation breaks across lines; a relation too wide even when shrunk
+  still wraps instead of scrolling the page.
+- Show a tree node's value once when it repeats the label; hide the step counter of a
+  one-step exercise guide; name a Recall chip after the linked block, or the
+  prerequisite's explanation when the block has no title, and keep every chip; label
+  two recordings of one day as Part 1 and Part 2; keep the body line height in a
+  wrapped highlight step title.
+- Practice questions can ask for a value: a question takes a numeric `answer` instead of
+  options. Practice and Revision check the typed number, explain text that is not a
+  number, record the attempt in the learning record, and show it to Ask.
+- `study report` flags a walkthrough of 5 or more steps whose inputs are not on screen
+  before step 1 (`trace_without_inputs`), a lesson with fewer than 30 words of teaching
+  text per stated minute (`thin_for_minutes`) or over 90 minutes (`long_lesson`), an
+  exercise guide step without a check (`step_without_check`) and a figure without a
+  `study figure` crop record (`figure_without_provenance`). Code, solved files and part
+  labels are no longer flagged as untypeset math.
+- Make review packets readable by a checker: each item's passages go once into a text
+  file beside the packets, without node keys and layout, and a concept's example block
+  is referenced by location. On the Fundamentals of AI course a round's packets shrank
+  from 22.2 MB to 4.9 MB, with no Study packet over 94 KB. Checkers are told which tools
+  they have.
+- A verification pass stores a new finding on an unchanged block as advice when its
+  check was already judged there, and recording a packet whose item changed meanwhile
+  keeps the verdicts on unchanged blocks instead of refusing the whole answer.
+- Queue concurrent Moodle requests instead of reporting `OFFLINE` after 60 s of waiting
+  for the request lock; a request's 60 s limit starts once it runs, and a queue longer
+  than 10 minutes is reported as rate limited.
+
 ## 0.29.1 — 2026-12-01
 
 - `study visuals` no longer stops with `Cannot read properties of undefined` on an

@@ -214,7 +214,7 @@ def packet(
         f"{label}: {value}"
         for label, value in (
             ("guide step", view.step),
-            ("chosen option", view.chosen),
+            ("chosen answer", view.chosen),
             ("flashcard face", view.face),
         )
         if value
