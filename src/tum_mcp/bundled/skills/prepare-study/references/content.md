@@ -17,7 +17,9 @@ from the schema's `units` lives in its own `units/<key>.json`. The introduction 
 sentences on what the course covers and where to start.
 
 Units carry key, label, title, summary, minutes, objectives, sources, blocks,
-flashcards and questions. Sources pair an inventory resource key with its exact
+flashcards and questions. `minutes` is the honest study time: `study report` flags under 30
+words of teaching text per minute (`thin_for_minutes`) and more than 90 minutes
+(`long_lesson`, split the lesson by topic). Sources pair an inventory resource key with its exact
 current SHA-256 from state, and every citation uses a declared key. Keep source
 titles short and locators precise; students see them in a compact sources list.
 Group units with `path` so the outline folds them: one label per unit naming the
@@ -138,6 +140,11 @@ on; citations open there, and later pages can differ from the printed slide numb
 | tree | An optional `description` only for what the tree does not show (it is readable text, so never restate it) and a `root` entry with a short `label`, an optional `note` (such as a size or a return value), `kind` (`folder` or `file` for a file structure, else the default `item`) and nested `children`. The app draws an indented tree with connector lines. Use for hierarchies: file structures, object trees of a Composite, call or recursion trees. Never encode a hierarchy as a table of parents. |
 | figure | A picture of what the idea looks like, for anything with a shape that is not a graph, table or chart: a robot arm with its angles, a grid world, rooms, a circuit, a geometric construction. Give an `alt` text, an optional `caption` and either `svg` or `image`. `svg` is an inline drawing with a `viewBox` 320 to 400 units wide (480 at most) and labels of 16 units (notes 14), drawn as in [figures](figures.md); it may use line, polyline, polygon, path, rect, circle, ellipse, text, tspan, g and defs with markers, and colours only through the classes ink, muted, accent, fill-ink, fill-muted, fill-accent, fill-surface and fill-canvas (plus dashed, thin, thick, small, bold). Scripts, links, styles and fixed colours fail the build. `image` names a PNG, JPEG or WebP under 2 MB in the app's `figures/` folder, such as a picture you generated or a lecture figure cropped from its slide ([the lecture's own figures](representations.md#the-lectures-own-figures)). |
 | plot | A description, short axis labels naming quantities and units, increasing finite bounds and up to five labelled series, each with data `points` or a `function` of x that the build samples; a series `style` (`line`, `markers`, `points`, `steps`, `stems`), optional `values`, shaded `areas`, marked `notes`, `x_ticks`/`y_ticks`, `y_scale: log` and `legend: direct`, chosen as in [plots](plots.md). The app lists data series in a table. Use source-backed quantities, units and sensible scales. |
+
+A walkthrough of five or more steps needs its instance on screen before step 1: a stage that
+shows it from the first step, or a table, figure, diagram or code block in its section right
+before it with every quantity the first step uses; an example is another worked case and does
+not count (`trace_without_inputs`).
 
 Flashcards use one objective plus front, back and sources. Questions use an
 objective, prompt, level, up to three context `blocks` (a figure, code, diagram, formula,

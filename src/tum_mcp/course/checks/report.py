@@ -6,7 +6,7 @@ import operator
 import re
 import statistics
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cache
 from importlib.resources import files
 from itertools import pairwise
@@ -229,6 +229,16 @@ DRAWN = frozenset({"diagram", "plot", "figure", "code"})
 TITLE_CITATION = re.compile(r"\b(?:slides?|pages?|p\.)\s*\d", re.IGNORECASE)
 ASIDE_TITLE = re.compile(r"\b(?:assumptions?|sources?|references?)\b", re.IGNORECASE)
 FLAT_OUTLINE_UNITS = 4
+# Thresholds set on three real courses: recipe lessons ran at 12-29 words of teaching text per
+# stated minute while complete ones ran at 33 or more; lessons of 120-180 minutes held several
+# topics.
+WORDS_PER_MINUTE = 30
+LONG_LESSON_MINUTES = 90
+# Fields that name, cite or place content rather than teach it.
+UNCOUNTED = NON_PROSE | {"layout", "shape", "level", "row", "col", "start", "end", "svg"}
+# A trace this long needs the instance it runs on (a task set, a graph) on screen before it.
+TRACE_STEPS = 5
+INSTANCE_KINDS = frozenset({"table", "figure", "diagram", "grid", "code", "plot", "uml"})
 TRACE_VERBS = re.compile(r"\b(trace|execute|simulate|step through|run|apply)\b", re.IGNORECASE)
 # "1 + 0.5 × 6 = 4.5": numbers joined by + - × · * / and an equals sign, outside math and code.
 NUMBER = r"\(?[-−]?\d+(?:\.\d+)?\)?"
@@ -711,6 +721,47 @@ def _stage_content(block: Sourced) -> str:
         | {"caption", "description", "frames", "walkthrough", "explanation"},
     )
     return json.dumps(body, sort_keys=True)
+
+
+def _shows_instance(block: Block) -> bool:
+    """A block that puts a worked instance on screen. A walkthrough does when its stage shows
+    the instance from step 1; a diagram stage whose first step reveals only some nodes is a
+    search tree being built, not the instance. Examples and derivations are other worked
+    cases."""
+    if block.kind in INSTANCE_KINDS:
+        return True
+    if not isinstance(block, WalkthroughBlock) or block.stage is None:
+        return False
+    if not isinstance(block.stage, GraphStage):
+        return True
+    first = block.steps[0].visible_nodes
+    return first is None or {node.key for node in block.stage.nodes} <= set(first)
+
+
+def _instance_before(blocks: tuple[Block, ...]) -> bool:
+    """Whether an instance is on screen at the end of `blocks`: within the current section,
+    or in the one block just before the section opens."""
+    opened = False
+    for block in reversed(blocks):
+        if _shows_instance(block):
+            return True
+        if opened:
+            return False
+        # A walkthrough's title names its run; it does not open a section.
+        opened = bool(block.title) and block.kind != "walkthrough"
+    return False
+
+
+def _words(value: JsonValue) -> int:
+    match value:
+        case str():
+            return len(re.findall(r"\w+", value))
+        case list():
+            return sum(_words(entry) for entry in value)
+        case dict():
+            return sum(_words(entry) for field, entry in value.items() if field not in UNCOUNTED)
+        case _:
+            return 0
 
 
 def _sections(blocks: tuple) -> list[tuple[str, list]]:
@@ -1796,6 +1847,36 @@ def uncited_page_flags(root: Path, content: StudyContent, flag: Flag) -> None:
                 run = []
 
 
+def figure_provenance_flags(
+    root: Path, documents: Iterable[tuple[str, JsonValue]], flag: Flag
+) -> None:
+    """A figure image without the crop record `study figure` writes, or changed since: a hand
+    crop can clip its caption or keep stray fragments of the slide. One flag per image and
+    item. `documents` pairs a flag item with the content it covers; a lesson and an exercise
+    may share a key."""
+    from tum_mcp.course.content.figures import figure_images
+    from tum_mcp.course.project.store import digest
+    from tum_mcp.course.sources.page_figures import figure_provenance
+
+    records = figure_provenance(root)
+    for item, value in documents:
+        for image in dict.fromkeys(figure_images(value)):
+            path = app_path(root, image)
+            record = records.get(image)
+            if (
+                record is None
+                or not path.is_file()
+                or digest(path.read_bytes()) != record["sha256"]
+            ):
+                flag(
+                    item,
+                    "figure_without_provenance",
+                    f"'{image}' has no crop record, or changed since it was cropped. Crop page "
+                    "figures with `tum-mcp study figure` so the crop is recorded. An image that "
+                    "is not a page crop, such as a generated drawing, needs no record.",
+                )
+
+
 def _text_block_prose(blocks: tuple[Block, ...]) -> Iterator[str]:
     for block in blocks:
         if isinstance(block, TextBlock):
@@ -1922,6 +2003,20 @@ def quality_flags(
                     )
             if isinstance(block, WalkthroughBlock):
                 _walkthrough_flags(location, block, flag)
+            if (
+                isinstance(block, WalkthroughBlock)
+                and len(block.steps) >= TRACE_STEPS
+                and not _shows_instance(block)
+                and not _instance_before(unit.blocks[:index])
+            ):
+                flag(
+                    location,
+                    "trace_without_inputs",
+                    f"'{_name(block)}' runs {len(block.steps)} steps, but the instance it works "
+                    "on is not on screen before step 1. Show it right before the trace with every "
+                    "quantity the first step uses: a table for a task set or values, a diagram "
+                    "for a graph or map, or a walkthrough stage that shows it from step 1.",
+                )
         worked = any(
             block.kind == "derivation"
             or (
@@ -1947,6 +2042,22 @@ def quality_flags(
                 "thin_unit",
                 f"{len(unit.blocks)} sections against a course median of {median:g}; check "
                 "every outcome of its source is taught.",
+            )
+        words = _words([block.model_dump(mode="json") for block in unit.blocks])
+        if words < WORDS_PER_MINUTE * unit.minutes:
+            flag(
+                unit.key,
+                "thin_for_minutes",
+                f"{words} words of teaching text for {unit.minutes} stated minutes, under "
+                f"{WORDS_PER_MINUTE} a minute. Write out each objective's definition and rule, "
+                "or correct the stated minutes.",
+            )
+        if unit.minutes > LONG_LESSON_MINUTES:
+            flag(
+                unit.key,
+                "long_lesson",
+                f"{unit.minutes} stated minutes, over {LONG_LESSON_MINUTES}. Split the lesson "
+                "by topic.",
             )
         summary = _normalized(unit.summary)
         if any(_normalized(objective.text) == summary for objective in unit.objectives):
@@ -2270,6 +2381,15 @@ def quality_flags(
                     )
             for step in exercise.steps:
                 item = f"{exercise.key}/{step.key}"
+                if step.check is None:
+                    flag(
+                        item,
+                        "step_without_check",
+                        f"Step '{step.key}' has no check, so the student has nothing to compare "
+                        "their answer with. Give it the check that fits the answer: numeric, "
+                        "table, graph, choice or text, or self_check with a rubric for a proof "
+                        "or design.",
+                    )
                 blank = any(
                     isinstance(block, TableBlock)
                     and any(
@@ -2333,6 +2453,19 @@ def quality_flags(
         _prose_text_flags(value, "", flag)
     if root is not None and content is not None:
         uncited_page_flags(root, content, flag)
+    if root is not None:
+        figure_provenance_flags(
+            root,
+            [
+                *((unit.key, unit.model_dump(mode="json")) for unit in units),
+                *(
+                    (exercise.key, exercise.model_dump(mode="json"))
+                    for group in (exercises.sets if exercises else ())
+                    for exercise in group.exercises
+                ),
+            ],
+            flag,
+        )
     return flags
 
 
@@ -2472,29 +2605,39 @@ def slash_quotients(latex: str) -> list[str]:
 
 
 def _code_answer(value: dict[str, JsonValue], field: str) -> bool:
-    """A code-format answer, which is literal code, not prose or maths."""
-    return field == "model_answer" and value.get("format") == "code"
+    """A code-format answer or a project file's solved code: literal code, not prose or maths."""
+    return (field == "model_answer" and value.get("format") == "code") or (
+        field == "solution" and "path" in value
+    )
 
 
-def _prose(value: JsonValue, item: str = "") -> Iterator[tuple[str, str]]:
-    """Rendered text with the unit or exercise it belongs to; drawings and code are skipped."""
+def _prose(
+    value: JsonValue, item: str = "", labels: tuple[str, ...] = ()
+) -> Iterator[tuple[str, str]]:
+    """Rendered text with the unit or exercise it belongs to; drawings, code and an exercise's
+    part labels are skipped."""
     match value:
         case str():
-            yield item, value
+            if value not in labels:
+                yield item, value
         case list():
             for entry in value:
-                yield from _prose(entry, item)
+                yield from _prose(entry, item, labels)
         case dict() if value.get("kind") not in DRAWN:
             key = value.get("key") if "blocks" in value or "statement" in value else None
             # A nested step or question stays under the unit or exercise it belongs to.
             owner = (f"{item}/{key}" if item else key) if isinstance(key, str) else item
+            # An exercise's part labels (δ, ΔT) are the sheet's names for its parts wherever
+            # they repeat: the part's heading, its steps and its answer.
+            if "steps" in value and isinstance(parts := value.get("parts"), list):
+                labels = tuple(part for part in parts if isinstance(part, str))
             for field, entry in value.items():
                 if (
                     field not in LITERAL_FIELDS
                     and field not in NON_PROSE
                     and not _code_answer(value, field)
                 ):
-                    yield from _prose(entry, owner)
+                    yield from _prose(entry, owner, labels)
         case _:
             return
 
