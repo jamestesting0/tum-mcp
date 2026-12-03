@@ -204,10 +204,7 @@ steps with no drawn instance (a stage, table, figure, diagram or similar block) 
 section before step 1 (`trace_without_inputs`; any such block clears it, so check that it
 is the trace's own instance), a lesson with fewer than 30 words of teaching prose and maths
 per stated minute, not counting code or drawings (`thin_for_minutes`), more than 90 stated
-minutes (`long_lesson`), an exercise guide step without a check (`step_without_check`), and
-a figure image without the crop record `tum-mcp study figure` writes, or a recorded crop
-that changed since (`figure_without_provenance`; an image that is
-not a page crop, such as a generated drawing, needs no record).
+minutes (`long_lesson`), and an exercise guide step without a check (`step_without_check`).
 
 The course home introduces the course, resumes where you left off and lists topics
 with progress. Each view ends with a Next link through cards and practice to the

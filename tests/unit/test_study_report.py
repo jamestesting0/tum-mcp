@@ -1,4 +1,3 @@
-import hashlib
 import json
 from copy import deepcopy
 from importlib.resources import files
@@ -1729,62 +1728,6 @@ def test_a_cited_page_past_the_end_of_its_source_is_flagged(monkeypatch, tmp_pat
     assert [
         flag["item"] for flag in citation_flags(tmp_path, state, {"graphs": {"blocks": [block]}})
     ] == ["graphs"]
-
-
-def test_a_figure_image_without_its_crop_record_is_flagged(tmp_path: Path) -> None:
-    # RtS (F6): twelve hand-cropped slide figures, one with a clipped caption, had no record
-    # from `study figure`, and nothing asked for one.
-    value = study()
-    unit = next(unit for unit in value["units"] if unit["key"] == "probability")
-    figure = next(block for block in unit["blocks"] if block["kind"] == "figure")
-    figure.pop("svg", None)
-    figure["image"] = "figures/tosses.png"
-    figure["pages"] = "3"
-    # The same image used twice in one lesson is one crop to record.
-    unit["questions"][0]["blocks"] = [figure]
-    image = tmp_path / "app/figures/tosses.png"
-    image.parent.mkdir(parents=True)
-    image.write_bytes(b"\x89PNG crop")
-    content = StudyContent.model_validate(value)
-    # An exercise may share the lesson's key; the lesson's figure is still checked.
-    payload = exercises()
-    payload["sets"][0]["exercises"][0]["key"] = "probability"
-    sheet = ExerciseContent.model_validate(payload)
-
-    def unrecorded(records: dict) -> list[str]:
-        (tmp_path / ".tum-mcp").mkdir(exist_ok=True)
-        (tmp_path / ".tum-mcp/figures.json").write_text(json.dumps(records))
-        flags = quality_flags(content, sheet, root=tmp_path)
-        return [str(f["item"]) for f in flags if f["flag"] == "figure_without_provenance"]
-
-    def details(records: dict) -> list[str]:
-        (tmp_path / ".tum-mcp/figures.json").write_text(json.dumps(records))
-        flags = quality_flags(content, sheet, root=tmp_path)
-        return [str(f["detail"]) for f in flags if f["flag"] == "figure_without_provenance"]
-
-    assert unrecorded({}) == ["probability"]
-    # Without a record the report cannot tell a page crop from a generated picture, so it
-    # asks for an inspection rather than stating the image is a bad crop.
-    assert "needs no record" in details({})[0]
-    crop = {"source": "slides", "page": 3, "box": [0, 0, 1, 1], "source_sha256": "a" * 64}
-    assert unrecorded({"figures/tosses.png": crop | {"sha256": "b" * 64}}) == ["probability"]
-    # A recorded crop is known to come from its page, so the change is reported as such.
-    assert (
-        "changed since it was cropped from page 3"
-        in details({"figures/tosses.png": crop | {"sha256": "b" * 64}})[0]
-    )
-    digest = hashlib.sha256(b"\x89PNG crop").hexdigest()
-    assert unrecorded({"figures/tosses.png": crop | {"sha256": digest}}) == []
-    # A page range is cited as pages.
-    figure["pages"] = "3-4"
-    content = StudyContent.model_validate(value)
-    assert "cites pages 3-4" in details({})[0]
-    # Citing no page does not show an image is no crop: a hand crop may leave `pages` out,
-    # so it is still asked about, without naming a page.
-    figure.pop("pages", None)
-    content = StudyContent.model_validate(value)
-    assert unrecorded({}) == ["probability"]
-    assert "cites" not in details({})[0] and "needs no record" in details({})[0]
 
 
 def test_a_linked_cheatsheet_fact_no_card_asks_for_is_flagged() -> None:

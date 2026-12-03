@@ -26,9 +26,8 @@ Fundamentals of AI).
   number, record the attempt in the learning record, and show it to Ask.
 - `study report` flags a walkthrough of 5 or more steps whose inputs are not on screen
   before step 1 (`trace_without_inputs`), a lesson with fewer than 30 words of teaching
-  text per stated minute (`thin_for_minutes`) or over 90 minutes (`long_lesson`), an
-  exercise guide step without a check (`step_without_check`) and a figure without a
-  `study figure` crop record (`figure_without_provenance`). Code, solved files and part
+  text per stated minute (`thin_for_minutes`) or over 90 minutes (`long_lesson`), and an
+  exercise guide step without a check (`step_without_check`). Code, solved files and part
   labels are no longer flagged as untypeset math.
 - Make review packets readable by a checker: each item's passages go once into a text
   file beside the packets, without node keys and layout, and a concept's example block

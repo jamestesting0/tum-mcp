@@ -406,7 +406,6 @@ def test_each_kind_of_item_ships_a_valid_exemplar_the_checklist_points_to(tmp_pa
         "thin_for_minutes",
         "long_lesson",
         "step_without_check",
-        "figure_without_provenance",
     }
     Pattern.model_validate_json((folder / "exam-pattern.json").read_bytes())
     Mock.model_validate_json((folder / "exam-mock.json").read_bytes())

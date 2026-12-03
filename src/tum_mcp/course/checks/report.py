@@ -6,7 +6,7 @@ import operator
 import re
 import statistics
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import cache
 from importlib.resources import files
 from itertools import pairwise
@@ -1864,70 +1864,6 @@ def uncited_page_flags(root: Path, content: StudyContent, flag: Flag) -> None:
                 run = []
 
 
-def _figure_pages(value: JsonValue, pages: str | None = None) -> Iterator[tuple[str, str | None]]:
-    """Each image `figure_images` finds, with the pages its figure (or the walkthrough holding
-    a figure frame) cites."""
-    match value:
-        case dict():
-            if isinstance(cited := value.get("pages"), str):
-                pages = cited
-            if value.get("kind") == "figure" and isinstance(image := value.get("image"), str):
-                yield image, pages
-                return
-            if isinstance(frame := value.get("frame"), str):
-                yield frame, pages
-            for item in value.values():
-                yield from _figure_pages(item, pages)
-        case list():
-            for item in value:
-                yield from _figure_pages(item, pages)
-        case _:
-            return
-
-
-def figure_provenance_flags(
-    root: Path, documents: Iterable[tuple[str, JsonValue]], flag: Flag
-) -> None:
-    """A figure image without the crop record `study figure` writes, or changed since: a hand
-    crop can clip its caption or keep stray fragments of the slide. One flag per image and
-    item. `documents` pairs a flag item with the content it covers; a lesson and an exercise
-    may share a key. Without a record the report cannot tell a crop from a generated
-    picture, so the flag asks for an inspection rather than stating the image is a crop."""
-    from tum_mcp.course.project.store import digest
-    from tum_mcp.course.sources.page_figures import figure_provenance
-
-    records = figure_provenance(root)
-    for item, value in documents:
-        cited: dict[str, str | None] = {}
-        for image, pages in _figure_pages(value):
-            cited[image] = cited.get(image) or pages
-        for image, pages in cited.items():
-            path = app_path(root, image)
-            record = records.get(image)
-            if record is not None:
-                if path.is_file() and digest(path.read_bytes()) == record["sha256"]:
-                    continue
-                detail = (
-                    f"'{image}' changed since it was cropped from page {record['page']} of "
-                    f"{record['source']}. Crop it again with `tum-mcp study figure`, or check "
-                    "that the edit keeps the figure whole and free of slide fragments."
-                )
-            else:
-                # `pages` is optional, so an uncited image may still be a hand crop.
-                cites = (
-                    f"cites {'pages' if '-' in pages else 'page'} {pages} but "
-                    if pages is not None
-                    else ""
-                )
-                detail = (
-                    f"'{image}' {cites}has no crop record, so the report cannot tell whether "
-                    "it is a hand crop. If it is cropped from a source page, crop it with "
-                    "`tum-mcp study figure` so the crop is recorded. An image that is not a "
-                    "page crop, such as a generated drawing, needs no record."
-                )
-            flag(item, "figure_without_provenance", detail)
-
-
 def _text_block_prose(blocks: tuple[Block, ...]) -> Iterator[str]:
     for block in blocks:
         if isinstance(block, TextBlock):
@@ -2507,19 +2443,6 @@ def quality_flags(
         _prose_text_flags(value, "", flag)
     if root is not None and content is not None:
         uncited_page_flags(root, content, flag)
-    if root is not None:
-        figure_provenance_flags(
-            root,
-            [
-                *((unit.key, unit.model_dump(mode="json")) for unit in units),
-                *(
-                    (exercise.key, exercise.model_dump(mode="json"))
-                    for group in (exercises.sets if exercises else ())
-                    for exercise in group.exercises
-                ),
-            ],
-            flag,
-        )
     return flags
 
 
