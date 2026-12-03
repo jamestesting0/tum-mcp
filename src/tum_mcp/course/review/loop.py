@@ -30,7 +30,15 @@ from tum_mcp.course.project.store import (
     read_bytes,
 )
 from tum_mcp.course.review import registry
-from tum_mcp.course.review.items import ReviewItem, collect, course_item, digest, resolve_item
+from tum_mcp.course.review.items import (
+    ReviewItem,
+    block_names,
+    collect,
+    course_item,
+    digest,
+    list_blocks,
+    resolve_item,
+)
 from tum_mcp.course.review.ledger import (
     LIVE,
     ClosestCall,
@@ -1061,9 +1069,9 @@ def _packets(
                 "concepts": _concepts(context.root, item, lines),
                 # Block fingerprints as written, so an answer survives edits to other blocks.
                 "blocks": dict(sorted(item.blocks.items())),
-                # Which block each keyed list index named, so a pending answer's index can be
-                # traced to its block after a reorder.
-                "positions": _positions(item),
+                # The key each list index named (null for a block named by its index), so a
+                # pending answer's index is traced to its block after an edit.
+                "block_keys": _block_keys(item),
                 "passages": {"path": name, "lines": len(lines)},
                 **({"evidence": item.evidence} if item.evidence else {}),
                 **({"annotations": item.annotations} if item.annotations else {}),
@@ -1275,13 +1283,8 @@ def _block(item: ReviewItem, location: str) -> str:
         name, index = head.split("[", 1)
         index = index.rstrip("]")
         element = item.value.get(name, [])
-        if index.isdigit() and int(index) < len(element):
-            value = element[int(index)]
-            label = value.get("key") if isinstance(value, dict) else None
-            block = f"{name}:{label}" if isinstance(label, str) else f"{name}:{index}"
-            if block in item.blocks:
-                return block
-            return f"{name}:{index}"
+        if index.isdigit() and isinstance(element, list) and int(index) < len(element):
+            return list_blocks(name, element)[int(index)][0]
     return head
 
 
@@ -1295,43 +1298,83 @@ LEGACY_RECOVERY = (
 )
 # A finding's index in the checker's own answer, kept when an edit drops earlier findings.
 ANSWER_INDEX = "_answer_index"
-# Marks a finding whose packet-time block cannot be traced after a reorder: it stays open.
-UNTRACED = "_untraced"
 
 
-def _positions(item: ReviewItem) -> dict[str, list[str]]:
-    """Each list's block names in index order, for lists with a keyed element."""
-    result = {}
-    for name, value in item.value.items():
-        if isinstance(value, list):
-            names = [_block(item, f"{name}[{index}]") for index in range(len(value))]
-            if names != [f"{name}:{index}" for index in range(len(value))]:
-                result[name] = names
-    return result
+def _block_keys(item: ReviewItem) -> dict[str, list[str | None]]:
+    """Each list's element keys in index order; None for an element named by its index."""
+    return {
+        name: [key for _, key in list_blocks(name, value)]
+        for name, value in item.value.items()
+        if isinstance(value, list)
+    }
 
 
-def _traced(then: ReviewItem, positions: object, item: ReviewItem, location: str) -> str | None:
-    """A packet-time location moved to the index its block has now: a reorder can put a block
-    with the same text at the old index, so the quote alone cannot tell them apart. A block
-    that is gone gets an index past the list. None when a packet without positions saw the
-    list in another order, so the index cannot be traced."""
+def _moved(asked: dict, then: ReviewItem, item: ReviewItem, name: str, index: int) -> int | None:
+    """The current index of the block a packet-time list index named, or None when it cannot
+    be traced: its key is gone or repeated, or it was named by its index and the list's keys
+    changed (twins with the same text cannot be told apart then). A packet without block keys
+    traces an index only while the list kept its order."""
+    keys = asked.get("block_keys")
+    now = item.value.get(name)
+    if not isinstance(now, list):
+        return None
+    if not isinstance(keys, dict):
+        order = f"@{name}:order"
+        if then.blocks.get(order) != item.blocks.get(order) or index >= len(now):
+            return None
+        names = [block for block, _ in list_blocks(name, now)]
+        return None if _twin_moved(then, item, names, index) else index
+    then_keys = keys.get(name)
+    if not isinstance(then_keys, list) or index >= len(then_keys):
+        return None
+    now_keys = [key for _, key in list_blocks(name, now)]
+    key = then_keys[index]
+    if key is None:
+        if now_keys != then_keys:
+            return None
+        return None if _twin_moved(then, item, block_names(name, then_keys), index) else index
+    return now_keys.index(key) if now_keys.count(key) == 1 else None
+
+
+def _twin_moved(then: ReviewItem, item: ReviewItem, names: list[str], index: int) -> bool:
+    """Whether a block named by its position may now be its twin: the packet-time list held
+    another element with the same text, and some element of the list changed. A delete and an
+    insert keep every position name, and only the twin's text would show at the old index."""
+    prints = [then.blocks.get(block) for block in names]
+    return prints.count(prints[index]) > 1 and any(
+        then.blocks.get(block) != item.blocks.get(block) for block in names
+    )
+
+
+def _traced(asked: dict, then: ReviewItem, item: ReviewItem, location: str) -> str | None:
+    """A packet-time location moved to the index its block has now, or None when its block
+    cannot be traced. Only the packet's block keys say which block an index named: a block
+    with the same text can sit at the old index after an edit."""
     head, dot, rest = location.partition(".")
     name, bracket, index = head.partition("[")
     if not bracket or not index.endswith("]") or not index[:-1].isdigit():
         return location
-    if not isinstance(positions, dict):
+    moved = _moved(asked, then, item, name, int(index[:-1]))
+    return None if moved is None else f"{name}[{moved}]{dot}{rest}"
+
+
+def _traced_block(asked: dict, then: ReviewItem, item: ReviewItem, block: str) -> bool:
+    """Whether a packet-time block name still names the block it named then."""
+    name, colon, _ = block.partition(":")
+    if not colon or block.startswith("@"):
+        return True
+    keys = asked.get("block_keys")
+    if not isinstance(keys, dict):
         order = f"@{name}:order"
-        return location if then.blocks.get(order) == item.blocks.get(order) else None
-    then_names, now_names = positions.get(name), _positions(item).get(name)
-    position = int(index[:-1])
-    block = (
-        then_names[position]
-        if isinstance(then_names, list) and position < len(then_names)
-        else f"{name}:{position}"
-    )
-    current = now_names or [f"{name}:{i}" for i in range(len(item.value.get(name) or []))]
-    moved = current.index(block) if block in current else len(current)
-    return f"{name}[{moved}]{dot}{rest}"
+        return then.blocks.get(order) == item.blocks.get(order)
+    then_keys, now = keys.get(name), item.value.get(name)
+    if not isinstance(then_keys, list) or not isinstance(now, list):
+        return False
+    names = block_names(name, then_keys)
+    if names.count(block) != 1:
+        return False
+    moved = _moved(asked, then, item, name, names.index(block))
+    return moved is not None and list_blocks(name, now)[moved][0] == block
 
 
 class AnswerError(CampusError):
@@ -1499,39 +1542,24 @@ def _unchanged_part(item: ReviewItem, asked: dict, answer: dict) -> tuple[dict, 
         return then.blocks.get(block) == item.blocks.get(block)
 
     # Locations are packet-time indices; an insert or reorder moves blocks, so each location is
-    # traced to its block's current index before its quote is found. A kept finding keeps its
-    # index in the checker's answer: a problem names it by that index, and a repair replaces
-    # the finding there. One that cannot be traced is kept open, never advice.
-    positions = asked.get("positions")
-
-    def place(quote: str, named: str, traced: str | None) -> str | None:
-        # A block traced by its key that is now gone or changed places nothing: its quote found
-        # elsewhere would be another block's, such as a twin with the same text.
-        name, bracket, _ = named.partition(".")[0].partition("[")
-        if (
-            traced is not None
-            and bracket
-            and isinstance(positions, dict)
-            and isinstance(positions.get(name), list)
-        ):
-            moved = traced.partition(".")[0].partition("[")[2][:-1]
-            if moved.isdigit() and (
-                int(moved) >= len(item.value.get(name) or []) or not same(_block(item, traced))
-            ):
-                return None
-        return _located(passages, quote, traced or named)
+    # traced through the packet's block keys to its block's current index, and its quote is
+    # looked up in that block only. A verdict or finding whose block cannot be traced, and a
+    # finding whose block changed, is dropped and its checks are asked again: placed by its
+    # quote elsewhere, it would land on another block, such as a twin with the same text. A
+    # kept finding keeps its index in the checker's answer: a problem names it by that index,
+    # and a repair replaces the finding there.
+    def place(quote: str, named: str) -> str | None:
+        traced = _traced(asked, then, item, named)
+        if traced is None:
+            return None
+        located = _located(passages, quote, traced)
+        return located if located and _block(item, located) == _block(item, traced) else None
 
     findings, dropped = [], set()
     for index, raw in enumerate(answer.get("findings", [])):
-        named = str(raw.get("location", ""))
-        traced = _traced(then, positions, item, named)
-        location = place(str(raw.get("quote", "")), named, traced)
+        location = place(str(raw.get("quote", "")), str(raw.get("location", "")))
         if location is not None and same(_block(item, location)):
-            findings.append(
-                raw
-                | {"location": location, ANSWER_INDEX: index}
-                | ({UNTRACED: True} if traced is None else {})
-            )
+            findings.append(raw | {"location": location, ANSWER_INDEX: index})
         else:
             dropped.update((raw.get("check"), *(raw.get("also") or ())))
     replies = {}
@@ -1542,22 +1570,26 @@ def _unchanged_part(item: ReviewItem, asked: dict, answer: dict) -> tuple[dict, 
             tuple(reply.get("covers") or ("*",)) if checks[check_id].scope == "block" else ("*",)
         )
         # A fail verdict holds only with the findings it rests on.
-        if check_id in dropped or covered(then, covers, check_id) != covered(
-            item, covers, check_id
+        if (
+            check_id in dropped
+            or covered(then, covers, check_id) != covered(item, covers, check_id)
+            or not all(_traced_block(asked, then, item, block) for block in covers)
         ):
             continue
         if reply.get("verdict") in {"pass", "uncertain"}:
-            named = str(reply.get("location", ""))
-            location = place(
-                str(reply.get("quote", "")), named, _traced(then, positions, item, named)
-            )
+            location = place(str(reply.get("quote", "")), str(reply.get("location", "")))
             if location is None:
                 continue
             reply = reply | {"location": location}
         needs.append(check_id)
         if check_id in given:
             replies[check_id] = reply
-    verify = [finding for finding in asked["verify"] if same(finding["block"])]
+    # A finding under verification whose block cannot be traced stays open for the next pass.
+    verify = [
+        finding
+        for finding in asked["verify"]
+        if same(finding["block"]) and _traced_block(asked, then, item, finding["block"])
+    ]
     whole = then.blocks == item.blocks
     return asked | {
         "needs": needs,
@@ -1662,7 +1694,6 @@ def _record_item(
             status="advice"
             if _settled_on(asked.get("settled"), (check.id, *also), block)
             and block not in asked["changed"]
-            and not raw.get(UNTRACED)
             else "open",
             blocks_at_open=dict(item.blocks),
             late=previous is not None

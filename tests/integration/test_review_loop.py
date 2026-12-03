@@ -1514,8 +1514,8 @@ def test_swapping_identical_blocks_while_pending_keeps_a_finding_on_its_block(
 ) -> None:
     # PR 86 gate: two keyed blocks with the same text were swapped while a packet waited. The
     # finding on the first block stayed at its packet-time index and was recorded against the
-    # other block. A packet written before it kept block positions cannot trace the index, so
-    # the finding stays open on the quoted passage rather than being dropped or turned advice.
+    # other block. A packet written before it kept block keys cannot trace the index once the
+    # order changed, so the finding is dropped and its check asked again, never moved.
     path = content_file(project, "study")
     document = json.loads(path.read_bytes())
     blocks = document["units"][0]["blocks"]
@@ -1536,23 +1536,27 @@ def test_swapping_identical_blocks_while_pending_keeps_a_finding_on_its_block(
         name = project / opened["packets"][0]["path"]
         stored = json.loads(name.read_text(encoding="utf-8"))
         for entry in stored["items"]:
-            del entry["positions"]
+            del entry["block_keys"]
         name.write_text(json.dumps(stored), encoding="utf-8")
     blocks[0], blocks[1] = blocks[1], blocks[0]
     path.write_text(json.dumps(document))
 
     loop.record(project, response, "fresh")
 
-    (finding,) = loop.load(project).record(key).findings
-    assert finding.status == "open"
-    if not legacy:
+    record = loop.load(project).record(key)
+    if legacy:
+        assert record.findings == ()
+        assert pinned not in record.checks
+    else:
+        (finding,) = record.findings
+        assert finding.status == "open"
         assert (finding.location, finding.block) == ("blocks[1].paragraphs[0]", original)
 
 
 def test_an_untraceable_pending_finding_is_never_recorded_as_advice(project: Path) -> None:
-    # PR 86 gate follow-up: a verify packet written before block positions were kept cannot
-    # tell which block a reordered index named, so a finding that would be advice on a settled,
-    # unchanged block stays open instead.
+    # PR 86 gate follow-up: a verify packet written before block keys were kept cannot tell
+    # which block a reordered index named, so a finding that would be advice on a settled,
+    # unchanged block is dropped and its check asked again, never stored as advice.
     path = content_file(project, "study")
     document = json.loads(path.read_bytes())
     blocks = document["units"][0]["blocks"]
@@ -1591,7 +1595,7 @@ def test_an_untraceable_pending_finding_is_never_recorded_as_advice(project: Pat
     name = project / opened["packets"][index]["path"]
     stored = json.loads(name.read_text(encoding="utf-8"))
     for stored_entry in stored["items"]:
-        del stored_entry["positions"]
+        del stored_entry["block_keys"]
     name.write_text(json.dumps(stored), encoding="utf-8")
     document = json.loads(path.read_bytes())
     blocks = document["units"][0]["blocks"]
@@ -1600,31 +1604,48 @@ def test_an_untraceable_pending_finding_is_never_recorded_as_advice(project: Pat
 
     loop.record(project, response, "fresh")
 
-    (finding,) = [f for f in loop.load(project).record(key).findings if f.check == check]
-    assert (finding.status, finding.block) == ("open", f"blocks:{blocks[0]['key']}")
+    assert [f for f in loop.load(project).record(key).findings if f.check == check] == []
+    assert check in loop.item_tasks(loop.load(project), key)["needs"]
 
 
-def twin_blocks(project: Path) -> tuple[Path, dict, list]:
-    """A study unit whose first two keyed blocks have the same text."""
+# Block keys: named, numeric keys that look like list positions, no keys at all, and a first
+# block keyed "1" before unkeyed blocks, whose second block sits at index 1.
+KEYINGS = {
+    "named": ("block-0", "twin"),
+    "numeric": ("0", "1"),
+    "unkeyed": (None, None),
+    "clash": ("1", None),
+}
+
+
+def twin_blocks(project: Path, keying: str = "named") -> tuple[Path, dict, list]:
+    """A study unit whose first two blocks have the same text."""
     path = content_file(project, "study")
     document = json.loads(path.read_bytes())
     blocks = document["units"][0]["blocks"]
+    first, second = KEYINGS[keying]
     for index, block in enumerate(blocks):
-        block.setdefault("key", f"block-{index}")
-    blocks[1] = json.loads(json.dumps(blocks[0])) | {"key": "twin"}
+        block.pop("key", None)
+        if second is not None:
+            block["key"] = str(index) if keying == "numeric" else f"block-{index}"
+    blocks[0] = blocks[0] | ({"key": first} if first is not None else {})
+    twin = {k: v for k, v in json.loads(json.dumps(blocks[0])).items() if k != "key"}
+    blocks[1] = twin | ({"key": second} if second else {})
     path.write_text(json.dumps(document))
     return path, document, blocks
 
 
-@pytest.mark.parametrize("change", ["delete", "rewrite"])
+@pytest.mark.parametrize("keying", sorted(KEYINGS))
+@pytest.mark.parametrize("change", ["delete", "rewrite", "delete-append"])
 def test_a_pending_finding_on_a_gone_block_never_moves_to_its_twin(
-    project: Path, change: str
+    project: Path, change: str, keying: str
 ) -> None:
     # PR 86 review: once a finding's block was traced by its key, a block deleted or rewritten
     # while the packet waited left the quote to be searched for anywhere, and it was recorded
-    # against the untouched block with the same text. Its checks are asked again instead.
-    path, document, blocks = twin_blocks(project)
-    original = f"blocks:{blocks[0]['key']}"
+    # against the untouched block with the same text. Its checks are asked again instead. Keys
+    # such as "0" and "1" look like list positions, and unkeyed blocks are named by position.
+    path, document, blocks = twin_blocks(project, keying)
+    original = "blocks:" + str(blocks[0].get("key", 0))
     loop.start(project, workspaces=("study",))
     sent = packets(project, loop.next_round(project))
     key, pinned = sent[0]["items"][0]["item"], "correctness.source_match"
@@ -1632,10 +1653,14 @@ def test_a_pending_finding_on_a_gone_block_never_moves_to_its_twin(
     reply = next(i for i in response["items"] if i["item"] == key)
     reply["checks"][pinned]["covers"] = [original]
     assert reply["findings"][0]["location"] == "blocks[0].paragraphs[0]"
-    if change == "delete":
+    # Deleting a block and appending another keeps the list's length, so unkeyed blocks keep
+    # the same names and the twin moves to the gone block's index.
+    if change.startswith("delete"):
         del blocks[0]
     else:
         blocks[0]["paragraphs"] = ["A rewritten paragraph no other block holds."]
+    if change == "delete-append":
+        blocks.append(distinct_block(blocks[-1]))
     path.write_text(json.dumps(document))
 
     loop.record(project, response, "fresh")
@@ -1645,12 +1670,46 @@ def test_a_pending_finding_on_a_gone_block_never_moves_to_its_twin(
     assert pinned not in record.checks
 
 
-def test_a_verify_finding_on_a_deleted_block_is_not_advice_on_its_twin(project: Path) -> None:
+def distinct_block(like: dict) -> dict:
+    """A copy of a block with text no other block holds and no key."""
+    block = {k: v for k, v in json.loads(json.dumps(like)).items() if k != "key"}
+    block["paragraphs"] = ["An appended paragraph no other block holds."]
+    return block
+
+
+def test_editing_a_block_keyed_like_a_later_index_reopens_its_checks(project: Path) -> None:
+    # PR 86 review: a first block keyed "1" and an unkeyed block at index 1 shared one block
+    # name, so the later block's fingerprint hid every edit to the keyed one: its verdicts
+    # stayed current and the gate passed on them.
+    path = content_file(project, "study")
+    document = json.loads(path.read_bytes())
+    for block in document["units"][0]["blocks"]:
+        block.pop("key", None)
+    document["units"][0]["blocks"][0]["key"] = "1"
+    path.write_text(json.dumps(document))
+    loop.start(project, workspaces=("study",))
+    check_all(project)
+    key = "study/" + document["units"][0]["key"]
+    assert loop.item_tasks(loop.load(project), key)["needs"] == []
+
+    edit_first_block(project)
+
+    assert "intuition.reasons" in loop.item_tasks(loop.load(project), key)["needs"]
+
+
+@pytest.mark.parametrize("keying", sorted(KEYINGS))
+def test_a_verify_finding_on_a_deleted_block_is_not_advice_on_its_twin(
+    project: Path, keying: str
+) -> None:
     # PR 86 review: a verify-pass finding on the edited block would be open. Deleting that block
     # while the packet waited moved it to the untouched twin, where its settled check made it
-    # advice and the gate opened nothing. It is dropped and its check is asked again.
-    path, _, blocks = twin_blocks(project)
-    twin = f"blocks:{blocks[1]['key']}"
+    # advice and the gate opened nothing. It is dropped and its check is asked again. Third
+    # gate: keys "0" and "1" looked like positions, so the packet kept no trace of them and the
+    # finding again became advice on the twin; unkeyed twins did the same.
+    path, _, blocks = twin_blocks(project, keying)
+    # The twin's block name once the first block is deleted: unkeyed blocks are renamed by
+    # their new index.
+    twin = "blocks:" + str(blocks[1].get("key", 0))
     loop.start(project, workspaces=("study",))
     for packet in packets(project, loop.next_round(project)):
         loop.record(project, answer(packet), "fresh")
@@ -1685,6 +1744,43 @@ def test_a_verify_finding_on_a_deleted_block_is_not_advice_on_its_twin(project: 
     findings = [f for f in loop.load(project).record(key).findings if f.check == check]
     assert [f for f in findings if f.block == twin] == []
     assert [f for f in findings if f.status == "advice"] == []
+    assert check in loop.item_tasks(loop.load(project), key)["needs"]
+
+
+@pytest.mark.parametrize("append", [False, True], ids=["delete", "delete-append"])
+def test_a_finding_under_verification_stays_open_when_its_block_cannot_be_traced(
+    project: Path, append: bool
+) -> None:
+    # PR 86 third gate: unkeyed blocks are named by position. Deleting the first of two
+    # identical blocks while a verify packet waited left the twin at the finding's index with
+    # the same fingerprint, so the verdict on the gone block was recorded against the twin.
+    # Appending another block as well keeps the list's length, so its keys look unchanged.
+    path, _, _ = twin_blocks(project, "unkeyed")
+    loop.start(project, workspaces=("study",))
+    sent = packets(project, loop.next_round(project))
+    key = sent[0]["items"][0]["item"]
+    for packet in sent:
+        loop.record(project, answer(packet, fail={key: "clarity.one_reading"}), "fresh")
+    assert edit_first_block(project) == key
+    (finding,) = loop.load(project).record(key).findings
+    assert finding.block == "blocks:0"
+    document = json.loads(path.read_bytes())
+    blocks = document["units"][0]["blocks"]
+    blocks[1] = json.loads(json.dumps(blocks[0]))
+    path.write_text(json.dumps(document))
+    loop.change(project, key, finding.id, "fixed")
+    verification = packets(project, loop.verify_round(project))
+    assert [f["id"] for p in verification for e in p["items"] for f in e["verify"]] == [finding.id]
+    del blocks[0]
+    if append:
+        blocks.append(distinct_block(blocks[-1]))
+    path.write_text(json.dumps(document))
+
+    for packet in verification:
+        loop.record(project, answer(packet), "fresh")
+
+    (kept,) = loop.load(project).record(key).findings
+    assert kept.status == "fixed"
 
 
 def test_every_v1_check_is_kept_merged_or_retired_with_a_reason() -> None:

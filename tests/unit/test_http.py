@@ -11,9 +11,9 @@ import pytest
 from filelock import FileLock
 from keyring.backend import KeyringBackend
 
-from tum_mcp.moodle import http_client
+from tum_mcp.moodle import auth, http_client
 from tum_mcp.moodle.auth import Cookie, Session, SessionStore
-from tum_mcp.moodle.config import Paths
+from tum_mcp.moodle.config import Paths, private_write
 from tum_mcp.moodle.errors import MoodleError
 
 
@@ -234,6 +234,9 @@ def test_a_session_change_while_a_call_is_queued_sends_no_request(
     error: str,
 ) -> None:
     store = make_store(tmp_path, monkeypatch)
+    # The change runs on the thread holding the request lock, so logout cannot take that lock
+    # and invalidates the session anyway, like a logout whose wait for the lock ran out.
+    monkeypatch.setattr(auth, "LOGOUT_REQUEST_WAIT", 0.05)
     requests: list[httpx2.Request] = []
     client_class = httpx2.Client
 
@@ -265,3 +268,226 @@ def test_a_session_change_while_a_call_is_queued_sends_no_request(
         with pytest.raises(MoodleError, match=error):
             _ = waiting.result(timeout=5)
     assert requests == []
+
+
+def pdf(_request: httpx2.Request) -> httpx2.Response:
+    return httpx2.Response(200, headers={"Content-Type": "application/pdf"}, content=b"%PDF")
+
+
+def serve(
+    monkeypatch: pytest.MonkeyPatch, handler: Callable[[httpx2.Request], httpx2.Response]
+) -> None:
+    client_class = httpx2.Client
+    monkeypatch.setattr(
+        httpx2,
+        "Client",
+        lambda **kwargs: client_class(transport=httpx2.MockTransport(handler), **kwargs),
+    )
+
+
+@pytest.mark.parametrize("stage", ["address-check", "rate-limit-wait", "redirect"])
+def test_a_logout_during_a_request_stops_its_next_send(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend, stage: str
+) -> None:
+    # Gate review: the sign-in was checked once, before the address check and the rate-limit
+    # wait, so a logout during that wait still sent the request with the old cookie.
+    store = make_store(tmp_path, monkeypatch)
+    # Logout runs on the thread holding the request lock, so it cannot take that lock and
+    # invalidates the session anyway, like a logout whose wait for an in-flight request ran out.
+    monkeypatch.setattr(auth, "LOGOUT_REQUEST_WAIT", 0.05)
+    cookies: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        cookies.append(request.headers.get("cookie", ""))
+        if stage == "redirect" and request.url.path == "/pluginfile.php/1/a.pdf":
+            store.logout()
+            return httpx2.Response(302, headers={"Location": "/pluginfile.php/2/b.pdf"})
+        return pdf(request)
+
+    serve(monkeypatch, handler)
+    if stage == "address-check":
+        monkeypatch.setattr(http_client, "public_address", store.logout)
+    if stage == "rate-limit-wait":
+
+        def log_out_while_waiting(_seconds: float) -> None:
+            store.logout()
+
+        private_write(store.paths.file("last-request"), str(real_time.time()).encode())
+        monkeypatch.setattr(
+            http_client,
+            "time",
+            SimpleNamespace(
+                monotonic=real_time.monotonic, time=real_time.time, sleep=log_out_while_waiting
+            ),
+        )
+    with pytest.raises(MoodleError, match="SESSION_EXPIRED"):
+        _ = http_client.MoodleHTTP(store).get("/pluginfile.php/1/a.pdf")
+    # Only a redirect's first hop, sent before the logout, carried the old cookie.
+    assert cookies == (["MoodleSession=sensitive"] if stage == "redirect" else [])
+
+
+def test_logout_waits_for_the_request_in_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: logout did not coordinate with request start, so it could remove the session
+    # while a request carrying the session's cookie was starting or being sent.
+    store = make_store(tmp_path, monkeypatch)
+    in_flight = threading.Event()
+    release = threading.Event()
+    logout_queued = threading.Event()
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        in_flight.set()
+        assert release.wait(5)
+        return pdf(request)
+
+    def poll(_seconds: float) -> None:
+        logout_queued.set()
+        real_time.sleep(0.001)
+
+    serve(monkeypatch, handler)
+    monkeypatch.setattr(
+        filelock._api,
+        "time",
+        SimpleNamespace(perf_counter=real_time.perf_counter, sleep=poll, time=real_time.time),
+    )
+    generation = store.generation()
+    with ThreadPoolExecutor(2) as pool:
+        download = pool.submit(http_client.MoodleHTTP(store).get, "/pluginfile.php/1/a.pdf")
+        try:
+            assert in_flight.wait(5)
+            logging_out = pool.submit(store.logout)
+            assert logout_queued.wait(5)  # logout waits behind the request lock
+            assert store.generation() == generation
+        finally:
+            release.set()
+        assert download.result(timeout=5).body == b"%PDF"  # it saved its cookie update too
+        logging_out.result(timeout=5)
+    assert store.generation() != generation
+    with pytest.raises(MoodleError, match="AUTH_REQUIRED"):
+        _ = store.load()
+
+
+def test_a_logout_from_elsewhere_during_the_rate_limit_wait_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: a logout from another thread or process while a request sat in its rate-limit
+    # wait queued behind the request lock, so the request still went out with the old cookie.
+    store = make_store(tmp_path, monkeypatch)
+    cookies: list[str] = []
+    waiting = threading.Event()
+    logout_queued = threading.Event()
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        cookies.append(request.headers.get("cookie", ""))
+        return pdf(request)
+
+    def rate_limit_wait(_seconds: float) -> None:
+        waiting.set()
+        assert logout_queued.wait(5)
+
+    def poll(_seconds: float) -> None:
+        logout_queued.set()
+        real_time.sleep(0.001)
+
+    serve(monkeypatch, handler)
+    private_write(store.paths.file("last-request"), str(real_time.time()).encode())
+    monkeypatch.setattr(
+        http_client,
+        "time",
+        SimpleNamespace(monotonic=real_time.monotonic, time=real_time.time, sleep=rate_limit_wait),
+    )
+    monkeypatch.setattr(
+        filelock._api,
+        "time",
+        SimpleNamespace(perf_counter=real_time.perf_counter, sleep=poll, time=real_time.time),
+    )
+    with ThreadPoolExecutor(2) as pool:
+        download = pool.submit(http_client.MoodleHTTP(store).get, "/pluginfile.php/1/a.pdf")
+        assert waiting.wait(5)
+        logging_out = pool.submit(store.logout)
+        with pytest.raises(MoodleError, match="SESSION_EXPIRED"):
+            _ = download.result(timeout=5)
+        logging_out.result(timeout=5)
+    assert cookies == []
+    with pytest.raises(MoodleError, match="AUTH_REQUIRED"):
+        _ = store.load()
+
+
+def test_a_waiting_logout_stops_queued_calls_and_waits_only_for_the_one_in_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: logout competed with queued and back-to-back calls for the request lock, so
+    # they kept sending the old cookie after the logout was requested and delayed it up to 90 s.
+    store = make_store(tmp_path, monkeypatch)
+    cookies: list[str] = []
+    in_flight = threading.Event()
+    release = threading.Event()
+    lock_waiters: set[str] = set()
+    guard = threading.Lock()
+    queued = 3
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        cookies.append(request.headers.get("cookie", ""))
+        in_flight.set()
+        assert release.wait(5)
+        return pdf(request)
+
+    def poll(_seconds: float) -> None:
+        name = threading.current_thread().name
+        with guard:
+            lock_waiters.add(name)
+        # Queued calls retry the lock sooner than logout, as a back-to-back caller takes it
+        # back at once: without priority, logout would always lose to them.
+        real_time.sleep(0.05 if name == "logout" else 0.001)
+
+    rate_limit_waits: list[float] = []
+    serve(monkeypatch, handler)
+    monkeypatch.setattr(
+        http_client,
+        "time",
+        SimpleNamespace(
+            monotonic=real_time.monotonic, time=real_time.time, sleep=rate_limit_waits.append
+        ),
+    )
+    monkeypatch.setattr(
+        filelock._api,
+        "time",
+        SimpleNamespace(perf_counter=real_time.perf_counter, sleep=poll, time=real_time.time),
+    )
+
+    def queued_waiters() -> int:
+        with guard:
+            return len(lock_waiters - {"logout"})
+
+    with ThreadPoolExecutor(queued + 1) as pool:
+        first = pool.submit(http_client.MoodleHTTP(store).get, "/pluginfile.php/0/a.pdf")
+        try:
+            assert in_flight.wait(5)
+            calls = [
+                pool.submit(http_client.MoodleHTTP(store).get, f"/pluginfile.php/{i}/a.pdf")
+                for i in range(1, queued + 1)
+            ]
+            deadline = real_time.monotonic() + 5
+            while queued_waiters() < queued and real_time.monotonic() < deadline:
+                real_time.sleep(0.001)
+            assert queued_waiters() == queued
+            logging_out = threading.Thread(target=store.logout, name="logout")
+            logging_out.start()
+            while "logout" not in lock_waiters and real_time.monotonic() < deadline:
+                real_time.sleep(0.001)
+            assert "logout" in lock_waiters
+        finally:
+            release.set()
+        assert first.result(timeout=5).body == b"%PDF"
+        for call in calls:
+            with pytest.raises(MoodleError, match="SESSION_EXPIRED|AUTH_REQUIRED"):
+                _ = call.result(timeout=5)
+        logging_out.join(timeout=5)
+        assert not logging_out.is_alive()
+    assert cookies == ["MoodleSession=sensitive"]  # only the request already in flight
+    # Queued calls stopped as soon as they got the lock, without first holding it through a
+    # rate-limit wait (up to 1 s each) while logout waited.
+    assert rate_limit_waits == []
+    with pytest.raises(MoodleError, match="AUTH_REQUIRED"):
+        _ = store.load()

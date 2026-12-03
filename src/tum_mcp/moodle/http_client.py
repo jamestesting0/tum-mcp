@@ -9,7 +9,7 @@ from typing import Literal
 from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 
 import httpx2
-from filelock import FileLock, Timeout
+from filelock import Timeout
 from pydantic import JsonValue, TypeAdapter
 
 from tum_mcp.moodle.auth import Cookie, Session, SessionStore
@@ -130,7 +130,7 @@ class MoodleHTTP:
         try:
             # Requests run one at a time, so this wait is queueing behind parallel calls, not an
             # outage. It is bounded because each waiter holds a shared MCP worker thread.
-            with FileLock(self.store.paths.file("requests.lock"), timeout=600):
+            with self.store.requests_lock(timeout=600):
                 # Load only once it is this call's turn: a logout while it was queued must stop
                 # it before any request carries the old cookies.
                 session = self.store.load()
@@ -182,6 +182,10 @@ class MoodleHTTP:
     ) -> Download:
         for _hop in range(6):
             self._rate_limit()
+            # A logout may have started during the address check, the rate-limit wait or the
+            # previous hop: send nothing after it.
+            if not self.store.current(self.generation):
+                raise MoodleError(ErrorCode.SESSION_EXPIRED, "The session was disconnected.")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise MoodleError(ErrorCode.OFFLINE, "Moodle request exceeded its time limit.")

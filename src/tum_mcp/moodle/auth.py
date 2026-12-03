@@ -6,7 +6,7 @@ from typing import Final, Literal, assert_never
 from uuid import uuid4
 
 from cryptography.fernet import Fernet, InvalidToken
-from filelock import FileLock
+from filelock import FileLock, Timeout
 from keyring.backend import KeyringBackend
 from keyring.errors import KeyringError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -17,6 +17,8 @@ from tum_mcp.moodle.platforms import System, system
 from tum_mcp.moodle.secret_files import local_cipher, secure_directory
 
 KEYCHAIN_SERVICE: Final = "tum-moodle-integration"
+# Logout waits this long for an in-flight Moodle request: longer than one request's 60 s limit.
+LOGOUT_REQUEST_WAIT = 90.0
 
 
 def system_keyring() -> KeyringBackend:
@@ -139,7 +141,17 @@ class SessionStore:
                 raise MoodleError(ErrorCode.SESSION_EXPIRED, "Reconnect to TUM Moodle.") from None
             if session.generation != self.generation():
                 raise MoodleError(ErrorCode.SESSION_EXPIRED, "Reconnect to TUM Moodle.")
+            if self._logging_out(session.generation):
+                raise MoodleError(ErrorCode.SESSION_EXPIRED, "The session was disconnected.")
             return session
+
+    def current(self, generation: str) -> bool:
+        """Whether requests may still be sent for this sign-in."""
+        return generation == self.generation() and not self._logging_out(generation)
+
+    def _logging_out(self, generation: str) -> bool:
+        path = self.file("logout-pending")
+        return path.exists() and path.read_text().strip() == generation
 
     def save(self, session: Session) -> None:
         with self.lock:
@@ -150,12 +162,35 @@ class SessionStore:
                 self._cipher(create=True).encrypt(session.model_dump_json().encode()),
             )
 
+    def requests_lock(self, timeout: float) -> FileLock:
+        """Held while a Moodle request is sent, across processes, so requests run one at a time."""
+        return FileLock(self.paths.file("requests.lock"), timeout=timeout)
+
     def logout(self) -> None:
+        # First stop every call that has not sent its request yet: queued calls and later sends
+        # see this marker and give up the request lock. A marker left by a crashed logout stops
+        # matching at the next sign-in, which changes the generation.
+        with self.lock:
+            private_write(self.file("logout-pending"), self.generation().encode())
+        # Then wait only for the request in flight, so none is sent with the session this
+        # removes. If the wait runs out, remove it anyway: every send rechecks the sign-in.
+        request = self.requests_lock(LOGOUT_REQUEST_WAIT)
+        try:
+            _ = request.acquire()
+        except Timeout:
+            pass
+        try:
+            self._remove()
+        finally:
+            request.release()
+
+    def _remove(self) -> None:
         with self.lock:
             self.file("session.verification.json").unlink(missing_ok=True)
             private_write(self.file("generation"), uuid4().hex.encode())
             self.file("session.enc").unlink(missing_ok=True)
             self.file("login.json").unlink(missing_ok=True)
+            self.file("logout-pending").unlink(missing_ok=True)
 
     def progress(self) -> LoginProgress | None:
         path = self.file("login.json")

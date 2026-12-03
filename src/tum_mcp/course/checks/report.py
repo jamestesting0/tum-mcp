@@ -2045,8 +2045,9 @@ def quality_flags(
             flag(
                 unit.key,
                 "long_lesson",
-                f"{unit.minutes} stated minutes, over {LONG_LESSON_MINUTES}. Split the lesson "
-                "by topic.",
+                f"{unit.minutes} stated minutes, over {LONG_LESSON_MINUTES}. A duration is a "
+                "signal, not a verdict: check whether the lesson holds more than one topic, or "
+                "correct the stated minutes.",
             )
         summary = _normalized(unit.summary)
         if any(_normalized(objective.text) == summary for objective in unit.objectives):

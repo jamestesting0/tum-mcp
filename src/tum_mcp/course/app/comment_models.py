@@ -9,6 +9,10 @@ from tum_mcp.course.project.models import Digest, Key
 from tum_mcp.settings import Frozen
 
 NoteText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+# How an anchor's section or numbered field was cut: 2 when a definition titled apart from its
+# term opens a section of its own. Anchors saved before that rule have 1, the default; the page
+# may carry only those across that split.
+AnchorVersion = Literal[1, 2]
 
 
 class Anchor(Frozen):
@@ -22,6 +26,7 @@ class Anchor(Frozen):
     quote: str = Field(min_length=1, max_length=2000)
     prefix: str = Field(default="", max_length=80)
     suffix: str = Field(default="", max_length=80)
+    version: AnchorVersion = 1
 
     @model_validator(mode="after")
     def activity_target(self) -> "Anchor":
@@ -63,6 +68,7 @@ class ExerciseAnchor(Frozen):
     quote: str = Field(min_length=1, max_length=2000)
     prefix: str = Field(default="", max_length=80)
     suffix: str = Field(default="", max_length=80)
+    version: AnchorVersion = 1
 
 
 class ExamAnchor(Frozen):
@@ -77,6 +83,7 @@ class ExamAnchor(Frozen):
     quote: str = Field(min_length=1, max_length=2000)
     prefix: str = Field(default="", max_length=80)
     suffix: str = Field(default="", max_length=80)
+    version: AnchorVersion = 1
 
 
 class LectureAnchor(Frozen):

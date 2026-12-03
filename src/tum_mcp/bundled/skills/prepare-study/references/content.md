@@ -19,8 +19,8 @@ sentences on what the course covers and where to start.
 Units carry key, label, title, summary, minutes, objectives, sources, blocks,
 flashcards and questions. `minutes` is the honest study time: `study report` raises a signal to
 inspect under 30 words of teaching prose and maths per minute, not counting code or drawings
-(`thin_for_minutes`), and flags more than 90 minutes (`long_lesson`, split the lesson by
-topic). Sources pair an inventory resource key with its exact current SHA-256 from state,
+(`thin_for_minutes`), and flags more than 90 minutes (`long_lesson`: check whether the lesson
+holds more than one topic). Sources pair an inventory resource key with its exact current SHA-256 from state,
 and every citation uses a declared key. Keep source titles short and locators precise;
 students see them in a compact sources list.
 Group units with `path` so the outline folds them: one label per unit naming the

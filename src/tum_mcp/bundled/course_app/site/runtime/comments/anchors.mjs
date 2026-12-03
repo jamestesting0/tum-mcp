@@ -1,6 +1,6 @@
 // Quote selectors use literal text and context, never HTML or guessed fuzzy matches.
 import data from '../../data.mjs';
-import { studyText, SECTION_HEADING, plainText } from '../shell/dom.mjs';
+import { studyText, SECTION_HEADING, plainText, opensSection } from '../shell/dom.mjs';
 // KaTeX's visible layer is aria-hidden (its MathML copy is spoken), yet it is what readers select.
 const excluded = 'button:not(.flashcard),input,textarea,select,svg:not(.katex *),.source-note,.lecture-thumb,.lecture-when,.lecture-coverage,[data-comment-ui],[hidden],[aria-hidden="true"]:not(.katex-html)';
 export function annotate(element, unit, item, view, field) {
@@ -11,12 +11,27 @@ export function annotate(element, unit, item, view, field) {
 export function annotateExercise(element, group, exercise, field, step = '') {
   Object.assign(element.dataset, { commentTarget: 'exercises', setKey: group.key,
     exerciseKey: exercise.key, exerciseRevision: exercise.revision, stepKey: step, field });
-  return element;
+  return markSplit(element);
 }
 export function annotateExam(element, item, revision, field) {
   Object.assign(element.dataset, { commentTarget: 'exam', examItem: item, examRevision: revision, field });
+  return markSplit(element);
+}
+// Marks a numbered reading passage that only the titled-definition rule made a section: a
+// definition opens it after the reading's first block. Before that rule a definition joined
+// the section above. This is read as the reading renders it, before an exercise puts a
+// question label in front or removes its project section. The numbers are already set, and
+// those changes would hide the mark.
+function markSplit(element) {
+  const section = element.parentElement;
+  if (element.matches('.reading-material') && section?.matches('.read-section') && section.dataset.blockIndex !== '0' &&
+    [...element.children].find(child => !child.matches('.section-heading'))?.matches('dl.definitions')) element.dataset.splitOff = '';
   return element;
 }
+// Anchors saved by this build carry version 2: their section, or numbered field, is cut where a
+// definition titled apart from its term opens a section of its own, so they never move. One
+// without it was saved before that rule and may be carried across that split only.
+const VERSION = 2;
 function before(text, at) {
   let start = Math.max(0, at - 80);
   if (text.charCodeAt(start) >= 0xDC00 && text.charCodeAt(start) <= 0xDFFF) start++;
@@ -71,12 +86,12 @@ export function selectedPassage(root, unit, given = null) {
     item_key: material.dataset.itemKey, block_key: material.dataset.blockKey,
     semantic_revision: material.dataset.exploreRevision, quote,
     prefix: before(index.text, first), suffix: after(index.text, last) }, rect: range.getBoundingClientRect() };
-  if (view === 'exercises') return { anchor: { workspace: 'exercises', view,
+  if (view === 'exercises') return { anchor: { workspace: 'exercises', view, version: VERSION,
     set_key: material.dataset.setKey, exercise_key: material.dataset.exerciseKey,
     exercise_revision: material.dataset.exerciseRevision, step_key: material.dataset.stepKey || null,
     field: material.dataset.field, block_title: unit.title, quote,
     prefix: before(index.text, first), suffix: after(index.text, last) }, rect: range.getBoundingClientRect() };
-  if (view === 'exam') return { anchor: { workspace: 'exam', view, item_key: material.dataset.examItem,
+  if (view === 'exam') return { anchor: { workspace: 'exam', view, version: VERSION, item_key: material.dataset.examItem,
     item_revision: material.dataset.examRevision, field: material.dataset.field, block_title: unit.title, quote,
     prefix: before(index.text, first), suffix: after(index.text, last) }, rect: range.getBoundingClientRect() };
   if (view === 'lectures') return { anchor: { view, lecture_key: unit.key, section_key: material.dataset.lectureSection, semantic_revision: unit.revision, quote, prefix: before(index.text, first), suffix: after(index.text, last) }, rect: range.getBoundingClientRect() };
@@ -84,7 +99,7 @@ export function selectedPassage(root, unit, given = null) {
     unit_revision: material.dataset.unitRevision || unit.revision, block_index: 0,
     block_title: view === 'content' ? unit.blocks[Number(section.dataset.blockIndex)].title || unit.title : view === 'flashcards' ? 'Flashcards' : 'Practice',
     quote, prefix: before(index.text, first), suffix: after(index.text, last) };
-  if (view === 'content') anchor.block_index = Number(section.dataset.blockIndex);
+  if (view === 'content') Object.assign(anchor, { block_index: Number(section.dataset.blockIndex), version: VERSION });
   else { anchor.item_key = material.dataset.itemKey; anchor.field = material.dataset.field; }
   return {
     anchor,
@@ -132,14 +147,11 @@ function bodyStart(item, text) {
   while (text[at] === ' ') at++;
   return at;
 }
-// The quote's matches in another passage whose context agrees with the saved one as far as
-// that passage reaches, with the context cut where its heading or its end now stands. The same
-// words recur across problems, so the agreeing context must hold a word of its own: the quote
-// alone never shows that this passage is the one the comment was written on. The cut-off part
-// must still be on the page where a split put it, the prefix's head in the text read just before
-// this passage (`precedes`) and the suffix's tail just after it (`follows`): parallel problems
-// share wording under different headings, and a saved heading that still stands over another
-// passage says the comment was written there, not here.
+// The quote's matches in passage `item` whose context agrees with the saved one as far as that
+// passage reaches, with the context cut where its heading or its end now stands. The same words
+// recur across problems, so the agreeing context must hold a word of its own, and the part cut
+// off must stand where the split put it: the prefix's head in the text read just before this
+// passage (`precedes`) and the suffix's tail just after it (`follows`).
 function corroborated(item, text, anchor, precedes, follows) {
   const start = bodyStart(item, text), matches = [];
   for (let at = text.indexOf(anchor.quote); at !== -1; at = text.indexOf(anchor.quote, at + 1)) {
@@ -152,38 +164,44 @@ function corroborated(item, text, anchor, precedes, follows) {
   }
   return matches;
 }
-// Rendering can move a passage out of the section, or the numbered field, its anchor names: a
-// definition titled apart from its term opens a section of its own and takes the blocks after
-// it. The passage is then looked for in the item's other passages of that kind (`kin`, in page
-// order) by its corroborating context, and a single match carries the comment over. A passage
-// that stayed keeps its place when its context now ends at the split.
+// Where the passage `kin[at]` (the item's passages of one kind, in page order) now shows an
+// anchor's quote. An anchor of this build stays in its own passage. One saved before a definition
+// titled apart from its term opened a section of its own may have had its passage moved by that
+// split. Such an anchor is looked for only in the span its saved section covered then: that
+// section and the ones right after it that such a definition opens (`joins(k)` says whether
+// kin[k] is one). Any other section was one of its own before the rule too, so nothing there
+// shows a move. In that span the saved context must agree, with any part cut off read on
+// through the span, and the comment is carried over only when exactly one match agrees. That
+// includes a match left in the saved section whose context now ends at the split.
 // Deleting is irreversible, so a comment is gone only when its own field is shown and no kin
 // passage holds the quote, even read from one passage on through the later ones without the
 // headings such a split put inside it; anything else leaves the comment unplaced, as saved.
-function relocate(material, kin, anchor, indexOf) {
-  const holds = item => words(indexOf(item).text).includes(words(anchor.quote));
-  if (material && holds(material)) {
-    if (offsets(indexOf(material).text, anchor).length) return { material, context: anchor };
-    const fits = clipped(indexOf(material).text, anchor);
-    return { material, context: fits.length === 1 ? fits[0] : anchor };
-  }
+function relocate(kin, at, anchor, indexOf, joins) {
+  const material = kin[at], legacy = anchor.version !== VERSION;
+  if (!material) return null;
+  const holds = item => words(indexOf(item).text).includes(words(anchor.quote)), own = holds(material);
+  if (own && (!legacy || offsets(indexOf(material).text, anchor).length)) return { material, context: anchor };
   const quote = bare(anchor.quote), texts = kin.map(item => bare(indexOf(item).text));
   // A section heading is the first thing in its passage, so its text is where the body starts.
   // A quote may begin in any passage, its heading included, and run on through later bodies.
-  const bodies = kin.map((item, at) => {
+  const bodies = kin.map((item, k) => {
     const heading = item.querySelector(':scope > .section-heading');
-    return heading ? texts[at].slice(bare(textIndex(heading).text).length) : texts[at];
+    return heading ? texts[k].slice(bare(textIndex(heading).text).length) : texts[k];
   });
-  // The text a split left around passage `at`, read the same way: before it, one passage whole
-  // and the bodies after it; after it, the later bodies.
-  const precedes = at => cut => !bare(cut) ||
-    texts.slice(0, at).some((text, from) => (text + bodies.slice(from + 1, at).join('')).endsWith(bare(cut)));
-  const follows = at => cut => bodies.slice(at + 1).join('').startsWith(bare(cut));
-  const hits = kin.flatMap((item, at) => item === material || !holds(item) ? [] :
-    corroborated(item, indexOf(item).text, anchor, precedes(at), follows(at)).map(context => ({ material: item, context })));
-  if (hits.length === 1) return hits[0];
-  if (!material || hits.length) return null;
-  const kept = texts.some((text, at) => (text + bodies.slice(at + 1).join('')).includes(quote));
+  if (legacy) {
+    let end = at + 1;
+    while (end < kin.length && joins(end)) end++;
+    // The saved section read as before the split: its own text, then the split-off bodies.
+    const precedes = k => cut => (texts[at] + bodies.slice(at + 1, k).join('')).endsWith(bare(cut));
+    const follows = k => cut => bodies.slice(k + 1, end).join('').startsWith(bare(cut));
+    const hits = kin.slice(at + 1, end).flatMap((item, i) => !holds(item) ? [] :
+      corroborated(item, indexOf(item).text, anchor, precedes(at + 1 + i), follows(at + 1 + i)).map(context => ({ material: item, context })));
+    const fits = own ? clipped(indexOf(material).text, anchor).map(context => ({ material, context })) : [];
+    const found = [...fits, ...hits];
+    if (found.length === 1) return found[0];
+    if (found.length || own) return null;
+  }
+  const kept = texts.some((text, k) => (text + bodies.slice(k + 1).join('')).includes(quote));
   return kept || texts.join('').includes(quote) ? null : { gone: true };
 }
 export function locatePassage(root, unit, anchor, indexes = new Map()) {
@@ -209,21 +227,39 @@ export function locatePassage(root, unit, anchor, indexes = new Map()) {
     const owns = view === 'exam' ? item => item.dataset.examItem === anchor.item_key
       : item => item.dataset.exerciseKey === anchor.exercise_key && item.dataset.setKey === anchor.set_key &&
         (item.dataset.stepKey || null) === anchor.step_key;
-    const kind = field => /(?:^|:)(?:statement|block|solution-note):\d+$/.test(field) ? field.replace(/\d+$/, '') : field;
-    const kin = [...root.querySelectorAll(`[data-comment-target="${view}"]`)].filter(item =>
-      owns(item) && kind(item.dataset.field) === kind(anchor.field) && !item.closest('[hidden],[aria-hidden="true"]'));
-    const placed = relocate(kin.find(item => item.dataset.field === anchor.field), kin, anchor, indexOf);
+    const numbered = /(?:^|:)(?:statement|block|solution-note):(\d+)$/, kind = field => numbered.test(field) ? field.replace(/\d+$/, '') : field;
+    const all = [...root.querySelectorAll(`[data-comment-target="${view}"]`)].filter(item =>
+      owns(item) && kind(item.dataset.field) === kind(anchor.field));
+    const kin = all.filter(item => !item.closest('[hidden],[aria-hidden="true"]'));
+    // Numbers are set as the reading renders, so one a section later taken off the page (a
+    // coding exercise's project) stays unused. A saved number counts the sections of its time,
+    // which had none split off: a passage's old number is its own less the split-off ones before it.
+    const number = item => Number(numbered.exec(item.dataset.field)?.[1]), split = item => 'splitOff' in item.dataset;
+    const old = item => number(item) - all.filter(other => split(other) && number(other) < number(item)).length;
+    const saved = anchor.version === VERSION || !numbered.test(anchor.field) ? kin.findIndex(item => item.dataset.field === anchor.field)
+      : kin.findIndex(item => !split(item) && old(item) === Number(numbered.exec(anchor.field)[1]));
+    const joins = k => split(kin[k]) && number(kin[k]) === number(kin[k - 1]) + 1;
+    const placed = relocate(kin, saved, anchor, indexOf, joins);
     if (!placed?.material) return placed;
     ({ material, context } = placed); section = material;
   } else if (view === 'content') {
     const sections = [...root.querySelectorAll('[data-block-index]')]; section = sections[anchor.block_index];
-    if (!section || (unit.blocks[Number(section.dataset.blockIndex)].title || unit.title) !== anchor.block_title) {
-      const matching = sections.filter(item => (unit.blocks[Number(item.dataset.blockIndex)].title || unit.title) === anchor.block_title);
+    const passages = sections.map(item => item.querySelector('.reading-material')).filter(Boolean);
+    // A section split off by the titled-definition rule: a definition titled apart from its
+    // term opens it after the first block. It did not exist when a legacy anchor was saved.
+    const split = item => {
+      const index = Number(item.dataset.blockIndex), block = unit.blocks[index];
+      return index > 0 && block.kind === 'definition' && opensSection(block);
+    };
+    const named = item => (unit.blocks[Number(item.dataset.blockIndex)].title || unit.title) === anchor.block_title &&
+      (anchor.version === VERSION || !split(item));
+    if (!section || !named(section)) {
+      const matching = sections.filter(named);
       if (matching.length !== 1) return null;
       [section] = matching;
     }
-    const passages = sections.map(item => item.querySelector('.reading-material')).filter(Boolean);
-    const placed = relocate(section.querySelector('.reading-material'), passages, anchor, indexOf);
+    const placed = relocate(passages, passages.indexOf(section.querySelector('.reading-material')), anchor, indexOf,
+      k => split(passages[k].parentElement));
     if (!placed?.material) return placed;
     ({ material, context } = placed); section = material.closest('[data-block-index]');
   } else {
