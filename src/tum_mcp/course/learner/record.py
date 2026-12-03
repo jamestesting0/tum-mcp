@@ -1,8 +1,8 @@
 """Dated learning events tied to course items, and the short brief computed from them.
 
 The record holds observations (attempts, mistakes with the course rule that corrects them,
-the next plan), never chat text or inferred ability. Consent is given once, at the course's
-first setup; while it is off nothing is written.
+the next plan), never chat text or inferred ability. It starts off at setup and turns on only
+when the student asks; while it is off nothing is written.
 """
 
 import json
@@ -38,7 +38,7 @@ class Consent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     state: Literal["on", "off"]
     decided: date
-    via: Literal["setup", "command"]
+    via: Literal["setup", "command", "default"]
 
 
 class Event(BaseModel):
@@ -71,7 +71,9 @@ def consent(root: Path) -> str:
     return Consent.model_validate_json(path.read_bytes()).state if path.is_file() else "off"
 
 
-def set_consent(root: Path, state: Literal["on", "off"], via: Literal["setup", "command"]) -> dict:
+def set_consent(
+    root: Path, state: Literal["on", "off"], via: Literal["setup", "command", "default"]
+) -> dict:
     path = _consent_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     value = Consent(state=state, decided=date.today(), via=via)

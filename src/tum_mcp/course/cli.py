@@ -88,7 +88,9 @@ def init(
     snapshot: Annotated[Path, typer.Option(help="Validated source snapshot JSON.")],
     learner: Annotated[
         Literal["on", "off"] | None,
-        typer.Option(help="The student's one-time answer: keep a private learning record?"),
+        typer.Option(
+            help="Only when the student asked: keep a private learning record? Default off."
+        ),
     ] = None,
 ) -> None:
     """Bind one chosen course and initialize its local study inventory."""
@@ -97,15 +99,13 @@ def init(
 
     if not course.strip():
         raise CampusError(Code.ACTION_REQUIRED, "An explicit course input is required.")
-    if learner is None and not decided(project.expanduser().resolve()):
-        raise CampusError(
-            Code.ACTION_REQUIRED,
-            "Ask the student once whether to keep a private learning record for this course "
-            "(attempts and mistakes, never chat text), then pass --learner on or --learner off.",
-        )
+    root = project.expanduser().resolve()
     report = sync(project, snapshot, course_input=course)
-    if learner is not None and not report.conflicts:
-        set_consent(project.expanduser().resolve(), learner, "setup")
+    if not report.conflicts:
+        if learner is not None:
+            set_consent(root, learner, "setup")
+        elif not decided(root):
+            set_consent(root, "off", "default")
     typer.echo(json.dumps(asdict(report), indent=2))
     if report.conflicts:
         raise typer.Exit(2)

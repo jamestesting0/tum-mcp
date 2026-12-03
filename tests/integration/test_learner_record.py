@@ -122,15 +122,32 @@ def test_cli_records_and_shows_what_the_student_asks_about(course: Path):
     assert runner.invoke(app, [*base, "forget", str(course)]).exit_code != 0
 
 
-def test_study_init_requires_the_one_time_setup_answer_before_binding(tmp_path: Path):
+def init_command(root: Path) -> list[str]:
     example = Path(__file__).parents[1] / "fixtures/course_app"
-    root = tmp_path / "new"
     command = ["study", "init", str(root), "--course", "Algorithms & Graphs"]
-    command += ["--snapshot", str(example / "snapshot.json")]
-    result = CliRunner().invoke(app, command)
-    assert result.exit_code != 0 and "learning record" in str(result.exception)
-    assert not (root / ".tum-mcp/state.json").exists()
-    assert CliRunner().invoke(app, [*command, "--learner", "on"]).exit_code == 0
-    assert record.consent(root) == "on"
+    return [*command, "--snapshot", str(example / "snapshot.json")]
+
+
+def test_study_init_without_an_answer_binds_with_the_record_off_until_the_student_asks(
+    tmp_path: Path,
+):
+    # F8: init used to demand a setup answer, and an agent answered "on" by inference.
+    root = tmp_path / "new"
+    result = CliRunner().invoke(app, init_command(root))
+    assert result.exit_code == 0, result.output
+    assert record.decided(root) and record.consent(root) == "off"
     inspected = json.loads(CliRunner().invoke(app, ["study", "inspect", str(root)]).output)
-    assert inspected["learner"] == "on" and "course_memory" not in inspected
+    assert inspected["learner"] == "off" and "course_memory" not in inspected
+    assert CliRunner().invoke(app, ["study", "learner", "enable", str(root)]).exit_code == 0
+    assert record.consent(root) == "on"
+
+
+def test_a_decided_record_survives_later_init_and_sync_without_an_answer(tmp_path: Path):
+    root = tmp_path / "new"
+    command = init_command(root)
+    assert CliRunner().invoke(app, [*command, "--learner", "on"]).exit_code == 0
+    assert CliRunner().invoke(app, command).exit_code == 0
+    assert CliRunner().invoke(app, ["study", "sync", str(root), *command[-2:]]).exit_code == 0
+    assert record.consent(root) == "on"
+    assert CliRunner().invoke(app, [*command, "--learner", "off"]).exit_code == 0
+    assert record.consent(root) == "off"

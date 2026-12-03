@@ -193,6 +193,26 @@ export function formulaParts(latex) {
   return parts;
 }
 
+// Relations set apart by a top-level \quad or \qquad, such as "D_i = d_i - a_i, \qquad R_i = f_i - a_i".
+// A fitted formula keeps each on one line, shrunk to fit when it alone is too wide (math-fit.mjs).
+// Only braces, \left...\right
+// and environments nest here: a bar-delimited ket such as \lvert0\rangle never hides a separator.
+function relationParts(latex) {
+  const parts = []; let start = 0, depth = 0;
+  for (const { 0: token, index } of latex.matchAll(/\\(?:[A-Za-z]+|.)|./gs)) {
+    if (/^(?:\{|\\left|\\begin)$/.test(token)) depth++;
+    else if (/^(?:\}|\\right|\\end)$/.test(token)) depth--;
+    if (depth || index < start || !/^\\q?quad$/.test(token)) continue;
+    const space = latex.slice(index).match(SPACING)[0], text = latex.slice(start, index).trim();
+    if (text) parts.push({ latex: text, gap: /qquad/.test(space) ? 'qquad' : 'quad' });
+    start = index + space.length;
+  }
+  const last = latex.slice(start).trim();
+  if (last) parts.push({ latex: last, gap: null });
+  else if (parts.length) parts.at(-1).gap = null;
+  return parts;
+}
+
 // Relations a derivation line aligns on.
 const RELATIONS = new Set(['\\Longleftrightarrow', '\\Longrightarrow', '\\longrightarrow', '\\longmapsto', '\\Leftrightarrow', '\\Rightarrow', '\\rightarrow', '\\mapsto', '\\implies', '\\coloneqq', '\\cong', '\\simeq', '\\approx', '\\propto', '\\equiv', '\\leq', '\\geq', '\\neq', '\\iff', '\\sim', '\\subseteq', '\\supseteq', '\\subset', '\\supset', '\\leftarrow', '\\Leftarrow', '\\gets', '\\models', '\\vdash', '\\vDash', '\\ne', '\\le', '\\ge', '\\to', '=', '<', '>']);
 // A line's LaTeX split at its first top-level relation, so every line of a derivation aligns
@@ -230,7 +250,7 @@ export function inlineExpression(latex, mathml = null) {
 // Mathematics is typeset by KaTeX (vendored, MIT), as in Notion: TeX fonts, spacing, radicals
 // and text-size inline matrices. Only LaTeX the build already validated reaches it, with
 // trust off. `display` sets display style in KaTeX's inline layout. Display equations break
-// between the parts from formulaParts. KaTeX keeps a MathML copy for screen readers; its LaTeX annotation is
+// between the parts from formulaParts, or only between relations from relationParts. KaTeX keeps a MathML copy for screen readers; its LaTeX annotation is
 // dropped so the page text stays the mathematics. When KaTeX is missing or rejects the
 // input, the build's MathML is shown.
 export function texElement(latex, { display = false, mathml = null, symbols = null, seen = new Set() } = {}) {
@@ -239,10 +259,14 @@ export function texElement(latex, { display = false, mathml = null, symbols = nu
     const span = document.createElement('span');
     span.className = display ? 'tex tex-display' : 'tex';
     try {
-      // Keep authored display breaks as well as KaTeX's break opportunities within a part.
-      const parts = display ? formulaParts(latex) : [{ latex, gap: null }];
+      // Keep authored display breaks as well as KaTeX's break opportunities within a part;
+      // separate relations break only between each other.
+      const relations = display ? relationParts(latex) : [], related = relations.length > 1;
+      const parts = related ? relations : display ? formulaParts(latex) : [{ latex, gap: null }];
       for (const part of parts) {
-        span.append(typeset(katex, part.latex, display, symbols, seen));
+        const piece = typeset(katex, part.latex, display, symbols, seen);
+        if (related) piece.classList.add('relation');
+        span.append(piece);
         // A real space is the break opportunity; it vanishes at a line end, so a wrapped part
         // starts flush. Its width keeps the authored \quad or \qquad.
         if (part.gap) { const gap = document.createElement('span'); gap.className = `tex-gap ${part.gap}`; gap.textContent = ' '; span.append(gap); }

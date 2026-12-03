@@ -1,6 +1,6 @@
 import data from '../../data.mjs';
 import { drawGrids } from '../visuals/grid.mjs';
-import { node, studyText, append, sourcesNote, plainText, toggletip, answerMark } from '../shell/dom.mjs';
+import { node, studyText, append, sourcesNote, plainText, toggletip, answerMark, opensSection } from '../shell/dom.mjs';
 import { iconButton, iconGlyph, arrowPaging, cycleIndex } from '../shell/navigation.mjs';
 import { renderPlot } from '../visuals/plot.mjs';
 import { renderCode, codeHead, languageName, lineSet, markLines } from './code.mjs';
@@ -116,7 +116,7 @@ function codeBlock(block) {
 
 // The heading element for a titled block: level 1 sits one below the enclosing heading.
 export const headingTag = (block, depth = 1) => `h${Math.min(6, (block.level || 1) + depth)}`;
-const continues = block => block.kind === 'definition' || !block.title;
+const continues = block => !opensSection(block);
 
 // A titled block opens a section at its level. A term or an untitled block continues the
 // section above, under that heading and its citation; one that opens the passage shares an
@@ -144,14 +144,14 @@ export function renderReading(unit, { depth = 1, withVideo = true, inherited = [
       continue;
     }
     const section = node('section', 'read-section'); section.dataset.blockIndex = String(index);
-    section.dataset.level = String(block.title ? block.level || 1 : 1);
+    section.dataset.level = String(opensSection(block) ? block.level || 1 : 1);
     if (block.key) section.dataset.block = block.key;
     material = node('div', 'reading-material'); material.dataset.commentTarget = 'content';
     // The section cites everything it holds, so untitled blocks below share its citation.
     const members = [block];
     for (const next of unit.blocks.slice(index + 1)) { if (!continues(next)) break; members.push(next); }
     const cited = [...new Set(members.flatMap(item => item.kind === 'definition' && item !== block ? [] : item.sources))];
-    if (block.kind !== 'definition' && (block.title || block.insight || cited.some(id => !inherited.includes(id)))) {
+    if (opensSection(block) || (block.kind !== 'definition' && (block.insight || cited.some(id => !inherited.includes(id))))) {
       const heading = append(node('div', `section-heading${block.title ? '' : ' untitled'}`));
       if (block.title) heading.append(studyText(headingTag(block, depth), '', block.title));
       if (block.insight) heading.append(insightTip(block));

@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, append, scrollReadingTo } from './dom.mjs';
+import { node, append, scrollReadingTo, opensSection } from './dom.mjs';
 
 // One search over the whole course: lesson passages, exercises, the cheatsheet, exam patterns
 // and lecture notes. Results rank title hits above text hits and show where the words occur;
@@ -46,7 +46,7 @@ function build() {
     let heading = plain(unit.title);
     entries.push(entry('Study', '', plain(unit.title), [plain(unit.summary || '')], `#${unit.key}/content`));
     unit.blocks.forEach((block, position) => {
-      const titled = Boolean(block.title && block.kind !== 'definition');
+      const titled = opensSection(block);
       if (titled) heading = plain(block.title);
       const title = block.kind === 'definition' ? plain(block.term) : heading;
       entries.push(entry('Study', plain(unit.title), title, strings({ ...block, title: undefined, term: undefined }), `#${unit.key}/content`, `[data-block-index="${position}"]`, titled || block.kind === 'definition'));

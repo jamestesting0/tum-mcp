@@ -21,8 +21,11 @@ export function divergence(first, second) {
 function stageView(stage, renderBody, steps, runs = [steps]) {
   switch (stage.kind) {
     case 'diagram': {
+      // A value that only repeats the node's label is not written twice under it.
+      const labels = new Map(stage.nodes.map(item => [item.key, item.label]));
+      const valueOf = (step, key) => { const value = step.node_values?.[key]; return value === labels.get(key) ? undefined : value; };
       // Every value a node shows in any step, so the layout leaves room for the widest.
-      const values = Object.fromEntries(stage.nodes.map(item => [item.key, steps.map(step => step.node_values?.[item.key]).filter(Boolean)]));
+      const values = Object.fromEntries(stage.nodes.map(item => [item.key, steps.map(step => valueOf(step, item.key)).filter(Boolean)]));
       const { graph, groups } = drawGraph(stage, plainText(stage.description), values);
       const ends = new Map(stage.edges.map(edge => [`${edge.start}--${edge.end}`, edge]));
       let current = null;
@@ -80,7 +83,7 @@ function stageView(stage, renderBody, steps, runs = [steps]) {
           group.classList.toggle('visited', !active && !discarded && !frontier && !cutoff && step.visited.includes(key));
           group.setAttribute('visibility', shown(key) ? 'visible' : 'hidden');
           group.classList.toggle('unreached', Boolean(reached) && !reached.has(key));
-          setNodeValue(group, step.node_values?.[key]);
+          setNodeValue(group, valueOf(step, key));
         }
         const marked = new Set(stage.edges.filter(edge => step.edges.some(mark =>
           (mark.start === edge.start && mark.end === edge.end) ||

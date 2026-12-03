@@ -1524,3 +1524,66 @@ def test_steps_never_leave_empty_space_to_scroll_into(
         expect(workspace).to_have_css("padding-bottom", "0px")
     finally:
         context.close()
+
+
+def test_a_one_step_guide_shows_no_step_counter_or_arrows(
+    course_browser: Browser, exercise_url: str
+) -> None:
+    # U4b: a part guided by one step still read "Step 1 of 1" between two dead arrows.
+    with course_browser.new_page(viewport={"width": 1440, "height": 900}) as page:
+        page.goto(exercise_url + "#exercises/sheet-1/sample-minimum-proof/first-unsettled")
+        expect(
+            page.get_by_role("heading", name=re.compile("^Suppose a cheaper path"))
+        ).to_be_visible()
+        expect(page.locator(".step-count")).to_be_hidden()
+        expect(page.get_by_role("button", name="Next step", exact=True)).to_be_hidden()
+        expect(page.get_by_role("button", name="Previous step", exact=True)).to_be_hidden()
+
+
+def test_recall_chips_name_the_linked_block_or_its_explanation(
+    course_browser: Browser, exercise_project: Path, exercise_url: str
+) -> None:
+    # U4c: an untitled linked block took its chip label from the section around it, and chips
+    # were deduplicated by label, so RtS PTP examples linking two untitled blocks of one
+    # section (the message diagram and the correction formula) lost one of them.
+    content_path = content_file(exercise_project, "study")
+    content = json.loads(content_path.read_bytes())
+    weighted = next(unit for unit in content["units"] if unit["key"] == "weighted")
+    at = next(
+        i for i, block in enumerate(weighted["blocks"]) if block.get("key") == "tentative-distance"
+    )
+    weighted["blocks"][at + 1 : at + 1] = [
+        {
+            "kind": "callout",
+            "key": "estimate-note",
+            "tone": "note",
+            "sources": ["weighted"],
+            "text": "An estimate only ever decreases.",
+        },
+        {
+            "kind": "text",
+            "key": "estimate-rule",
+            "sources": ["weighted"],
+            "paragraphs": ["The estimate is final once its vertex is settled."],
+            "points": [],
+        },
+    ]
+    content_path.write_text(json.dumps(content))
+    path = content_file(exercise_project, "exercises")
+    payload = json.loads(path.read_bytes())
+    payload["sets"][0]["exercises"][0]["prerequisites"] = [
+        {"unit": "weighted", "block": "tentative-distance", "explanation": "What d(v) holds."},
+        {"unit": "weighted", "block": "estimate-note", "explanation": "How d(v) changes."},
+        {"unit": "weighted", "block": "estimate-rule", "explanation": "When d(v) is final."},
+    ]
+    path.write_text(json.dumps(payload))
+    build(exercise_project, publish=False)
+    with course_browser.new_page(viewport={"width": 1440, "height": 900}) as page:
+        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
+        expect(page.locator(".recall-row .recall-chip")).to_have_text(
+            ["Tentative distance", "How d(v) changes.", "When d(v) is final."]
+        )
+        # A chip labelled by its explanation still leads to its own passage.
+        page.locator(".recall-chip", has_text="When d(v) is final.").click()
+        page.get_by_role("button", name="Open lesson", exact=True).click()
+        expect(page.get_by_role("dialog")).to_contain_text("final once its vertex is settled")

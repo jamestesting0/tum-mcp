@@ -125,9 +125,11 @@ class MoodleHTTP:
         self, target: str, method: Literal["GET", "POST"] = "GET", payload: str | None = None
     ) -> Download:
         session = self.store.load()
-        deadline = time.monotonic() + 60
         try:
-            with FileLock(self.store.paths.file("requests.lock"), timeout=60):
+            # Requests run one at a time, so this wait is queueing behind parallel calls, not an
+            # outage. It is bounded because each waiter holds a shared MCP worker thread.
+            with FileLock(self.store.paths.file("requests.lock"), timeout=600):
+                deadline = time.monotonic() + 60
                 public_address()
                 with httpx2.Client(
                     cookies=cookie_jar(session),
@@ -152,7 +154,12 @@ class MoodleHTTP:
                     ]
                     self.store.save(session.model_copy(update={"cookies": updated}))
                     return result
-        except (httpx2.HTTPError, socket.gaierror, TimeoutError, Timeout):
+        except Timeout:
+            raise MoodleError(
+                ErrorCode.RATE_LIMITED,
+                "Other Moodle requests are still queued; retry with fewer at once.",
+            ) from None
+        except (httpx2.HTTPError, socket.gaierror, TimeoutError):
             raise MoodleError(
                 ErrorCode.OFFLINE, "Could not reach Moodle; retry when online."
             ) from None

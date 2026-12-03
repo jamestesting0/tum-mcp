@@ -912,7 +912,7 @@ stages a source snapshot with exact course identity, coverage and resource revis
 The helper does not authenticate the snapshot or grant any campus access itself.
 
 ```sh
-tum-mcp study init PROJECT --course "Exact course title" --snapshot snapshot.json --learner on
+tum-mcp study init PROJECT --course "Exact course title" --snapshot snapshot.json
 tum-mcp study sync PROJECT --snapshot snapshot.json
 ```
 
@@ -941,11 +941,11 @@ exclude private comments/classification reasons. `study demo PROJECT` shows an e
 ## Learning record
 
 A course can keep a private record of how its student is doing, so a new chat continues
-where the last one stopped. It is asked about once, when the course is first set up:
-sync-course asks the student and runs `study init ... --learner on` or `--learner off`.
-After that it records without asking again. Courses set up before this feature start off;
-saying "keep a learning record for this course" (or `tum-mcp study learner enable .`)
-turns it on.
+where the last one stopped. It is off by default and nobody asks about it at setup:
+`study init` records it as off unless the student explicitly asked for it
+(`study init ... --learner on`). Saying "keep a learning record for this course" (or
+`tum-mcp study learner enable .`) turns it on; after that it records without asking again.
+A later `study init` or `study sync` without `--learner` keeps the existing choice.
 
 | Stored in `.tum-mcp/learner/` | Never stored |
 | --- | --- |

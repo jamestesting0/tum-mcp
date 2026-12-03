@@ -1,0 +1,7 @@
+id: rts-scheduling-ptp-review
+turns:
+  - say: "Review the scheduling lesson and the PTP exercises and fix any issues."
+    skills: [review-course, prepare-study, prepare-exercises]
+replies:
+  another: "No, that is enough for now."
+  default: "Your choice, go ahead."

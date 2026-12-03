@@ -143,6 +143,80 @@ def test_formulas_wrap_at_authored_and_typeset_breaks(
     assert result["inlineOverflowX"] == result["inlineOverflowY"] == "visible"
 
 
+# Formula blocks holding several relations set apart by \quad or \qquad, as RtS and QC wrote them:
+# the LaTeX, its number of relations and how many of them are too wide to stay on one line.
+RELATIONS = [
+    (
+        r"D_i = d_i - a_i, \qquad R_i = f_i - a_i, \qquad L_i = f_i - d_i, \qquad"
+        r" E_i = \max(0, L_i), \qquad X_i = d_i - a_i - C_i",
+        5,
+        0,
+    ),
+    (
+        r"\bar{t}_r = \frac{1}{n} \sum_{i=1}^{n} (f_i - a_i), \quad t_c = \max_i f_i - \min_i a_i,"
+        r" \quad t_w = \sum_{i=1}^{n} w_i f_i, \quad L_{\max} = \max_i (f_i - d_i), \quad"
+        r" N_{\mathrm{late}} = \sum_{i=1}^{n} \mathrm{miss}(f_i)",
+        5,
+        0,
+    ),
+    (r"f_i = \sum_{k=1}^{i} C_k \le d_i \quad \text{for all } i = 1, \dots, n", 2, 0),
+    (
+        r"a_j^* = \max\left(a_j, \; a_i^* + C_i\right), \qquad d_i^* = \min\left(d_i, \;"
+        r" d_j^* - C_j\right) \qquad \text{for } T_i \to T_j",
+        3,
+        0,
+    ),
+    (
+        r"\Delta T = T_1 - T'_1, \qquad T_{\mathrm{transit}} = \frac{T'_2 - T_2 - T_1 + T'_1}{2},"
+        r" \qquad T_{\mathrm{slave}}^{\mathrm{new}} = T_{\mathrm{slave}} + (\Delta T"
+        r" + T_{\mathrm{transit}})",
+        3,
+        0,
+    ),
+    (r"M_0=\lvert1\rangle\langle0\rvert,\qquad M_1=\lvert0\rangle\langle1\rvert", 2, 0),
+    # Wider than the column even at the smallest math size: it breaks inside rather than
+    # pushing the page sideways.
+    ("R = " + " + ".join(f"a_{{{i}}}" for i in range(1, 41)) + r" \quad \text{for all } i", 2, 1),
+]
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_a_formula_of_several_relations_wraps_only_between_them(
+    course_browser: Browser, example_url: str, width: int
+) -> None:
+    # U3: "N_late =" ended one line and its sum began the next, on desktop and at 390 px.
+    with course_browser.new_page(viewport={"width": width, "height": 900}) as page:
+        page.goto(example_url + "#study/components/content")
+        expect(page.locator(".tex-equation .katex").first).to_be_visible()
+        result = page.evaluate(
+            """async formulas => {
+              const { renderFormula } = await import('./runtime/reading/formulas.mjs');
+              const column = document.querySelector('.reading-material');
+              const boxes = formulas.map(latex => renderFormula({ latex, plain: 'Relations.',
+                  symbols: [{ symbol: 'x', meaning: 'a value' }] }));
+              column.prepend(...boxes);
+              await document.fonts.ready;
+              for (let i = 0; i < 4; i++) await new Promise(done => requestAnimationFrame(done));
+              return boxes.map(box => {
+                const equation = box.querySelector('.tex-equation');
+                const right = equation.getBoundingClientRect().right;
+                const parts = [...equation.querySelectorAll('.tex-part')];
+                return { parts: parts.length,
+                  broken: parts.filter(part => part.getClientRects().length > 1).length,
+                  overflow: Math.max(...parts.map(part => part.getBoundingClientRect().right))
+                    - right };
+              }).concat([{ page: document.documentElement.scrollWidth - innerWidth }]);
+            }""",
+            [latex for latex, _, _ in RELATIONS],
+        )
+    *formulas, page_overflow = result
+    for (latex, relations, broken), measured in zip(RELATIONS, formulas, strict=True):
+        assert measured["parts"] == relations, (latex, measured)
+        assert measured["broken"] == broken, (latex, measured)
+        assert measured["overflow"] <= 1, (latex, measured)
+    assert page_overflow["page"] <= 0
+
+
 @pytest.mark.parametrize("native", [False, True])
 def test_unbreakable_formula_keeps_a_readable_size(
     course_browser: Browser, example_url: str, native: bool

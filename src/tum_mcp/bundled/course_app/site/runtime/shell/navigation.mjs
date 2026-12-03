@@ -105,7 +105,11 @@ export function contentsOutline(reading, enabled = true) {
     mark(active);
   }
   function entry(heading) {
-    const link = node('a', '', heading.innerText.trim()); link.href = location.hash || '#';
+    // KaTeX's MathML copy is clipped rather than hidden, so innerText would read every
+    // expression twice; the entry reads as plainText does.
+    const text = heading.cloneNode(true);
+    for (const hidden of text.querySelectorAll('.katex-mathml')) hidden.remove();
+    const link = node('a', '', text.textContent.trim()); link.href = location.hash || '#';
     link.addEventListener('click', event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); scrollReadingTo(heading);
