@@ -257,6 +257,128 @@ def test_exercise_passage_comment_saves_privately_and_survives_reload(
         context.close()
 
 
+LOCATE_EXERCISE_PASSAGE = """async anchor => {
+    const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+    const found = locatePassage(document.querySelector('.commented-reading > div'), null, anchor);
+    return found && { gone: Boolean(found.gone), text: found.range?.toString(),
+        field: found.section?.dataset.field };
+}"""
+
+
+def test_an_exercise_comment_follows_its_passage_into_a_new_statement_section(
+    course_browser: Browser, exercise_url: str, exercise_project: Path
+) -> None:
+    # Statement passages are numbered by section. A definition titled apart from its term
+    # opened a section of its own, so an unchanged passage after it moved from statement:1
+    # to statement:2; the comment found statement:1 without its quote and deleted the note.
+    from tum_mcp.course.app.comments import read_comments
+
+    path = content_file(exercise_project, "exercises")
+    payload = json.loads(path.read_bytes())
+    exercise = payload["sets"][0]["exercises"][0]
+    sources = exercise["statement"][0]["sources"]
+    exercise["statement"] += [
+        {"kind": "text", "title": "Compare", "sources": sources, "paragraphs": ["Compare first."]},
+        {
+            "kind": "definition",
+            "key": "candidate",
+            "title": "Candidate distance",
+            "term": "Candidate distance",
+            "statement": "The distance through A.",
+            "sources": sources,
+        },
+        {"kind": "text", "sources": sources, "paragraphs": ["Keep the smaller distance for B."]},
+    ]
+    path.write_text(json.dumps(payload))
+    build(exercise_project, publish=False)
+    context = course_browser.new_context()
+    try:
+        page = context.new_page()
+        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
+        # The second passage stays in statement:1, but its saved context ran on into the
+        # definition that the split moves to statement:2.
+        for count, passage in enumerate(["Keep the smaller", "Compare first"], start=1):
+            page.locator('[data-field="statement:1"] p', has_text=passage).evaluate(
+                """element => {
+                const range = document.createRange(); range.selectNodeContents(element);
+                getSelection().removeAllRanges(); getSelection().addRange(range);
+            }"""
+            )
+            page.keyboard.press("Control+Alt+m")
+            page.get_by_role("textbox", name="Comment", exact=True).fill(passage)
+            page.get_by_role("button", name="Save", exact=True).click()
+            expect(page.locator(f'.comment-marker[data-count="{count}"]')).to_be_visible()
+        saved, before = read_comments(exercise_project)["comments"]
+        assert {saved["anchor"]["field"], before["anchor"]["field"]} == {"statement:1"}
+        exercise["statement"][2]["title"] = "Relaxation rule"
+        path.write_text(json.dumps(payload))
+        build(exercise_project, publish=False)
+        page.reload()
+        expect(page.get_by_role("heading", name="Relaxation rule")).to_be_visible()
+        # Each comment's marker sits by the heading of the section that shows its passage.
+        expect(page.locator(".comment-marker")).to_have_count(2)
+        page.wait_for_load_state("networkidle")
+        found, kept = [
+            page.evaluate(LOCATE_EXERCISE_PASSAGE, item["anchor"]) for item in (saved, before)
+        ]
+        assert found == {
+            "gone": False,
+            "text": "Keep the smaller distance for B.",
+            "field": "statement:2",
+        }
+        assert kept == {"gone": False, "text": "Compare first.", "field": "statement:1"}
+        assert read_comments(exercise_project)["comments"] == [saved, before]
+    finally:
+        context.close()
+
+
+def test_a_comment_on_an_edited_hint_is_gone_not_moved_to_another_hint(
+    course_browser: Browser, exercise_url: str, exercise_project: Path
+) -> None:
+    # Hints are numbered by their place in the list, which a section split never changes.
+    # A hint edited to drop the passage keeps its number, so the comment on it is stale even
+    # when another hint now holds the same words.
+    from tum_mcp.course.app.comments import read_comments
+
+    context = course_browser.new_context()
+    try:
+        page = context.new_page()
+        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
+        page.locator(".reading .segment", has_text="Guide").first.click()
+        page.get_by_role("button", name="Hint", exact=True).click()
+        hint = page.locator('[data-field="hint:0"]')
+        hint.evaluate("""element => {
+            const range = document.createRange(); range.selectNodeContents(element);
+            getSelection().removeAllRanges(); getSelection().addRange(range);
+        }""")
+        page.keyboard.press("Control+Alt+m")
+        page.get_by_role("textbox", name="Comment", exact=True).fill("Which edges?")
+        page.get_by_role("button", name="Save", exact=True).click()
+        expect(page.get_by_role("button", name=re.compile("1 comment on"))).to_be_visible()
+        [saved] = read_comments(exercise_project)["comments"]
+        assert saved["anchor"]["field"] == "hint:0"
+        path = content_file(exercise_project, "exercises")
+        payload = json.loads(path.read_bytes())
+        step = payload["sets"][0]["exercises"][0]["steps"][0]
+        step["hints"] = [
+            "Every edge on the way counts.",
+            f"{saved['anchor']['quote']} Add the distance to A and the weight from A to B.",
+        ]
+        path.write_text(json.dumps(payload))
+        build(exercise_project, publish=False)
+        page.reload()
+        # The rebuilt exercise starts over, so both hints are asked for again.
+        page.locator(".reading .segment", has_text="Guide").first.click()
+        page.get_by_role("button", name="Hint", exact=True).click()
+        expect(hint).to_have_text("Every edge on the way counts.")
+        page.get_by_role("button", name="Hint", exact=True).click()
+        expect(page.locator('[data-field="hint:1"]')).to_contain_text("Add the distance")
+        found = page.evaluate(LOCATE_EXERCISE_PASSAGE, saved["anchor"])
+    finally:
+        context.close()
+    assert found == {"gone": True, "text": None, "field": None}
+
+
 def test_blocked_storage_keeps_the_current_session_usable(
     course_browser: Browser, exercise_url: str
 ) -> None:

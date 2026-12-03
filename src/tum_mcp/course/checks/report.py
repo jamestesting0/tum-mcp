@@ -31,6 +31,7 @@ from tum_mcp.course.content.study import (
     MARKS,
     Block,
     CodeBlock,
+    DefinitionBlock,
     DerivationBlock,
     DiagramBlock,
     GraphStage,
@@ -235,8 +236,14 @@ FLAT_OUTLINE_UNITS = 4
 # topics.
 WORDS_PER_MINUTE = 30
 LONG_LESSON_MINUTES = 90
-# Fields that name, cite or place content rather than teach it.
-UNCOUNTED = NON_PROSE | {"layout", "shape", "level", "row", "col", "start", "end", "svg"}
+# Fields that name, cite or place content rather than teach it: keys, layout, the node keys,
+# layers and image a step marks on its stage, a file or outline path. Code is left out too:
+# a listing or a project's files is read differently from explanation and cannot stand in for it.
+UNCOUNTED = NON_PROSE | {
+    "layout", "shape", "level", "row", "col", "start", "end", "svg", "path", "code",
+    "active", "frontier", "visited", "cutoff", "discarded", "visible_nodes", "layers", "frame",
+}  # fmt: skip
+LATEX_COMMAND = re.compile(r"\\[A-Za-z]+")
 # A trace this long needs the instance it runs on (a task set, a graph) on screen before it.
 TRACE_STEPS = 5
 INSTANCE_KINDS = frozenset({"table", "figure", "diagram", "grid", "code", "plot", "uml"})
@@ -754,9 +761,10 @@ def _instance_before(blocks: tuple[Block, ...]) -> bool:
 
 
 def _words(value: JsonValue) -> int:
+    """Words of teaching prose and maths; a LaTeX command name is notation, not a word."""
     match value:
         case str():
-            return len(re.findall(r"\w+", value))
+            return len(re.findall(r"\w+", LATEX_COMMAND.sub(" ", value)))
         case list():
             return sum(_words(entry) for entry in value)
         case dict():
@@ -1122,7 +1130,15 @@ def _prose_block_flags(location: str, block: Block, flag: Flag) -> None:
 
 def _unworked_flags(item: str, blocks: tuple[Block, ...], flag: Flag) -> None:
     """A computed result stated in a section that shows no working."""
+    groups: list[tuple[str, list]] = []
     for section, members in _sections(blocks):
+        # A definition that opens its own section used to render inside the passage before
+        # it, so working after it still counts for that passage, as it did before.
+        if groups and isinstance(members[0], DefinitionBlock):
+            groups[-1][1].extend(members)
+        else:
+            groups.append((section, list(members)))
+    for section, members in groups:
         if any(stepped(block) or block.kind in {"code", "derivation"} for block in members):
             continue
         results = [
@@ -1848,34 +1864,68 @@ def uncited_page_flags(root: Path, content: StudyContent, flag: Flag) -> None:
                 run = []
 
 
+def _figure_pages(value: JsonValue, pages: str | None = None) -> Iterator[tuple[str, str | None]]:
+    """Each image `figure_images` finds, with the pages its figure (or the walkthrough holding
+    a figure frame) cites."""
+    match value:
+        case dict():
+            if isinstance(cited := value.get("pages"), str):
+                pages = cited
+            if value.get("kind") == "figure" and isinstance(image := value.get("image"), str):
+                yield image, pages
+                return
+            if isinstance(frame := value.get("frame"), str):
+                yield frame, pages
+            for item in value.values():
+                yield from _figure_pages(item, pages)
+        case list():
+            for item in value:
+                yield from _figure_pages(item, pages)
+        case _:
+            return
+
+
 def figure_provenance_flags(
     root: Path, documents: Iterable[tuple[str, JsonValue]], flag: Flag
 ) -> None:
     """A figure image without the crop record `study figure` writes, or changed since: a hand
     crop can clip its caption or keep stray fragments of the slide. One flag per image and
     item. `documents` pairs a flag item with the content it covers; a lesson and an exercise
-    may share a key."""
-    from tum_mcp.course.content.figures import figure_images
+    may share a key. Without a record the report cannot tell a crop from a generated
+    picture, so the flag asks for an inspection rather than stating the image is a crop."""
     from tum_mcp.course.project.store import digest
     from tum_mcp.course.sources.page_figures import figure_provenance
 
     records = figure_provenance(root)
     for item, value in documents:
-        for image in dict.fromkeys(figure_images(value)):
+        cited: dict[str, str | None] = {}
+        for image, pages in _figure_pages(value):
+            cited[image] = cited.get(image) or pages
+        for image, pages in cited.items():
             path = app_path(root, image)
             record = records.get(image)
-            if (
-                record is None
-                or not path.is_file()
-                or digest(path.read_bytes()) != record["sha256"]
-            ):
-                flag(
-                    item,
-                    "figure_without_provenance",
-                    f"'{image}' has no crop record, or changed since it was cropped. Crop page "
-                    "figures with `tum-mcp study figure` so the crop is recorded. An image that "
-                    "is not a page crop, such as a generated drawing, needs no record.",
+            if record is not None:
+                if path.is_file() and digest(path.read_bytes()) == record["sha256"]:
+                    continue
+                detail = (
+                    f"'{image}' changed since it was cropped from page {record['page']} of "
+                    f"{record['source']}. Crop it again with `tum-mcp study figure`, or check "
+                    "that the edit keeps the figure whole and free of slide fragments."
                 )
+            else:
+                # `pages` is optional, so an uncited image may still be a hand crop.
+                cites = (
+                    f"cites {'pages' if '-' in pages else 'page'} {pages} but "
+                    if pages is not None
+                    else ""
+                )
+                detail = (
+                    f"'{image}' {cites}has no crop record, so the report cannot tell whether "
+                    "it is a hand crop. If it is cropped from a source page, crop it with "
+                    "`tum-mcp study figure` so the crop is recorded. An image that is not a "
+                    "page crop, such as a generated drawing, needs no record."
+                )
+            flag(item, "figure_without_provenance", detail)
 
 
 def _text_block_prose(blocks: tuple[Block, ...]) -> Iterator[str]:
@@ -2013,8 +2063,9 @@ def quality_flags(
                 flag(
                     location,
                     "trace_without_inputs",
-                    f"'{_name(block)}' runs {len(block.steps)} steps, but the instance it works "
-                    "on is not on screen before step 1. Show it right before the trace with every "
+                    f"'{_name(block)}' runs {len(block.steps)} steps, and nothing in its "
+                    "section before step 1 draws an instance. Check whether the student can see "
+                    "what it works on; if not, show it right before the trace with every "
                     "quantity the first step uses: a table for a task set or values, a diagram "
                     "for a graph or map, or a walkthrough stage that shows it from step 1.",
                 )
@@ -2049,9 +2100,10 @@ def quality_flags(
             flag(
                 unit.key,
                 "thin_for_minutes",
-                f"{words} words of teaching text for {unit.minutes} stated minutes, under "
-                f"{WORDS_PER_MINUTE} a minute. Write out each objective's definition and rule, "
-                "or correct the stated minutes.",
+                f"{words} words of teaching prose and maths (code and drawings not counted) "
+                f"for {unit.minutes} stated minutes, under {WORDS_PER_MINUTE} a minute. A count "
+                "is a signal, not a verdict: check that each objective's definition and rule "
+                "are written out, or correct the stated minutes.",
             )
         if unit.minutes > LONG_LESSON_MINUTES:
             flag(

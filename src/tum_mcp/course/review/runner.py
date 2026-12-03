@@ -17,9 +17,40 @@ from tum_mcp.course.project.store import confined, private_name
 from tum_mcp.course.review import loop
 from tum_mcp.errors import CampusError, Code
 
+# --allowedTools alone only preapproves tools, so a host whose settings also allow writes,
+# shell or MCP servers would hand them to the checker. --tools sets the built-in tools that
+# exist at all, --strict-mcp-config without --mcp-config loads no MCP server, and dontAsk
+# denies anything not preapproved instead of following a configured bypass mode.
+CLAUDE_TOOLS = "Read,Grep,Glob"
 HOSTS = {
-    "claude": ["claude", "-p", "{prompt}", "--allowedTools", "Read,Grep,Glob"],
-    "codex": ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "{prompt}"],
+    "claude": [
+        "claude",
+        "-p",
+        "{prompt}",
+        "--tools",
+        CLAUDE_TOOLS,
+        "--allowedTools",
+        CLAUDE_TOOLS,
+        "--strict-mcp-config",
+        "--permission-mode",
+        "dontAsk",
+    ],
+    # --sandbox read-only confines only the shell; MCP servers, plugins and connected apps
+    # from the user's config.toml run outside it, so the checker loads none of them. Skipping
+    # config.toml also skips its model choice: the checker runs Codex's default model.
+    "codex": [
+        "codex",
+        "exec",
+        "--ignore-user-config",
+        "--disable",
+        "plugins",
+        "--disable",
+        "apps",
+        "--sandbox",
+        "read-only",
+        "--skip-git-repo-check",
+        "{prompt}",
+    ],
 }
 # What each host's checker can run, stated in its brief: in the FAI round about 390 of 850
 # failed Claude checker calls were python, jq or compound shell the host never allows.
@@ -44,8 +75,10 @@ PROMPT = (
     "by searching its words or its path (escape [ and ]); a concept's "
     "`example_block` gives its first and last line there. Node keys, shapes, layout and "
     "grid cells are left out of it; the item's file under app/ holds them. Copy quotes and "
-    "locations from that file into your answer unchanged. For cited PDF pages, look up the "
-    "source path and revision in .tum-mcp/state.json. If the revisions match, open any existing "
+    "locations from that file into your answer unchanged. An older packet lists `passages` "
+    "inline instead, each with its path and text; use them the same way. For cited PDF "
+    "pages, look up the source path and revision in .tum-mcp/state.json. If the revisions "
+    "match, open any existing "
     ".tum-mcp/cache/pages/<sha256>/<page>.png with your image tool before trying to render "
     "the PDF again. The project is read-only. Report limits on the evidence you could inspect. "
     "Before judging, apply the packet's `guidance` for its `profile` when interpreting the "

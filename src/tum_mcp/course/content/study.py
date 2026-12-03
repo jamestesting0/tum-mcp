@@ -1473,11 +1473,23 @@ def opens_section(block: Block) -> bool:
     )
 
 
-def check_heading_levels(blocks: tuple[Block, ...]) -> None:
-    """Titled blocks form an outline: it starts at level 1 and descends one level at a time."""
-    previous = 0
-    for block in blocks:
+def check_heading_levels(blocks: tuple[Block, ...]) -> tuple[Block, ...]:
+    """Titled blocks form an outline: it starts at level 1 and descends one level at a time.
+    Returns the blocks with any definition heading that skips a level shown one level below
+    the heading above it."""
+    previous, outline = 0, list(blocks)
+    for position, block in enumerate(blocks):
         if not opens_section(block):
+            continue
+        if isinstance(block, DefinitionBlock):
+            # Saved lessons predate definition headings, when the schema ignored a definition's
+            # level, so its level is never rejected. A legal level counts like any heading's,
+            # without lowering the depth allowed after it; a skipped one opens no room and is
+            # shown one level below the heading above, so the outline never skips a level.
+            if block.level <= previous + 1:
+                previous = max(previous, block.level)
+            else:
+                outline[position] = block.model_copy(update={"level": previous + 1})
             continue
         if block.level > previous + 1:
             raise ValueError(
@@ -1485,6 +1497,7 @@ def check_heading_levels(blocks: tuple[Block, ...]) -> None:
                 "headings start at level 1 and go one level deeper at a time."
             )
         previous = block.level
+    return tuple(outline)
 
 
 def render_blocks(blocks: tuple[Block, ...]) -> list[dict[str, JsonValue]]:
@@ -1603,6 +1616,11 @@ class ExploreMaterial(Frozen):
     sources: tuple[SourceVersion, ...] = Field(min_length=1)
     blocks: tuple[Block, ...] = Field(min_length=1, max_length=40)
 
+    @field_validator("blocks")
+    @classmethod
+    def outline(cls, blocks: tuple[Block, ...]) -> tuple[Block, ...]:
+        return check_heading_levels(blocks)
+
     @model_validator(mode="after")
     def references(self) -> "ExploreMaterial":
         source_ids = {source.key for source in self.sources}
@@ -1613,7 +1631,6 @@ class ExploreMaterial(Frozen):
             raise ValueError("Explore blocks need distinct stable keys.")
         if any(not set(block.sources) <= source_ids for block in self.blocks):
             raise ValueError("Explore cites an undeclared source.")
-        check_heading_levels(self.blocks)
         return self
 
 
@@ -1637,6 +1654,11 @@ class Unit(Frozen):
         default=(), max_length=20, exclude_if=lambda value: not value
     )
 
+    @field_validator("blocks")
+    @classmethod
+    def outline(cls, blocks: tuple[Block, ...]) -> tuple[Block, ...]:
+        return check_heading_levels(blocks)
+
     @model_validator(mode="after")
     def coverage(self) -> "Unit":
         source_ids = {source.key for source in self.sources}
@@ -1651,7 +1673,6 @@ class Unit(Frozen):
         keys = [block.key for block in self.blocks if block.key]
         if len(set(keys)) != len(keys):
             raise ValueError("Block keys must be unique within a unit.")
-        check_heading_levels(self.blocks)
         if any(item.objective not in objectives for item in (*self.flashcards, *self.questions)):
             raise ValueError("Assessment references an unknown learning objective.")
         if {question.objective for question in self.questions} != objectives:

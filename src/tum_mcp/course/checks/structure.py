@@ -415,8 +415,10 @@ def forward_terms(content: StudyContent) -> list[dict[str, JsonValue]]:
 
 
 def _forward_terms(content: StudyContent, flag: Flag) -> None:
+    # A definition that opens its own section used to render inside the passage before it,
+    # so that passage may still mark its term, as it could before the definition had a heading.
     taught = {
-        block.term.casefold(): (index, section, unit.title)
+        block.term.casefold(): (index, section - (section > 0 and opens_section(block)), unit.title)
         for index, unit in enumerate(content.units)
         for block, section in zip(unit.blocks, _sections(unit.blocks), strict=True)
         if isinstance(block, DefinitionBlock)

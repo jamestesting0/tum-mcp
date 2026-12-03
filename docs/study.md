@@ -198,13 +198,16 @@ states; answer keys can check graph roles with `@discarded`. A node or cell mark
 current and discarded or cut off in one step shows its outcome. A selected picture's teaching
 payload includes how to read its regions, boundaries, directions and legend.
 
-The report also flags lessons that do not deliver their stated time or a followable
-trace: a walkthrough of five or more steps whose instance (the task set or graph
-it runs on) is not on screen before step 1 (`trace_without_inputs`), a lesson with fewer than
-30 words of teaching text per stated minute (`thin_for_minutes`) or more than 90 stated
+The report also raises signals to inspect where a lesson may not deliver its stated time
+or a followable trace. They are heuristics, not verdicts: a walkthrough of five or more
+steps with no drawn instance (a stage, table, figure, diagram or similar block) in its
+section before step 1 (`trace_without_inputs`; any such block clears it, so check that it
+is the trace's own instance), a lesson with fewer than 30 words of teaching prose and maths
+per stated minute, not counting code or drawings (`thin_for_minutes`), more than 90 stated
 minutes (`long_lesson`), an exercise guide step without a check (`step_without_check`), and
-a figure image without the crop record `tum-mcp study figure` writes
-(`figure_without_provenance`; an image that is not a page crop needs no record).
+a figure image without the crop record `tum-mcp study figure` writes, or a recorded crop
+that changed since (`figure_without_provenance`; an image that is
+not a page crop, such as a generated drawing, needs no record).
 
 The course home introduces the course, resumes where you left off and lists topics
 with progress. Each view ends with a Next link through cards and practice to the

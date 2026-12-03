@@ -136,13 +136,37 @@ def test_a_definition_opens_a_section_only_under_a_title_apart_from_its_term(
     assert [heading["title"] for heading in headings] == ["Shortest paths"] + [title] * opens
     assert structure._sections(blocks) == [0, int(opens)]
     assert [len(members) for _, members in report._sections(blocks)] == ([1, 1] if opens else [2])
-    # A level-3 heading straight after level 1 skips a level only when the definition is one.
+    # Lessons saved before definition headings may give a definition any level, so a level-3
+    # definition straight after level 1 stays valid. Its heading shows one level below the
+    # one above, so the outline the app and the course map show never skips a level.
     definition["level"] = 3
-    if opens:
-        with pytest.raises(ValidationError, match="one level deeper at a time"):
-            StudyContent.model_validate(content)
-    else:
+    parsed = StudyContent.model_validate(content)
+    headings = course_map(parsed, None, None, None)["study"]["units"][0]["headings"]
+    assert [heading["level"] for heading in headings] == [1] + [2] * opens
+    # A skipped level opens no room below it, so a level-3 heading after it is still rejected.
+    unit["blocks"].append(
+        {"kind": "text", "title": "Deeper", "sources": [source], "paragraphs": [PASSAGE]}
+        | {"level": 3}
+    )
+    with pytest.raises(ValidationError, match="one level deeper at a time"):
         StudyContent.model_validate(content)
+
+
+def test_a_legacy_definition_heading_never_narrows_the_outline_after_it() -> None:
+    # Saved lessons often put a titled definition at the default level 1 inside a subsection;
+    # its title used to be no heading, so the level-3 heading after it must stay valid.
+    content = study()
+    unit = content["units"][0]
+    source = unit["sources"][0]["key"]
+    text = {"kind": "text", "sources": [source], "paragraphs": [PASSAGE]}
+    unit["blocks"] = [
+        text | {"title": "Shortest paths", "level": 1},
+        text | {"title": "Relaxing edges", "level": 2},
+        {"kind": "definition", "title": "Keeping the cheaper route", "term": "Relaxation"}
+        | {"statement": PASSAGE, "sources": [source]},
+        text | {"title": "Why it ends", "level": 3},
+    ]
+    StudyContent.model_validate(content)
 
 
 def test_flags_teaching_and_practice_repeated_across_units() -> None:

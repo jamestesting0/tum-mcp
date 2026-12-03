@@ -6,9 +6,10 @@ import { nextStep } from '../shell/navigation.mjs';
 import { renderBlockBody } from '../reading/reading.mjs';
 
 // Newest first. Recordings of one day follow their recording ids; a published site drops the
-// ids (the difference is NaN), so there the keys, named after the recordings, order them.
+// ids and numbers each day's recordings in that order instead.
+const recordedAt = lecture => lecture.recording.recording_id ?? lecture.recording.part;
 const sorted = () => [...(data.lectures?.lectures || [])].sort((a, b) => b.recording.recorded_on.localeCompare(a.recording.recorded_on)
-  || b.recording.recording_id - a.recording.recording_id || b.key.localeCompare(a.key, undefined, { numeric: true }));
+  || recordedAt(b) - recordedAt(a) || a.key.localeCompare(b.key));
 let lectures = sorted();
 // An Ask agent edit swaps the course data in place; the redraw that follows reads the new list.
 addEventListener('course-data', () => { lectures = sorted(); });

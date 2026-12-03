@@ -111,6 +111,49 @@ function sourceText(anchor) {
   return option?.[kind === 'option' ? 'text' : 'feedback'];
 }
 const words = text => text.replace(/\s+/g, ' ').trim();
+const bare = text => text.replace(/\s+/g, '');
+// The saved context cut off where the passage now begins or ends, as a context per match: the
+// part still there must be the saved text, so only the blocks moved out of the passage differ.
+function clipped(text, anchor) {
+  const matches = [];
+  for (let at = text.indexOf(anchor.quote); at !== -1; at = text.indexOf(anchor.quote, at + 1)) {
+    const end = at + anchor.quote.length;
+    const prefix = text.slice(Math.max(0, at - anchor.prefix.length), at), suffix = text.slice(end, end + anchor.suffix.length);
+    if (anchor.prefix.endsWith(prefix) && anchor.suffix.startsWith(suffix)) matches.push({ ...anchor, prefix, suffix });
+  }
+  return matches;
+}
+// Rendering can move a passage out of the section, or the numbered field, its anchor names: a
+// definition titled apart from its term opens a section of its own and takes the blocks after
+// it. The passage is then looked for in the item's other passages of that kind (`kin`, in page
+// order), by its context first and else by the quote alone, and a single match carries the
+// comment over. A passage that stayed keeps its place when its context now ends at the split.
+// Deleting is irreversible, so a comment is gone only when its own field is shown and no kin
+// passage holds the quote, even read from one passage on through the later ones without the
+// headings such a split put inside it; anything else leaves the comment unplaced, as saved.
+function relocate(material, kin, anchor, indexOf) {
+  const holds = item => words(indexOf(item).text).includes(words(anchor.quote));
+  if (material && holds(material)) {
+    if (offsets(indexOf(material).text, anchor).length) return { material, context: anchor };
+    const fits = clipped(indexOf(material).text, anchor);
+    return { material, context: fits.length === 1 ? fits[0] : anchor };
+  }
+  const elsewhere = kin.filter(item => item !== material && holds(item));
+  const found = given => elsewhere.flatMap(item => offsets(indexOf(item).text, given).map(() => item));
+  let context = anchor, hits = found(anchor);
+  if (!hits.length) { context = { ...anchor, prefix: '', suffix: '' }; hits = found(context); }
+  if (hits.length === 1) return { material: hits[0], context };
+  if (!material || hits.length) return null;
+  const quote = bare(anchor.quote), texts = kin.map(item => bare(indexOf(item).text));
+  // A section heading is the first thing in its passage, so its text is where the body starts.
+  // A quote may begin in any passage, its heading included, and run on through later bodies.
+  const bodies = kin.map((item, at) => {
+    const heading = item.querySelector(':scope > .section-heading');
+    return heading ? texts[at].slice(bare(textIndex(heading).text).length) : texts[at];
+  });
+  const kept = texts.some((text, at) => (text + bodies.slice(at + 1).join('')).includes(quote));
+  return kept || texts.join('').includes(quote) ? null : { gone: true };
+}
 export function locatePassage(root, unit, anchor, indexes = new Map()) {
   const view = anchor.view || 'content'; let section, material, context = anchor;
   const indexOf = element => { if (!indexes.has(element)) indexes.set(element, textIndex(element)); return indexes.get(element); };
@@ -126,19 +169,20 @@ export function locatePassage(root, unit, anchor, indexes = new Map()) {
     section = [...root.querySelectorAll('[data-lecture-section]')].find(item => item.dataset.lectureSection === anchor.section_key);
     if (!section) return null;
     material = section;
-  } else if (view === 'exam') {
-    material = [...root.querySelectorAll('[data-comment-target="exam"]')].find(item =>
-      item.dataset.examItem === anchor.item_key && item.dataset.field === anchor.field &&
-      !item.closest('[hidden],[aria-hidden="true"]'));
-    if (!material) return null;
-    section = material;
-  } else if (view === 'exercises') {
-    material = [...root.querySelectorAll('[data-comment-target="exercises"]')].find(item =>
-      item.dataset.exerciseKey === anchor.exercise_key && item.dataset.setKey === anchor.set_key &&
-      (item.dataset.stepKey || null) === anchor.step_key && item.dataset.field === anchor.field &&
-      !item.closest('[hidden],[aria-hidden="true"]'));
-    if (!material) return null;
-    section = material;
+  } else if (view === 'exam' || view === 'exercises') {
+    // The shown passages of the anchor's exam item, or of its exercise step. Fields numbered by
+    // reading section (statement:1, block:0, solution-note:2, also step-prefixed) can trade
+    // places when sections split; hints, answers and pitfalls keep their list position, so
+    // each of those is a kind of its own and an edit that drops the quote leaves it gone.
+    const owns = view === 'exam' ? item => item.dataset.examItem === anchor.item_key
+      : item => item.dataset.exerciseKey === anchor.exercise_key && item.dataset.setKey === anchor.set_key &&
+        (item.dataset.stepKey || null) === anchor.step_key;
+    const kind = field => /(?:^|:)(?:statement|block|solution-note):\d+$/.test(field) ? field.replace(/\d+$/, '') : field;
+    const kin = [...root.querySelectorAll(`[data-comment-target="${view}"]`)].filter(item =>
+      owns(item) && kind(item.dataset.field) === kind(anchor.field) && !item.closest('[hidden],[aria-hidden="true"]'));
+    const placed = relocate(kin.find(item => item.dataset.field === anchor.field), kin, anchor, indexOf);
+    if (!placed?.material) return placed;
+    ({ material, context } = placed); section = material;
   } else if (view === 'content') {
     const sections = [...root.querySelectorAll('[data-block-index]')]; section = sections[anchor.block_index];
     if (!section || (unit.blocks[Number(section.dataset.blockIndex)].title || unit.title) !== anchor.block_title) {
@@ -146,20 +190,10 @@ export function locatePassage(root, unit, anchor, indexes = new Map()) {
       if (matching.length !== 1) return null;
       [section] = matching;
     }
-    material = section.querySelector('.reading-material');
-    // A definition titled apart from its term opens a section of its own and takes the blocks
-    // after it, so an anchor saved earlier can name a section that no longer holds its passage.
-    // The passage is then looked for in the unit's other sections, by its context first and
-    // else by the quote alone, before it counts as gone.
-    const holds = item => words(indexOf(item).text).includes(words(anchor.quote));
-    if (!holds(material)) {
-      const elsewhere = sections.map(item => item.querySelector('.reading-material')).filter(item => item && holds(item));
-      const found = given => elsewhere.flatMap(item => offsets(indexOf(item).text, given).map(() => item));
-      let hits = found(anchor);
-      if (!hits.length) { context = { ...anchor, prefix: '', suffix: '' }; hits = found(context); }
-      if (hits.length > 1) return null;
-      if (hits.length) { [material] = hits; section = material.closest('[data-block-index]'); }
-    }
+    const passages = sections.map(item => item.querySelector('.reading-material')).filter(Boolean);
+    const placed = relocate(section.querySelector('.reading-material'), passages, anchor, indexOf);
+    if (!placed?.material) return placed;
+    ({ material, context } = placed); section = material.closest('[data-block-index]');
   } else {
     material = [...root.querySelectorAll('[data-comment-target]')].find(item => item.dataset.unitKey === anchor.unit_key && item.dataset.itemKey === anchor.item_key && item.dataset.field === anchor.field && !item.closest('[hidden],[aria-hidden="true"]'));
     const source = sourceText(anchor);

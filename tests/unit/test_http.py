@@ -201,3 +201,42 @@ def test_a_download_queued_too_long_reports_the_queue_not_an_outage(
     waiting = download_after_queueing(tmp_path, monkeypatch, queued=601)
     with pytest.raises(MoodleError, match="RATE_LIMITED: Other Moodle requests are still queued"):
         waiting.result(timeout=5)
+
+
+def test_logout_while_a_call_is_queued_sends_no_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: a call queued behind the request lock had already loaded the session, so after
+    # logout it still sent the old cookies once and only then reported SESSION_EXPIRED.
+    store = make_store(tmp_path, monkeypatch)
+    requests: list[httpx2.Request] = []
+    client_class = httpx2.Client
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, headers={"Content-Type": "application/pdf"}, content=b"%PDF")
+
+    monkeypatch.setattr(
+        httpx2,
+        "Client",
+        lambda **kwargs: client_class(transport=httpx2.MockTransport(handler), **kwargs),
+    )
+    polled = threading.Event()
+
+    def poll(_seconds: float) -> None:
+        polled.set()
+        real_time.sleep(0.001)
+
+    monkeypatch.setattr(
+        filelock._api,
+        "time",
+        SimpleNamespace(perf_counter=real_time.perf_counter, sleep=poll, time=real_time.time),
+    )
+    with ThreadPoolExecutor(1) as pool:
+        with FileLock(store.paths.file("requests.lock")):
+            waiting = pool.submit(http_client.MoodleHTTP(store).get, "/pluginfile.php/1/a.pdf")
+            assert polled.wait(5)  # the call is queued behind the request lock
+            store.logout()
+        with pytest.raises(MoodleError, match="AUTH_REQUIRED"):
+            _ = waiting.result(timeout=5)
+    assert requests == []

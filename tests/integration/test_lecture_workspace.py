@@ -309,39 +309,48 @@ def test_missing_routes_images_and_untrusted_copy_are_readable(
             thread.join(timeout=3)
 
 
-# A second recording of the same day, as FAI recorded each lecture in two parts.
-SAME_DAY = """async () => {
+# Swaps the page's lectures for `value` and redraws, as an Ask agent edit does.
+SHOW_LECTURES = """async value => {
     const { default: data } = await import('./data.mjs');
-    const [first] = data.lectures.lectures;
-    const later = structuredClone(first);
-    later.key = 'continued'; later.title = 'Synthetic lecture: continued';
-    later.recording.recording_id = first.recording.recording_id + 1;
-    data.lectures.lectures.push(later);
+    data.lectures = value;
     dispatchEvent(new CustomEvent('course-data'));
 }"""
 
 
+@pytest.mark.parametrize("published", [False, True])
 def test_recordings_of_one_day_are_labelled_by_part(
-    course_browser: Browser, lecture_url: str
+    course_browser: Browser, lecture_project: Path, lecture_url: str, published: bool
 ) -> None:
     # U4d: FAI's two recordings of a day showed the same date in the index and sidebar.
+    # The parts follow the recordings, not the keys an author chose: the later recording's
+    # key sorts first here, and the published site, which drops recording ids, swapped them.
+    from tum_mcp.course.app.publish_projection import project
+
+    lectures = lecture_fixtures.payload(lecture_project)["lectures"]
+    [first] = lectures["lectures"]
+    later = {**json.loads(json.dumps(first)), "key": "a-continued"}
+    later["title"] = "Synthetic lecture: continued"
+    later["recording"]["recording_id"] = first["recording"]["recording_id"] + 1
+    lectures["lectures"].append(later)
+    if published:
+        lectures = project({"lectures": lectures})["lectures"]
     with course_browser.new_page(viewport={"width": 1440, "height": 900}) as page:
         page.goto(lecture_url + "#lectures")
         expect(page.locator(".topic-row")).to_have_count(1)
-        page.evaluate(SAME_DAY)
+        page.evaluate(SHOW_LECTURES, lectures)
         rows = page.locator(".topic-row")
         expect(rows.filter(has_text="Part 1")).to_contain_text("why FIFO")
         expect(rows.filter(has_text="Part 2")).to_contain_text("continued")
         # Newest first, as across days; Next still follows the course from Part 1 to Part 2.
         expect(rows.nth(0)).to_contain_text("Part 2")
-        page.goto(lecture_url + "#lectures/continued")
+        page.goto(lecture_url + "#lectures/a-continued")
         dates = page.locator(".unit-list .unit-link > .small")
         expect(dates).to_have_text([re.compile(r"· Part 2$"), re.compile(r"· Part 1$")])
         expect(page.locator(".unit-header .eyebrow")).to_have_text(re.compile(r"· Part 2$"))
         page.goto(lecture_url + "#lectures/bfs-lecture")
         expect(
             page.get_by_role("navigation", name="Up next").get_by_role("link")
-        ).to_have_attribute("href", "#lectures/continued")
+        ).to_have_attribute("href", "#lectures/a-continued")
 
 
 def test_a_wrapped_step_title_keeps_the_body_line_height(

@@ -863,15 +863,32 @@ def test_a_definition_titled_apart_from_its_term_opens_a_section(
         worker.join(timeout=3)
 
 
-def test_a_comment_saved_before_a_definition_opened_its_section_still_finds_its_passage(
+# Selects the text from the start of `first` to the end of `last` in the reading view.
+SELECT_PASSAGE = """([first, last]) => {
+    const root = document.querySelector('.commented-reading > div');
+    const find = part => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let text; while ((text = walker.nextNode()) && !text.data.includes(part));
+        return text;
+    };
+    const start = find(first), end = find(last), range = document.createRange();
+    range.setStart(start, start.data.indexOf(first));
+    range.setEnd(end, end.data.indexOf(last) + last.length);
+    getSelection().removeAllRanges(); getSelection().addRange(range);
+}"""
+
+
+def test_comments_saved_before_a_definition_opened_its_section_survive_the_rebuild(
     course_browser: Browser, project: Path
 ) -> None:
     # A comment anchor names the section that held its passage. Once a definition titled
-    # apart from its term opened a section of its own, the passage after it left that
-    # section, and the comment was reported gone and deleted.
+    # apart from its term opened a section of its own, a passage after it left that section,
+    # and one running into the definition crossed the new heading. Both were reported gone,
+    # and the app deleted the saved notes although their text was still on the page.
     from documents import content_file
 
     from tum_mcp.course.app.build import build
+    from tum_mcp.course.app.comments import read_comments
 
     _rebuild_with_blocks(
         project,
@@ -892,34 +909,34 @@ def test_a_comment_saved_before_a_definition_opened_its_section_still_finds_its_
             {"kind": "text", "paragraphs": ["The moved sentence lives here."], "points": []},
         ],
     )
-    save = """async () => {
-        const { selectedPassage } = await import('./runtime/comments/anchors.mjs');
-        const { default: data } = await import('./data.mjs');
-        const root = document.querySelector('.commented-reading > div');
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        let text; while ((text = walker.nextNode()) && !text.data.includes('moved sentence'));
-        const range = document.createRange(), at = text.data.indexOf('moved sentence');
-        range.setStart(text, at); range.setEnd(text, at + 'moved sentence'.length);
-        return selectedPassage(root, data.units.find(unit => unit.key === 'graphs'), range).anchor;
-    }"""
     locate = """async anchor => {
         const { locatePassage } = await import('./runtime/comments/anchors.mjs');
         const { default: data } = await import('./data.mjs');
         const root = document.querySelector('.commented-reading > div');
-        const unit = data.units.find(unit => unit.key === 'graphs');
-        const found = locatePassage(root, unit, anchor);
-        const lost = locatePassage(root, unit, { ...anchor, quote: 'vanished words' });
-        return { gone: Boolean(found?.gone), text: found?.range?.toString(),
-            block: found?.section?.dataset.block, lost: Boolean(lost?.gone) };
+        const found = locatePassage(root, data.units.find(unit => unit.key === 'graphs'), anchor);
+        return found && { gone: Boolean(found.gone), text: found.range?.toString(),
+            block: found.section?.dataset.block };
     }"""
+    notes = {
+        "moved": ("moved sentence", "moved sentence"),
+        "across": ("starts here", "Three-field"),
+        # Saved context ran on into the definition, which now sits in the next section.
+        "before": ("Scheduling", "Scheduling"),
+    }
     server, worker = _serve(project)
     try:
         with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
             page = context.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
             expect(page.get_by_text("The moved sentence lives here.")).to_be_visible()
-            anchor = page.evaluate(save)
-            assert anchor["block_title"] == "Intro section", anchor
+            for count, (text, passage) in enumerate(notes.items(), start=1):
+                page.evaluate(SELECT_PASSAGE, list(passage))
+                page.keyboard.press("Control+Alt+m")
+                page.get_by_role("textbox", name="Comment", exact=True).fill(text)
+                page.get_by_role("button", name="Save", exact=True).click()
+                expect(page.locator(f'.comment-marker[data-count="{count}"]')).to_be_visible()
+            saved = {item["text"]: item for item in read_comments(project)["comments"]}
+            assert {item["anchor"]["block_title"] for item in saved.values()} == {"Intro section"}
             path = content_file(project, "study")
             content = json.loads(path.read_bytes())
             unit = next(item for item in content["units"] if item["key"] == "graphs")
@@ -930,11 +947,90 @@ def test_a_comment_saved_before_a_definition_opened_its_section_still_finds_its_
             build(project, publish=False)
             page.reload()
             expect(page.get_by_role("heading", name="Problems and metrics")).to_be_visible()
-            result = page.evaluate(locate, anchor)
+            # One marker by the section the moved passage is now in, one by the section the
+            # crossing passage was saved in; a deletion would be under way once they show.
+            expect(page.locator(".comment-marker")).to_have_count(2)
+            page.wait_for_load_state("networkidle")
+            moved = page.evaluate(locate, saved["moved"]["anchor"])
+            across = page.evaluate(locate, saved["across"]["anchor"])
+            before = page.evaluate(locate, saved["before"]["anchor"])
+            lost = page.evaluate(locate, {**saved["moved"]["anchor"], "quote": "vanished words"})
     finally:
         server.shutdown()
         worker.join(timeout=3)
-    assert result == {"gone": False, "text": "moved sentence", "block": "notation", "lost": True}
+    assert moved == {"gone": False, "text": "moved sentence", "block": "notation"}
+    # The crossing passage has no single place now, so it stays unplaced rather than gone.
+    assert across is None
+    assert before is not None and (before["gone"], before["text"]) == (False, "Scheduling")
+    assert lost == {"gone": True, "text": None, "block": None}
+    assert [item["id"] for item in read_comments(project)["comments"]] == [
+        item["id"] for item in saved.values()
+    ]
+
+
+def test_a_comment_from_a_section_heading_across_a_new_section_boundary_is_kept(
+    course_browser: Browser, project: Path
+) -> None:
+    # A whole-section selection starts in the section's heading (the first section's source
+    # note sits in the page header, so nothing blocks it). Once a definition at its end opened
+    # a section of its own, the quote held the old heading but crossed the new one, and the
+    # gone check, which read the passages either all with headings or all without, deleted it.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+    from tum_mcp.course.app.comments import read_comments
+
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    unit = next(item for item in content["units"] if item["key"] == "graphs")
+    first = unit["blocks"][0]["title"]
+    unit["blocks"].insert(
+        1,
+        {
+            "kind": "definition",
+            "key": "notation",
+            "title": "Three-field notation",
+            "term": "Three-field notation",
+            "statement": "A short statement.",
+            "sources": ["graphs"],
+        },
+    )
+    path.write_text(json.dumps(content))
+    build(project, publish=False)
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.get_by_text("A short statement.")).to_be_visible()
+            page.evaluate(SELECT_PASSAGE, [first, "Three-field"])
+            page.keyboard.press("Control+Alt+m")
+            page.get_by_role("textbox", name="Comment", exact=True).fill("whole section")
+            page.get_by_role("button", name="Save", exact=True).click()
+            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
+            [saved] = read_comments(project)["comments"]
+            assert saved["anchor"]["quote"].startswith(first)
+            unit["blocks"][1]["title"] = "Problems and metrics"
+            path.write_text(json.dumps(content))
+            build(project, publish=False)
+            page.reload()
+            expect(page.get_by_role("heading", name="Problems and metrics")).to_be_visible()
+            expect(page.locator(".comment-marker")).to_have_count(1)
+            page.wait_for_load_state("networkidle")
+            found = page.evaluate(
+                """async anchor => {
+                const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+                const { default: data } = await import('./data.mjs');
+                return locatePassage(document.querySelector('.commented-reading > div'),
+                    data.units.find(unit => unit.key === 'graphs'), anchor);
+            }""",
+                saved["anchor"],
+            )
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    assert found is None
+    assert read_comments(project)["comments"] == [saved]
 
 
 def test_the_outline_shows_a_heading_with_math_once(course_browser: Browser, project: Path) -> None:

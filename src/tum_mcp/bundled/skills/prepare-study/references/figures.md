@@ -5,9 +5,10 @@ text. It shows one message, such as "the agent sees only its own room". Leave ou
 everything that does not serve that message.
 
 A picture taken from a source page is cropped with `tum-mcp study figure`
-([representations](representations.md)), which records the crop; `study report` flags an image
-without that record (`figure_without_provenance`); an image that is not a page crop, such
-as a generated drawing, needs no record.
+([representations](representations.md)), which records the crop; `study report` asks about an image
+without a record, whether or not its figure cites a page, and a recorded crop that changed since
+(`figure_without_provenance`). An image that is not a page crop, such as a generated drawing,
+needs no record.
 
 ## Workflow
 

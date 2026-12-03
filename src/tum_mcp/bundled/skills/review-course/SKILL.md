@@ -49,9 +49,11 @@ scores.
       one passage per line: its path, a tab, the text escaped as in a JSON string. A
       checker reads it a page of lines at a time and finds a passage by searching it;
       a concept's `example_block` gives its first and last line. Node keys, shapes,
-      layout and grid cells are left out of it. A `run-checker` session for Claude has
-      only Read, Grep and Glob, no shell. An oversized item is split into batches of
-      checks, visuals, fixes and rulings. Each points at the same passage file and keeps
+      layout and grid cells are left out of it. A `run-checker` session for Claude
+      loads only Read, Grep and Glob: no shell, write tools or MCP servers. A Codex
+      session gets a read-only shell and skips the user's Codex config, plugins, apps
+      and MCP servers. An oversized
+      item is split into batches of checks, visuals, fixes and rulings. Each points at the same passage file and keeps
       the outline, sources and captures; every batch must be recorded before its scores
       are current.
       The weakness is partial review presented as complete. Splitting a packet changes
@@ -158,7 +160,8 @@ scores.
       checks on the entire new item and its cited sources. For other items, judge the
       changed blocks and how they fit their surroundings. Locate a defect a change causes
       at the changed block, quoting its text. A new finding on another block, for a check
-      an earlier pass already judged there, is stored as advice and does not hold the gate;
+      an earlier pass already judged there (`settled` names the blocks each such verdict
+      covered), is stored as advice and does not hold the gate;
       a check judged for the first time, or an edit to list order, glossary, plan or answer
       key, opens findings as usual. Read each changed block
       against its cited source pages and the reference selection. A finding demanding

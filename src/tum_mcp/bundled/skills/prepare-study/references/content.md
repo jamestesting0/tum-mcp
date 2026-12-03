@@ -17,11 +17,12 @@ from the schema's `units` lives in its own `units/<key>.json`. The introduction 
 sentences on what the course covers and where to start.
 
 Units carry key, label, title, summary, minutes, objectives, sources, blocks,
-flashcards and questions. `minutes` is the honest study time: `study report` flags under 30
-words of teaching text per minute (`thin_for_minutes`) and more than 90 minutes
-(`long_lesson`, split the lesson by topic). Sources pair an inventory resource key with its exact
-current SHA-256 from state, and every citation uses a declared key. Keep source
-titles short and locators precise; students see them in a compact sources list.
+flashcards and questions. `minutes` is the honest study time: `study report` raises a signal to
+inspect under 30 words of teaching prose and maths per minute, not counting code or drawings
+(`thin_for_minutes`), and flags more than 90 minutes (`long_lesson`, split the lesson by
+topic). Sources pair an inventory resource key with its exact current SHA-256 from state,
+and every citation uses a declared key. Keep source titles short and locators precise;
+students see them in a compact sources list.
 Group units with `path` so the outline folds them: one label per unit naming the
 lecture, week or topic of the course's `organization`, for example
 `["Lecture 2 · Intelligent agents"]` for every unit taught from lecture 2. Units of one
@@ -128,7 +129,7 @@ on; citations open there, and later pages can differ from the printed slide numb
 | Block | Provide |
 | --- | --- |
 | text | Paragraphs, numbered `steps` and/or points; never an empty explanation. Paragraphs frame (one or two sentences); a procedure is steps and conditions are points; at most two paragraphs run in a row in a section. An item opening with a short `Label: ` shows the label in bold. A long list mixing kinds of point (idea, structure, strengths, limits, example) splits into labelled parts; parallel facts go in a table. |
-| definition | A `term`, the `statement` and optional `conditions`, placed right after the passage that introduces the term: it appears inside that section as the term above its full-width meaning, with no heading of its own. A `title` that differs from the term opens a section with that heading instead; leave it out (or equal to the term) to stay in the section above. Give it a `key`. Write `{{term}}` in later text, in every workspace, to open its definition and an **Open in Study** link to the original block, including from another unit. Reuse this for earlier-concept references; the build rejects unknown terms. |
+| definition | A `term`, the `statement` and optional `conditions`, placed right after the passage that introduces the term: it appears inside that section as the term above its full-width meaning, with no heading of its own. A `title` that differs from the term opens a section with that heading instead; leave it out (or equal to the term) to stay in the section above. A definition heading at a skipped level shows one level below the heading above it. Give it a `key`. Write `{{term}}` in later text, in every workspace, to open its definition and an **Open in Study** link to the original block, including from another unit. Reuse this for earlier-concept references; the build rejects unknown terms. |
 | example | A worked case read whole: optional `given` lines (the setting, up to 8), `steps` (the working, up to 10) and the `result`, which the app emphasises. Math in LaTeX. |
 | callout | `tone: pitfall` with `situation`, `wrong`, `right` and `why` (shown like an Exam pattern pitfall), or `tone: note` with one `text`: a condition or limit the passage does not already state. At most one per section; never a repeat of the lead sentence. |
 | formula | LaTeX without dollar delimiters (JSON-escaped, e.g. `"\\frac{a}{b}"`), a plain-language reading and symbol definitions (see `variables.md`). A reusable rule states its domain (\(a^2+b^2 > 0\)) and when to reach for it in `conditions`; a formula of givens has none. Unsupported macros, links and unsafe markup fail validation. |
@@ -145,7 +146,8 @@ on; citations open there, and later pages can differ from the printed slide numb
 A walkthrough of five or more steps needs its instance on screen before step 1: a stage that
 shows it from the first step, or a table, figure, diagram or code block in its section right
 before it with every quantity the first step uses; an example is another worked case and does
-not count (`trace_without_inputs`).
+not count (`trace_without_inputs`). The report cannot tell whether such a block is the trace's
+own instance, so check that yourself.
 
 Flashcards use one objective plus front, back and sources. Questions use an
 objective, prompt, level, up to three context `blocks` (a figure, code, diagram, formula,

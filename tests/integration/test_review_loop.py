@@ -1,6 +1,7 @@
 import json
 import re
 import shlex
+import subprocess
 import sys
 from importlib.resources import files
 from pathlib import Path
@@ -834,8 +835,77 @@ def test_the_claude_checker_is_told_which_tools_it_has(
     runner.run(project, packet["id"], "claude")
 
     template = runner.HOSTS["claude"]
-    allowed = template[template.index("--allowedTools") + 1].split(",")
-    assert all(re.search(rf"\b{tool}\b", prompts[0]) for tool in allowed)
+    available = template[template.index("--tools") + 1].split(",")
+    assert all(re.search(rf"\b{tool}\b", prompts[0]) for tool in available)
+
+
+def test_the_claude_checker_launch_loads_only_read_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # PR 86 gate: --allowedTools only preapproves Read, Grep and Glob; a host configured to
+    # allow writes, shell or MCP servers still handed them to the checker. The launch must set
+    # the tool set itself. A real `claude -p` with this argv listed only Glob, Grep and Read
+    # and could not create a file (checked once by hand; CI has no Claude login).
+    from tum_mcp.course.review import runner
+
+    launched = []
+
+    def fake_run(argv, **options):
+        launched.append((argv, options))
+        return subprocess.CompletedProcess(argv, 0, stdout='{"items": []}', stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    runner._ask(tmp_path, "Check the packet.", "claude", None)
+
+    ((argv, options),) = launched
+    assert argv == [
+        "claude",
+        "-p",
+        "Check the packet.",
+        "--tools",
+        "Read,Grep,Glob",
+        "--allowedTools",
+        "Read,Grep,Glob",
+        "--strict-mcp-config",
+        "--permission-mode",
+        "dontAsk",
+    ]
+    assert "--mcp-config" not in argv and options["cwd"] == tmp_path
+
+
+def test_the_codex_checker_launch_loads_no_user_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # PR 86 review: --sandbox read-only only confines the shell. The user's config.toml still
+    # loaded MCP servers (the tum server offers logout and downloads), plugins and connected
+    # apps, which run outside that sandbox. A real `codex exec` (0.172.0) with this argv saw
+    # no MCP server and could not create a file (checked once by hand; CI has no Codex login).
+    from tum_mcp.course.review import runner
+
+    launched = []
+
+    def fake_run(argv, **options):
+        launched.append((argv, options))
+        return subprocess.CompletedProcess(argv, 0, stdout='{"items": []}', stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    runner._ask(tmp_path, "Check the packet.", "codex", None)
+
+    ((argv, options),) = launched
+    assert argv == [
+        "codex",
+        "exec",
+        "--ignore-user-config",
+        "--disable",
+        "plugins",
+        "--disable",
+        "apps",
+        "--sandbox",
+        "read-only",
+        "--skip-git-repo-check",
+        "Check the packet.",
+    ]
+    assert options["cwd"] == tmp_path
 
 
 @pytest.mark.parametrize(
@@ -1202,6 +1272,51 @@ def test_a_verify_pass_opens_findings_of_a_check_nothing_settled(
     assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
 
 
+def test_a_verify_pass_opens_a_finding_on_a_block_the_earlier_verdict_never_covered(
+    project: Path,
+) -> None:
+    # PR 86 gate: a source_match pass covering only the first block was settled once that block
+    # was edited, and a source mismatch on the second block, which no checker had ever judged,
+    # became advice and passed the gate.
+    check = "correctness.source_match"
+    loop.start(project, workspaces=("study",))
+    for packet in packets(project, loop.next_round(project)):
+        first = {
+            entry["item"]: {check: [next(b for b in entry["blocks"] if b.startswith("blocks:"))]}
+            for entry in packet["items"]
+        }
+        loop.record(project, answer(packet, covers=first), "fresh")
+    key = edit_first_block(project)
+    verification = packets(project, loop.verify_round(project))
+    packet = next(p for p in verification if any(e["item"] == key for e in p["items"]))
+    entry = next(e for e in packet["items"] if e["item"] == key)
+    first_block = next(b for b in entry["blocks"] if b.startswith("blocks:"))
+    second = next(p for p in entry["passages"] if p["path"].startswith("blocks[1]."))
+    response = answer(packet)
+    item = next(i for i in response["items"] if i["item"] == key)
+    item["checks"][check] = {"verdict": "fail", "method": "read"}
+    item["findings"].append(
+        {
+            "check": check,
+            "quote": second["text"][:40],
+            "location": second["path"],
+            "why": "Synthetic source mismatch on a block no checker judged.",
+            "fix": "Match the cited page.",
+        }
+    )
+    for other in verification:
+        if other is not packet:
+            loop.record(project, answer(other), "fresh")
+
+    loop.record(project, response, "fresh")
+
+    (finding,) = loop.load(project).record(key).findings
+    assert finding.block != first_block and finding.status == "open"
+    assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
+    # The packet names what the earlier verdict covered, so the checker sees the same limit.
+    assert entry["settled"][check] == [first_block]
+
+
 def test_a_gloss_added_while_a_packet_is_pending_drops_only_glossed_verdicts(
     project: Path,
 ) -> None:
@@ -1248,6 +1363,44 @@ def test_a_pending_fail_whose_finding_sits_on_an_edited_block_is_asked_again(
     record = loop.load(project).record(key)
     assert pinned not in record.checks and not record.findings
     assert pinned in loop.item_tasks(loop.load(project), key)["needs"]
+
+
+def test_a_repair_replaces_the_finding_its_problem_names_after_a_pending_edit(
+    project: Path,
+) -> None:
+    # PR 86 gate: an edit while the packet was pending dropped finding 0, so the invalid
+    # finding 1 was reported as index 0; the repair then overwrote finding 0 and the invalid
+    # finding stayed. Problems name findings by their index in the checker's own answer.
+    from tum_mcp.course.review import runner
+
+    loop.start(project, workspaces=("study",))
+    sent = packets(project, loop.next_round(project))
+    entry = sent[0]["items"][0]
+    key, pinned = entry["item"], "correctness.source_match"
+    assert "blocks:1" in entry["blocks"]
+    second = next(p for p in entry["passages"] if p["path"].startswith("blocks[1]."))
+    response = answer(sent[0], fail={key: "clarity.one_reading"})
+    reply = next(i for i in response["items"] if i["item"] == key)
+    reply["checks"][pinned] = {"verdict": "fail", "method": "read", "covers": ["blocks:1"]}
+    invalid = {
+        "check": pinned,
+        "quote": second["text"][:40],
+        "location": second["path"],
+        "why": "Synthetic source mismatch.",
+    }
+    reply["findings"].append(invalid)
+    assert reply["findings"][0]["location"].startswith("blocks[0].")
+    assert edit_first_block(project) == key
+
+    with pytest.raises(loop.AnswerError) as refused:
+        loop.record(project, response, "fresh")
+
+    (problem,) = [p for p in refused.value.problems if p["kind"] == "finding"]
+    assert problem["id"] == "1"
+    repair = {"items": [{"item": key, "findings": [invalid | {"_index": 1, "fix": "Match it."}]}]}
+    loop.record(project, runner.merge_answers(response, repair), "fresh")
+    (finding,) = loop.load(project).record(key).findings
+    assert (finding.check, finding.fix) == (pinned, "Match it.")
 
 
 @pytest.mark.parametrize("verdict", ["pass", "fail"])
@@ -1664,6 +1817,45 @@ def test_status_names_a_pending_packet_whose_item_changed(project: Path) -> None
     changed = [p["id"] for p in sent if any(e["item"] == entry["item"] for e in p["items"])]
     assert status["stale_packets"] == changed
     assert "changed after the packet was written" in status["next"]
+
+
+def test_status_and_record_give_one_recovery_for_a_changed_legacy_packet(project: Path) -> None:
+    # PR 86 gate: a packet written before block fingerprints were kept (block names as a list,
+    # passages inline) cannot be recorded once its item changed. Status said to record it
+    # anyway while record refused it and asked for a new round.
+    loop.start(project, workspaces=("study",))
+    sent = packets(project, loop.next_round(project))
+    path = project / ".tum-mcp/review/packets" / f"{sent[0]['id']}.json"
+    legacy = json.loads(path.read_text(encoding="utf-8"))
+    for stored, read in zip(legacy["items"], sent[0]["items"], strict=True):
+        stored |= {"blocks": sorted(stored["blocks"]), "passages": read["passages"]}
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    key = edit_first_block(project)
+    assert key in {e["item"] for e in legacy["items"]}
+
+    status = loop.status(project)
+    with pytest.raises(loop.AnswerError) as refused:
+        loop.record(project, answer(sent[0]), "fresh")
+
+    assert status["legacy_packets"] == [sent[0]["id"]]
+    recovery = "close-round PROJECT --incomplete"
+    assert recovery in status["next"] and "Record the pending" not in status["next"]
+    assert recovery in refused.value.message
+    # Another round needs the student's request, as every other budget message says.
+    assert "student" in status["next"] and "student" in refused.value.message
+    loop.close_round(project, incomplete=True)
+    if loop.status(project)["status"] == "budget_spent":
+        assert "Extend only if requested" in loop.status(project)["next"]
+        loop.extend(project, 1)  # stands in for the student's request
+    assert loop.next_round(project)["packets"]
+
+
+def test_the_checker_prompt_reads_inline_passages_of_an_older_packet() -> None:
+    # PR 86 gate: a packet written before passage files lists its passages inline; the brief
+    # only described the passage file.
+    from tum_mcp.course.review import runner
+
+    assert "inline" in runner.PROMPT
 
 
 def test_incomplete_checker_answers_report_the_entire_missing_verdict_set(project: Path) -> None:

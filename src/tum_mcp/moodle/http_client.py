@@ -124,11 +124,13 @@ class MoodleHTTP:
     def _request(
         self, target: str, method: Literal["GET", "POST"] = "GET", payload: str | None = None
     ) -> Download:
-        session = self.store.load()
         try:
             # Requests run one at a time, so this wait is queueing behind parallel calls, not an
             # outage. It is bounded because each waiter holds a shared MCP worker thread.
             with FileLock(self.store.paths.file("requests.lock"), timeout=600):
+                # Load only once it is this call's turn: a logout while it was queued must stop
+                # it before any request carries the old cookies.
+                session = self.store.load()
                 deadline = time.monotonic() + 60
                 public_address()
                 with httpx2.Client(
