@@ -41,3 +41,16 @@ def test_checker_templates_accept_only_the_fields_supplied_by_the_runner(
     parsed = {field for _, field, _, _ in Formatter().parse(template) if field is not None}
     assert parsed == fields
     _ = template.format(**dict.fromkeys(fields, "synthetic-packet.json"))
+
+
+def test_the_passage_file_keeps_node_values_named_like_structure_fields() -> None:
+    # Gate review: a node may be named `active`, so its shown value is text a student reads,
+    # while a step's own `active` field only names nodes and stays out of the passage file.
+    step = {"caption": "Expand the cheapest node.", "active": "n1", "frontier": ["n2"]}
+    value = {"steps": [step | {"node_values": {"active": "Cost 42", "n2": "Cost 7"}}]}
+    item = ReviewItem("study/topic", "study-unit", "Topic", value)
+    assert loop._passages(item) == [
+        ("steps[0].caption", "Expand the cheapest node."),
+        ("steps[0].node_values.active", "Cost 42"),
+        ("steps[0].node_values.n2", "Cost 7"),
+    ]

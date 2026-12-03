@@ -2647,7 +2647,9 @@ def _without_part_labels(exercise: dict[str, JsonValue]) -> dict[str, JsonValue]
             for entry in entries
         ]
 
-    trimmed = {name: entry for name, entry in exercise.items() if name != "parts"}
+    trimmed = dict(exercise)
+    if isinstance(parts, list):
+        trimmed["parts"] = [part for part in parts if part not in labels]
     trimmed["steps"] = drop(exercise["steps"], "part")
     if "statement" in exercise:
         trimmed["statement"] = drop(exercise["statement"], "title", keyed=True)

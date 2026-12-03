@@ -2105,3 +2105,20 @@ def test_a_word_in_math_mode_is_flagged_and_text_or_a_matrix_passes() -> None:
     assert flagged(r"Here \(P(A=true)\) holds.")
     assert not flagged(r"Here \(P(A=\mathrm{true})\) holds.")
     assert not flagged(r"Here \(\begin{pmatrix}1 & 0\end{pmatrix}\) is a row.")
+
+
+def test_a_part_instruction_is_checked_when_only_its_label_is_reused() -> None:
+    # Gate review: with an ungrouped guide the instruction appears only in `parts`, and the
+    # answer is labelled "(a)"; exempting the labels dropped the whole parts field.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+
+    def typed(part: str) -> int:
+        exercise["parts"] = [part]
+        exercise["solution"]["answers"] = [exercise["solution"]["answers"][0] | {"label": "(a)"}]
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        return sum(
+            int(str(f["detail"]).split(" ", 1)[0]) for f in flags if f["flag"] == "plain_math"
+        )
+
+    assert typed("(a) Compute ΔT using the two readings.") > typed("(a)")

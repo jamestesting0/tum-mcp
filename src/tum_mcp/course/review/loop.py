@@ -623,12 +623,17 @@ STRUCTURE = frozenset(
 )
 
 
+# Fields keyed by node names rather than field names: a node named `active` holds read text.
+NODE_MAPS = frozenset({"node_values"})
+
+
 def _passages(item: ReviewItem) -> list[tuple[str, str]]:
-    return [
-        (path, text)
-        for path, text in item.passages()
-        if re.sub(r"\[\d+\]", "", path.rsplit(".", 1)[-1]) not in STRUCTURE
-    ]
+    def structure(path: str) -> bool:
+        *parents, leaf = path.split(".")
+        named = re.sub(r"\[\d+\]", "", leaf) in STRUCTURE
+        return named and not (parents and re.sub(r"\[\d+\]", "", parents[-1]) in NODE_MAPS)
+
+    return [(path, text) for path, text in item.passages() if not structure(path)]
 
 
 def _passages_name(key: str) -> str:
@@ -1414,7 +1419,8 @@ def _record_item(
             for link in also
             if link != check.id
             and link in asked["needs"]
-            and answer.get("checks", {}).get(link, {}).get("verdict") == "fail"
+            and isinstance(linked := answer.get("checks", {}).get(link), dict)
+            and linked.get("verdict") == "fail"
         ]
         if not quoted(quote, _at(passages, location)):
             matches = [path for path, text in passages if quoted(quote, [(path, text)])]
@@ -1511,6 +1517,11 @@ def _record_item(
             problem("check", check_id, f"{key}: {check_id} must be an object with a verdict.")
             continue
         verdict = given.get("verdict")
+        if not isinstance(verdict, str):
+            problem(
+                "check", check_id, f"{key}: {check_id} verdict must be pass, fail or uncertain."
+            )
+            continue
         raw_covers = given.get("covers")
         if raw_covers is not None and not (
             isinstance(raw_covers, list) and all(isinstance(block, str) for block in raw_covers)

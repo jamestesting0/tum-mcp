@@ -53,7 +53,7 @@ export function selectedPassage(root, unit, given = null) {
   if (!material || !root.contains(material) || !material.contains(range.endContainer)) return null;
   // A selection may cross a definition's heading, which is left out of its text: a
   // triple-click on the passage above one ends at the start of that heading.
-  if ([...material.querySelectorAll(excluded)].some(item => !item.matches('.definition-heading') && range.intersectsNode(item))) return null;
+  if ([...material.querySelectorAll(excluded)].some(item => !item.closest('.definition-heading') && range.intersectsNode(item))) return null;
   const index = textIndex(material); let from = null, to = null;
   for (const segment of index.segments) {
     const start = range.startContainer === segment.node ? range.startOffset : range.comparePoint(segment.node, 0) >= 0 ? 0 : segment.node.length;
@@ -170,8 +170,23 @@ export function locatePassage(root, unit, anchor, indexes = new Map()) {
   const focus = view === 'lectures' ? section.querySelector('h2,h3') || section : view === 'exercises' || view === 'exam' ? root.querySelector('h1') : view === 'content' || view === 'explore' ? section.querySelector(SECTION_HEADING) || section : material.closest('.flashcard') || root.querySelector('.practice-question legend');
   return { range, section, focus };
 }
+// A passage marked across a definition's heading leaves the heading unmarked: the heading is
+// no passage text, and 0.29.1 drew no heading there.
+function passageRanges(range) {
+  const common = range.commonAncestorContainer;
+  const container = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
+  const parts = []; let rest = range.cloneRange();
+  for (const heading of container.querySelectorAll('.definition-heading')) {
+    if (!range.intersectsNode(heading)) continue;
+    const part = rest.cloneRange(); part.setEndBefore(heading);
+    if (!part.collapsed) parts.push(part);
+    rest = rest.cloneRange(); rest.setStartAfter(heading);
+  }
+  if (!rest.collapsed) parts.push(rest);
+  return parts;
+}
 export function highlightPassages(ranges, focused = []) {
   if (!globalThis.CSS?.highlights || !globalThis.Highlight) return;
-  CSS.highlights.set('study-comments', new Highlight(...ranges));
-  CSS.highlights.set('study-comment-focus', new Highlight(...focused));
+  CSS.highlights.set('study-comments', new Highlight(...ranges.flatMap(passageRanges)));
+  CSS.highlights.set('study-comment-focus', new Highlight(...focused.flatMap(passageRanges)));
 }

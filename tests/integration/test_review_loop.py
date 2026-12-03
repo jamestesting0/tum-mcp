@@ -1169,14 +1169,29 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
 @pytest.mark.parametrize(
     ("malform", "message"),
     [
-        (lambda reply, check: reply.update(findings=["wrong"]), "must be an object"),
-        (lambda reply, check: reply["checks"].update({check: "pass"}), "verdict"),
-        (lambda reply, check: reply["checks"][check].update(covers="units"), "list of block"),
+        (lambda reply, first, _: reply.update(findings=["wrong"]), "must be an object"),
+        (lambda reply, first, _: reply["checks"].update({first: "pass"}), "with a verdict"),
+        (lambda reply, first, _: reply["checks"][first].update(covers="units"), "list of block"),
+        (lambda reply, first, _: reply["checks"][first].update(verdict=[]), "must be pass"),
+        # A finding linking a check whose verdict is not an object.
+        (
+            lambda reply, first, second: (
+                reply.update(findings=[{"check": first, "also": [second]}]),
+                reply["checks"].update({second: "fail"}),
+            ),
+            "must be an object",
+        ),
     ],
-    ids=["finding-not-object", "verdict-not-object", "covers-not-list"],
+    ids=[
+        "finding-not-object",
+        "verdict-not-object",
+        "covers-not-list",
+        "verdict-not-text",
+        "linked-verdict-not-object",
+    ],
 )
 def test_a_malformed_answer_is_refused_and_records_nothing(
-    project: Path, malform: Callable[[dict, str], None], message: str
+    project: Path, malform: Callable[[dict, str, str], object], message: str
 ) -> None:
     # Checker JSON is untrusted: a wrong shape is reported for repair instead of crashing.
     loop.start(project, workspaces=("study",))
@@ -1185,7 +1200,7 @@ def test_a_malformed_answer_is_refused_and_records_nothing(
     )
     response = answer(packet)
     reply = response["items"][0]
-    malform(reply, next(iter(reply["checks"])))
+    malform(reply, *list(reply["checks"])[:2])
     with pytest.raises(CampusError, match=message):
         loop.record(project, response, "fresh")
     assert loop.status(project)["pending_packets"]

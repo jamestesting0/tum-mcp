@@ -845,12 +845,15 @@ def _rebuild_with_blocks(project: Path, blocks: list[dict]) -> None:
     build(project, publish=False)
 
 
-# Selects the text from the start of `first` to the end of `last` in the reading view.
+# Selects the text from the start of `first` to the end of `last` in the reading view, outside
+# definition headings.
 SELECT_PASSAGE = """([first, last]) => {
     const root = document.querySelector('.commented-reading > div');
     const find = part => {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        let text; while ((text = walker.nextNode()) && !text.data.includes(part));
+        let text;
+        while ((text = walker.nextNode())
+            && (!text.data.includes(part) || text.parentElement.closest('.definition-heading')));
         return text;
     };
     const start = find(first), end = find(last), range = document.createRange();
@@ -1011,6 +1014,10 @@ LOCATE_STUDY_PASSAGE = """async anchor => {
         section: found.section?.dataset.blockIndex };
 }"""
 
+# The text of each range the page draws as a saved note.
+MARKED_PASSAGES = """() => [...(CSS.highlights.get('study-comments') || [])]
+    .map(range => range.toString())"""
+
 # Saves an anchor from the passage the page selection (SELECT_PASSAGE) holds.
 SELECTED_ANCHOR = """async () => {
     const { selectedPassage } = await import('./runtime/comments/anchors.mjs');
@@ -1110,6 +1117,21 @@ def test_comments_around_a_titled_definition_are_placed_and_saved_as_before(
             page.get_by_text("Scheduling starts here.").click(click_count=3)
             expect(toolbar).to_be_visible()
             tripled_again = page.evaluate(SELECTED_ANCHOR)
+            page.evaluate("getSelection().removeAllRanges()")
+            # The notes are drawn on their passages only, never on the heading between them.
+            marked = page.evaluate(MARKED_PASSAGES)
+            # A heading with a term reference holds a button; a selection may still cross it.
+            next(block for block in unit["blocks"] if block.get("key") == "notation")["title"] = (
+                "Problems and {{Three-field notation}}"
+            )
+            path.write_text(json.dumps(content))
+            build(project, publish=False)
+            page.reload()
+            expect(page.locator(".definition-heading button")).to_have_count(1)
+            page.wait_for_load_state("networkidle")
+            page.evaluate(SELECT_PASSAGE, list(notes["across"]))
+            across_term = page.evaluate(SELECTED_ANCHOR)
+            marked_term = page.evaluate(MARKED_PASSAGES)
     finally:
         server.shutdown()
         worker.join(timeout=3)
@@ -1131,6 +1153,11 @@ def test_comments_around_a_titled_definition_are_placed_and_saved_as_before(
     assert [item["id"] for item in read_comments(project)["comments"]] == [
         item["id"] for item in saved.values()
     ]
+    for drawn in (marked, marked_term):
+        assert not any("Problems" in text for text in drawn)
+        assert all(word in "".join(drawn) for word in ("starts here", "moved", "Three-field"))
+    assert across_term is not None
+    assert across_term["quote"] == saved["across"]["anchor"]["quote"]
 
 
 def test_a_note_saved_on_a_definition_by_a_development_build_hides_no_other_note(
