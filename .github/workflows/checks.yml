@@ -37,8 +37,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        timeout-minutes: 3
         with:
           version: "0.12.5"
+          download-from-astral-mirror: false
           enable-cache: true
       - name: Install macOS OCR and video render dependencies
         if: runner.os == 'macOS'
@@ -47,7 +49,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y tesseract-ocr gnome-keyring dbus-x11 libcairo2-dev libpango1.0-dev xvfb xauth
+          sudo apt-get install -y --no-install-recommends tesseract-ocr gnome-keyring dbus-x11 libcairo2-dev libpango1.0-dev xvfb xauth
       - name: Install Windows OCR dependency
         if: runner.os == 'Windows'
         run: |
@@ -66,7 +68,7 @@ jobs:
         run: >-
           uv run pytest -v --tb=short --durations=20 -o faulthandler_timeout=120
           -n logical --dist loadfile
-          --deselect=tests/integration/test_study_browser.py::test_study_website_journeys_pass_in_the_checkout
+          --ignore-glob="tests/integration/test_*browser.py" --ignore=tests/integration/test_study_visuals.py
       - name: Test in a Linux desktop keyring session
         if: runner.os == 'Linux'
         run: |
@@ -95,8 +97,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        timeout-minutes: 3
         with:
           version: "0.12.5"
+          download-from-astral-mirror: false
           enable-cache: true
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -112,3 +116,10 @@ jobs:
         run: npm run test:consumer
       - name: Verify updates from 0.9.0 and safe removal
         run: npm run test:upgrade
+      - name: Test checkout browser UI on macOS and Windows
+        if: runner.os != 'Linux'
+        shell: bash
+        run: >-
+          uv run --locked pytest -v --tb=short --durations=20 -o faulthandler_timeout=120
+          -n logical --dist loadfile tests/integration/test_*browser.py tests/integration/test_study_visuals.py
+          --deselect=tests/integration/test_study_browser.py::test_study_website_journeys_pass_in_the_checkout
