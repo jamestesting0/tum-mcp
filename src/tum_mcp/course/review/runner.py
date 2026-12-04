@@ -10,6 +10,7 @@ Only an OS-level read-only sandbox around the whole process would bind those too
 """
 
 import json
+import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -31,48 +32,99 @@ from tum_mcp.errors import CampusError, Code
 # disableAllHooks drops any hook left outside managed policy, and --disable-slash-commands
 # loads no skill, whose frontmatter can carry hooks too.
 CLAUDE_TOOLS = "Read,Grep,Glob"
+# 0.29.1's launch, which every supported CLI version accepts.
 HOSTS = {
-    "claude": [
-        "claude",
-        "-p",
-        "{prompt}",
-        "--restricted",
-        "--settings",
-        '{"disableAllHooks": true}',
-        "--disable-slash-commands",
-        "--tools",
-        CLAUDE_TOOLS,
-        "--allowedTools",
-        CLAUDE_TOOLS,
-        "--strict-mcp-config",
-        "--permission-mode",
-        "dontAsk",
-    ],
-    # --sandbox read-only confines only the shell; MCP servers, plugins, connected apps and
-    # hooks run outside it, so the checker loads none of them. --ignore-user-config skips
-    # config.toml (and with it the project trust that loads .codex/ config), but hooks.json
-    # files in other layers still load, so hooks are disabled as a feature. --ignore-rules
-    # skips the user and project execpolicy .rules files: a command an allow rule matches
-    # runs outside the sandbox, so a rule allowing `mkdir -p` or `curl` would let the
-    # checker write. Skipping config.toml also skips its model choice: the checker runs
-    # Codex's default model.
-    "codex": [
-        "codex",
-        "exec",
-        "--ignore-user-config",
-        "--ignore-rules",
-        "--disable",
-        "hooks",
-        "--disable",
-        "plugins",
-        "--disable",
-        "apps",
-        "--sandbox",
-        "read-only",
-        "--skip-git-repo-check",
-        "{prompt}",
-    ],
+    "claude": ["claude", "-p", "{prompt}", "--allowedTools", CLAUDE_TOOLS],
+    "codex": ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "{prompt}"],
 }
+# The read-only flags, each with its value: a flag joins the launch after the host's first
+# arguments only when the installed CLI lists it, and its value when that is a choice or a
+# feature, so an older CLI still starts 0.29.1's checker. --restricted needs Claude Code
+# 2.1.248 or later.
+#
+# --sandbox read-only confines only Codex's shell; MCP servers, plugins, connected apps and
+# hooks run outside it, so the checker loads none of them. --ignore-user-config skips
+# config.toml (and with it the project trust that loads .codex/ config), but hooks.json
+# files in other layers still load, so hooks are disabled as a feature. --ignore-rules
+# skips the user and project execpolicy .rules files: a command an allow rule matches
+# runs outside the sandbox, so a rule allowing `mkdir -p` or `curl` would let the
+# checker write. Skipping config.toml also skips its model choice: the checker runs
+# Codex's default model.
+HARDENING: dict[str, tuple[tuple[str, ...], ...]] = {
+    "claude": (
+        ("--restricted",),
+        ("--settings", '{"disableAllHooks": true}'),
+        ("--disable-slash-commands",),
+        ("--tools", CLAUDE_TOOLS),
+        ("--strict-mcp-config",),
+        ("--permission-mode", "dontAsk"),
+    ),
+    "codex": (
+        ("--ignore-user-config",),
+        ("--ignore-rules",),
+        ("--disable", "hooks"),
+        ("--disable", "plugins"),
+        ("--disable", "apps"),
+    ),
+}
+# Where each host lists its flags, and, for Codex, the features --disable takes.
+HELP = {"claude": ["--help"], "codex": ["exec", "--help"]}
+FEATURES = {"codex": ["features", "list"]}
+_SUPPORTED: dict[str, tuple[tuple[str, ...], ...]] = {}
+
+
+def _output(binary: str, arguments: list[str]) -> str:
+    try:
+        done = subprocess.run(  # noqa: S603 - the host CLI's own help
+            [binary, *arguments],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return f"{done.stdout}\n{done.stderr}"
+
+
+def _supported(host: str, binary: str) -> tuple[tuple[str, ...], ...]:
+    """The read-only flags the installed CLI accepts, read from its own help once: a flag it
+    lists, with a permission mode among its listed choices or a feature it names."""
+    if binary not in _SUPPORTED:
+        text = _output(binary, HELP[host])
+        features = (
+            {
+                line.split()[0]
+                for line in _output(binary, FEATURES[host]).splitlines()
+                if line.split()
+            }
+            if host in FEATURES
+            else set()
+        )
+
+        def listed(word: str) -> bool:
+            return re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text) is not None
+
+        def accepted(pair: tuple[str, ...]) -> bool:
+            if not listed(pair[0]):
+                return False
+            if pair[0] == "--disable":
+                return pair[1] in features
+            return pair[0] != "--permission-mode" or f'"{pair[1]}"' in text
+
+        _SUPPORTED[binary] = tuple(pair for pair in HARDENING[host] if accepted(pair))
+    return _SUPPORTED[binary]
+
+
+def _launch(host: str) -> list[str]:
+    """The host's 0.29.1 launch with every read-only flag its installed CLI accepts."""
+    base = HOSTS[host]
+    flags = [part for pair in _supported(host, base[0]) for part in pair]
+    at = 3 if host == "claude" else 2
+    return [*base[:at], *flags, *base[at:]]
+
+
 # What each host's checker can run, stated in its brief: in the FAI round about 390 of 850
 # failed Claude checker calls were python, jq or compound shell the host never allows.
 # `tum-mcp study text` stays out: it writes the extracted text cache into the project.
@@ -307,7 +359,7 @@ def _record(root: Path, answers: dict, *, partial: bool = False) -> dict[str, Js
 
 
 def _ask(root: Path, prompt: str, host: str, command: str | None) -> dict:
-    template = shlex.split(command) if command else HOSTS[host]
+    template = shlex.split(command) if command else _launch(host)
     argv = [part.replace("{prompt}", prompt) for part in template]
     try:
         # No stdin: codex exec appends a piped stdin to the prompt and waits for it to close.

@@ -243,6 +243,7 @@ UNCOUNTED = NON_PROSE | {
     "active", "frontier", "visited", "cutoff", "discarded", "visible_nodes", "layers", "frame",
 }  # fmt: skip
 LATEX_COMMAND = re.compile(r"\\[A-Za-z]+")
+INLINE_CODE = re.compile(r"`[^`\n]+`")
 # A trace this long needs the instance it runs on (a task set, a graph) on screen before it.
 TRACE_STEPS = 5
 INSTANCE_KINDS = frozenset({"table", "figure", "diagram", "grid", "code", "plot", "uml"})
@@ -764,7 +765,9 @@ def _words(value: JsonValue) -> int:
     """Words of teaching prose and maths; a LaTeX command name is notation, not a word."""
     match value:
         case str():
-            return len(re.findall(r"\w+", LATEX_COMMAND.sub(" ", value)))
+            # Inline `code` is code, like a code block, not teaching prose.
+            prose = INLINE_CODE.sub(" ", value)
+            return len(re.findall(r"\w+", LATEX_COMMAND.sub(" ", prose)))
         case list():
             return sum(_words(entry) for entry in value)
         case dict():

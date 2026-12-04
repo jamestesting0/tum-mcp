@@ -1267,7 +1267,9 @@ def test_a_lesson_with_too_few_words_for_its_minutes_is_flagged() -> None:
     )
     unit["blocks"][0]["paragraphs"].append(r"\(\mathrm{a} \cdot \mathrm{b}\)" * 10)
     assert thin(3)
-    # Gate review: nor does a project file's solved code.
+    # Gate review: nor does inline code, or a project file's solved code.
+    unit["blocks"][0]["paragraphs"].append("`" + "; ".join(["x = x + 1"] * 24) + "`")
+    assert thin(3)
     unit["blocks"].append(
         {
             "kind": "files",
