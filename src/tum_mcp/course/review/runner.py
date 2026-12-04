@@ -79,7 +79,7 @@ HOSTS = {
 TOOLS = {
     "claude": "Your only tools are Read, Grep and Glob. There is no shell: python, jq, "
     "piped commands and tum-mcp do not run. Your working directory is the project: use paths "
-    "relative to it, such as app/study/units/X.json or .tum-mcp/review/passages/study/X.txt. "
+    "relative to it, such as app/study/units/X.json or .tum-mcp/review/passages/study/X/HASH.txt. "
     "Read a cited PDF's pages with Read. ",
     "codex": "You have a read-only shell; read and search files with it (sed -n, grep -n). ",
 }

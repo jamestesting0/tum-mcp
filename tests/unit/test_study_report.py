@@ -1,4 +1,5 @@
 import json
+import re
 from copy import deepcopy
 from importlib.resources import files
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, ValidationError
 
+from tum_mcp.course.checks import report
 from tum_mcp.course.checks.report import arithmetic_errors, quality_flags
 from tum_mcp.course.content.exercises import ExerciseContent
 from tum_mcp.course.content.study import StudyContent
@@ -2156,3 +2158,55 @@ def test_a_solved_file_is_still_checked_for_wrong_arithmetic() -> None:
     project["solution"] = "# **Loop invariant**\nint main(void) { return 0; }\n"
     flags = quality_flags(None, ExerciseContent.model_validate(payload))
     assert any(f["flag"] == "markdown_markup" for f in flags)
+
+
+def test_part_labels_are_read_by_every_check_but_untypeset_maths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Gate review: a German sheet's part named "IN" is a word for the language check, which
+    # 0.29.1 read it in; only the untypeset-maths scan skips part labels.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    exercise["parts"] = ["IN"]
+    exercise["solution"]["answers"] = [exercise["solution"]["answers"][0] | {"label": "IN"}]
+    read: list[str] = []
+    monkeypatch.setattr(report, "foreign_language", lambda text, _: read.append(text))
+    report.language_flags({"exercises": "de"}, None, ExerciseContent.model_validate(payload), None)
+    assert re.search(r"\bIN\b", read[0])
+
+
+def test_a_heading_is_a_part_label_only_on_its_own_part() -> None:
+    # Gate review: part (a)'s heading titled "δ" is untypeset maths, even though another
+    # part is named δ; only the block a part starts at carries that part's label.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+    steps = exercise["steps"]
+
+    def typed(first_title: str) -> int:
+        exercise["parts"] = ["(a) Compute voltage.", "δ"]
+        exercise["part_blocks"] = {"(a) Compute voltage.": "part-a", "δ": "part-b"}
+        exercise["statement"][1:] = [
+            {
+                "kind": "text",
+                "key": key,
+                "title": title,
+                "sources": [source],
+                "paragraphs": ["Use the four readings."],
+            }
+            for key, title in (("part-a", first_title), ("part-b", "Reading"))
+        ]
+        answer = exercise["solution"]["answers"][0]
+        exercise["solution"]["answers"] = [
+            answer | {"label": "(a)"},
+            answer | {"label": "δ"},
+        ]
+        exercise["steps"] = steps[:2]
+        for step, part in zip(exercise["steps"], exercise["parts"], strict=True):
+            step["part"] = part
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        return sum(
+            int(str(f["detail"]).split(" ", 1)[0]) for f in flags if f["flag"] == "plain_math"
+        )
+
+    assert typed("δ") > typed("Voltage")

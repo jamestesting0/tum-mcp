@@ -1192,7 +1192,7 @@ def _prose_text_flags(value: JsonValue, item: str, flag: Flag, *, plain: bool = 
     tall: dict[str, list[str]] = {}
     copied: dict[str, list[str]] = {}
     marked: dict[str, list[str]] = {}
-    for owner, text in _prose(value, item, solved=False):
+    for owner, text in _prose(value, item, notation=True):
         if found := _typed_math(text):
             typed.setdefault(owner, []).append(found[0])
     for owner, text in _prose(value, item):
@@ -2564,7 +2564,7 @@ def math_word_flag(item: str, words: list[str]) -> dict[str, JsonValue]:
 
 def plain_math(value: JsonValue) -> list[str]:
     """Mathematics typed as characters or words in the rendered text of any content."""
-    return [found[0] for _, text in _prose(value, solved=False) if (found := _typed_math(text))]
+    return [found[0] for _, text in _prose(value, notation=True) if (found := _typed_math(text))]
 
 
 # A quotient written with a slash in displayed mathematics, outside units and derivatives.
@@ -2588,30 +2588,32 @@ def _code_model_answer(value: dict[str, JsonValue], field: str) -> bool:
     return field == "model_answer" and value.get("format") == "code"
 
 
-def _prose(value: JsonValue, item: str = "", *, solved: bool = True) -> Iterator[tuple[str, str]]:
-    """Rendered text with the unit or exercise it belongs to; drawings, code and an exercise's
-    part labels are skipped. Without `solved`, project files' solved code is skipped too: it
-    is code, not untypeset maths, yet it is read for markup and every other prose check."""
+def _prose(
+    value: JsonValue, item: str = "", *, notation: bool = False
+) -> Iterator[tuple[str, str]]:
+    """Rendered text with the unit or exercise it belongs to; drawings and code are skipped.
+    For the untypeset-maths scans (`notation`), so are project files' solved code and an
+    exercise's part labels: names such as δ or ΔT, not maths. Every other check reads them."""
     match value:
         case str():
             yield item, value
         case list():
             for entry in value:
-                yield from _prose(entry, item, solved=solved)
+                yield from _prose(entry, item, notation=notation)
         case dict() if value.get("kind") not in DRAWN:
             key = value.get("key") if "blocks" in value or "statement" in value else None
             # A nested step or question stays under the unit or exercise it belongs to.
             owner = (f"{item}/{key}" if item else key) if isinstance(key, str) else item
-            if "steps" in value and isinstance(value.get("parts"), list):
+            if notation and "steps" in value and isinstance(value.get("parts"), list):
                 value = _without_part_labels(value)
             for field, entry in value.items():
                 if (
                     field not in LITERAL_FIELDS
                     and field not in NON_PROSE
                     and not _code_model_answer(value, field)
-                    and (solved or not _code_answer(value, field))
+                    and not (notation and _code_answer(value, field))
                 ):
-                    yield from _prose(entry, owner, solved=solved)
+                    yield from _prose(entry, owner, notation=notation)
         case _:
             return
 
@@ -2640,16 +2642,17 @@ def _without_part_labels(exercise: dict[str, JsonValue]) -> dict[str, JsonValue]
         else set()
     )
     mapped = exercise.get("part_blocks")
-    headings: set[object] = set(mapped.values()) if isinstance(mapped, dict) else set()
+    starts = mapped if isinstance(mapped, dict) else {}
 
     def drop(entries: JsonValue, field: str, keyed: bool = False) -> JsonValue:
+        # A heading's title is its part's label only on the block that part starts at.
         if not isinstance(entries, list):
             return entries
         return [
             {name: inner for name, inner in entry.items() if name != field}
             if isinstance(entry, dict)
             and entry.get(field) in labels
-            and (not keyed or entry.get("key") in headings)
+            and (not keyed or starts.get(entry.get(field)) == entry.get("key"))
             else entry
             for entry in entries
         ]

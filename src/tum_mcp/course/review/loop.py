@@ -5,6 +5,7 @@ fixes to verify and the dependents a change reaches, so each round costs less th
 """
 
 import datetime
+import hashlib
 import json
 import re
 from collections import Counter
@@ -599,8 +600,11 @@ def _concepts(root: Path, item: ReviewItem) -> list[dict[str, JsonValue]]:
     ]
 
 
-def _passages_name(key: str) -> str:
-    return private_name(Path("."), f"review/passages/{key}.txt")
+def _passages_name(key: str, body: bytes) -> str:
+    """Named by its content, so a later round never rewrites what an earlier packet names."""
+    return private_name(
+        Path("."), f"review/passages/{key}/{hashlib.sha256(body).hexdigest()[:16]}.txt"
+    )
 
 
 def _passage_file(lines: list[tuple[str, str]]) -> bytes:
@@ -911,8 +915,8 @@ def _packets(
         if not (tasks["needs"] or tasks["verify"] or tasks["visuals"] or tasks["rule"]):
             continue
         lines = item.passages()
-        name = _passages_name(key)
         body = _passage_file(lines)
+        name = _passages_name(key, body)
         writes.append(Write(name, read_bytes(confined(context.root, name)), body))
         sizes[key] = len(body)
         groups.setdefault(item.profile, []).append(
@@ -1249,6 +1253,15 @@ def record(
                     },
                 }
             )
+    # 0.29.1 failed on these shapes before saving anything; they are reported for repair, and
+    # nothing of the answer is saved, on a final attempt too.
+    if malformed := [
+        problem
+        for answer in answers.get("items", [])
+        if isinstance(answer, dict) and answer.get("item") in asked
+        for problem in _malformed(str(answer["item"]), answer)
+    ]:
+        raise AnswerError(malformed)
     for answer in answers.get("items", []):
         key = answer.get("item")
         if key not in asked:
@@ -1323,6 +1336,49 @@ def record(
     return {"recorded": sorted(asked), "opened": opened, "resolved": resolved}
 
 
+def _malformed(key: str, answer: dict) -> list[dict[str, str]]:
+    """The parts of an item's answer whose shape recording cannot read."""
+    problems: list[dict[str, str]] = []
+
+    def add(kind: str, identifier: str, message: str) -> None:
+        problems.append(
+            {"item": key, "kind": kind, "id": identifier, "message": f"{key}: {message}"}
+        )
+
+    def text(value: object) -> bool:
+        return value is None or isinstance(value, str)
+
+    findings, checks = answer.get("findings", []), answer.get("checks", {})
+    if not isinstance(findings, list):
+        add("finding", "findings", "findings must be a list of objects.")
+        findings = []
+    for index, raw in enumerate(findings):
+        if not isinstance(raw, dict):
+            add("finding", str(index), f"finding {index} must be an object.")
+            continue
+        for name in ("check", "quote", "location", "why", "fix"):
+            if not text(raw.get(name)):
+                add("finding", str(index), f"finding {index} {name} must be text.")
+    if not isinstance(checks, dict):
+        add("check", "checks", "checks must be an object keyed by check id.")
+        return problems
+    for check_id, given in checks.items():
+        if not isinstance(given, dict):
+            add("check", check_id, f"{check_id} must be an object with a verdict.")
+            continue
+        if not isinstance(given.get("verdict"), str):
+            add("check", check_id, f"{check_id} verdict must be pass, fail or uncertain.")
+        covers = given.get("covers")
+        if covers is not None and not (
+            isinstance(covers, list) and all(isinstance(block, str) for block in covers)
+        ):
+            add("check", check_id, f"{check_id} covers must be a list of block names.")
+        for name in ("quote", "location", "reason", "missing"):
+            if not text(given.get(name)):
+                add("check", check_id, f"{check_id} {name} must be text.")
+    return problems
+
+
 def _same_defect(left: Finding, right: Finding) -> bool:
     return (left.location, left.quote) == (right.location, right.quote) and (
         left.check == right.check or left.check in right.also or right.check in left.also
@@ -1351,11 +1407,7 @@ def _record_item(
         problems.append({"item": key, "kind": kind, "id": identifier, "message": message})
 
     for index, raw in enumerate(answer.get("findings", [])):
-        if not isinstance(raw, dict):
-            problem("finding", str(index), f"{key}: finding {index} must be an object.")
-            continue
-        check_id = raw.get("check", "")
-        check = checks.get(check_id) if isinstance(check_id, str) else None
+        check = checks.get(raw.get("check", ""))
         location = str(raw.get("location", ""))
         quote = str(raw.get("quote", ""))
         if check is None:
@@ -1379,8 +1431,7 @@ def _record_item(
             for link in also
             if link != check.id
             and link in asked["needs"]
-            and isinstance(linked := answer.get("checks", {}).get(link), dict)
-            and linked.get("verdict") == "fail"
+            and answer.get("checks", {}).get(link, {}).get("verdict") == "fail"
         ]
         if not quoted(quote, _at(passages, location)):
             matches = [path for path, text in passages if quoted(quote, [(path, text)])]
@@ -1398,26 +1449,22 @@ def _record_item(
         score = 1 if str(raw.get("score")) == "1" else 2
         block = _block(item, location)
         previous = verdicts.get(check.id)
-        try:
-            candidate = Finding(
-                id=f"F{next_id + index}",
-                check=check.id,
-                also=tuple(dict.fromkeys(also)),
-                quote=quote,
-                location=location,
-                why=raw["why"],
-                fix=raw["fix"],
-                score=score,
-                opened=number,
-                block=block,
-                blocks_at_open=dict(item.blocks),
-                late=previous is not None
-                and previous.verdict == "pass"
-                and is_current(previous, check, item),
-            )
-        except ValidationError:
-            problem("finding", str(index), f"{key}: finding for {check.id} needs why and fix text.")
-            continue
+        candidate = Finding(
+            id=f"F{next_id + index}",
+            check=check.id,
+            also=tuple(dict.fromkeys(also)),
+            quote=quote,
+            location=location,
+            why=raw["why"],
+            fix=raw["fix"],
+            score=score,
+            opened=number,
+            block=block,
+            blocks_at_open=dict(item.blocks),
+            late=previous is not None
+            and previous.verdict == "pass"
+            and is_current(previous, check, item),
+        )
         duplicates = [f for f in candidates if _same_defect(f, candidate)]
         if not duplicates:
             candidates.append(candidate)
@@ -1477,22 +1524,8 @@ def _record_item(
         given = answer.get("checks", {}).get(check_id)
         if given is None:
             continue
-        if not isinstance(given, dict):
-            problem("check", check_id, f"{key}: {check_id} must be an object with a verdict.")
-            continue
         verdict = given.get("verdict")
-        if not isinstance(verdict, str):
-            problem(
-                "check", check_id, f"{key}: {check_id} verdict must be pass, fail or uncertain."
-            )
-            continue
-        raw_covers = given.get("covers")
-        if raw_covers is not None and not (
-            isinstance(raw_covers, list) and all(isinstance(block, str) for block in raw_covers)
-        ):
-            problem("check", check_id, f"{key}: {check_id} covers must be a list of block names.")
-            continue
-        covers = tuple(raw_covers or ("*",)) if check.scope == "block" else ("*",)
+        covers = tuple(given.get("covers") or ("*",)) if check.scope == "block" else ("*",)
         if any(block != "*" and block not in item.blocks for block in covers):
             problem("check", check_id, f"{key}: {check_id} covers unknown blocks.")
             continue

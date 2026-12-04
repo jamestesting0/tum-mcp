@@ -1189,8 +1189,9 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
                     ]
                 ),
             ),
-            "needs why and fix",
+            "why must be text",
         ),
+        (lambda reply, first, _: reply["checks"][first].update(reason=13), "reason must be text"),
         # A finding linking a check whose verdict is not an object.
         (
             lambda reply, first, second: (
@@ -1206,13 +1207,16 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
         "covers-not-list",
         "verdict-not-text",
         "why-not-text",
+        "reason-not-text",
         "linked-verdict-not-object",
     ],
 )
+@pytest.mark.parametrize("partial", [False, True], ids=["attempt", "final-attempt"])
 def test_a_malformed_answer_is_refused_and_records_nothing(
-    project: Path, malform: Callable[[dict, str, str], object], message: str
+    project: Path, malform: Callable[[dict, str, str], object], message: str, partial: bool
 ) -> None:
-    # Checker JSON is untrusted: a wrong shape is reported for repair instead of crashing.
+    # Checker JSON is untrusted: a wrong shape is reported for repair instead of crashing, and
+    # as 0.29.1 failed before saving anything, a final attempt saves none of the answer either.
     loop.start(project, workspaces=("study",))
     packet = next(
         p for p in packets(project, loop.next_round(project)) if p["profile"] == "study-unit"
@@ -1221,8 +1225,9 @@ def test_a_malformed_answer_is_refused_and_records_nothing(
     reply = response["items"][0]
     malform(reply, *list(reply["checks"])[:2])
     with pytest.raises(CampusError, match=message):
-        loop.record(project, response, "fresh")
+        loop.record(project, response, "fresh", partial=partial)
     assert loop.status(project)["pending_packets"]
+    assert not loop.load(project).record(reply["item"]).checks
 
 
 @pytest.mark.parametrize("before", ["passed", "uncertain", "reordered"])
@@ -2078,3 +2083,18 @@ def test_a_long_required_page_range_no_lesson_cites_asks_for_a_ruling(project: P
     uncited_page_flags(project, content, lambda item, kind, detail: found.append((item, detail)))
     # Pages 3-9 run seven pages without a citation; pages 1-2 are cited.
     assert [item for item, _ in found] == [f"study/{unit.key}"] and "Pages 3-9" in found[0][1]
+
+
+def test_a_later_round_keeps_the_passages_an_earlier_packet_names(project: Path) -> None:
+    # Gate review: the passage file was rewritten by the next round, so an earlier packet
+    # pointed at text from a revision it never saw; 0.29.1 packets held their own text.
+    loop.start(project, 2, workspaces=("study",))
+    first = loop.next_round(project)["packets"][0]["path"]
+    before = read_packet(project, first)
+    loop.close_round(project, incomplete=True)
+    path = content_file(project, "study")
+    document = json.loads(path.read_bytes())
+    document["units"][0]["blocks"][0]["paragraphs"][0] = "A replaced opening paragraph."
+    path.write_text(json.dumps(document))
+    loop.next_round(project)
+    assert read_packet(project, first) == before
