@@ -89,9 +89,13 @@ opt-out. A native browser regression checks the effective arguments, and install
 consumer checks verify that the option reaches Windows browsers through WSL.
 
 Desktop checks run two independent jobs per OS so source and installed coverage
-proceed concurrently. `Source tests (OS)` runs Ruff (Linux only), the complete pytest
-suite in parallel, including native recognition, CUDA libraries, video rendering and
-the native keyring, then `uv build`. `Installed package (OS)` builds and inspects the
+proceed concurrently. `Source tests (OS)` runs pytest in parallel, including native
+recognition, supported CUDA libraries, video rendering and the native keyring, then
+`uv build`. Linux also runs Ruff and the complete checkout suite. On macOS and Windows
+the checkout modules `tests/integration/test_*browser.py` and
+`tests/integration/test_study_visuals.py` run on the installed-package runner after
+the upgrade check, using the locked checkout environment. The source job runs the
+rest of pytest on those platforms. `Installed package (OS)` builds and inspects the
 npm artifact and runs the Node tests, package lifecycle, consumer and 0.9.0 upgrade
 checks. WSL keeps one job per engine. All eight exact-revision checks (three source,
 three installed, two WSL) are required.

@@ -30,8 +30,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+        timeout-minutes: 3
         with:
           version: '0.12.5'
+          download-from-astral-mirror: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '22.22.2'
@@ -48,11 +50,14 @@ jobs:
         with:
           distribution: Ubuntu-24.04
           wsl-version: ${{ matrix.wsl }}
-          additional-packages: curl ca-certificates xz-utils
       - name: Verify Linux installation and Windows browser authentication transport
         shell: wsl-bash {0}
         run: |
           set -eu
+          if ! command -v curl || ! command -v xz || ! test -s /etc/ssl/certs/ca-certificates.crt; then
+            apt-get update
+            apt-get install -y --no-install-recommends curl ca-certificates xz-utils
+          fi
           package_url=https://nodejs.org/dist/v22.23.3/node-v22.23.3-linux-x64.tar.xz
           curl --fail --silent --show-error --location "$package_url" -o /tmp/tum-node.tar.xz
           printf 'df450af89261115ef9f9e3830c3eeb2cc9213b63c720b1af623cb5dcbe2e02de  /tmp/tum-node.tar.xz\n' | sha256sum --check -
