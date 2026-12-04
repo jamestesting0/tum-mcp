@@ -53,7 +53,7 @@ def test_the_packet_names_the_file_section_and_student_state(tmp_path, monkeypat
     assert "file: app/study/units/graphs.json · blocks[1] (key degree)" in text
     assert "sections: Intro | > Degree" in text
     assert '"paragraphs": [\n  "d(v)"' in text
-    assert "chosen answer: B" in text and "open comments here: Unclear" in text
+    assert "chosen option: B" in text and "open comments here: Unclear" in text
 
 
 def test_the_packet_stays_within_its_limit(tmp_path, monkeypatch) -> None:

@@ -280,18 +280,15 @@ export function exercisePage(exercise, options) {
   root.append(statement);
   // The lesson first, then the cheatsheet entry, then the exam patterns that use it.
   const examLinks = options.set ? exerciseExamLinks(options.set, exercise.key) : { patterns: [], ideas: [] };
-  const lessons = exercise.prerequisites.map(prerequisite => {
+  const recall = recallRow([...exercise.prerequisites.map(prerequisite => {
     const unit = data.units.find(item => item.key === prerequisite.unit);
+    const index = unit ? unit.blocks.findIndex(item => prerequisite.block && item.key === prerequisite.block) : -1;
     // Before Study is prepared, the explanation itself is the reminder.
     if (!unit) return { label: prerequisite.explanation };
-    // A block is named by its own title or term; an untitled one by what the exercise recalls
-    // from it, as the section around it may hold several the exercise links.
-    const own = unit.blocks.find(item => prerequisite.block && item.key === prerequisite.block);
-    return { label: own?.title || own?.term || prerequisite.explanation, line: prerequisite.explanation, unit: prerequisite.unit, block: prerequisite.block };
-  });
-  // Each linked passage keeps its chip; a cheatsheet idea or pattern a chip already names is left out.
-  const recall = recallRow([...lessons, ...examLinks.ideas, ...examLinks.patterns].filter((item, at, all) => all.findIndex(other =>
-    at < lessons.length ? other.label === item.label && other.unit === item.unit && other.block === item.block : other.label === item.label) === at));
+    // An untitled block is named by the section it continues.
+    const named = unit.blocks.slice(0, index + 1).reverse().find(item => item.title || item.term);
+    return { label: named ? named.title || named.term : unit.title, line: prerequisite.explanation, unit: prerequisite.unit, block: prerequisite.block };
+  }), ...examLinks.ideas, ...examLinks.patterns].filter((item, at, all) => all.findIndex(other => other.label === item.label) === at));
   if (recall) root.insertBefore(recall, statement);
   // One guide per original part, as each part is its own problem; a single-part exercise has one.
   const groups = [];

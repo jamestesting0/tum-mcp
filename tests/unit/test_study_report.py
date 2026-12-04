@@ -1271,6 +1271,20 @@ def test_a_lesson_with_too_few_words_for_its_minutes_is_flagged() -> None:
         }
     )
     assert thin(3)
+    # Gate review: nor are a diagram's labels.
+    catalogue = json.loads((files("tum_mcp") / "bundled/exemplars/blocks.json").read_bytes())
+    diagram = deepcopy(catalogue["diagram"]) | {
+        "key": "queue",
+        "sources": [unit["sources"][0]["key"]],
+    }
+    diagram["nodes"] = [
+        {"key": f"n{n}", "label": "Ready queue entry", "shape": "box", "row": n // 6, "col": n % 6}
+        for n in range(30)
+    ]
+    diagram["edges"] = []
+    unit["blocks"].append(diagram)
+    assert thin(3)
+    unit["blocks"].pop()
     # Code and a project's files are read differently from teaching prose, and LaTeX command
     # names are notation, so none of them make up for missing explanation.
     unit["blocks"].append(

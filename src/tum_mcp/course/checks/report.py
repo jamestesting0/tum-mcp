@@ -245,6 +245,8 @@ UNCOUNTED = NON_PROSE | {
 }  # fmt: skip
 LATEX_COMMAND = re.compile(r"\\[A-Za-z]+")
 INLINE_CODE = re.compile(r"`[^`\n]+`")
+# Drawings, as blocks or walkthrough stages: their labels and captions are no teaching prose.
+DRAWINGS = frozenset({"diagram", "figure", "grid", "plot", "tree", "uml"})
 # A trace this long needs the instance it runs on (a task set, a graph) on screen before it.
 TRACE_STEPS = 5
 INSTANCE_KINDS = frozenset({"table", "figure", "diagram", "grid", "code", "plot", "uml"})
@@ -777,7 +779,7 @@ def _words(value: JsonValue) -> int:
             return len(re.findall(r"\w+", LATEX_COMMAND.sub(" ", prose)))
         case list():
             return sum(_words(entry) for entry in value)
-        case dict():
+        case dict() if value.get("kind") not in DRAWINGS:
             return sum(_words(entry) for field, entry in value.items() if field not in UNCOUNTED)
         case _:
             return 0
