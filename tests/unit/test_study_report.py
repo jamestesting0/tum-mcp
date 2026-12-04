@@ -296,6 +296,14 @@ def test_a_long_trace_whose_instance_is_not_on_screen_is_flagged() -> None:
     assert flagged(opener, trace)
     trace["steps"] = [grown] * 5
     assert not flagged(opener, trace)
+    # Gate review: a plot stage whose first step draws no series shows empty axes.
+    plot = deepcopy(catalogue["stage-plot"]) | {"series": deepcopy(catalogue["plot"]["series"])}
+    empty = {"action": "Set up the axes.", "why": "Nothing is drawn yet.", "series": []}
+    drawn = {"action": "Draw the cost.", "why": "It grows with depth.", "series": ["cost"]}
+    trace.update(stage=plot, steps=[empty, *[drawn] * 4])
+    assert flagged(opener, trace)
+    trace["steps"] = [drawn] * 5
+    assert not flagged(opener, trace)
 
 
 def test_walkthrough_variant_is_checked_as_a_separate_run() -> None:

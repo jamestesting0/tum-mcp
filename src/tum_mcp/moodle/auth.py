@@ -119,8 +119,6 @@ class SessionStore:
     def begin_login(self) -> str:
         with self.lock:
             self.file("session.verification.json").unlink(missing_ok=True)
-            # The previous record can no longer load or be saved; never leave its cookies behind.
-            self.file("session.enc").unlink(missing_ok=True)
             generation = uuid4().hex
             private_write(self.file("generation"), generation.encode())
             return generation
@@ -146,6 +144,16 @@ class SessionStore:
             if self._logging_out(session.generation):
                 raise MoodleError(ErrorCode.SESSION_EXPIRED, "The session was disconnected.")
             return session
+
+    def _saved_generation(self) -> str | None:
+        """The sign-in the saved session record belongs to, if one can be read."""
+        path = self.file("session.enc")
+        if path.is_symlink() or not path.exists():
+            return None
+        try:
+            return Session.model_validate_json(self._cipher().decrypt(path.read_bytes())).generation
+        except (InvalidToken, ValidationError, MoodleError, KeyringError):
+            return None
 
     def current(self, generation: str) -> bool:
         """Whether requests may still be sent for this sign-in."""
@@ -193,8 +201,10 @@ class SessionStore:
     def _remove(self, generation: str) -> None:
         with self.lock:
             if self.generation() != generation:
-                # A sign-in during the wait replaced the session this logout was for (begin_login
-                # removed its record): keep the newer sign-in.
+                # A sign-in during the wait replaced the session this logout was for: keep the
+                # newer sign-in, but not the logged-out cookies it has not yet saved over.
+                if self._saved_generation() == generation:
+                    self.file("session.enc").unlink()
                 if self._logging_out(generation):
                     self.file("logout-pending").unlink()
                 return

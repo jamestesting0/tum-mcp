@@ -632,3 +632,20 @@ def test_a_timed_out_logout_cannot_change_the_session_during_a_send_check(
     assert current is replaced or not removed_during_check
     assert not store.file("logout-pending").exists()
     assert store.current(generation) is replaced
+
+
+def test_a_logout_during_a_begun_reconnect_cancels_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: beginning a reconnect removed the saved record, which logout looks for to
+    # find the connection; logout then found none and the reconnect saved its session. As in
+    # 0.29.1, the record stays until it is replaced, logout succeeds and ends the reconnect.
+    store = make_store(tmp_path, monkeypatch)
+    old = store.begin_login()
+    store.save(Session(generation=old, verified_at=1, cookies=[]))
+    generation = store.begin_login()
+    assert store.file("session.enc").exists()
+    store.logout()
+    assert not store.file("session.enc").exists()
+    with pytest.raises(MoodleError, match="SESSION_EXPIRED"):
+        store.save(Session(generation=generation, verified_at=2, cookies=[]))

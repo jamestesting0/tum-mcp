@@ -2318,3 +2318,24 @@ def test_a_custom_checker_command_keeps_the_runner_stdin(
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
     runner._ask(tmp_path, "Check.", "claude", "my-checker {prompt}")
     assert seen == [None]
+
+
+def test_the_released_launch_keeps_the_runner_stdin_after_a_read_only_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: a Codex checker reading the runner's piped stdin got EOF on both launches.
+    # The read-only launch gets none (codex exec waits for a piped stdin to close); 0.29.1's
+    # launch after it keeps the runner's, still unread.
+    from tum_mcp.course.review import runner
+
+    seen = []
+
+    def fake_run(argv, **options):
+        seen.append(options["stdin"])
+        code = 7 if options["stdin"] == subprocess.DEVNULL else 0
+        return subprocess.CompletedProcess(argv, code, stdout='{"items": []}', stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    cli_help(monkeypatch, {})
+    assert runner._ask(tmp_path, "Check the packet.", "codex", None) == {"items": []}
+    assert seen == [subprocess.DEVNULL, None]

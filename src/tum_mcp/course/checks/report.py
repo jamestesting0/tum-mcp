@@ -741,6 +741,12 @@ def _shows_instance(block: Block) -> bool:
         return True
     if not isinstance(block, WalkthroughBlock) or block.stage is None:
         return False
+    # A plot or figure stage whose first step draws no series or layer shows empty axes or
+    # a blank picture until a later step.
+    if block.stage.kind == "plot" and block.steps[0].series == ():
+        return False
+    if block.stage.kind == "figure" and block.steps[0].layers == ():
+        return False
     if not isinstance(block.stage, GraphStage):
         return True
     first = block.steps[0].visible_nodes
