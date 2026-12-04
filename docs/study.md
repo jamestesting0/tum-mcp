@@ -317,14 +317,6 @@ not write the content, answer with a verdict per check and quoted findings; `rev
 record` refuses answers for changed content or unquoted passages. In a Codex session,
 `review record` and `review plan-record` refuse `--provenance fresh`: Codex spawned agents
 replay the author's conversation, so fresh verdicts there come from `review run-checker`.
-Its headless checker runs with read-only tools and without the user's or project's
-hooks, skills and MCP servers (`claude` with `disableAllHooks`, `--tools Read,Grep,Glob`
-and `--strict-mcp-config`; `codex exec --ignore-user-config --ignore-rules --disable
-hooks`, which also skips the user's and project's execpolicy rules). Each flag is used
-when the installed CLI lists it, and when that launch fails, for example because a
-provider is configured in the skipped Codex config, the checker runs as 0.29.1 launched
-it. Administrator-enforced policy, such as Claude managed settings or Codex hooks and
-exec policy in `requirements.toml`, still applies.
 The maker fixes by
 check (`review fix` is refused while the quoted passage is unchanged and takes several
 `--finding`), rejects a wrong finding with its reason or keeps a score-2 finding the content

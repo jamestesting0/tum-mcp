@@ -680,3 +680,34 @@ def test_a_logout_interrupted_by_a_second_reconnect_removes_the_old_session(
         logging_out.result(timeout=5)
     assert store.generation() == latest
     assert not store.file("session.enc").exists()
+
+
+def test_a_reconnect_saved_while_logout_waits_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: with a request in flight, logout waited while a reconnect begun before it
+    # saved and reported success; logout then deleted that session. As in 0.29.1, where
+    # logout ended the reconnect at once, the reconnect's save is refused.
+    store = make_store(tmp_path, monkeypatch)
+    first = store.begin_login()
+    store.save(Session(generation=first, verified_at=1, cookies=[]))
+    logout_queued = threading.Event()
+
+    def poll(_seconds: float) -> None:
+        logout_queued.set()
+        real_time.sleep(0.001)
+
+    monkeypatch.setattr(
+        filelock._api,
+        "time",
+        SimpleNamespace(perf_counter=real_time.perf_counter, sleep=poll, time=real_time.time),
+    )
+    with ThreadPoolExecutor(1) as pool:
+        with FileLock(store.paths.file("requests.lock")):
+            reconnect = store.begin_login()
+            logging_out = pool.submit(store.logout)
+            assert logout_queued.wait(5)
+            with pytest.raises(MoodleError, match="SESSION_EXPIRED"):
+                store.save(Session(generation=reconnect, verified_at=2, cookies=[]), sign_in=True)
+        logging_out.result(timeout=5)
+    assert not store.file("session.enc").exists()

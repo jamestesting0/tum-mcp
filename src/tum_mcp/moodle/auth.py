@@ -166,9 +166,13 @@ class SessionStore:
         path = self.file("logout-pending")
         return path.exists() and path.read_text().strip() == generation
 
-    def save(self, session: Session) -> None:
+    def save(self, session: Session, *, sign_in: bool = False) -> None:
         with self.lock:
-            if session.generation != self.generation():
+            # A logout waiting for an in-flight request has already ended a sign-in still being
+            # made, as 0.29.1's logout ended it at once: it is not saved. The request in flight
+            # saves its cookie update, and logout then removes it.
+            ended = sign_in and self._logging_out(session.generation)
+            if session.generation != self.generation() or ended:
                 raise MoodleError(ErrorCode.SESSION_EXPIRED, "The session was disconnected.")
             private_write(
                 self.file("session.enc"),

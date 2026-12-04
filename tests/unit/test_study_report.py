@@ -310,6 +310,10 @@ def test_a_long_trace_whose_instance_is_not_on_screen_is_flagged() -> None:
     assert flagged(opener, trace)
     trace.update(stage=plot)
     assert not flagged(opener, trace)
+    # Layers are an SVG drawing's: an image stage shows whole from step 1 whatever they say.
+    image = {"kind": "figure", "image": "figures/map.png", "alt": "A map of the cities."}
+    trace.update(stage=image, steps=[{**bare, "layers": []}] * 5)
+    assert not flagged(opener, trace)
 
 
 def test_walkthrough_variant_is_checked_as_a_separate_run() -> None:

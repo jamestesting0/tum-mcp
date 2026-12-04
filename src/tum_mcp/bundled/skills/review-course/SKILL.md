@@ -48,14 +48,8 @@ scores.
       already rejected with their reasons. Each item lists its `passages`, and its
       `passage_file` holds the same ones, one per line: its path, a tab, the text, each
       escaped as in a JSON string. A checker reads that file a page of lines at a time and finds a passage by searching it;
-      a concept's `example_block` holds the block itself. A `run-checker` session for Claude
-      loads only Read, Grep and Glob: no shell, write tools, MCP servers or skills, and
-      no hooks. A Codex session gets a read-only shell and skips the user's Codex config,
-      execpolicy rules, hooks, plugins, apps and MCP servers. A flag the installed CLI
-      lacks is left out, and when that launch fails the checker runs as 0.29.1 launched it. Policy an administrator enforces (Claude managed settings and
-      managed plugins' hooks, Codex hooks and exec policy in requirements.toml) still
-      applies: a user process
-      cannot turn it off. An oversized
+      a concept's `example_block` holds the block itself. A `run-checker` session for Claude may use only Read, Grep and Glob; a Codex
+      session gets a read-only shell. An oversized
       item is split into batches of checks, visuals, fixes and rulings. Each points at the same passage file and keeps
       the outline, sources and captures; every batch must be recorded before its scores
       are current.

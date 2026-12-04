@@ -1,16 +1,10 @@
 """A fresh checker for hosts without subagents: an installed agent CLI run headless.
 
 The checker gets read-only tools and answers on standard output, so it can read the packet
-and the course but write nothing; its answers are recorded as fresh. The launch also turns
-off the hooks, plugins, skills, MCP servers and Codex execpolicy rules the user or project
-configured, since those run commands outside the model's tools or its sandbox. What an
-administrator enforces cannot be turned off by a user process: Claude managed settings and
-the hooks of managed plugins, and Codex managed hooks and exec policy in requirements.toml.
-Only an OS-level read-only sandbox around the whole process would bind those too.
+and the course but write nothing; its answers are recorded as fresh.
 """
 
 import json
-import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -23,106 +17,11 @@ from tum_mcp.course.project.store import confined, private_name
 from tum_mcp.course.review import loop
 from tum_mcp.errors import CampusError, Code
 
-# --allowedTools alone only preapproves tools, so a host whose settings also allow writes,
-# shell or MCP servers would hand them to the checker. --tools sets the built-in tools that
-# exist at all, --strict-mcp-config without --mcp-config loads no MCP server, and dontAsk
-# denies anything not preapproved instead of following a configured bypass mode. Command
-# hooks run outside those tools: disableAllHooks drops every hook outside managed policy
-# (by hand on 2.1.326, a project's SessionStart and UserPromptSubmit hooks wrote no marker
-# with it, both without), and --disable-slash-commands loads no skill, whose frontmatter can
-# carry hooks too. --restricted is not used: it also skips the user's settings, where a
-# checker's provider endpoint or token may be configured, so the checker could not log in.
 CLAUDE_TOOLS = "Read,Grep,Glob"
-# 0.29.1's launch, which every supported CLI version accepts.
 HOSTS = {
-    "claude": ["claude", "-p", "{prompt}", "--allowedTools", CLAUDE_TOOLS],
+    "claude": ["claude", "-p", "{prompt}", "--allowedTools", "Read,Grep,Glob"],
     "codex": ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "{prompt}"],
 }
-# The read-only flags, each with its value: a flag joins the launch after the host's first
-# arguments only when the installed CLI lists it, and its value when that is a choice or a
-# feature, so an older CLI still starts 0.29.1's checker.
-#
-# --sandbox read-only confines only Codex's shell; MCP servers, plugins, connected apps and
-# hooks run outside it, so the checker loads none of them. --ignore-user-config skips
-# config.toml (and with it the project trust that loads .codex/ config), but hooks.json
-# files in other layers still load, so hooks are disabled as a feature. --ignore-rules
-# skips the user and project execpolicy .rules files: a command an allow rule matches
-# runs outside the sandbox, so a rule allowing `mkdir -p` or `curl` would let the
-# checker write. Skipping config.toml also skips its model choice: the checker runs
-# Codex's default model.
-HARDENING: dict[str, tuple[tuple[str, ...], ...]] = {
-    "claude": (
-        ("--settings", '{"disableAllHooks": true}'),
-        ("--disable-slash-commands",),
-        ("--tools", CLAUDE_TOOLS),
-        ("--strict-mcp-config",),
-        ("--permission-mode", "dontAsk"),
-    ),
-    "codex": (
-        ("--ignore-user-config",),
-        ("--ignore-rules",),
-        ("--disable", "hooks"),
-        ("--disable", "plugins"),
-        ("--disable", "apps"),
-    ),
-}
-# Where each host lists its flags, and, for Codex, the features --disable takes.
-HELP = {"claude": ["--help"], "codex": ["exec", "--help"]}
-FEATURES = {"codex": ["features", "list"]}
-_SUPPORTED: dict[str, tuple[tuple[str, ...], ...]] = {}
-
-
-def _output(binary: str, arguments: list[str]) -> str:
-    try:
-        done = subprocess.run(  # noqa: S603 - the host CLI's own help
-            [binary, *arguments],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    return f"{done.stdout}\n{done.stderr}"
-
-
-def _supported(host: str, binary: str) -> tuple[tuple[str, ...], ...]:
-    """The read-only flags the installed CLI accepts, read from its own help once: a flag it
-    lists, with a permission mode among its listed choices or a feature it names."""
-    if binary not in _SUPPORTED:
-        text = _output(binary, HELP[host])
-        features = (
-            {
-                line.split()[0]
-                for line in _output(binary, FEATURES[host]).splitlines()
-                if line.split()
-            }
-            if host in FEATURES
-            else set()
-        )
-
-        def listed(word: str) -> bool:
-            return re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text) is not None
-
-        def accepted(pair: tuple[str, ...]) -> bool:
-            if not listed(pair[0]):
-                return False
-            if pair[0] == "--disable":
-                return pair[1] in features
-            return pair[0] != "--permission-mode" or f'"{pair[1]}"' in text
-
-        _SUPPORTED[binary] = tuple(pair for pair in HARDENING[host] if accepted(pair))
-    return _SUPPORTED[binary]
-
-
-def _launch(host: str) -> list[str]:
-    """The host's 0.29.1 launch with every read-only flag its installed CLI accepts."""
-    base = HOSTS[host]
-    flags = [part for pair in _supported(host, base[0]) for part in pair]
-    at = 3 if host == "claude" else 2
-    return [*base[:at], *flags, *base[at:]]
-
 
 # What each host's checker can run, stated in its brief: in the FAI round about 390 of 850
 # failed Claude checker calls were python, jq or compound shell the host never allows.
@@ -357,30 +256,18 @@ def _record(root: Path, answers: dict, *, partial: bool = False) -> dict[str, Js
 
 
 def _ask(root: Path, prompt: str, host: str, command: str | None) -> dict:
-    # The read-only launch first; if it fails, 0.29.1's launch, so a setup the read-only flags
-    # cannot serve (a provider set in skipped config, an option a CLI rejects) still runs
-    # as it did. A caller's own command runs as given.
-    # Every launch keeps the runner's stdin, as in 0.29.1: a checker may read its input there.
-    launches = [shlex.split(command)] if command else [_launch(host), HOSTS[host]]
-    failed = 0
-    for template in launches:
-        argv = [part.replace("{prompt}", prompt) for part in template]
-        try:
-            done = subprocess.run(  # noqa: S603 - a fixed host CLI or the caller's template
-                argv,
-                cwd=root,
-                capture_output=True,
-                text=True,
-                timeout=1800,
-                check=False,
-            )
-        except FileNotFoundError:
-            raise CampusError(
-                Code.ACTION_REQUIRED, f"{argv[0]} is not installed; use a subagent or another host."
-            ) from None
-        except subprocess.TimeoutExpired:
-            raise CampusError(Code.ACTION_REQUIRED, "The checker ran out of time.") from None
-        if done.returncode == 0:
-            return answers_from(done.stdout)
-        failed = done.returncode
-    raise CampusError(Code.ACTION_REQUIRED, f"The checker failed with code {failed}.")
+    template = shlex.split(command) if command else HOSTS[host]
+    argv = [part.replace("{prompt}", prompt) for part in template]
+    try:
+        done = subprocess.run(  # noqa: S603 - argv is a fixed host CLI or the caller's template
+            argv, cwd=root, capture_output=True, text=True, timeout=1800, check=False
+        )
+    except FileNotFoundError:
+        raise CampusError(
+            Code.ACTION_REQUIRED, f"{argv[0]} is not installed; use a subagent or another host."
+        ) from None
+    except subprocess.TimeoutExpired:
+        raise CampusError(Code.ACTION_REQUIRED, "The checker ran out of time.") from None
+    if done.returncode != 0:
+        raise CampusError(Code.ACTION_REQUIRED, f"The checker failed with code {done.returncode}.")
+    return answers_from(done.stdout)

@@ -748,7 +748,8 @@ def _shows_instance(block: Block) -> bool:
         drawn = block.steps[0].series
         if not (block.stage.series if drawn is None else drawn):
             return False
-    if block.stage.kind == "figure" and block.steps[0].layers == ():
+    # Layers are an SVG drawing's; an image shows whole from step 1.
+    if block.stage.kind == "figure" and block.stage.svg and block.steps[0].layers == ():
         return False
     if not isinstance(block.stage, GraphStage):
         return True
