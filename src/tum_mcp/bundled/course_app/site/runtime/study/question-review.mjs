@@ -20,7 +20,8 @@ function decimal(text) {
   if (!parts || !(parts[2] + (parts[3] || ''))) return null;
   const whole = (parts[2] + (parts[3] || '')).replace(/^0+/, ''), digits = whole.replace(/0+$/, '');
   if (!digits) return '0';
-  const power = Number(parts[4] || 0) - (parts[3] || '').length + whole.length - digits.length;
+  // BigInt keeps every exponent exact; a Number would merge exponents past 2^53.
+  const power = BigInt(parts[4] || 0) - BigInt((parts[3] || '').length) + BigInt(whole.length - digits.length);
   return `${parts[1] === '-' ? '-' : ''}${digits}e${power}`;
 }
 export const valueRight = (check, typed) => valueTyped(typed) && decimal(plain(typed)) === decimal(String(check.answer));

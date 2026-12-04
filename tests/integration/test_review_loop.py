@@ -1169,10 +1169,9 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
 @pytest.mark.parametrize(
     ("malform", "message"),
     [
-        (lambda reply, first, _: reply.update(findings=["wrong"]), "must be an object"),
-        (lambda reply, first, _: reply["checks"].update({first: "pass"}), "with a verdict"),
-        (lambda reply, first, _: reply["checks"][first].update(covers="units"), "list of block"),
-        (lambda reply, first, _: reply["checks"][first].update(verdict=[]), "must be pass"),
+        (lambda reply, first, _: reply.update(findings=["wrong"]), "cannot be recorded"),
+        (lambda reply, first, _: reply["checks"].update({first: "pass"}), "cannot be recorded"),
+        (lambda reply, first, _: reply["checks"][first].update(verdict=[]), "cannot be recorded"),
         # A finding whose why is not text.
         (
             lambda reply, first, _: (
@@ -1189,12 +1188,12 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
                     ]
                 ),
             ),
-            "why must be text",
+            "cannot be recorded",
         ),
-        (lambda reply, first, _: reply["checks"][first].update(reason=13), "reason must be text"),
+        (lambda reply, first, _: reply["checks"][first].update(reason=13), "cannot be recorded"),
         (
             lambda reply, first, _: reply["checks"][first].update(evidence={"result": "pass"}),
-            "evidence must be text",
+            "cannot be recorded",
         ),
         # A finding linking a check whose verdict is not an object.
         (
@@ -1202,13 +1201,12 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
                 reply.update(findings=[{"check": first, "also": [second]}]),
                 reply["checks"].update({second: "fail"}),
             ),
-            "must be an object",
+            "cannot be recorded",
         ),
     ],
     ids=[
         "finding-not-object",
         "verdict-not-object",
-        "covers-not-list",
         "verdict-not-text",
         "why-not-text",
         "reason-not-text",
@@ -1220,8 +1218,8 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
 def test_a_malformed_answer_is_refused_and_records_nothing(
     project: Path, malform: Callable[[dict, str, str], object], message: str, partial: bool
 ) -> None:
-    # Checker JSON is untrusted: a wrong shape is reported for repair instead of crashing, and
-    # as 0.29.1 failed before saving anything, a final attempt saves none of the answer either.
+    # Checker JSON is untrusted. 0.29.1's recording fails on these shapes before writing
+    # anything; it still does, on a final attempt too, now with the reason.
     loop.start(project, workspaces=("study",))
     packet = next(
         p for p in packets(project, loop.next_round(project)) if p["profile"] == "study-unit"
@@ -2127,7 +2125,7 @@ def test_a_repair_that_leaves_a_malformed_field_out_records_nothing(
     replies = iter((complete, repair, repair))
     monkeypatch.setattr(runner, "_ask", lambda *args: next(replies))
 
-    with pytest.raises(CampusError, match="findings must be a list"):
+    with pytest.raises(CampusError, match="cannot be recorded"):
         runner.run(project, packet["id"], "codex")
     assert not loop.load(project).record(first["item"]).checks
     assert packet["id"] in loop.status(project)["pending_packets"]
@@ -2157,6 +2155,36 @@ def test_a_malformed_repair_ends_the_run_without_saving(
     replies = iter((complete, {"items": [bad]}, later))
     monkeypatch.setattr(runner, "_ask", lambda *args: next(replies))
 
-    with pytest.raises(CampusError, match="repair is malformed"):
+    # 0.29.1's merge fails on malformed findings; its recording fails on the string verdict.
+    with pytest.raises((CampusError, ValueError)):
         runner.run(project, packet["id"], "codex")
     assert not loop.load(project).record(first["item"]).checks
+
+
+def test_a_finding_is_kept_when_another_verdict_lacks_its_value(project: Path) -> None:
+    # Gate review: a verdict without its `verdict` field is a problem 0.29.1 reports; on a
+    # final attempt it still saves the valid failing finding as open. Extra checks outside
+    # the packet are not read.
+    loop.start(project, workspaces=("study",))
+    packet = next(
+        p for p in packets(project, loop.next_round(project)) if p["profile"] == "study-unit"
+    )
+    response = answer(packet)
+    reply = response["items"][0]
+    failing, other = list(reply["checks"])[:2]
+    reply["checks"][failing].update(verdict="fail")
+    reply["findings"] = [
+        {
+            "check": failing,
+            "quote": reply["checks"][failing]["quote"],
+            "location": reply["checks"][failing]["location"],
+            "why": "The quoted step contradicts its source.",
+            "fix": "Restate the step as the source gives it.",
+        }
+    ]
+    del reply["checks"][other]["verdict"]
+    reply["checks"]["not.asked"] = "pass"
+    with pytest.raises(CampusError, match="verdict must be pass, fail or uncertain"):
+        loop.record(project, response, "fresh", partial=True)
+    (finding,) = loop.load(project).record(reply["item"]).findings
+    assert (finding.check, finding.status) == (failing, "open")

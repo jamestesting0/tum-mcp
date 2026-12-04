@@ -1122,7 +1122,8 @@ def test_a_numeric_answer_of_zero_accepts_only_a_typed_zero(
                     valueRight({ answer: '4e-324' }, '4e-324'),
                     valueRight({ answer: '4e-324' }, '5e-324'),
                     valueRight({ answer: '1152921504606846976' }, '1152921504606846976'),
-                    valueRight({ answer: '1152921504606846976' }, '1152921504606847000')];
+                    valueRight({ answer: '1152921504606846976' }, '1152921504606847000'),
+                    valueRight({ answer: '1e-9007199254740992' }, '1e-9007199254740993')];
             }""",
                 ["0", "0.000", "-0", "0e5", "1e-325", "0.1"],
             )
@@ -1131,5 +1132,5 @@ def test_a_numeric_answer_of_zero_accepts_only_a_typed_zero(
         worker.join(timeout=3)
     assert judged == [
         *(True, True, True, True, False, False, False, True, True, False),
-        *(True, False, True, False),
+        *(True, False, True, False, False),
     ]

@@ -265,24 +265,12 @@ def merge_answers(original: dict, repair: dict) -> dict:
     items = {item["item"]: item for item in merged.get("items", [])}
     for correction in repair.get("items", []):
         key = correction["item"]
-        # 0.29.1 failed on a malformed repair before saving anything.
-        if problems := loop._malformed(key, correction):
-            raise CampusError(
-                Code.INVALID_RESPONSE,
-                "The repair is malformed: " + " ".join(p["message"] for p in problems),
-            )
         if key not in items:
             merged.setdefault("items", []).append(correction)
             items[key] = correction
             continue
         item = items[key]
-        # A repair that gives a field replaces a malformed one; a field it leaves out stays
-        # as given, so recording refuses the answer again instead of dropping what it held.
-        for field, kind in (("checks", dict), ("findings", list)):
-            if field in correction and not isinstance(item.get(field, kind()), kind):
-                item[field] = kind()
-        if isinstance(item.setdefault("checks", {}), dict):
-            item["checks"].update(correction.get("checks", {}))
+        item.setdefault("checks", {}).update(correction.get("checks", {}))
         for field, identity in (("verify", "finding"), ("flags", "key"), ("visuals", "visual")):
             entries = item.setdefault(field, [])
             for changed in correction.get(field, []):
@@ -295,7 +283,7 @@ def merge_answers(original: dict, repair: dict) -> dict:
                 else:
                     entries[existing] = changed
         findings = item.setdefault("findings", [])
-        for changed in correction.get("findings", []) if isinstance(findings, list) else ():
+        for changed in correction.get("findings", []):
             changed = dict(changed)
             index = changed.pop("_index", None)
             if index is None:

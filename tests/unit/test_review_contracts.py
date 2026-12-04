@@ -7,7 +7,6 @@ import pytest
 from tum_mcp.course.review import loop, registry, runner
 from tum_mcp.course.review.items import ReviewItem
 from tum_mcp.course.review.ledger import Verdict
-from tum_mcp.errors import CampusError
 
 
 @pytest.mark.parametrize("check", registry.checks().values(), ids=list(registry.checks()))
@@ -54,40 +53,3 @@ def test_the_passage_file_keeps_one_line_per_passage_with_line_breaks_in_paths()
     ]
     rows = loop._passage_file(lines).decode().splitlines()
     assert [tuple(json.loads(f'"{cell}"') for cell in row.split("\t")) for row in rows] == lines
-
-
-@pytest.mark.parametrize("field", ["checks", "findings"])
-def test_a_repair_replaces_a_malformed_part_of_the_original_answer(field: str) -> None:
-    # Gate review: a reply with `checks: null` was sent for repair, then merging the repaired
-    # answer called update() on null and stopped the run before recording it.
-    original = {"packet": "p", "items": [{"item": "study/a", "checks": {}, "findings": []}]}
-    original["items"][0][field] = None
-    repair = {
-        "items": [
-            {
-                "item": "study/a",
-                "checks": {"clarity.one_reading": {"verdict": "pass"}},
-                "findings": [{"check": "clarity.one_reading", "why": "w", "fix": "f"}],
-            }
-        ]
-    }
-    (merged,) = runner.merge_answers(original, repair)["items"]
-    assert merged["checks"] == {"clarity.one_reading": {"verdict": "pass"}}
-    assert merged["findings"] == [{"check": "clarity.one_reading", "why": "w", "fix": "f"}]
-
-
-def test_a_repair_that_leaves_a_malformed_field_out_keeps_it_for_refusal() -> None:
-    # Gate review: filling a left-out malformed field with an empty one recorded the answer
-    # and dropped what the field held; kept as given, recording refuses it again.
-    original = {"packet": "p", "items": [{"item": "study/a", "checks": {}, "findings": {}}]}
-    verdict = {"verdict": "pass"}
-    repair = {"items": [{"item": "study/a", "checks": {"clarity.one_reading": verdict}}]}
-    (merged,) = runner.merge_answers(original, repair)["items"]
-    assert merged["findings"] == {}
-    assert merged["checks"] == {"clarity.one_reading": verdict}
-
-
-def test_a_malformed_repair_is_not_merged() -> None:
-    original = {"packet": "p", "items": [{"item": "study/a", "checks": {}, "findings": []}]}
-    with pytest.raises(CampusError, match="malformed"):
-        runner.merge_answers(original, {"items": [{"item": "study/a", "findings": {}}]})

@@ -1537,8 +1537,10 @@ class Option(Frozen):
     feedback: Text
 
 
-# A plain decimal as typed: digits with an optional point and power of ten.
-DECIMAL = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+# A plain decimal as typed: ASCII digits with an optional point and power of ten.
+DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+# Practice's answer field takes 200 characters; an answer fits it with room to spare.
+DECIMAL_CHARS = 100
 
 
 class PracticeNumber(Frozen):
@@ -1562,9 +1564,17 @@ class PracticeNumber(Frozen):
                 'Write the answer as a whole number or a decimal string, such as "0.25", so '
                 "its digits are kept."
             )
-        if not math.isfinite(float(value)):
-            raise ValueError("The answer is too large for the app to show.")
-        return value.strip()
+        value = value.strip()
+        if len(value) > DECIMAL_CHARS:
+            raise ValueError(f"Write the answer in at most {DECIMAL_CHARS} characters.")
+        # A student's typed number is read as a double first, so the answer must be one it
+        # can be: neither beyond its range nor a nonzero value it rounds to zero.
+        number = float(value)
+        if not math.isfinite(number) or (
+            number == 0 and re.search(r"[1-9]", value.split("e")[0].split("E")[0])
+        ):
+            raise ValueError("The answer is outside the range the app can read.")
+        return value
 
 
 class Question(Frozen):

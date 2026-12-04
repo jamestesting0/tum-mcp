@@ -376,9 +376,12 @@ def test_a_practice_answer_keeps_its_authored_digits(answer: object, kept: str) 
     assert StudyContent.model_validate(content).units[0].questions[0].answer.answer == kept
 
 
-@pytest.mark.parametrize("answer", [0.25, "1/4", "1e400", True], ids=str)
+@pytest.mark.parametrize(
+    "answer", [0.25, "1/4", "1e400", True, "١.٥", "1" * 101, "1e-400"], ids=str
+)
 def test_a_practice_answer_must_be_digits_the_app_can_show(answer: object) -> None:
-    # A JSON decimal is already rounded when read, so it must be written as a string.
+    # A JSON decimal is already rounded when read, so it must be written as a string; the
+    # digits are ASCII, fit Practice's 200-character field, and are a double's range.
     path = files("tum_mcp") / "bundled/course_app/example/content.json"
     content = json.loads(path.read_bytes())
     question = content["units"][0]["questions"][0]

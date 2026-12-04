@@ -376,7 +376,7 @@ every drawn state, including unmarked, shaded and not-yet-reached states when pr
 Keep one continuous process in one walkthrough with phases grouped by `subgoal`.
 Consecutive walkthroughs that repeat a stage need a ruling: a split process must be
 joined, while different inputs or decisions can justify separate blocks.
-Review packets point each planned example at its actual teaching block's lines.
+Review packets retain each planned example beside its actual teaching block.
 The checker compares inputs, representation, decisive working and tests, and the endpoint
 or comparison against the source and rendering. A concept mention or different example
 does not satisfy that selection. Changing a teaching plan invalidates its earlier review.

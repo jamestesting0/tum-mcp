@@ -1253,15 +1253,6 @@ def record(
                     },
                 }
             )
-    # 0.29.1 failed on these shapes before saving anything; they are reported for repair, and
-    # nothing of the answer is saved, on a final attempt too.
-    if malformed := [
-        problem
-        for answer in answers.get("items", [])
-        if isinstance(answer, dict) and answer.get("item") in asked
-        for problem in _malformed(str(answer["item"]), answer)
-    ]:
-        raise AnswerError(malformed)
     for answer in answers.get("items", []):
         key = answer.get("item")
         if key not in asked:
@@ -1285,7 +1276,19 @@ def record(
                 }
             )
             continue
-        recorded = _record_item(context, item, asked[key], answer, number, provenance, problems)
+        try:
+            recorded = _record_item(context, item, asked[key], answer, number, provenance, problems)
+        except CampusError:
+            raise
+        except Exception as error:
+            # 0.29.1's recording, unchanged, cannot read this answer's shape; as there, the
+            # run ends before anything is written, now with the reason instead of a traceback.
+            raise CampusError(
+                Code.INVALID_RESPONSE,
+                f"{key}: this answer's shape cannot be recorded ({type(error).__name__}: "
+                f"{str(error).splitlines()[0] if str(error) else 'no detail'}); nothing was "
+                "saved. Answer again with the packet's shapes.",
+            ) from error
         recorded_items.add(key)
         opened += recorded[0]
         resolved += recorded[1]
@@ -1334,49 +1337,6 @@ def record(
     if problems:
         raise AnswerError(problems)
     return {"recorded": sorted(asked), "opened": opened, "resolved": resolved}
-
-
-def _malformed(key: str, answer: dict) -> list[dict[str, str]]:
-    """The parts of an item's answer whose shape recording cannot read."""
-    problems: list[dict[str, str]] = []
-
-    def add(kind: str, identifier: str, message: str) -> None:
-        problems.append(
-            {"item": key, "kind": kind, "id": identifier, "message": f"{key}: {message}"}
-        )
-
-    def text(value: object) -> bool:
-        return value is None or isinstance(value, str)
-
-    findings, checks = answer.get("findings", []), answer.get("checks", {})
-    if not isinstance(findings, list):
-        add("finding", "findings", "findings must be a list of objects.")
-        findings = []
-    for index, raw in enumerate(findings):
-        if not isinstance(raw, dict):
-            add("finding", str(index), f"finding {index} must be an object.")
-            continue
-        for name in ("check", "quote", "location", "why", "fix"):
-            if not text(raw.get(name)):
-                add("finding", str(index), f"finding {index} {name} must be text.")
-    if not isinstance(checks, dict):
-        add("check", "checks", "checks must be an object keyed by check id.")
-        return problems
-    for check_id, given in checks.items():
-        if not isinstance(given, dict):
-            add("check", check_id, f"{check_id} must be an object with a verdict.")
-            continue
-        if not isinstance(given.get("verdict"), str):
-            add("check", check_id, f"{check_id} verdict must be pass, fail or uncertain.")
-        covers = given.get("covers")
-        if covers is not None and not (
-            isinstance(covers, list) and all(isinstance(block, str) for block in covers)
-        ):
-            add("check", check_id, f"{check_id} covers must be a list of block names.")
-        for name in ("quote", "location", "reason", "missing", "evidence"):
-            if not text(given.get(name)):
-                add("check", check_id, f"{check_id} {name} must be text.")
-    return problems
 
 
 def _same_defect(left: Finding, right: Finding) -> bool:
