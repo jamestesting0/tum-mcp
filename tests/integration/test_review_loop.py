@@ -2133,12 +2133,13 @@ def test_a_repair_that_leaves_a_malformed_field_out_records_nothing(
     assert packet["id"] in loop.status(project)["pending_packets"]
 
 
+@pytest.mark.parametrize("malformed", ["findings", "verdict"])
 def test_a_malformed_repair_ends_the_run_without_saving(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch, malformed: str
 ) -> None:
-    # Gate review: a repair with malformed findings replaced the original's valid finding,
-    # and a later repair emptied them, so a partial answer was saved without it. 0.29.1
-    # failed on the malformed repair and saved nothing.
+    # Gate review: a repair with malformed findings replaced the original's valid finding, or
+    # one giving a verdict as a string was asked to repair again; either way a later repair
+    # led to a partial save. 0.29.1 failed on the malformed repair and saved nothing.
     from tum_mcp.course.review import runner
 
     loop.start(project, workspaces=("study",))
@@ -2149,12 +2150,13 @@ def test_a_malformed_repair_ends_the_run_without_saving(
     first = complete["items"][0]
     missing = next(iter(first["checks"]))
     verdict = first["checks"].pop(missing)
-    malformed = {"items": [{"item": first["item"], "checks": {missing: verdict}}]}
-    malformed["items"][0]["findings"] = {"bad": True}
-    emptied = {"items": [{"item": first["item"], "findings": []}]}
-    replies = iter((complete, malformed, emptied))
+    bad = {"item": first["item"], "checks": {missing: verdict}, "findings": {"bad": True}}
+    if malformed == "verdict":
+        bad = {"item": first["item"], "checks": {missing: "pass"}}
+    later = {"items": [{"item": first["item"], "checks": {missing: verdict}, "findings": []}]}
+    replies = iter((complete, {"items": [bad]}, later))
     monkeypatch.setattr(runner, "_ask", lambda *args: next(replies))
 
-    with pytest.raises(CampusError, match="repaired findings are malformed"):
+    with pytest.raises(CampusError, match="repair is malformed"):
         runner.run(project, packet["id"], "codex")
     assert not loop.load(project).record(first["item"]).checks

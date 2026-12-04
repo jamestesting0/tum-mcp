@@ -12,9 +12,9 @@ import { numeric } from '../exercises/graph-response.mjs';
 // "1,000" could mean either 1 or 1000.
 const plain = typed => (typed ?? '').replaceAll('\u2212', '-');
 export const valueTyped = typed => numeric(plain(typed));
-// The typed digits must be the answer's: comparing as doubles would take 1e-325 for 0 and
-// 9007199254740993 for 9007199254740992. Both are read as a signed digit string and power
-// of ten without leading or trailing zeros; the answer as the shortest digits that give it.
+// The typed digits must be the answer's authored digits, kept as text: comparing doubles
+// would take 1e-325 for 0 and 9007199254740993 for 9007199254740992. Both are read as a
+// signed digit string and power of ten without leading or trailing zeros.
 function decimal(text) {
   const parts = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(text.trim());
   if (!parts || !(parts[2] + (parts[3] || ''))) return null;

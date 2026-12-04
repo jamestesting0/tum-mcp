@@ -1,5 +1,6 @@
 """Source-linked study content with editable LaTeX and legacy MathML inputs."""
 
+import math
 import re
 from collections.abc import Iterable, Iterator
 from typing import Annotated, Literal, assert_never, get_args
@@ -1536,17 +1537,34 @@ class Option(Frozen):
     feedback: Text
 
 
-class NumericCheck(Frozen):
-    """A number worked out on paper, then compared with the shown answer; a practice question
-    checks the typed value instead. The feedback names the usual slip."""
+# A plain decimal as typed: digits with an optional point and power of ten.
+DECIMAL = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+class PracticeNumber(Frozen):
+    """A number the student computes and types; Practice accepts exactly these digits. The
+    feedback names the usual slip."""
 
     kind: Literal["numeric"]
-    answer: FiniteFloat = Field(strict=True)
+    # The authored digits, kept as text so no rounding changes them: a whole number may be
+    # written as a number; a decimal is written as a string, such as "0.25" or "1.5e-3".
+    answer: str
     unit: Text | None = None
     feedback: Text
 
-
-PRACTICE_DIGITS = 15
+    @field_validator("answer", mode="before")
+    @classmethod
+    def digits(cls, value: object) -> object:
+        if isinstance(value, int) and not isinstance(value, bool):
+            value = str(value)
+        if not isinstance(value, str) or not DECIMAL.fullmatch(value.strip()):
+            raise ValueError(
+                'Write the answer as a whole number or a decimal string, such as "0.25", so '
+                "its digits are kept."
+            )
+        if not math.isfinite(float(value)):
+            raise ValueError("The answer is too large for the app to show.")
+        return value.strip()
 
 
 class Question(Frozen):
@@ -1566,27 +1584,10 @@ class Question(Frozen):
     options: tuple[Option, ...] = Field(default=(), max_length=5)
     correct: Key | None = None
     # Left out when absent so the review revisions of existing choice questions stay the same.
-    answer: NumericCheck | None = Field(default=None, exclude_if=lambda value: value is None)
+    answer: PracticeNumber | None = Field(default=None, exclude_if=lambda value: value is None)
     explanation: Text
     hint: Text | None = None
     sources: tuple[Key, ...] = Field(min_length=1)
-
-    @field_validator("answer", mode="before")
-    @classmethod
-    def held_exactly(cls, value: object) -> object:
-        # Practice compares the typed digits with the answer's. Up to 15 significant digits a
-        # decimal survives the double the app stores it as; more could turn into another
-        # number. Counted on the authored value, never converted, so no size overflows.
-        number = value.get("answer") if isinstance(value, dict) else None
-        if isinstance(number, (int, float)) and not isinstance(number, bool):
-            text = str(abs(number)) if isinstance(number, int) else repr(abs(number))
-            digits = text.lower().split("e")[0].replace(".", "").strip("0")
-            if len(digits) > PRACTICE_DIGITS:
-                raise ValueError(
-                    f"A practice answer has at most {PRACTICE_DIGITS} significant digits; "
-                    "round it and state the rounding in the prompt."
-                )
-        return value
 
     @model_validator(mode="after")
     def choices(self) -> "Question":

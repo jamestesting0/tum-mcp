@@ -80,10 +80,11 @@ def test_a_repair_that_leaves_a_malformed_field_out_keeps_it_for_refusal() -> No
     # Gate review: filling a left-out malformed field with an empty one recorded the answer
     # and dropped what the field held; kept as given, recording refuses it again.
     original = {"packet": "p", "items": [{"item": "study/a", "checks": {}, "findings": {}}]}
-    repair = {"items": [{"item": "study/a", "checks": {"clarity.one_reading": {}}}]}
+    verdict = {"verdict": "pass"}
+    repair = {"items": [{"item": "study/a", "checks": {"clarity.one_reading": verdict}}]}
     (merged,) = runner.merge_answers(original, repair)["items"]
     assert merged["findings"] == {}
-    assert merged["checks"] == {"clarity.one_reading": {}}
+    assert merged["checks"] == {"clarity.one_reading": verdict}
 
 
 def test_a_malformed_repair_is_not_merged() -> None:

@@ -151,7 +151,8 @@ own instance, so check that yourself.
 Flashcards use one objective plus front, back and sources. Questions use an
 objective, prompt, level, up to three context `blocks` (a figure, code, diagram, formula,
 table, tree, UML or plot block), options with individual feedback and one correct key, or
-a numeric `answer` (`kind: "numeric"`, `answer`, optional `unit`, `feedback`), an
+a numeric `answer` (`kind: "numeric"`, `answer` as a whole number or a decimal string,
+optional `unit`, `feedback`), an
 explanation, an optional `hint` and sources. Every question shows its situation in a
 block, a concept question too: a contrasting case, a small diagram or a formula. A
 text-only question holds readiness (`text_only_question`).

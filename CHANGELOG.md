@@ -12,9 +12,6 @@ Fundamentals of AI).
   Study shows only the term, and the scheduling lesson had lost 4 of its 10 headings
   this way. Put a section's title on the text block that opens it.
 - Show math in a Contents entry once instead of twice.
-- Wrap a formula of several relations, such as `a = b, \qquad c = d`, only between its
-  relations, so no relation breaks across lines; a relation too wide even when shrunk
-  still wraps instead of scrolling the page.
 - Show a tree node's value once when it repeats the label; hide the step counter of a
   one-step exercise guide; name a Recall chip after the linked block, or the
   prerequisite's explanation when the block has no title, and keep every chip; label

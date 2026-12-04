@@ -188,7 +188,7 @@ def test_a_question_asks_for_a_computed_value_or_a_choice_but_not_both() -> None
 
     question["answer"] = answer
     numeric = StudyContent.model_validate(content).units[0].questions[0]
-    assert numeric.answer is not None and numeric.answer.answer == 12
+    assert numeric.answer is not None and numeric.answer.answer == "12"
     assert not numeric.options and numeric.correct is None
 
     question.update(choice)
@@ -356,25 +356,35 @@ def test_derivations_align_lines_label_results_and_walk_through_with_visuals() -
 
 
 @pytest.mark.parametrize(
-    "answer",
-    [9007199254740993, 9007199254740993.0, 2**60, 0.1234567890123456],
-    ids=["above-2-53", "above-2-53-written-as-decimal", "2-60", "16-digits"],
+    ("answer", "kept"),
+    [
+        (9007199254740993, "9007199254740993"),
+        (2**60, "1152921504606846976"),
+        ("4e-324", "4e-324"),
+        ("10000000000000001.0", "10000000000000001.0"),
+        (" 0.25 ", "0.25"),
+    ],
 )
-def test_a_practice_answer_holds_at_most_15_significant_digits(answer: float) -> None:
-    # Gate review: the app stores the answer as a double and compares the typed digits with
-    # its digits, so 9007199254740993 became 9007199254740992 and the exact digits of 2^60
-    # were marked wrong. Up to 15 significant digits a decimal survives the double.
+def test_a_practice_answer_keeps_its_authored_digits(answer: object, kept: str) -> None:
+    # Gate review: stored as a double, 9007199254740993 became ...992, 4e-324 became 5e-324
+    # and the exact digits of 2^60 were marked wrong. Practice keeps the authored digits.
     path = files("tum_mcp") / "bundled/course_app/example/content.json"
     content = json.loads(path.read_bytes())
     question = content["units"][0]["questions"][0]
     del question["options"], question["correct"]
     question["answer"] = {"kind": "numeric", "answer": answer, "feedback": "Count."}
-    with pytest.raises(ValidationError, match="15 significant digits"):
-        StudyContent.model_validate(content)
-    question["answer"]["answer"] = 123456789012345
-    assert StudyContent.model_validate(content).units[0].questions[0].answer
-    question["answer"]["answer"] = 10**309
-    with pytest.raises(ValidationError, match="valid number"):
+    assert StudyContent.model_validate(content).units[0].questions[0].answer.answer == kept
+
+
+@pytest.mark.parametrize("answer", [0.25, "1/4", "1e400", True], ids=str)
+def test_a_practice_answer_must_be_digits_the_app_can_show(answer: object) -> None:
+    # A JSON decimal is already rounded when read, so it must be written as a string.
+    path = files("tum_mcp") / "bundled/course_app/example/content.json"
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": answer, "feedback": "Count."}
+    with pytest.raises(ValidationError, match="answer"):
         StudyContent.model_validate(content)
 
 

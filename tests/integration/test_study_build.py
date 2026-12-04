@@ -85,4 +85,6 @@ def test_a_numeric_practice_question_reaches_the_app_with_its_answer(project: Pa
         .removesuffix(";\n")
     )
     built = data["units"][0]["questions"][0]
-    assert built["answer"] == answer and "correct" not in built and not built["options"]
+    # The app gets the authored digits as text, so no rounding changes them.
+    assert built["answer"] == answer | {"answer": "12"}
+    assert "correct" not in built and not built["options"]

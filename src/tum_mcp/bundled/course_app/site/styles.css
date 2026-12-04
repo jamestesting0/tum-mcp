@@ -69,7 +69,6 @@ li + li { margin-top: var(--s2); }
 /* Let KaTeX wrap between its unbroken groups without clipping scripts or fractions. */
 .inline-math { display: inline-block; max-inline-size: 100%; vertical-align: baseline; }
 .inline-math .tex-part, .tex-display .tex-part { white-space: normal; }
-.tex-display .tex-part.whole { white-space: nowrap; }
 .inline-math > math { display: inline-block; inline-size: max-content; white-space: nowrap; }
 .tex .katex { text-rendering: auto; }
 .tex-part { white-space: nowrap; }

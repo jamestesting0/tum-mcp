@@ -1075,7 +1075,7 @@ def test_a_negative_numeric_answer_can_be_typed_and_a_decimal_comma_is_explained
     content = json.loads(path.read_bytes())
     question = content["units"][0]["questions"][0]
     del question["options"], question["correct"]
-    question["answer"] = {"kind": "numeric", "answer": -1.5, "feedback": "Lateness is C - d."}
+    question["answer"] = {"kind": "numeric", "answer": "-1.5", "feedback": "Lateness is C - d."}
     path.write_text(json.dumps(content), encoding="utf-8")
     build(project, publish=False)
     server, worker = _serve(project)
@@ -1118,11 +1118,18 @@ def test_a_numeric_answer_of_zero_accepts_only_a_typed_zero(
                     valueRight({ answer: 9007199254740992 }, '9007199254740993'),
                     valueRight({ answer: 9007199254740992 }, '9.007199254740992e15'),
                     valueRight({ answer: 0.1 }, '0.10'),
-                    valueRight({ answer: 0.1 }, '0.10000000000000001')];
+                    valueRight({ answer: 0.1 }, '0.10000000000000001'),
+                    valueRight({ answer: '4e-324' }, '4e-324'),
+                    valueRight({ answer: '4e-324' }, '5e-324'),
+                    valueRight({ answer: '1152921504606846976' }, '1152921504606846976'),
+                    valueRight({ answer: '1152921504606846976' }, '1152921504606847000')];
             }""",
                 ["0", "0.000", "-0", "0e5", "1e-325", "0.1"],
             )
     finally:
         server.shutdown()
         worker.join(timeout=3)
-    assert judged == [True, True, True, True, False, False, False, True, True, False]
+    assert judged == [
+        *(True, True, True, True, False, False, False, True, True, False),
+        *(True, False, True, False),
+    ]
