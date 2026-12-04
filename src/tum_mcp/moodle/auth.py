@@ -155,6 +155,18 @@ class SessionStore:
         except (InvalidToken, ValidationError, MoodleError, KeyringError):
             return None
 
+    def _stale_record(self) -> bool:
+        """Whether a saved session record exists that is not the newest sign-in's: by the
+        generation it holds, or, if it cannot be read (a locked keyring), by being older than
+        the sign-in, which is begun before its session is saved."""
+        path = self.file("session.enc")
+        if path.is_symlink() or not path.exists():
+            return False
+        saved = self._saved_generation()
+        if saved is not None:
+            return saved != self.generation()
+        return path.stat().st_mtime_ns < self.file("generation").stat().st_mtime_ns
+
     def current(self, generation: str) -> bool:
         """Whether requests may still be sent for this sign-in."""
         # Under the lock, so a logout cannot write or remove its marker and the generation
@@ -166,12 +178,12 @@ class SessionStore:
         path = self.file("logout-pending")
         return path.exists() and path.read_text().strip() == generation
 
-    def save(self, session: Session, *, sign_in: bool = False) -> None:
+    def save(self, session: Session, *, cookie_update: bool = False) -> None:
         with self.lock:
             # A logout waiting for an in-flight request has already ended a sign-in still being
-            # made, as 0.29.1's logout ended it at once: it is not saved. The request in flight
-            # saves its cookie update, and logout then removes it.
-            ended = sign_in and self._logging_out(session.generation)
+            # made, as 0.29.1's logout ended it at once: it is not saved. Only the request in
+            # flight saves its cookie update, which logout then removes.
+            ended = not cookie_update and self._logging_out(session.generation)
             if session.generation != self.generation() or ended:
                 raise MoodleError(ErrorCode.SESSION_EXPIRED, "The session was disconnected.")
             private_write(
@@ -207,8 +219,7 @@ class SessionStore:
             if self.generation() != generation:
                 # A sign-in during the wait replaced the session this logout was for: keep the
                 # newer sign-in, but no older cookies it has not yet saved over.
-                saved = self._saved_generation()
-                if saved is not None and saved != self.generation():
+                if self._stale_record():
                     self.file("session.enc").unlink()
                 if self._logging_out(generation):
                     self.file("logout-pending").unlink()

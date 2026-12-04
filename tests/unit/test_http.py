@@ -708,6 +708,39 @@ def test_a_reconnect_saved_while_logout_waits_is_refused(
             logging_out = pool.submit(store.logout)
             assert logout_queued.wait(5)
             with pytest.raises(MoodleError, match="SESSION_EXPIRED"):
-                store.save(Session(generation=reconnect, verified_at=2, cookies=[]), sign_in=True)
+                # Any sign-in path's save, the CLI's included: only a request's cookie update
+                # is let through.
+                store.save(Session(generation=reconnect, verified_at=2, cookies=[]))
+        logging_out.result(timeout=5)
+    assert not store.file("session.enc").exists()
+
+
+def test_a_logout_removes_an_old_session_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: with the keyring locked, a logout interrupted by a newer sign-in could not
+    # read the saved record's generation and left the logged-out cookies on disk. A record
+    # older than the newest sign-in is not that sign-in's.
+    store = make_store(tmp_path, monkeypatch)
+    first = store.begin_login()
+    store.save(Session(generation=first, verified_at=1, cookies=[]))
+    monkeypatch.setattr(store, "_saved_generation", lambda: None)
+    logout_queued = threading.Event()
+
+    def poll(_seconds: float) -> None:
+        logout_queued.set()
+        real_time.sleep(0.001)
+
+    monkeypatch.setattr(
+        filelock._api,
+        "time",
+        SimpleNamespace(perf_counter=real_time.perf_counter, sleep=poll, time=real_time.time),
+    )
+    with ThreadPoolExecutor(1) as pool:
+        with FileLock(store.paths.file("requests.lock")):
+            logging_out = pool.submit(store.logout)
+            assert logout_queued.wait(5)
+            real_time.sleep(0.01)
+            store.begin_login()
         logging_out.result(timeout=5)
     assert not store.file("session.enc").exists()

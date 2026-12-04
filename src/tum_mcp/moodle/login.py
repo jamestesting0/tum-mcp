@@ -77,7 +77,4 @@ def _sign_in(store: SessionStore, generation: str) -> None:
             ]
             if not cookies:
                 raise MoodleError(ErrorCode.AUTH_REQUIRED, "No Moodle session was established.")
-            store.save(
-                Session(generation=generation, cookies=cookies, verified_at=time.time()),
-                sign_in=True,
-            )
+            store.save(Session(generation=generation, cookies=cookies, verified_at=time.time()))
