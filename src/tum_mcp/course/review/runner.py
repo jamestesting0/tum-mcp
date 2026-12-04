@@ -360,22 +360,15 @@ def _ask(root: Path, prompt: str, host: str, command: str | None) -> dict:
     # The read-only launch first; if it fails, 0.29.1's launch, so a setup the read-only flags
     # cannot serve (a provider set in skipped config, an option a CLI rejects) still runs
     # as it did. A caller's own command runs as given.
-    # The read-only launch gets no stdin: codex exec appends a piped stdin to the prompt and
-    # waits for it to close. 0.29.1's launch and a caller's command keep the runner's stdin,
-    # which the read-only launch left unread.
-    launches = (
-        [(shlex.split(command), None)]
-        if command
-        else [(_launch(host), subprocess.DEVNULL), (HOSTS[host], None)]
-    )
+    # Every launch keeps the runner's stdin, as in 0.29.1: a checker may read its input there.
+    launches = [shlex.split(command)] if command else [_launch(host), HOSTS[host]]
     failed = 0
-    for template, stdin in launches:
+    for template in launches:
         argv = [part.replace("{prompt}", prompt) for part in template]
         try:
             done = subprocess.run(  # noqa: S603 - a fixed host CLI or the caller's template
                 argv,
                 cwd=root,
-                stdin=stdin,
                 capture_output=True,
                 text=True,
                 timeout=1800,

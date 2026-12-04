@@ -906,7 +906,7 @@ def test_the_claude_checker_launch_loads_only_read_tools(
         "Read,Grep,Glob",
     ]
     assert "--mcp-config" not in argv and options["cwd"] == tmp_path
-    assert options["stdin"] == subprocess.DEVNULL
+    assert "stdin" not in options  # the runner's own, as in 0.29.1
 
 
 def test_the_codex_checker_launch_loads_no_user_tools(
@@ -953,7 +953,7 @@ def test_the_codex_checker_launch_loads_no_user_tools(
         "--skip-git-repo-check",
         "Check the packet.",
     ]
-    assert options["cwd"] == tmp_path and options["stdin"] == subprocess.DEVNULL
+    assert options["cwd"] == tmp_path and "stdin" not in options
 
 
 @pytest.mark.parametrize(
@@ -2312,7 +2312,7 @@ def test_a_custom_checker_command_keeps_the_runner_stdin(
     seen = []
 
     def fake_run(argv, **options):
-        seen.append(options["stdin"])
+        seen.append(options.get("stdin"))
         return subprocess.CompletedProcess(argv, 0, stdout='{"items": []}', stderr="")
 
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
@@ -2320,22 +2320,22 @@ def test_a_custom_checker_command_keeps_the_runner_stdin(
     assert seen == [None]
 
 
-def test_the_released_launch_keeps_the_runner_stdin_after_a_read_only_failure(
+def test_every_checker_launch_keeps_the_runner_stdin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Gate review: a Codex checker reading the runner's piped stdin got EOF on both launches.
-    # The read-only launch gets none (codex exec waits for a piped stdin to close); 0.29.1's
-    # launch after it keeps the runner's, still unread.
+    # Gate review: a Codex checker reading its input from the runner's piped stdin got EOF on
+    # the read-only launch, replied in prose with exit 0, and the run ended. Every launch
+    # keeps the runner's stdin, as 0.29.1's did.
     from tum_mcp.course.review import runner
 
     seen = []
 
     def fake_run(argv, **options):
-        seen.append(options["stdin"])
-        code = 7 if options["stdin"] == subprocess.DEVNULL else 0
+        seen.append(options.get("stdin"))
+        code = 7 if len(seen) == 1 else 0
         return subprocess.CompletedProcess(argv, code, stdout='{"items": []}', stderr="")
 
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
-    cli_help(monkeypatch, {})
+    cli_help(monkeypatch, {"exec --help": CODEX_HELP, "features list": CODEX_FEATURES})
     assert runner._ask(tmp_path, "Check the packet.", "codex", None) == {"items": []}
-    assert seen == [subprocess.DEVNULL, None]
+    assert seen == [None, None]

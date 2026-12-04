@@ -304,6 +304,12 @@ def test_a_long_trace_whose_instance_is_not_on_screen_is_flagged() -> None:
     assert flagged(opener, trace)
     trace["steps"] = [drawn] * 5
     assert not flagged(opener, trace)
+    # A step without its own list draws the stage's series: none on a stage without any.
+    bare = {"action": "Set up the axes.", "why": "Nothing is drawn yet."}
+    trace.update(stage=deepcopy(catalogue["stage-plot"]), steps=[bare] * 5)
+    assert flagged(opener, trace)
+    trace.update(stage=plot)
+    assert not flagged(opener, trace)
 
 
 def test_walkthrough_variant_is_checked_as_a_separate_run() -> None:

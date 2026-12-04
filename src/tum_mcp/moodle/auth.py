@@ -202,8 +202,9 @@ class SessionStore:
         with self.lock:
             if self.generation() != generation:
                 # A sign-in during the wait replaced the session this logout was for: keep the
-                # newer sign-in, but not the logged-out cookies it has not yet saved over.
-                if self._saved_generation() == generation:
+                # newer sign-in, but no older cookies it has not yet saved over.
+                saved = self._saved_generation()
+                if saved is not None and saved != self.generation():
                     self.file("session.enc").unlink()
                 if self._logging_out(generation):
                     self.file("logout-pending").unlink()

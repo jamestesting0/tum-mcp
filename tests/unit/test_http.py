@@ -649,3 +649,34 @@ def test_a_logout_during_a_begun_reconnect_cancels_it(
     assert not store.file("session.enc").exists()
     with pytest.raises(MoodleError, match="SESSION_EXPIRED"):
         store.save(Session(generation=generation, verified_at=2, cookies=[]))
+
+
+def test_a_logout_interrupted_by_a_second_reconnect_removes_the_old_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: with session A saved and reconnect B begun, a logout waiting for the request
+    # lock while reconnect C began compared A's record with B's generation and left A's
+    # cookies on disk, so Moodle still showed as saved after "Removed Moodle".
+    store = make_store(tmp_path, monkeypatch)
+    first = store.begin_login()
+    store.save(Session(generation=first, verified_at=1, cookies=[]))
+    store.begin_login()
+    logout_queued = threading.Event()
+
+    def poll(_seconds: float) -> None:
+        logout_queued.set()
+        real_time.sleep(0.001)
+
+    monkeypatch.setattr(
+        filelock._api,
+        "time",
+        SimpleNamespace(perf_counter=real_time.perf_counter, sleep=poll, time=real_time.time),
+    )
+    with ThreadPoolExecutor(1) as pool:
+        with FileLock(store.paths.file("requests.lock")):
+            logging_out = pool.submit(store.logout)
+            assert logout_queued.wait(5)
+            latest = store.begin_login()
+        logging_out.result(timeout=5)
+    assert store.generation() == latest
+    assert not store.file("session.enc").exists()
