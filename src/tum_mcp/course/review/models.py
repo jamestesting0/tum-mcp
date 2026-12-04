@@ -5,7 +5,7 @@ import hashlib
 import re
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import BaseModel, Field, JsonValue, model_validator
+from pydantic import BaseModel, Field, JsonValue, field_validator, model_validator
 
 from tum_mcp.course.content.exercises import ExerciseContent
 from tum_mcp.course.content.study import StudyContent, Text
@@ -90,6 +90,12 @@ class VisualReview(Frozen):
     visual: VisualKey
     scores: dict[Criterion, Score]
     note: Text | None = None
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def blank_note(cls, value: object) -> object:
+        """A checker that leaves the note empty for an all-3 visual has nothing to say."""
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def explained(self) -> "VisualReview":

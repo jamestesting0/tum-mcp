@@ -1,10 +1,18 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from tum_mcp.course.content.latex import compile_latex, formula_parts, safe_mathml, split_relation
+from tum_mcp.course.content.latex import (
+    MATH_ATTRS,
+    MATH_TAGS,
+    compile_latex,
+    formula_parts,
+    safe_mathml,
+    split_relation,
+)
 from tum_mcp.course.content.study import FormulaBlock
 
 
@@ -18,6 +26,8 @@ from tum_mcp.course.content.study import FormulaBlock
         (r"\int_0^1 x^2\,dx=\frac{1}{3}", "msubsup"),
         (r"\binom{n}{k}p^k(1-p)^{n-k}", "mfrac"),
         (r"\begin{bmatrix}1&0\\0&1\end{bmatrix}", "mtable"),
+        (r"\lvert\beta_{11}\rangle=\det(U)\,\lvert\psi\rangle", "mo"),
+        (r"\gcd(a,b)=\Pr[X=1]+\liminf_{n} a_n", "msub"),
     ],
 )
 def test_latex_compiles_locally_to_inert_math(latex: str, element: str) -> None:
@@ -25,6 +35,16 @@ def test_latex_compiles_locally_to_inert_math(latex: str, element: str) -> None:
     assert 'display="block"' in markup
     assert safe_mathml(markup) == markup
     assert f"<{element}" in markup
+
+
+def test_the_app_accepts_the_same_mathml_as_the_build() -> None:
+    # The build's \det and \gcd carry movablelimits; an attribute only one side lists makes
+    # the app drop a formula the build accepted.
+    script = (
+        Path(__file__).parents[2] / "src/tum_mcp/bundled/course_app/site/runtime/reading/mathml.mjs"
+    ).read_text(encoding="utf-8")
+    tags, attributes = re.findall(r"new Set\('([^']*)'\.split", script)[:2]
+    assert (set(tags.split()), set(attributes.split())) == (MATH_TAGS, MATH_ATTRS)
 
 
 @pytest.mark.parametrize(

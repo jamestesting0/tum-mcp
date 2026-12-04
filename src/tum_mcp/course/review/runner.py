@@ -205,7 +205,15 @@ def _run_packet(root: Path, name: str, packet: str, host: str, command: str | No
                 host,
                 command,
             )
-            answers = merge_answers(answers, repaired)
+            try:
+                answers = merge_answers(answers, repaired)
+            except (TypeError, KeyError, ValueError, AttributeError) as error:
+                # A repair in another shape ends the run; nothing of this packet was saved.
+                raise CampusError(
+                    Code.INVALID_RESPONSE,
+                    f"Packet {packet}: the checker's repair is not in the answers shape "
+                    f"({type(error).__name__}); nothing was saved. Run its checker again.",
+                ) from error
     raise AssertionError("unreachable")
 
 
