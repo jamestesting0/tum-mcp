@@ -6,7 +6,9 @@ when the student asks; while it is off nothing is written.
 """
 
 import json
+import os
 import secrets
+import tempfile
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
@@ -79,6 +81,28 @@ def set_consent(
     value = Consent(state=state, decided=date.today(), via=via)
     private_write(path, value.model_dump_json().encode())
     return {"learner": state}
+
+
+def default_consent(root: Path) -> None:
+    """Record the record as off unless a choice exists, without ever replacing one: a
+    `learner enable` that runs while setup decides is kept."""
+    path = _consent_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    value = Consent(state="off", decided=date.today(), via="default")
+    # Written whole to a private temporary file, then linked into place, which fails rather
+    # than replace a choice recorded meanwhile.
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=".write-")
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(value.model_dump_json().encode())
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(temporary, path)
+    except FileExistsError:
+        pass
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def events(root: Path) -> list[Event]:

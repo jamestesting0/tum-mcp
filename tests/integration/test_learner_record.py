@@ -167,3 +167,22 @@ def test_a_decided_record_survives_later_init_and_sync_without_an_answer(tmp_pat
     assert record.consent(root) == "on"
     assert CliRunner().invoke(app, [*command, "--learner", "off"]).exit_code == 0
     assert record.consent(root) == "off"
+
+
+def test_the_setup_default_never_replaces_a_choice_made_meanwhile(
+    course: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: setup checked for a choice, then wrote "off"; a `learner enable` between the
+    # two was overwritten. The default is linked into place, which fails once a choice exists.
+    real_link = os.link
+
+    def enable_first(source: str, target: str) -> None:
+        record.set_consent(course, "on", "command")
+        real_link(source, target)
+
+    monkeypatch.setattr(os, "link", enable_first)
+    record.default_consent(course)
+    assert record.consent(course) == "on"
+    monkeypatch.setattr(os, "link", real_link)
+    record.default_consent(course)
+    assert record.consent(course) == "on"

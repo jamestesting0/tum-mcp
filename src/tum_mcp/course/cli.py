@@ -94,7 +94,7 @@ def init(
     ] = None,
 ) -> None:
     """Bind one chosen course and initialize its local study inventory."""
-    from tum_mcp.course.learner.record import decided, set_consent
+    from tum_mcp.course.learner.record import default_consent, set_consent
     from tum_mcp.course.project.sync import sync
 
     if not course.strip():
@@ -104,8 +104,8 @@ def init(
     if not report.conflicts:
         if learner is not None:
             set_consent(root, learner, "setup")
-        elif not decided(root):
-            set_consent(root, "off", "default")
+        else:
+            default_consent(root)
     typer.echo(json.dumps(asdict(report), indent=2))
     if report.conflicts:
         raise typer.Exit(2)

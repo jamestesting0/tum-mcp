@@ -335,3 +335,33 @@ def test_a_logout_during_a_begun_reconnect_cancels_it(
     assert not store.file("session.enc").exists()
     with pytest.raises(MoodleError, match="SESSION_EXPIRED"):
         store.save(Session(generation=generation, verified_at=2, cookies=[]))
+
+
+def test_logout_runs_while_queued_calls_hold_every_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: Moodle calls queued for the request lock wait up to 600 s on the server's
+    # worker threads; with all of them taken, moodle_logout could not run until the queue
+    # drained. Logout runs on the event loop instead.
+    import anyio
+    import anyio.to_thread
+
+    from tum_mcp.moodle import server
+
+    store = make_store(tmp_path, monkeypatch)
+    monkeypatch.setattr(Paths, "default", classmethod(lambda cls: Paths(tmp_path)))
+
+    async def scenario() -> None:
+        limiter = anyio.to_thread.current_default_thread_limiter()
+        held = [object() for _ in range(int(limiter.total_tokens))]
+        for borrower in held:
+            await limiter.acquire_on_behalf_of(borrower)
+        try:
+            with anyio.fail_after(5):
+                await server.server.call_tool("moodle_logout", {})
+        finally:
+            for borrower in held:
+                limiter.release_on_behalf_of(borrower)
+
+    anyio.run(scenario)
+    assert not store.file("session.enc").exists()

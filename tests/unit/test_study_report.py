@@ -2316,3 +2316,13 @@ def test_only_a_files_block_has_solved_code() -> None:
     assert report.plain_math({"node_values": {"path": "visited", "solution": "δ = 4"}})
     files = {"kind": "files", "files": [{"path": "main.c", "solution": "int δ = 4;"}]}
     assert not report.plain_math(files)
+
+
+def test_drawn_walkthrough_values_are_no_teaching_words() -> None:
+    # Gate review: three-word node values on every step cleared thin_for_minutes without any
+    # teaching prose; they are labels drawn on the stage.
+    step = {
+        "action": "Relax the edge.",
+        "node_values": {f"n{n}": "d equals four" for n in range(10)},
+    }
+    assert report._words({"steps": [step] * 5}) == 3 * 5

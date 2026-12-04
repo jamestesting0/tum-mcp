@@ -67,8 +67,10 @@ def moodle_login() -> dict[str, str]:
 
 
 @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
-def moodle_logout() -> dict[str, str]:
+async def moodle_logout() -> dict[str, str]:
     """Remove the saved local Moodle session; does not revoke TUM's server-side sessions."""
+    # Async, so it runs on the server's event loop: queued Moodle calls waiting for their
+    # turn can hold every worker thread, and logout must not wait behind them.
     SessionStore(Paths.default()).logout()
     return {"state": "DISCONNECTED", "message": "Local Moodle credentials removed."}
 
