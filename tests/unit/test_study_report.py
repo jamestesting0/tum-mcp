@@ -2326,3 +2326,5 @@ def test_drawn_walkthrough_values_are_no_teaching_words() -> None:
         "node_values": {f"n{n}": "d equals four" for n in range(10)},
     }
     assert report._words({"steps": [step] * 5}) == 3 * 5
+    marks = [{"cell": f"{n}:0", "label": "start cell"} for n in range(10)]
+    assert report._words({"steps": [{"action": "Move.", "grid_marks": marks}] * 2}) == 2

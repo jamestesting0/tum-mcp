@@ -365,3 +365,41 @@ def test_logout_runs_while_queued_calls_hold_every_worker(
 
     anyio.run(scenario)
     assert not store.file("session.enc").exists()
+
+
+def test_a_logout_waiting_for_the_session_lock_leaves_the_server_responsive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: run on the event loop, logout's wait for the session lock froze the whole
+    # MCP server, so tools/list hung until the lock was released.
+    import anyio
+
+    from tum_mcp.moodle import server
+
+    store = make_store(tmp_path, monkeypatch)
+    monkeypatch.setattr(Paths, "default", classmethod(lambda cls: Paths(tmp_path)))
+    holding = threading.Event()
+    release = threading.Event()
+
+    def hold() -> None:
+        with store.lock:
+            holding.set()
+            assert release.wait(10)
+
+    async def scenario() -> None:
+        async with anyio.create_task_group() as group:
+            group.start_soon(server.server.call_tool, "moodle_logout", {})
+            await anyio.sleep(0.05)
+            with anyio.fail_after(5):
+                assert await server.server.list_tools()
+            release.set()
+
+    with ThreadPoolExecutor(1) as pool:
+        holder = pool.submit(hold)
+        assert holding.wait(5)
+        try:
+            anyio.run(scenario)
+        finally:
+            release.set()
+        holder.result(timeout=5)
+    assert not store.file("session.enc").exists()

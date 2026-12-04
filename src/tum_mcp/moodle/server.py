@@ -4,6 +4,8 @@ import sys
 import time
 from typing import Annotated, Literal
 
+import anyio
+import anyio.to_thread
 from mcp.types import ToolAnnotations
 from pydantic import Field, JsonValue, TypeAdapter
 
@@ -69,9 +71,11 @@ def moodle_login() -> dict[str, str]:
 @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
 async def moodle_logout() -> dict[str, str]:
     """Remove the saved local Moodle session; does not revoke TUM's server-side sessions."""
-    # Async, so it runs on the server's event loop: queued Moodle calls waiting for their
-    # turn can hold every worker thread, and logout must not wait behind them.
-    SessionStore(Paths.default()).logout()
+    # Moodle calls queued for their turn can hold every shared worker thread, so logout runs
+    # on a thread of its own: it neither waits behind them nor blocks the event loop while
+    # it waits for the session lock.
+    store = SessionStore(Paths.default())
+    await anyio.to_thread.run_sync(store.logout, limiter=anyio.CapacityLimiter(1))
     return {"state": "DISCONNECTED", "message": "Local Moodle credentials removed."}
 
 

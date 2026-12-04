@@ -186,3 +186,27 @@ def test_the_setup_default_never_replaces_a_choice_made_meanwhile(
     monkeypatch.setattr(os, "link", real_link)
     record.default_consent(course)
     assert record.consent(course) == "on"
+
+
+def test_the_setup_default_leaves_a_recorded_choice_untouched(
+    course: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: setup wrote a temporary file even beside an existing choice, so a read-only
+    # learner folder failed setup that 0.29.1 completed.
+    record.set_consent(course, "on", "setup")
+    monkeypatch.setattr(record.tempfile, "mkstemp", lambda **_: pytest.fail("wrote a file"))
+    record.default_consent(course)
+    assert record.consent(course) == "on"
+
+
+def test_the_setup_default_is_written_where_files_cannot_be_linked(
+    course: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: on an ExFAT volume os.link is not supported and setup failed after writing
+    # the course inventory; the default is then created only if no choice exists.
+    def unsupported(_source: str, _target: str) -> None:
+        raise OSError(45, "Operation not supported")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    record.default_consent(course)
+    assert record.consent(course) == "off" and record.decided(course)
