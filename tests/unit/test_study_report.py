@@ -1773,6 +1773,9 @@ def test_a_part_named_with_its_instruction_is_still_checked_as_prose() -> None:
     # A short name is not a label either when it is markup or a formula.
     assert "markdown_markup" in found("**Cost**")[1]
     assert found("x=0")[0] > bare
+    # Gate review: nor is an exponent or index written with Unicode, which 0.29.1 flagged.
+    assert found("x²")[0] > bare
+    assert found("x₁")[0] > bare
 
 
 def test_guide_working_is_checked_but_a_released_statement_keeps_its_words() -> None:
@@ -2332,5 +2335,7 @@ def test_drawn_walkthrough_values_are_no_teaching_words() -> None:
     assert report._words({"steps": [{"action": "Plot.", "series": series}] * 2}) == 2
     # A code stage's step marks the lines running as "12-18".
     assert report._words({"steps": [{"action": "Run it.", "lines": "12-18"}] * 10}) == 20
+    # Nor is a list's marker style.
+    assert report._words({"steps": ["Go."], "steps_marker": "lower-alpha"}) == 1
     # Nor is the file a project opens with.
     assert report._words({"kind": "files", "description": "A counter.", "open": "main.py"}) == 2

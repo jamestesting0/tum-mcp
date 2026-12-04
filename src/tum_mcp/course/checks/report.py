@@ -242,7 +242,7 @@ UNCOUNTED = NON_PROSE | {
     "layout", "shape", "level", "row", "col", "start", "end", "svg", "path", "code", "solution",
     "rebuilt_because", "origin", "node_values", "grid_values", "grid_marks", "grid_arrows",
     "regions", "series", "layers", "cells", "lines",
-    "open",
+    "open", "steps_marker",
     "active", "frontier", "visited", "cutoff", "discarded", "visible_nodes", "frame",
 }  # fmt: skip
 LATEX_COMMAND = re.compile(r"\\[A-Za-z]+")
@@ -2648,9 +2648,14 @@ PART_LABEL = re.compile(r"\(?[^\W_]+(?:\.[^\W_]+)*['′]?\)?")
 
 
 def _bare_label(part: str) -> bool:
-    """A part name that is only an identifier, such as (a), δ, ΔT or 2.1.3."""
+    """A part name that is only an identifier, such as (a), δ, ΔT or 2.1.3: letters of any
+    script and ASCII digits. A superscript or subscript (x², x₁) makes it an expression."""
     name = part.strip()
-    return len(name.strip("()")) <= PART_LABEL_CHARS and bool(PART_LABEL.fullmatch(name))
+    return (
+        len(name.strip("()")) <= PART_LABEL_CHARS
+        and bool(PART_LABEL.fullmatch(name))
+        and all(char.isalpha() or char in "0123456789" for char in re.sub(r"[().'′]", "", name))
+    )
 
 
 def _without_part_labels(exercise: dict[str, JsonValue]) -> dict[str, JsonValue]:

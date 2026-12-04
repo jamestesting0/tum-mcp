@@ -17,7 +17,7 @@ Fundamentals of AI).
   highlight step title.
 - Practice questions can ask for a value: a question takes a numeric `answer` instead of
   options. Practice and Revision check the typed number, explain text that is not a
-  number and record the attempt in the learning record.
+  number, and keep whether it was right in the browser's progress, as for options.
 - `study report` flags a walkthrough of 5 or more steps whose inputs are not on screen
   before step 1 (`trace_without_inputs`), a lesson with fewer than 30 words of teaching
   text per stated minute (`thin_for_minutes`) or over 90 minutes (`long_lesson`), and an
