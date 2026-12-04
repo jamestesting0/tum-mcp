@@ -29,8 +29,8 @@ Fundamentals of AI).
 - Make review packets readable by a checker: each item's passages go once into a text
   file beside the packets, one per line, instead of into every packet of the item.
   Checkers are told which tools they have.
-- Refuse a checker answer with a malformed finding or verdict and report what to repair,
-  instead of failing with an internal error.
+- Name the reason when a checker answer has a shape recording cannot read, instead of
+  failing with an internal error; as before, nothing of it is saved.
 - Queue concurrent Moodle requests instead of reporting `OFFLINE` after 60 s of waiting
   for the request lock; a request's 60 s limit starts once it runs, and a queue longer
   than 10 minutes is reported as rate limited.
