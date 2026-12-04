@@ -304,7 +304,7 @@ question, lecture entry, course): the checks with a pass and a fail example each
 (`review checklist --profile P`), the items' block ids, the report flags, the answer
 keys' results and the cited sources' digests. Each item's passages are listed in the
 packet, as in 0.29.1, and written once to its `passage_file`,
-`.tum-mcp/review/passages/ITEM/HASH.txt`, named by its content so a later round never
+`.tum-mcp/review/passages/ITEM-HASH.txt`, named by its item and content so a later round never
 rewrites it, one per line (path, a tab, then the text, each escaped as in a
 JSON string), so a checker with only file reading and search can page and grep them.
 An oversized item is split at

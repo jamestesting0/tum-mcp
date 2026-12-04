@@ -2328,3 +2328,5 @@ def test_drawn_walkthrough_values_are_no_teaching_words() -> None:
     assert report._words({"steps": [step] * 5}) == 3 * 5
     marks = [{"cell": f"{n}:0", "label": "start cell"} for n in range(10)]
     assert report._words({"steps": [{"action": "Move.", "grid_marks": marks}] * 2}) == 2
+    series = ["observed-estimated-worst-case-end-to-end-response-time-by-job"]
+    assert report._words({"steps": [{"action": "Plot.", "series": series}] * 2}) == 2

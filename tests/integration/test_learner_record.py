@@ -210,3 +210,27 @@ def test_the_setup_default_is_written_where_files_cannot_be_linked(
     monkeypatch.setattr(os, "link", unsupported)
     record.default_consent(course)
     assert record.consent(course) == "off" and record.decided(course)
+
+
+def test_a_failed_default_write_leaves_no_partial_choice(
+    course: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: where files cannot be linked, a write that failed midway left a truncated
+    # consent.json that broke `study inspect` and was kept by every later setup.
+    def unsupported(_source: str, _target: str) -> None:
+        raise OSError(45, "Operation not supported")
+
+    real_fsync = os.fsync
+    calls = []
+
+    def fsync(descriptor: int) -> None:
+        calls.append(descriptor)
+        if len(calls) == 2:  # the consent file itself, after the temporary copy
+            raise OSError(27, "File too large")
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(os, "link", unsupported)
+    monkeypatch.setattr(os, "fsync", fsync)
+    with pytest.raises(OSError, match="too large"):
+        record.default_consent(course)
+    assert not record.decided(course)

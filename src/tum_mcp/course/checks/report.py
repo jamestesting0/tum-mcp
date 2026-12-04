@@ -241,8 +241,8 @@ LONG_LESSON_MINUTES = 90
 UNCOUNTED = NON_PROSE | {
     "layout", "shape", "level", "row", "col", "start", "end", "svg", "path", "code", "solution",
     "rebuilt_because", "origin", "node_values", "grid_values", "grid_marks", "grid_arrows",
-    "regions",
-    "active", "frontier", "visited", "cutoff", "discarded", "visible_nodes", "layers", "frame",
+    "regions", "series", "layers", "cells",
+    "active", "frontier", "visited", "cutoff", "discarded", "visible_nodes", "frame",
 }  # fmt: skip
 LATEX_COMMAND = re.compile(r"\\[A-Za-z]+")
 INLINE_CODE = re.compile(r"`[^`\n]+`")

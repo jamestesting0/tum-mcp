@@ -601,9 +601,11 @@ def _concepts(root: Path, item: ReviewItem) -> list[dict[str, JsonValue]]:
 
 
 def _passages_name(key: str, body: bytes) -> str:
-    """Named by its content, so a later round never rewrites what an earlier packet names."""
+    """Named by its item and content, so a later round never rewrites what an earlier packet
+    names; flat, as one item's key may extend another's (a lecture and its notes)."""
+    item = hashlib.sha256(key.encode()).hexdigest()[:12]
     return private_name(
-        Path("."), f"review/passages/{key}/{hashlib.sha256(body).hexdigest()[:16]}.txt"
+        Path("."), f"review/passages/{item}-{hashlib.sha256(body).hexdigest()[:16]}.txt"
     )
 
 

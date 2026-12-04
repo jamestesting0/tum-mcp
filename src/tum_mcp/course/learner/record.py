@@ -100,23 +100,31 @@ def default_consent(root: Path) -> None:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        os.link(temporary, path)
-    except FileExistsError:
-        return
-    except OSError:
-        # A volume without hard links (ExFAT): create the file only if it does not exist.
-        _create_new(path, content)
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            return
+        except OSError:
+            # A volume without hard links (ExFAT): create the file only if it does not exist.
+            _create_new(path, content)
     finally:
         temporary.unlink(missing_ok=True)
 
 
 def _create_new(path: Path, content: bytes) -> None:
+    """Create `path` with `content` unless it exists; a failed write leaves no partial file."""
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         return
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(content)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def events(root: Path) -> list[Event]:

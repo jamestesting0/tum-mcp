@@ -68,14 +68,18 @@ def moodle_login() -> dict[str, str]:
     return {"state": "STARTING", "message": "Complete sign-in in the browser, then check status."}
 
 
+def _logout() -> None:
+    SessionStore(Paths.default()).logout()
+
+
 @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
 async def moodle_logout() -> dict[str, str]:
     """Remove the saved local Moodle session; does not revoke TUM's server-side sessions."""
     # Moodle calls queued for their turn can hold every shared worker thread, so logout runs
     # on a thread of its own: it neither waits behind them nor blocks the event loop while
     # it waits for the session lock.
-    store = SessionStore(Paths.default())
-    await anyio.to_thread.run_sync(store.logout, limiter=anyio.CapacityLimiter(1))
+    # The store is opened there too: on Windows, securing its folder can wait on PowerShell.
+    await anyio.to_thread.run_sync(_logout, limiter=anyio.CapacityLimiter(1))
     return {"state": "DISCONNECTED", "message": "Local Moodle credentials removed."}
 
 

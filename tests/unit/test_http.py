@@ -403,3 +403,40 @@ def test_a_logout_waiting_for_the_session_lock_leaves_the_server_responsive(
             release.set()
         holder.result(timeout=5)
     assert not store.file("session.enc").exists()
+
+
+def test_logout_opens_its_store_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    # Gate review: the tool opened its SessionStore on the event loop, and on Windows securing
+    # the folder can wait seconds for PowerShell, so tools/list waited too.
+    import anyio
+
+    from tum_mcp.moodle import server
+
+    store = make_store(tmp_path, monkeypatch)
+    monkeypatch.setattr(Paths, "default", classmethod(lambda cls: Paths(tmp_path)))
+    opening = threading.Event()
+    release = threading.Event()
+    real_store = server.SessionStore
+
+    def slow_store(paths: Paths) -> SessionStore:
+        opening.set()
+        assert release.wait(10)
+        return real_store(paths)
+
+    monkeypatch.setattr(server, "SessionStore", slow_store)
+
+    async def scenario() -> None:
+        async with anyio.create_task_group() as group:
+            group.start_soon(server.server.call_tool, "moodle_logout", {})
+            await anyio.to_thread.run_sync(opening.wait, 5)
+            with anyio.fail_after(5):
+                assert await server.server.list_tools()
+            release.set()
+
+    try:
+        anyio.run(scenario)
+    finally:
+        release.set()
+    assert not store.file("session.enc").exists()
