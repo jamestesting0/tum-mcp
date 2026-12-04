@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.30.0 — 2026-12-04
+
 Fixes from a review of three real course runs (Real-Time Systems, Quantum Computing,
 Fundamentals of AI).
 
