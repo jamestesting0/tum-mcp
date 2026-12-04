@@ -1,7 +1,9 @@
+import asyncio
 import os
 import subprocess
 import sys
 import time
+import weakref
 from typing import Annotated, Literal
 
 import anyio
@@ -68,6 +70,19 @@ def moodle_login() -> dict[str, str]:
     return {"state": "STARTING", "message": "Complete sign-in in the browser, then check status."}
 
 
+_LOGOUT_LIMITERS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, anyio.CapacityLimiter]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _logout_limiter() -> anyio.CapacityLimiter:
+    """One thread shared by every logout call on this event loop, so logouts run in turn."""
+    loop = asyncio.get_running_loop()
+    if loop not in _LOGOUT_LIMITERS:
+        _LOGOUT_LIMITERS[loop] = anyio.CapacityLimiter(1)
+    return _LOGOUT_LIMITERS[loop]
+
+
 def _logout() -> None:
     SessionStore(Paths.default()).logout()
 
@@ -79,7 +94,7 @@ async def moodle_logout() -> dict[str, str]:
     # on a thread of its own: it neither waits behind them nor blocks the event loop while
     # it waits for the session lock.
     # The store is opened there too: on Windows, securing its folder can wait on PowerShell.
-    await anyio.to_thread.run_sync(_logout, limiter=anyio.CapacityLimiter(1))
+    await anyio.to_thread.run_sync(_logout, limiter=_logout_limiter())
     return {"state": "DISCONNECTED", "message": "Local Moodle credentials removed."}
 
 

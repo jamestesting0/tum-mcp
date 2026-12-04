@@ -2332,3 +2332,5 @@ def test_drawn_walkthrough_values_are_no_teaching_words() -> None:
     assert report._words({"steps": [{"action": "Plot.", "series": series}] * 2}) == 2
     # A code stage's step marks the lines running as "12-18".
     assert report._words({"steps": [{"action": "Run it.", "lines": "12-18"}] * 10}) == 20
+    # Nor is the file a project opens with.
+    assert report._words({"kind": "files", "description": "A counter.", "open": "main.py"}) == 2

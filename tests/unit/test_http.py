@@ -440,3 +440,30 @@ def test_logout_opens_its_store_off_the_event_loop(
     finally:
         release.set()
     assert not store.file("session.enc").exists()
+
+
+def test_concurrent_logouts_run_one_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Gate review: each call made its own one-thread limiter, so two logouts opened their
+    # stores at once on two threads.
+    import anyio
+
+    from tum_mcp.moodle import server
+
+    running = []
+    overlap = []
+
+    def logout() -> None:
+        running.append(1)
+        overlap.append(len(running))
+        real_time.sleep(0.05)
+        running.pop()
+
+    monkeypatch.setattr(server, "_logout", logout)
+
+    async def scenario() -> None:
+        async with anyio.create_task_group() as group:
+            for _ in range(3):
+                group.start_soon(server.server.call_tool, "moodle_logout", {})
+
+    anyio.run(scenario)
+    assert overlap == [1, 1, 1]

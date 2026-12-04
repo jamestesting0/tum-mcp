@@ -242,6 +242,7 @@ UNCOUNTED = NON_PROSE | {
     "layout", "shape", "level", "row", "col", "start", "end", "svg", "path", "code", "solution",
     "rebuilt_because", "origin", "node_values", "grid_values", "grid_marks", "grid_arrows",
     "regions", "series", "layers", "cells", "lines",
+    "open",
     "active", "frontier", "visited", "cutoff", "discarded", "visible_nodes", "frame",
 }  # fmt: skip
 LATEX_COMMAND = re.compile(r"\\[A-Za-z]+")
