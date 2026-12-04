@@ -319,8 +319,10 @@ replay the author's conversation, so fresh verdicts there come from `review run-
 Its headless checker runs with read-only tools and without the user's or project's
 hooks, plugins, skills and MCP servers (`claude --restricted` with hooks disabled;
 `codex exec --ignore-user-config --ignore-rules --disable hooks`, which also skips the
-user's and project's execpolicy rules). Administrator-enforced policy, such as Claude
-managed settings or Codex hooks and exec policy in `requirements.toml`, still applies.
+user's and project's execpolicy rules). Each of these flags is used when the installed CLI
+lists it (`--restricted` needs Claude Code 2.1.248 or later); an older CLI starts the
+checker with the flags it has. Administrator-enforced policy, such as Claude managed
+settings or Codex hooks and exec policy in `requirements.toml`, still applies.
 The maker fixes by
 check (`review fix` is refused while the quoted passage is unchanged and takes several
 `--finding`), rejects a wrong finding with its reason or keeps a score-2 finding the content
