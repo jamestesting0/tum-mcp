@@ -1555,20 +1555,6 @@ def test_steps_never_leave_empty_space_to_scroll_into(
         context.close()
 
 
-def test_a_one_step_guide_shows_no_step_counter_or_arrows(
-    course_browser: Browser, exercise_url: str
-) -> None:
-    # U4b: a part guided by one step still read "Step 1 of 1" between two dead arrows.
-    with course_browser.new_page(viewport={"width": 1440, "height": 900}) as page:
-        page.goto(exercise_url + "#exercises/sheet-1/sample-minimum-proof/first-unsettled")
-        expect(
-            page.get_by_role("heading", name=re.compile("^Suppose a cheaper path"))
-        ).to_be_visible()
-        expect(page.locator(".step-count")).to_be_hidden()
-        expect(page.get_by_role("button", name="Next step", exact=True)).to_be_hidden()
-        expect(page.get_by_role("button", name="Previous step", exact=True)).to_be_hidden()
-
-
 def test_recall_chips_name_the_linked_block_or_its_explanation(
     course_browser: Browser, exercise_project: Path, exercise_url: str
 ) -> None:

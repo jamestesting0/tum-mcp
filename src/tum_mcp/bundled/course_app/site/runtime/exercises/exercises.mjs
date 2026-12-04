@@ -328,8 +328,6 @@ export function exercisePage(exercise, options) {
       location.hash = options.link(steps[cycleIndex(index + 1, steps.length)].key);
     });
     navigation.append(append(node('p', 'small'), counter), prev, next);
-    // One step has nowhere to page to.
-    navigation.hidden = steps.length < 2;
     const body = node('div', 'step-body'); panel.append(navigation, body);
     arrowPaging(panel, prev, next, { active: opened });
     function paint() {

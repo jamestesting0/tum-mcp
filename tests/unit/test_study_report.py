@@ -1267,6 +1267,25 @@ def test_a_lesson_with_too_few_words_for_its_minutes_is_flagged() -> None:
     )
     unit["blocks"][0]["paragraphs"].append(r"\(\mathrm{a} \cdot \mathrm{b}\)" * 10)
     assert thin(3)
+    # Gate review: nor does a project file's solved code.
+    unit["blocks"].append(
+        {
+            "kind": "files",
+            "key": "project",
+            "sources": [unit["sources"][0]["key"]],
+            "description": "A counter.",
+            "origin": "authored",
+            "files": [
+                {
+                    "path": "main.py",
+                    "code": "count = 0\n",
+                    "editable": True,
+                    "solution": "count += 1\n" * 400,
+                }
+            ],
+        }
+    )
+    assert thin(3)
     # The words around the code still count.
     unit["blocks"][0]["paragraphs"].append(" ".join(["word"] * 27))
     assert not thin(3)

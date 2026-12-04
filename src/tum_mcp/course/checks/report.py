@@ -239,7 +239,7 @@ LONG_LESSON_MINUTES = 90
 # layers and image a step marks on its stage, a file or outline path. Code is left out too:
 # a listing or a project's files is read differently from explanation and cannot stand in for it.
 UNCOUNTED = NON_PROSE | {
-    "layout", "shape", "level", "row", "col", "start", "end", "svg", "path", "code",
+    "layout", "shape", "level", "row", "col", "start", "end", "svg", "path", "code", "solution",
     "active", "frontier", "visited", "cutoff", "discarded", "visible_nodes", "layers", "frame",
 }  # fmt: skip
 LATEX_COMMAND = re.compile(r"\\[A-Za-z]+")

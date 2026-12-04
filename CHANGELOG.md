@@ -12,11 +12,10 @@ Fundamentals of AI).
   Study shows only the term, and the scheduling lesson had lost 4 of its 10 headings
   this way. Put a section's title on the text block that opens it.
 - Show math in a Contents entry once instead of twice.
-- Show a tree node's value once when it repeats the label; hide the step counter of a
-  one-step exercise guide; name a Recall chip after the linked block, or the
-  prerequisite's explanation when the block has no title, and keep every chip; label
-  two recordings of one day as Part 1 and Part 2; keep the body line height in a
-  wrapped highlight step title.
+- Show a tree node's value once when it repeats the label at every step; name a Recall
+  chip after the linked block, or the prerequisite's explanation when the block has no
+  title, and keep every chip; label two recordings of one day as Part 1 and Part 2; keep
+  the body line height in a wrapped highlight step title.
 - Practice questions can ask for a value: a question takes a numeric `answer` instead of
   options. Practice and Revision check the typed number, explain text that is not a
   number, record the attempt in the learning record, and show it to Ask.
