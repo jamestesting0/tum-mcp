@@ -2552,7 +2552,7 @@ def math_words(value: JsonValue, field: str = "") -> list[str]:
             return [
                 word
                 for key, entry in value.items()
-                if key not in {"code", "svg"} and not _code_answer(value, key)
+                if key not in {"code", "svg"} and not _code_model_answer(value, key)
                 for word in math_words(entry, key)
             ]
         case _:
@@ -2584,9 +2584,9 @@ def slash_quotients(latex: str) -> list[str]:
     return [match[0] for match in _SLASH.finditer(stripped)]
 
 
-def _code_answer(value: dict[str, JsonValue], field: str) -> bool:
-    """A code-format answer or a project file's solved code: literal code, not prose or maths."""
-    return _code_model_answer(value, field) or (field == "solution" and "path" in value)
+def _unsolved(file: JsonValue) -> JsonValue:
+    """A files block's project file without its solved code, which is code, not maths."""
+    return {k: v for k, v in file.items() if k != "solution"} if isinstance(file, dict) else file
 
 
 def _code_model_answer(value: dict[str, JsonValue], field: str) -> bool:
@@ -2599,8 +2599,9 @@ def _prose(
     value: JsonValue, item: str = "", *, notation: bool = False
 ) -> Iterator[tuple[str, str]]:
     """Rendered text with the unit or exercise it belongs to; drawings and code are skipped.
-    For the untypeset-maths scans (`notation`), so are project files' solved code and an
-    exercise's part labels: names such as δ or ΔT, not maths. Every other check reads them."""
+    For the untypeset-maths scan (`notation`), so are the solved code of a files block's
+    project files and an exercise's part labels: names such as δ or ΔT, not maths. Every
+    other check reads them."""
     match value:
         case str():
             yield item, value
@@ -2613,12 +2614,13 @@ def _prose(
             owner = (f"{item}/{key}" if item else key) if isinstance(key, str) else item
             if notation and "steps" in value and isinstance(value.get("parts"), list):
                 value = _without_part_labels(value)
+            if notation and value.get("kind") == "files" and isinstance(value.get("files"), list):
+                value = value | {"files": [_unsolved(file) for file in value["files"]]}
             for field, entry in value.items():
                 if (
                     field not in LITERAL_FIELDS
                     and field not in NON_PROSE
                     and not _code_model_answer(value, field)
-                    and not (notation and _code_answer(value, field))
                 ):
                     yield from _prose(entry, owner, notation=notation)
         case _:

@@ -1066,8 +1066,8 @@ def test_a_negative_numeric_answer_can_be_typed_and_a_decimal_comma_is_explained
 def test_a_numeric_answer_of_zero_accepts_only_a_typed_zero(
     course_browser: Browser, project: Path
 ) -> None:
-    # Gate review: "1e-325" is too small for a double and read as 0, so it was marked right
-    # against an answer of 0.
+    # Gate review: "1e-325" is too small for a double and read as 0, and 9007199254740993 rounds
+    # to 9007199254740992, so each was marked right; the typed digits must be the answer's.
     server, worker = _serve(project)
     try:
         with course_browser.new_context() as context:
@@ -1077,11 +1077,15 @@ def test_a_numeric_answer_of_zero_accepts_only_a_typed_zero(
             judged = page.evaluate(
                 """async typed => {
                 const { valueRight } = await import('./runtime/study/question-review.mjs');
-                return typed.map(value => valueRight({ answer: 0 }, value));
+                return [...typed.map(value => valueRight({ answer: 0 }, value)),
+                    valueRight({ answer: 9007199254740992 }, '9007199254740993'),
+                    valueRight({ answer: 9007199254740992 }, '9.007199254740992e15'),
+                    valueRight({ answer: 0.1 }, '0.10'),
+                    valueRight({ answer: 0.1 }, '0.10000000000000001')];
             }""",
                 ["0", "0.000", "-0", "0e5", "1e-325", "0.1"],
             )
     finally:
         server.shutdown()
         worker.join(timeout=3)
-    assert judged == [True, True, True, True, False, False]
+    assert judged == [True, True, True, True, False, False, False, True, True, False]

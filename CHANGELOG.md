@@ -26,8 +26,9 @@ Fundamentals of AI).
 - `study report` flags a walkthrough of 5 or more steps whose inputs are not on screen
   before step 1 (`trace_without_inputs`), a lesson with fewer than 30 words of teaching
   text per stated minute (`thin_for_minutes`) or over 90 minutes (`long_lesson`), and an
-  exercise guide step without a check (`step_without_check`). Code, solved files and part
-  labels are no longer flagged as untypeset math.
+  exercise guide step without a check (`step_without_check`). A files block's solved code
+  and bare part labels are no longer flagged as untypeset math; every other check still
+  reads them.
 - Make review packets readable by a checker: each item's passages go once into a text
   file beside the packets, one per line, instead of into every packet of the item.
   Checkers are told which tools they have.

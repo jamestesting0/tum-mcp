@@ -2152,7 +2152,11 @@ def test_a_solved_file_is_still_checked_for_wrong_arithmetic() -> None:
     assert [f["detail"] for f in flags if f["flag"] == "arithmetic"] == [
         "2 + 3 = 6 (computes to 5)"
     ]
-    # Gate review: so is markup that blocks on 0.29.1.
+    # Gate review: so are words set in maths, and markup, which block on 0.29.1.
+    project = exercise["statement"][-1]["files"][0]
+    project["solution"] = "/* The actual condition is \\(P(A=true)\\). */\n"
+    flags = quality_flags(None, ExerciseContent.model_validate(payload))
+    assert any(f["flag"] == "math_word" for f in flags)
     project = exercise["statement"][-1]["files"][0]
     project["solution"] = "# **Loop invariant**\nint main(void) { return 0; }\n"
     flags = quality_flags(None, ExerciseContent.model_validate(payload))
@@ -2249,3 +2253,11 @@ def test_a_heading_no_part_starts_at_is_not_a_part_label() -> None:
         )
 
     assert typed("δ") > typed("Data")
+
+
+def test_only_a_files_block_has_solved_code() -> None:
+    # Gate review: a walkthrough's nodes keyed `path` and `solution` matched the solved-file
+    # exemption, which hid the untypeset maths in the node value.
+    assert report.plain_math({"node_values": {"path": "visited", "solution": "δ = 4"}})
+    files = {"kind": "files", "files": [{"path": "main.c", "solution": "int δ = 4;"}]}
+    assert not report.plain_math(files)

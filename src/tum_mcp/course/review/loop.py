@@ -1373,7 +1373,7 @@ def _malformed(key: str, answer: dict) -> list[dict[str, str]]:
             isinstance(covers, list) and all(isinstance(block, str) for block in covers)
         ):
             add("check", check_id, f"{check_id} covers must be a list of block names.")
-        for name in ("quote", "location", "reason", "missing"):
+        for name in ("quote", "location", "reason", "missing", "evidence"):
             if not text(given.get(name)):
                 add("check", check_id, f"{check_id} {name} must be text.")
     return problems

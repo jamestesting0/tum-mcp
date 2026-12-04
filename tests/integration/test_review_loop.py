@@ -1192,6 +1192,10 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
             "why must be text",
         ),
         (lambda reply, first, _: reply["checks"][first].update(reason=13), "reason must be text"),
+        (
+            lambda reply, first, _: reply["checks"][first].update(evidence={"result": "pass"}),
+            "evidence must be text",
+        ),
         # A finding linking a check whose verdict is not an object.
         (
             lambda reply, first, second: (
@@ -1208,6 +1212,7 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
         "verdict-not-text",
         "why-not-text",
         "reason-not-text",
+        "evidence-not-text",
         "linked-verdict-not-object",
     ],
 )
