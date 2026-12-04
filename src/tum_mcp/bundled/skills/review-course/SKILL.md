@@ -49,10 +49,10 @@ scores.
       one passage per line: its path, a tab, the text, each escaped as in a JSON string. A
       checker reads it a page of lines at a time and finds a passage by searching it;
       a concept's `example_block` holds the block itself. A `run-checker` session for Claude
-      loads only Read, Grep and Glob: no shell, write tools, MCP servers, skills or
-      user, project and local settings, and no hooks. A Codex session gets a read-only
-      shell and skips the user's Codex config, execpolicy rules, hooks, plugins, apps
-      and MCP servers. Policy an administrator enforces (Claude managed settings and
+      loads only Read, Grep and Glob: no shell, write tools, MCP servers or skills, and
+      no hooks. A Codex session gets a read-only shell and skips the user's Codex config,
+      execpolicy rules, hooks, plugins, apps and MCP servers. A flag the installed CLI
+      lacks is left out, and when that launch fails the checker runs as 0.29.1 launched it. Policy an administrator enforces (Claude managed settings and
       managed plugins' hooks, Codex hooks and exec policy in requirements.toml) still
       applies: a user process
       cannot turn it off. An oversized

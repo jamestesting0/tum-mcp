@@ -840,7 +840,7 @@ def test_the_claude_checker_is_told_which_tools_it_has(
 
 
 # The help each host CLI prints for the flags the checker launch uses (Claude Code
-# 2.1.326, Codex 0.172.0), abridged; --restricted is listed from Claude Code 2.1.248.
+# 2.1.326, Codex 0.172.0), abridged.
 CLAUDE_HELP = """
   --disable-slash-commands   Disable all skills and commands
   --permission-mode <mode>   (choices: "acceptEdits", "auto", "bypassPermissions", "dontAsk")
@@ -894,7 +894,6 @@ def test_the_claude_checker_launch_loads_only_read_tools(
         "claude",
         "-p",
         "Check the packet.",
-        "--restricted",
         "--settings",
         '{"disableAllHooks": true}',
         "--disable-slash-commands",
@@ -960,7 +959,7 @@ def test_the_codex_checker_launch_loads_no_user_tools(
 @pytest.mark.parametrize(
     ("host", "outputs", "expected"),
     [
-        # Claude Code 2.1.247 lists every flag but --restricted.
+        # Claude Code 2.1.247 has no --restricted, which the launch no longer uses.
         (
             "claude",
             {"--help": CLAUDE_HELP.replace("--restricted", "--other")},
@@ -972,7 +971,7 @@ def test_the_codex_checker_launch_loads_no_user_tools(
         (
             "claude",
             {"--help": CLAUDE_HELP.replace('"dontAsk"', '"plan"')},
-            ["claude", "-p", "Check the packet.", "--restricted", "--settings",
+            ["claude", "-p", "Check the packet.", "--settings",
              '{"disableAllHooks": true}', "--disable-slash-commands", "--tools",
              "Read,Grep,Glob", "--strict-mcp-config", "--allowedTools", "Read,Grep,Glob"],
         ),
@@ -2279,3 +2278,43 @@ def test_a_finding_is_kept_when_another_verdict_lacks_its_value(project: Path) -
         loop.record(project, response, "fresh", partial=True)
     (finding,) = loop.load(project).record(reply["item"]).findings
     assert (finding.check, finding.status) == (failing, "open")
+
+
+def test_a_failing_read_only_launch_falls_back_to_the_released_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: a provider set in the user's Claude settings, which --restricted skipped,
+    # left the checker unable to log in where 0.29.1's launch worked. Whatever the read-only
+    # flags cannot serve, 0.29.1's launch still runs.
+    from tum_mcp.course.review import runner
+
+    launched = []
+
+    def fake_run(argv, **options):
+        launched.append(argv)
+        code = 1 if "--strict-mcp-config" in argv else 0
+        return subprocess.CompletedProcess(argv, code, stdout='{"items": []}', stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    cli_help(monkeypatch, {"--help": CLAUDE_HELP})
+    assert runner._ask(tmp_path, "Check the packet.", "claude", None) == {"items": []}
+    assert launched[-1] == ["claude", "-p", "Check the packet.", "--allowedTools", "Read,Grep,Glob"]
+    assert len(launched) == 2
+
+
+def test_a_custom_checker_command_keeps_the_runner_stdin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: a --command checker reading the runner's piped stdin got EOF; only the
+    # built-in hosts get none, as codex exec waits for a piped stdin to close.
+    from tum_mcp.course.review import runner
+
+    seen = []
+
+    def fake_run(argv, **options):
+        seen.append(options["stdin"])
+        return subprocess.CompletedProcess(argv, 0, stdout='{"items": []}', stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    runner._ask(tmp_path, "Check.", "claude", "my-checker {prompt}")
+    assert seen == [None]

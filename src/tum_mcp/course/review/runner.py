@@ -27,10 +27,11 @@ from tum_mcp.errors import CampusError, Code
 # shell or MCP servers would hand them to the checker. --tools sets the built-in tools that
 # exist at all, --strict-mcp-config without --mcp-config loads no MCP server, and dontAsk
 # denies anything not preapproved instead of following a configured bypass mode. Command
-# hooks run outside those tools: --restricted skips the user, project and local settings
-# (their hooks, plugins and permissions) and confines file tools to the project,
-# disableAllHooks drops any hook left outside managed policy, and --disable-slash-commands
-# loads no skill, whose frontmatter can carry hooks too.
+# hooks run outside those tools: disableAllHooks drops every hook outside managed policy
+# (by hand on 2.1.326, a project's SessionStart and UserPromptSubmit hooks wrote no marker
+# with it, both without), and --disable-slash-commands loads no skill, whose frontmatter can
+# carry hooks too. --restricted is not used: it also skips the user's settings, where a
+# checker's provider endpoint or token may be configured, so the checker could not log in.
 CLAUDE_TOOLS = "Read,Grep,Glob"
 # 0.29.1's launch, which every supported CLI version accepts.
 HOSTS = {
@@ -39,8 +40,7 @@ HOSTS = {
 }
 # The read-only flags, each with its value: a flag joins the launch after the host's first
 # arguments only when the installed CLI lists it, and its value when that is a choice or a
-# feature, so an older CLI still starts 0.29.1's checker. --restricted needs Claude Code
-# 2.1.248 or later.
+# feature, so an older CLI still starts 0.29.1's checker.
 #
 # --sandbox read-only confines only Codex's shell; MCP servers, plugins, connected apps and
 # hooks run outside it, so the checker loads none of them. --ignore-user-config skips
@@ -52,7 +52,6 @@ HOSTS = {
 # Codex's default model.
 HARDENING: dict[str, tuple[tuple[str, ...], ...]] = {
     "claude": (
-        ("--restricted",),
         ("--settings", '{"disableAllHooks": true}'),
         ("--disable-slash-commands",),
         ("--tools", CLAUDE_TOOLS),
@@ -359,25 +358,33 @@ def _record(root: Path, answers: dict, *, partial: bool = False) -> dict[str, Js
 
 
 def _ask(root: Path, prompt: str, host: str, command: str | None) -> dict:
-    template = shlex.split(command) if command else _launch(host)
-    argv = [part.replace("{prompt}", prompt) for part in template]
-    try:
-        # No stdin: codex exec appends a piped stdin to the prompt and waits for it to close.
-        done = subprocess.run(  # noqa: S603 - argv is a fixed host CLI or the caller's template
-            argv,
-            cwd=root,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=1800,
-            check=False,
-        )
-    except FileNotFoundError:
-        raise CampusError(
-            Code.ACTION_REQUIRED, f"{argv[0]} is not installed; use a subagent or another host."
-        ) from None
-    except subprocess.TimeoutExpired:
-        raise CampusError(Code.ACTION_REQUIRED, "The checker ran out of time.") from None
-    if done.returncode != 0:
-        raise CampusError(Code.ACTION_REQUIRED, f"The checker failed with code {done.returncode}.")
-    return answers_from(done.stdout)
+    # The read-only launch first; if it fails, 0.29.1's launch, so a setup the read-only flags
+    # cannot serve (a provider set in skipped config, an option a CLI rejects) still runs
+    # as it did. A caller's own command runs as given.
+    templates = [shlex.split(command)] if command else [_launch(host), HOSTS[host]]
+    failed = 0
+    for template in dict.fromkeys(map(tuple, templates)):
+        argv = [part.replace("{prompt}", prompt) for part in template]
+        try:
+            # No stdin for the built-in hosts: codex exec appends a piped stdin to the prompt
+            # and waits for it to close. A caller's command keeps the runner's stdin, as in
+            # 0.29.1.
+            done = subprocess.run(  # noqa: S603 - a fixed host CLI or the caller's template
+                argv,
+                cwd=root,
+                stdin=None if command else subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=1800,
+                check=False,
+            )
+        except FileNotFoundError:
+            raise CampusError(
+                Code.ACTION_REQUIRED, f"{argv[0]} is not installed; use a subagent or another host."
+            ) from None
+        except subprocess.TimeoutExpired:
+            raise CampusError(Code.ACTION_REQUIRED, "The checker ran out of time.") from None
+        if done.returncode == 0:
+            return answers_from(done.stdout)
+        failed = done.returncode
+    raise CampusError(Code.ACTION_REQUIRED, f"The checker failed with code {failed}.")
