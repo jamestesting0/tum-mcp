@@ -18,7 +18,7 @@ export function recallRow(items) {
     if (!item.line) { row.append(studyText('span', 'small', item.label)); continue; }
     const chip = studyText('button', 'recall-chip', item.label);
     row.append(toggletip(chip, bubble => {
-      bubble.append(studyText('span', 'term-statement', item.line));
+      if (item.line !== item.label) bubble.append(studyText('span', 'term-statement', item.line));
       const unit = data.units.find(entry => entry.key === item.unit);
       const block = unit?.blocks.find(entry => item.block && entry.key === item.block);
       if (unit) bubble.append(button('Open lesson', () => openReference(unit, block, chip), 'quiet term-more'));

@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from documents import content_file
 from relations_fixture import fidelity_project
 from typer.testing import CliRunner
 
@@ -78,6 +79,21 @@ def test_items_come_back_after_a_miss_and_later_successes_push_them_out(course: 
     assert record.due(record.events(course), days(-6)) == {PRACTICE: (days(-6), "solved")}
 
 
+def test_a_numeric_practice_question_is_an_item_its_attempts_are_recorded_on(course: Path):
+    # F4: a practice question that asks for a computed value must be a course item like a
+    # choice question, so a wrong attempt on it comes back for review.
+    path = content_file(course, "study")
+    study = json.loads(path.read_bytes())
+    question = study["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": 3, "feedback": "Count every observer."}
+    path.write_text(json.dumps(study), encoding="utf-8")
+    item = "study/unit/observer/question/q1"
+    record.record(on(course), "attempt", item=item, outcome="wrong", on=days(1))
+    assert [(row.item, row.outcome) for row in record.events(course)] == [(item, "wrong")]
+    assert [row["item"] for row in record.brief(course)["due"]] == [item]
+
+
 def test_items_solved_at_the_first_try_are_never_scheduled(course: Path):
     record.record(on(course), "attempt", item=PRACTICE, outcome="solved", on=days(30))
     assert record.brief(course)["due"] == []
@@ -122,15 +138,66 @@ def test_cli_records_and_shows_what_the_student_asks_about(course: Path):
     assert runner.invoke(app, [*base, "forget", str(course)]).exit_code != 0
 
 
-def test_study_init_requires_the_one_time_setup_answer_before_binding(tmp_path: Path):
+def init_command(root: Path) -> list[str]:
     example = Path(__file__).parents[1] / "fixtures/course_app"
-    root = tmp_path / "new"
     command = ["study", "init", str(root), "--course", "Algorithms & Graphs"]
-    command += ["--snapshot", str(example / "snapshot.json")]
-    result = CliRunner().invoke(app, command)
-    assert result.exit_code != 0 and "learning record" in str(result.exception)
-    assert not (root / ".tum-mcp/state.json").exists()
-    assert CliRunner().invoke(app, [*command, "--learner", "on"]).exit_code == 0
-    assert record.consent(root) == "on"
+    return [*command, "--snapshot", str(example / "snapshot.json")]
+
+
+def test_study_init_without_an_answer_binds_with_the_record_off_until_the_student_asks(
+    tmp_path: Path,
+):
+    # F8: init used to demand a setup answer, and an agent answered "on" by inference.
+    root = tmp_path / "new"
+    result = CliRunner().invoke(app, init_command(root))
+    assert result.exit_code == 0, result.output
+    assert record.decided(root) and record.consent(root) == "off"
     inspected = json.loads(CliRunner().invoke(app, ["study", "inspect", str(root)]).output)
-    assert inspected["learner"] == "on" and "course_memory" not in inspected
+    assert inspected["learner"] == "off" and "course_memory" not in inspected
+    assert CliRunner().invoke(app, ["study", "learner", "enable", str(root)]).exit_code == 0
+    assert record.consent(root) == "on"
+
+
+def test_a_decided_record_survives_later_init_and_sync_without_an_answer(tmp_path: Path):
+    root = tmp_path / "new"
+    command = init_command(root)
+    assert CliRunner().invoke(app, [*command, "--learner", "on"]).exit_code == 0
+    assert CliRunner().invoke(app, command).exit_code == 0
+    assert CliRunner().invoke(app, ["study", "sync", str(root), *command[-2:]]).exit_code == 0
+    assert record.consent(root) == "on"
+    assert CliRunner().invoke(app, [*command, "--learner", "off"]).exit_code == 0
+    assert record.consent(root) == "off"
+
+
+def test_the_setup_default_never_replaces_a_choice_made_meanwhile(course: Path) -> None:
+    # Gate review: setup checked for a choice, then wrote "off", so a `learner enable` between
+    # the two was overwritten, and later fallbacks could delete it. The two share a lock.
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tum_mcp.moodle.config import private_write
+
+    path = course / ".tum-mcp/learner/consent.json"
+    with ThreadPoolExecutor(1) as pool:
+        with record._consent_lock(course):
+            default = pool.submit(record.default_consent, course)
+            threading.Event().wait(0.2)  # setup found no choice and waits for the lock
+            path.parent.mkdir(parents=True, exist_ok=True)
+            private_write(path, record.Consent(state="on", decided=date.today(), via="command")
+                          .model_dump_json().encode())  # fmt: skip
+        default.result(timeout=5)
+    assert record.consent(course) == "on"
+
+
+def test_a_failed_setup_default_leaves_no_choice(
+    course: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: a default write that failed midway left a truncated consent.json that broke
+    # `study inspect`; the write is atomic, so a failure leaves none.
+    def full(_path: Path, _content: bytes) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(record, "private_write", full)
+    with pytest.raises(OSError, match="No space"):
+        record.default_consent(course)
+    assert not record.decided(course)

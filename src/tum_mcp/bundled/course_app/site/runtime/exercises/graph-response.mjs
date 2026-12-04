@@ -64,7 +64,7 @@ export function graphResponse(check, draft, edit) {
     correct: check.answers.some(answer => selected.length === answer.length && (check.mode === 'path' ? answer.every((key, i) => selected[i] === key) : answer.every(key => selected.includes(key)))), repairs: [check.feedback] }) };
 }
 
-const numeric = value => typeof value === 'string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim()) && Number.isFinite(Number(value));
+export const numeric = value => typeof value === 'string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim()) && Number.isFinite(Number(value));
 export function plotResponse(check, draft, edit) {
   const root = node('div', 'exercise-response plot-response reading-material'), plot = renderPlot(check.plot);
   let values = savedArray(draft).slice(0, check.x_values.length).map(value => typeof value === 'string' ? value.slice(0, 200) : '');

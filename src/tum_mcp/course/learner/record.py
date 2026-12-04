@@ -1,8 +1,8 @@
 """Dated learning events tied to course items, and the short brief computed from them.
 
 The record holds observations (attempts, mistakes with the course rule that corrects them,
-the next plan), never chat text or inferred ability. Consent is given once, at the course's
-first setup; while it is off nothing is written.
+the next plan), never chat text or inferred ability. It starts off at setup and turns on only
+when the student asks; while it is off nothing is written.
 """
 
 import json
@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
+from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from tum_mcp.course.project.store import private_path
@@ -38,7 +39,7 @@ class Consent(BaseModel):
     model_config = ConfigDict(extra="forbid")
     state: Literal["on", "off"]
     decided: date
-    via: Literal["setup", "command"]
+    via: Literal["setup", "command", "default"]
 
 
 class Event(BaseModel):
@@ -71,12 +72,33 @@ def consent(root: Path) -> str:
     return Consent.model_validate_json(path.read_bytes()).state if path.is_file() else "off"
 
 
-def set_consent(root: Path, state: Literal["on", "off"], via: Literal["setup", "command"]) -> dict:
+def _consent_lock(root: Path) -> FileLock:
+    """Held while the record's choice is written, so setup's default never races a choice."""
+    return FileLock(_consent_path(root).with_name("consent.lock"))
+
+
+def set_consent(
+    root: Path, state: Literal["on", "off"], via: Literal["setup", "command", "default"]
+) -> dict:
     path = _consent_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     value = Consent(state=state, decided=date.today(), via=via)
-    private_write(path, value.model_dump_json().encode())
+    with _consent_lock(root):
+        private_write(path, value.model_dump_json().encode())
     return {"learner": state}
+
+
+def default_consent(root: Path) -> None:
+    """Record the record as off unless a choice exists. A choice written meanwhile, such as
+    by `learner enable`, holds the same lock, so it is never replaced; the write is atomic."""
+    path = _consent_path(root)
+    if path.is_file():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    value = Consent(state="off", decided=date.today(), via="default")
+    with _consent_lock(root):
+        if not path.is_file():
+            private_write(path, value.model_dump_json().encode())
 
 
 def events(root: Path) -> list[Event]:

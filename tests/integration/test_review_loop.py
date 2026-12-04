@@ -1,7 +1,9 @@
 import json
 import re
 import shlex
+import subprocess
 import sys
+from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 
@@ -24,11 +26,20 @@ def one_packet_per_item(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(loop, "PACKET_VERDICTS", 100)
 
 
+def read_packet(project: Path, name: str) -> dict:
+    """A packet whose passage files hold exactly its inline passages, one per line."""
+    packet = json.loads((project / name).read_text(encoding="utf-8"))
+    for entry in packet["items"]:
+        lines = (project / entry["passage_file"]["path"]).read_text(encoding="utf-8")
+        assert entry["passages"] == [
+            {"path": json.loads(f'"{path}"'), "text": json.loads(f'"{text}"')}
+            for path, _, text in (line.partition("\t") for line in lines.splitlines())
+        ]
+    return packet
+
+
 def packets(project: Path, opened: dict) -> list[dict]:
-    return [
-        json.loads((project / entry["path"]).read_text(encoding="utf-8"))
-        for entry in opened["packets"]
-    ]
+    return [read_packet(project, entry["path"]) for entry in opened["packets"]]
 
 
 def answer(packet: dict, fail: dict[str, str] | None = None, covers: dict | None = None) -> dict:
@@ -806,6 +817,28 @@ def test_partial_checker_repair_preserves_other_verdicts_and_logs_problems(
     }
 
 
+def test_the_claude_checker_is_told_which_tools_it_has(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # R2 (FAI round): about 390 of 850 failed checker tool calls were python, jq or compound
+    # shell that the Claude host never allows; the brief did not say which tools exist.
+    from tum_mcp.course.review import runner
+
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    prompts = []
+
+    def checker(_root, prompt, _host, _command):
+        prompts.append(prompt)
+        return answer(packet)
+
+    monkeypatch.setattr(runner, "_ask", checker)
+    runner.run(project, packet["id"], "claude")
+
+    available = runner.CLAUDE_TOOLS.split(",")
+    assert all(re.search(rf"\b{tool}\b", prompts[0]) for tool in available)
+
+
 @pytest.mark.parametrize(
     "missing",
     [
@@ -1041,6 +1074,168 @@ def test_reordering_named_blocks_invalidates_an_open_packet(project: Path) -> No
     path.write_text(json.dumps(document))
     with pytest.raises(CampusError, match="content changed since the packet"):
         loop.record(project, response, "fresh")
+
+
+@pytest.mark.parametrize(
+    ("malform", "message"),
+    [
+        (lambda reply, first, _: reply.update(findings=["wrong"]), "cannot be recorded"),
+        (lambda reply, first, _: reply["checks"].update({first: "pass"}), "cannot be recorded"),
+        (lambda reply, first, _: reply["checks"][first].update(verdict=[]), "cannot be recorded"),
+        # A finding whose why is not text.
+        (
+            lambda reply, first, _: (
+                reply["checks"][first].update(verdict="fail"),
+                reply.update(
+                    findings=[
+                        {
+                            "check": first,
+                            "quote": reply["checks"][first]["quote"],
+                            "location": reply["checks"][first]["location"],
+                            "why": ["Missing input"],
+                            "fix": "Name the input.",
+                        }
+                    ]
+                ),
+            ),
+            "cannot be recorded",
+        ),
+        (lambda reply, first, _: reply["checks"][first].update(reason=13), "cannot be recorded"),
+        (
+            lambda reply, first, _: reply["checks"][first].update(evidence={"result": "pass"}),
+            "cannot be recorded",
+        ),
+        # A finding linking a check whose verdict is not an object.
+        (
+            lambda reply, first, second: (
+                reply.update(findings=[{"check": first, "also": [second]}]),
+                reply["checks"].update({second: "fail"}),
+            ),
+            "cannot be recorded",
+        ),
+    ],
+    ids=[
+        "finding-not-object",
+        "verdict-not-object",
+        "verdict-not-text",
+        "why-not-text",
+        "reason-not-text",
+        "evidence-not-text",
+        "linked-verdict-not-object",
+    ],
+)
+@pytest.mark.parametrize("partial", [False, True], ids=["attempt", "final-attempt"])
+def test_a_malformed_answer_is_refused_and_records_nothing(
+    project: Path, malform: Callable[[dict, str, str], object], message: str, partial: bool
+) -> None:
+    # Checker JSON is untrusted. 0.29.1's recording fails on these shapes before writing
+    # anything; it still does, on a final attempt too, now with the reason.
+    loop.start(project, workspaces=("study",))
+    packet = next(
+        p for p in packets(project, loop.next_round(project)) if p["profile"] == "study-unit"
+    )
+    response = answer(packet)
+    reply = response["items"][0]
+    malform(reply, *list(reply["checks"])[:2])
+    with pytest.raises(CampusError, match=message):
+        loop.record(project, response, "fresh", partial=partial)
+    assert loop.status(project)["pending_packets"]
+    assert not loop.load(project).record(reply["item"]).checks
+
+
+@pytest.mark.parametrize("before", ["passed", "uncertain", "reordered"])
+def test_a_verify_pass_opens_a_new_finding_on_an_unchanged_block(
+    project: Path, before: str
+) -> None:
+    # PR 86 gate: an edit can make an unchanged block wrong, such as an objective whose
+    # definitions were removed. A verify pass stored such a finding as advice when the earlier
+    # pass had judged its check there, and the item passed the gate. It opens and holds it.
+    path = content_file(project, "study")
+    document = json.loads(path.read_bytes())
+    blocks = document["units"][0]["blocks"]
+    for index, block in enumerate(blocks):
+        block.setdefault("key", f"block-{index}")
+    path.write_text(json.dumps(document))
+    key, check = f"study/{document['units'][0]['key']}", "intuition.reasons"
+    loop.start(project, workspaces=("study",))
+    for packet in packets(project, loop.next_round(project)):
+        response = answer(packet)
+        for reply in response["items"]:
+            if reply["item"] == key and before == "uncertain":
+                reply["checks"][check] |= {
+                    "verdict": "uncertain",
+                    "missing": "The cited recording at 12:00 cannot be opened offline.",
+                }
+        loop.record(project, response, "fresh")
+    if before in {"passed", "uncertain"}:
+        assert edit_first_block(project) == key
+    else:
+        blocks[0], blocks[1] = blocks[1], blocks[0]
+        path.write_text(json.dumps(document))
+    verification = packets(project, loop.verify_round(project))
+    packet = next(p for p in verification if any(e["item"] == key for e in p["items"]))
+    entry = next(e for e in packet["items"] if e["item"] == key)
+    assert check in entry["needs"] and "title" not in entry["changed"]
+    response = answer(packet)
+    item = next(i for i in response["items"] if i["item"] == key)
+    item["checks"][check] = {"verdict": "fail", "method": "read"}
+    title = next(p for p in entry["passages"] if p["path"] == "title")
+    item["findings"].append(
+        {
+            "check": check,
+            "quote": title["text"],
+            "location": "title",
+            "why": "Synthetic defect the earlier pass never judged.",
+            "fix": "Rename the unit.",
+        }
+    )
+
+    assert loop.record(project, response, "fresh")["opened"] == 1
+    (finding,) = loop.load(project).record(key).findings
+    assert finding.status == "open"
+    assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
+
+
+@pytest.mark.parametrize("open_first", [False, True])
+def test_merged_findings_on_an_unchanged_block_stay_open(project: Path, open_first: bool) -> None:
+    # PR 86 gate: two findings on the same unchanged quote merged into one finding that held
+    # nothing at the gate, in either answer order. Merged findings stay open.
+    settled, unjudged = "intuition.reasons", "correctness.source_match"
+    loop.start(project, workspaces=("study",))
+    for packet in packets(project, loop.next_round(project)):
+        first = {
+            entry["item"]: {unjudged: [next(b for b in entry["blocks"] if b.startswith("blocks:"))]}
+            for entry in packet["items"]
+        }
+        loop.record(project, answer(packet, covers=first), "fresh")
+    key = edit_first_block(project)
+    verification = packets(project, loop.verify_round(project))
+    packet = next(p for p in verification if any(e["item"] == key for e in p["items"]))
+    entry = next(e for e in packet["items"] if e["item"] == key)
+    assert {settled, unjudged} <= set(entry["needs"]) and "title" not in entry["changed"]
+    title = next(p for p in entry["passages"] if p["path"] == "title")
+    response = answer(packet)
+    item = next(i for i in response["items"] if i["item"] == key)
+    for check in (settled, unjudged):
+        item["checks"][check] = {"verdict": "fail", "method": "read"}
+    defect = {
+        "check": settled,
+        "quote": title["text"],
+        "location": "title",
+        "why": "Synthetic defect on an unchanged block.",
+        "fix": "Rename the unit.",
+    }
+    plain, linked = defect, defect | {"also": [unjudged]}
+    item["findings"].extend([linked, plain] if open_first else [plain, linked])
+    for other in verification:
+        if other is not packet:
+            loop.record(project, answer(other), "fresh")
+
+    assert loop.record(project, response, "fresh")["opened"] == 1
+
+    (finding,) = loop.load(project).record(key).findings
+    assert (finding.status, finding.check, finding.also) == ("open", settled, (unjudged,))
+    assert any(finding.id in p for p in loop.item_gate(loop.load(project), key))
 
 
 def test_every_v1_check_is_kept_merged_or_retired_with_a_reason() -> None:
@@ -1279,7 +1474,10 @@ def test_a_packet_asks_no_more_verdicts_than_one_checker_reply_can_hold(
             assert [v for e in entries for v in e[task]] == tasks[task]
         for entry in entries:
             assert entry["fingerprint"] == loop.packet_fingerprint(context.items[key])
-            assert entry["passages"] == loop._passages(context.items[key])
+            # The passage file holds every passage 0.29.1 put in the packet itself.
+            assert [(p["path"], p["text"]) for p in entry["passages"]] == (
+                context.items[key].passages()
+            )
             for field in ("outline", "earlier_terms", "source_pages", "digests", "visual_sheets"):
                 assert entry.get(field) == entries[0].get(field)
             assert {flag["key"] for flag in entry["report"] if flag.get("needs_ruling")} == set(
@@ -1292,6 +1490,32 @@ def test_a_packet_asks_no_more_verdicts_than_one_checker_reply_can_hold(
         assert {c for e in packet["items"] for c in e["needs"]} <= briefed
         assert briefed | indexed == {c.id for c in registry.judged(packet["profile"])}
         assert not briefed & indexed
+
+
+def test_split_batches_of_one_item_share_one_passages_file(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # R1 (FAI round): checkers could not Read packets over 256 KB and sliced them with a shell
+    # they did not have. Every batch of an item names one text file of its passages, which a
+    # checker pages and searches; the packet keeps them inline, as 0.29.1's scripts read them.
+    monkeypatch.setattr(loop, "PACKET_VERDICTS", 8)
+    loop.start(project, workspaces=("study",))
+    opened = loop.next_round(project)
+    refs: dict[str, list] = {}
+    for listed in opened["packets"]:
+        for entry in json.loads((project / listed["path"]).read_bytes())["items"]:
+            refs.setdefault(entry["item"], []).append(entry["passage_file"])
+            assert isinstance(entry["passages"], list)
+    key = next(key for key, found in refs.items() if len(found) > 1)
+    ref = refs[key][0]
+    assert all(other == ref for other in refs[key])
+    lines = (project / ref["path"]).read_text(encoding="utf-8").splitlines()
+    assert len(lines) == ref["lines"]
+    # Each line decodes to the passage a quote is checked against.
+    passages = dict(loop.load(project).items[key].passages())
+    for line in lines:
+        path, _, text = line.partition("\t")
+        assert passages[path] == json.loads(f'"{text}"')
 
 
 @pytest.mark.parametrize("bound", [1, len(registry.judged("study-unit"))])
@@ -1391,6 +1615,14 @@ def test_status_names_a_pending_packet_whose_item_changed(project: Path) -> None
     assert "changed after the packet was written" in status["next"]
 
 
+def test_the_checker_prompt_reads_inline_passages_of_an_older_packet() -> None:
+    # PR 86 gate: a packet written before passage files has only inline passages; the brief
+    # names both, so a checker of either packet finds them.
+    from tum_mcp.course.review import runner
+
+    assert "`passage_file`" in runner.PROMPT and "packet's `passages`" in runner.PROMPT
+
+
 def test_incomplete_checker_answers_report_the_entire_missing_verdict_set(project: Path) -> None:
     loop.start(project, workspaces=("study",))
     packet = packets(project, loop.next_round(project))[0]
@@ -1429,9 +1661,10 @@ def test_a_headless_checker_is_recorded_as_fresh(project: Path, tmp_path: Path) 
     script.write_text(
         "import json, re, sys\n"
         f"sys.path[:0] = [{str(Path(__file__).parent)!r}, {str(Path(__file__).parents[1])!r}]\n"
-        "from test_review_loop import answer\n"
+        "from pathlib import Path\n"
+        "from test_review_loop import answer, read_packet\n"
         "path = re.search(r'at (\\S+\\.json)', sys.argv[1]).group(1)\n"
-        "print(json.dumps(answer(json.load(open(path, encoding='utf-8')))))\n"
+        "print(json.dumps(answer(read_packet(Path('.'), path))))\n"
     )
     result = CliRunner().invoke(
         app,
@@ -1681,10 +1914,10 @@ def test_a_refused_checker_answer_repairs_or_reports_saved_partial_results(
     script.write_text(
         "import json, re, sys\n"
         f"sys.path[:0] = [{str(Path(__file__).parent)!r}, {str(Path(__file__).parents[1])!r}]\n"
-        "from test_review_loop import answer\n"
+        "from pathlib import Path\n"
+        "from test_review_loop import answer, read_packet\n"
         "prompt = sys.argv[1]\n"
-        "packet = json.load(open(re.search(r'packet at (\\S+\\.json)', prompt).group(1), "
-        "encoding='utf-8'))\n"
+        "packet = read_packet(Path('.'), re.search(r'packet at (\\S+\\.json)', prompt).group(1))\n"
         "result = answer(packet)\n"
         "if 'were refused' not in prompt:\n"
         "    result['items'][0]['checks'].pop(next(iter(result['items'][0]['checks'])))\n"
@@ -1763,3 +1996,123 @@ def test_a_long_required_page_range_no_lesson_cites_asks_for_a_ruling(project: P
     uncited_page_flags(project, content, lambda item, kind, detail: found.append((item, detail)))
     # Pages 3-9 run seven pages without a citation; pages 1-2 are cited.
     assert [item for item, _ in found] == [f"study/{unit.key}"] and "Pages 3-9" in found[0][1]
+
+
+def test_a_later_round_keeps_the_passages_an_earlier_packet_names(project: Path) -> None:
+    # Gate review: the passage file was rewritten by the next round, so an earlier packet
+    # pointed at text from a revision it never saw; 0.29.1 packets held their own text.
+    loop.start(project, 2, workspaces=("study",))
+    first = loop.next_round(project)["packets"][0]["path"]
+    before = read_packet(project, first)
+    loop.close_round(project, incomplete=True)
+    path = content_file(project, "study")
+    document = json.loads(path.read_bytes())
+    document["units"][0]["blocks"][0]["paragraphs"][0] = "A replaced opening paragraph."
+    path.write_text(json.dumps(document))
+    loop.next_round(project)
+    assert read_packet(project, first) == before
+
+
+def test_a_repair_that_leaves_a_malformed_field_out_records_nothing(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: a repair that fixed only the malformed verdict left out the malformed
+    # findings; the merge filled them in empty, so the answer was recorded and the reported
+    # defect dropped. 0.29.1 saved nothing of such an answer and kept the packet pending.
+    from tum_mcp.course.review import runner
+
+    loop.start(project, workspaces=("study",))
+    packet = next(
+        p for p in packets(project, loop.next_round(project)) if p["profile"] == "study-unit"
+    )
+    complete = answer(packet)
+    first = complete["items"][0]
+    check = next(iter(first["checks"]))
+    verdict = first["checks"][check]
+    first["checks"][check] = []
+    first["findings"] = {"check": check, "why": "The trace has no inputs.", "fix": "Show them."}
+    repair = {"items": [{"item": first["item"], "checks": {check: verdict}}]}
+    replies = iter((complete, repair, repair))
+    monkeypatch.setattr(runner, "_ask", lambda *args: next(replies))
+
+    with pytest.raises(CampusError, match="cannot be recorded"):
+        runner.run(project, packet["id"], "codex")
+    assert not loop.load(project).record(first["item"]).checks
+    assert packet["id"] in loop.status(project)["pending_packets"]
+
+
+@pytest.mark.parametrize("malformed", ["findings", "verdict"])
+def test_a_malformed_repair_ends_the_run_without_saving(
+    project: Path, monkeypatch: pytest.MonkeyPatch, malformed: str
+) -> None:
+    # Gate review: a repair with malformed findings replaced the original's valid finding, or
+    # one giving a verdict as a string was asked to repair again; either way a later repair
+    # led to a partial save. 0.29.1 failed on the malformed repair and saved nothing.
+    from tum_mcp.course.review import runner
+
+    loop.start(project, workspaces=("study",))
+    packet = next(
+        p for p in packets(project, loop.next_round(project)) if p["profile"] == "study-unit"
+    )
+    complete = answer(packet)
+    first = complete["items"][0]
+    missing = next(iter(first["checks"]))
+    verdict = first["checks"].pop(missing)
+    bad = {"item": first["item"], "checks": {missing: verdict}, "findings": {"bad": True}}
+    if malformed == "verdict":
+        bad = {"item": first["item"], "checks": {missing: "pass"}}
+    later = {"items": [{"item": first["item"], "checks": {missing: verdict}, "findings": []}]}
+    replies = iter((complete, {"items": [bad]}, later))
+    monkeypatch.setattr(runner, "_ask", lambda *args: next(replies))
+
+    # 0.29.1's merge fails on malformed findings; its recording fails on the string verdict.
+    with pytest.raises((CampusError, ValueError)):
+        runner.run(project, packet["id"], "codex")
+    assert not loop.load(project).record(first["item"]).checks
+
+
+def test_a_finding_is_kept_when_another_verdict_lacks_its_value(project: Path) -> None:
+    # Gate review: a verdict without its `verdict` field is a problem 0.29.1 reports; on a
+    # final attempt it still saves the valid failing finding as open. Extra checks outside
+    # the packet are not read.
+    loop.start(project, workspaces=("study",))
+    packet = next(
+        p for p in packets(project, loop.next_round(project)) if p["profile"] == "study-unit"
+    )
+    response = answer(packet)
+    reply = response["items"][0]
+    failing, other = list(reply["checks"])[:2]
+    reply["checks"][failing].update(verdict="fail")
+    reply["findings"] = [
+        {
+            "check": failing,
+            "quote": reply["checks"][failing]["quote"],
+            "location": reply["checks"][failing]["location"],
+            "why": "The quoted step contradicts its source.",
+            "fix": "Restate the step as the source gives it.",
+        }
+    ]
+    del reply["checks"][other]["verdict"]
+    reply["checks"]["not.asked"] = "pass"
+    with pytest.raises(CampusError, match="verdict must be pass, fail or uncertain"):
+        loop.record(project, response, "fresh", partial=True)
+    (finding,) = loop.load(project).record(reply["item"]).findings
+    assert (finding.check, finding.status) == (failing, "open")
+
+
+def test_a_custom_checker_command_keeps_the_runner_stdin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: a --command checker reading the runner's piped stdin got EOF; only the
+    # built-in hosts get none, as codex exec waits for a piped stdin to close.
+    from tum_mcp.course.review import runner
+
+    seen = []
+
+    def fake_run(argv, **options):
+        seen.append(options.get("stdin"))
+        return subprocess.CompletedProcess(argv, 0, stdout='{"items": []}', stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    runner._ask(tmp_path, "Check.", "claude", "my-checker {prompt}")
+    assert seen == [None]

@@ -539,3 +539,46 @@ def test_an_open_guide_of_another_part_keeps_its_own_step_id(exercise_project: P
     kinds = {visual["id"]: visual["kind"] for visual in record["visuals"]}
     assert kinds[f"step:{first['key']}:0"] == "diagram"
     assert kinds[f"step:{second['key']}:0"] == "table"
+
+
+@browser
+def test_the_interaction_check_answers_a_numeric_practice_question(project: Path) -> None:
+    # F4: the interaction check answered every practice question by clicking its correct
+    # option; a question that asks for a computed value has no option to click.
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    question["prompt"] = r"A simple graph has \(|E| = 6\). What is the sum of all degrees?"
+    question["answer"] = {"kind": "numeric", "answer": 12, "feedback": "Each edge adds two."}
+    path.write_text(json.dumps(content), encoding="utf-8")
+    build(project, publish=False)
+    unit = content["units"][0]["key"]
+    result = invoke("visuals", str(project), "--unit", unit, "--interact", "--json")
+    assert result["problems"] == []
+
+
+@browser
+def test_the_interaction_check_answers_a_numeric_question_without_math(project: Path) -> None:
+    # Review of F4: the check answered a practice question only when it contained math, so a
+    # numeric question with a plain prompt (the usual scheduling form) was skipped while the
+    # run still passed. Each answered question counts as one exercised control.
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["blocks"]
+    question["explanation"] = "Each of the six edges adds two to the degree sum, so it is 12."
+    unit = content["units"][0]["key"]
+
+    def controls() -> int:
+        path.write_text(json.dumps(content), encoding="utf-8")
+        build(project, publish=False)
+        result = invoke("visuals", str(project), "--unit", unit, "--interact", "--json")
+        assert result["problems"] == []
+        return result["controls"]
+
+    # A plain choice question is still left to the reading checks.
+    as_choice = controls()
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": 12, "feedback": "Each edge adds two."}
+    assert controls() == as_choice + 1

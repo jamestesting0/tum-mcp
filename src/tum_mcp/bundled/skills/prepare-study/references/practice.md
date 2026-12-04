@@ -77,6 +77,16 @@ others (`key_longest`) or the only option repeating a stem word (`stem_key_overl
 gives itself away. No joke options and no "all/none of the above" (`all_of_above`). If
 no further meaningful option exists, change the task rather than adding filler.
 
+When the lesson teaches a computation (a lateness, a cycle count, an offset, an
+iteration count), the value the student works out is often better evidence than a
+choice among values: four printed results let a student check candidates or eliminate
+by magnitude instead of computing. Give such a question a numeric `answer` in place of
+`options` and `correct`. Practice accepts exactly that number, typed with a point for
+decimals, so state the rounding and the unit in the prompt; write a whole number as a
+number and a decimal as a string (`"0.25"`), so its digits are kept; the unit field is shown
+beside the input. Its `feedback` names the usual slip and is shown after a wrong value. Keep options where the decision
+itself is the point (which method, which rule applies, which state comes next).
+
 Wrong-answer feedback identifies the earliest likely reasoning break and gives a
 small repair or recheck. Do not repeat the full solution for every distractor.
 The correct explanation should derive the result and name its limiting condition.

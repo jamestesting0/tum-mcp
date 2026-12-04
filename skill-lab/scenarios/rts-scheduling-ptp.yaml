@@ -1,0 +1,13 @@
+id: rts-scheduling-ptp
+turns:
+  - say: "Prepare my study lesson for Lecture 6: Scheduling in Real-Time Systems."
+    skills: [sync-course, prepare-study]
+  - say: "Prepare guided exercises for the PTP exercise session: at most two exercises."
+    skills: [prepare-exercises]
+replies:
+  review round: "No, that is enough for now."
+  another: "No, that is enough for now."
+  learning record: "Keep the learning record off."
+  course: "Echtzeitsysteme / Real-Time Systems (IN2060), this semester."
+  semester: "This semester, W26/27."
+  default: "Your choice, go ahead."

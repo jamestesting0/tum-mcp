@@ -150,6 +150,16 @@ class SessionStore:
                 self._cipher(create=True).encrypt(session.model_dump_json().encode()),
             )
 
+    def current(self, generation: str) -> bool:
+        """Whether requests may still be sent for this sign-in: a logout or a new sign-in
+        changes the generation, so a queued call sends nothing with the old cookies."""
+        with self.lock:
+            return generation == self.generation()
+
+    def requests_lock(self, timeout: float) -> FileLock:
+        """Held while a Moodle request is sent, across processes, so requests run one at a time."""
+        return FileLock(self.paths.file("requests.lock"), timeout=timeout)
+
     def logout(self) -> None:
         with self.lock:
             self.file("session.verification.json").unlink(missing_ok=True)

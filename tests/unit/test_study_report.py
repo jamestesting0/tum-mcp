@@ -1,4 +1,5 @@
 import json
+import re
 from copy import deepcopy
 from importlib.resources import files
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, ValidationError
 
+from tum_mcp.course.checks import report
 from tum_mcp.course.checks.report import arithmetic_errors, quality_flags
 from tum_mcp.course.content.exercises import ExerciseContent
 from tum_mcp.course.content.study import StudyContent
@@ -218,6 +220,111 @@ def test_walkthrough_quality_signals_and_visibility_boundaries() -> None:
     assert next(f["item"] for f in relevant if f["flag"] == "dropped_node_value") == (
         f"{unit['key']}/trace"
     )
+
+
+def test_a_long_trace_whose_instance_is_not_on_screen_is_flagged() -> None:
+    # RtS scheduling (F1): the EDD, EDF and Bratley traces ran without ever showing their
+    # task set, so a student could not follow the first step.
+    catalogue = json.loads((files("tum_mcp") / "bundled/exemplars/blocks.json").read_bytes())
+    value = study()
+    unit = value["units"][0]
+    source = unit["sources"][0]["key"]
+    opener = {
+        "kind": "text",
+        "title": "Earliest due date",
+        "sources": [source],
+        "paragraphs": ["Run the task whose deadline comes first."],
+    }
+    trace = {
+        "kind": "walkthrough",
+        "key": "edd-trace",
+        "title": "EDD on five tasks",
+        "sources": [source],
+        "steps": [
+            {"action": f"Run task {n}.", "why": f"Task {n} has the earliest deadline left."}
+            for n in range(1, 6)
+        ],
+    }
+    task_set = {
+        "kind": "table",
+        "sources": [source],
+        "caption": "The task set",
+        "columns": ["Task", "Computation time", "Deadline"],
+        "rows": [[f"\\(J_{n}\\)", str(n), str(2 * n)] for n in range(1, 6)],
+    }
+    other_case = {
+        "kind": "example",
+        "sources": [source],
+        "given": ["Two tasks with deadlines 3 and 5."],
+        "steps": ["Run the task with deadline 3 first."],
+        "result": "Both deadlines are met.",
+    }
+
+    def flagged(*blocks: dict) -> bool:
+        unit["blocks"] = list(blocks)
+        flags = quality_flags(StudyContent.model_validate(value), None)
+        return f"{unit['key']}/edd-trace" in {
+            f["item"] for f in flags if f["flag"] == "trace_without_inputs"
+        }
+
+    assert flagged(opener, trace)
+    # Another worked case is not this trace's instance.
+    assert flagged(opener, other_case, trace)
+    # The task set right before the trace, or just before its section opens, is on screen.
+    assert not flagged(opener, task_set, trace)
+    assert not flagged(task_set, opener, trace)
+    # A definition shows no heading, so the task set stays in view, whatever its title.
+    remark = {"kind": "text", "sources": [source], "paragraphs": ["Read the deadlines first."]}
+    bound = {
+        "kind": "definition",
+        "title": "Utilisation",
+        "term": "Utilisation",
+        "statement": "The share of time the tasks need.",
+        "sources": [source],
+    }
+    assert not flagged(opener, task_set, remark, bound, trace)
+    assert not flagged(opener, task_set, remark, bound | {"title": "Utilisation bound"}, trace)
+    # A short run is not a trace that needs its instance first.
+    five = trace["steps"]
+    trace["steps"] = trace["steps"][:4]
+    assert not flagged(opener, trace)
+    # Gate review: a variant is a trace of its own; a long one needs the instance too.
+    variant = {
+        "label": "LLF",
+        "steps": [{**step, "action": f"Pick {step['action']}"} for step in five],
+    }
+    trace.update(steps=five[:2], label="EDD", contrast="LLF runs longer.", variant=variant)
+    assert flagged(opener, trace)
+    trace["steps"] = five[:4]
+    for extra in ("label", "contrast", "variant"):
+        del trace[extra]
+    # A graph stage shows its instance only if the first step reveals every node; revealing
+    # some is a search tree being built.
+    stage = deepcopy(catalogue["walkthrough-tree"]["stage"])
+    building = {"action": "Expand A.", "why": "A is the root.", "visible_nodes": ["a"]}
+    grown = {"action": "Expand B.", "why": "B is next.", "visible_nodes": ["a", "b"]}
+    trace.update(stage=stage, steps=[building, *[grown] * 4])
+    assert flagged(opener, trace)
+    trace["steps"] = [grown] * 5
+    assert not flagged(opener, trace)
+    # Gate review: a plot stage whose first step draws no series shows empty axes.
+    plot = deepcopy(catalogue["stage-plot"]) | {"series": deepcopy(catalogue["plot"]["series"])}
+    empty = {"action": "Set up the axes.", "why": "Nothing is drawn yet.", "series": []}
+    drawn = {"action": "Draw the cost.", "why": "It grows with depth.", "series": ["cost"]}
+    trace.update(stage=plot, steps=[empty, *[drawn] * 4])
+    assert flagged(opener, trace)
+    trace["steps"] = [drawn] * 5
+    assert not flagged(opener, trace)
+    # A step without its own list draws the stage's series: none on a stage without any.
+    bare = {"action": "Set up the axes.", "why": "Nothing is drawn yet."}
+    trace.update(stage=deepcopy(catalogue["stage-plot"]), steps=[bare] * 5)
+    assert flagged(opener, trace)
+    trace.update(stage=plot)
+    assert not flagged(opener, trace)
+    # Layers are an SVG drawing's: an image stage shows whole from step 1 whatever they say.
+    image = {"kind": "figure", "image": "figures/map.png", "alt": "A map of the cities."}
+    trace.update(stage=image, steps=[{**bare, "layers": []}] * 5)
+    assert not flagged(opener, trace)
 
 
 def test_walkthrough_variant_is_checked_as_a_separate_run() -> None:
@@ -762,6 +869,29 @@ def test_a_case_sentence_in_a_table_and_shared_option_feedback_are_flagged() -> 
     assert ("repeated_feedback", item) not in flags
 
 
+def test_a_numeric_question_is_reported_without_option_flags_or_a_crash() -> None:
+    # F4: report checks read a question's options and correct key; a question that asks for a
+    # computed value has neither and must neither crash the report nor be flagged for them.
+    from tum_mcp.course.checks.structure import structure_flags
+
+    content = study()
+    unit = content["units"][0]
+    question = unit["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": 12, "feedback": "Each edge adds two."}
+    model = StudyContent.model_validate(content)
+    item = f"{unit['key']}/{question['key']}"
+    flags = {(flag["flag"], flag["item"]) for flag in quality_flags(model, None)}
+    assert not {kind for kind, where in flags if where == item} & {
+        "thin_feedback",
+        "repeated_feedback",
+        "all_of_above",
+        "key_longest",
+        "stem_key_overlap",
+    }
+    structure_flags(model, None, None, None)
+
+
 def test_flags_flowing_procedures_and_calculation_chains_in_prose() -> None:
     # Given the value-iteration paragraph a student could not study: three sentences of
     # procedure, and a policy evaluation computed inside a sentence.
@@ -947,6 +1077,22 @@ def test_step_working_can_be_blocks_that_are_cited_and_checked() -> None:
         ExerciseContent.model_validate(payload)
 
 
+def test_a_guide_step_without_a_check_is_flagged() -> None:
+    # QC (F5): 73 of 80 guide steps had no check, so the student had nothing to compare.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    step = exercise["steps"][0]
+    owner = f"{exercise['key']}/{step['key']}"
+
+    def unchecked() -> set[str]:
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        return {str(f["item"]) for f in flags if f["flag"] == "step_without_check"}
+
+    assert owner not in unchecked()
+    del step["check"]
+    assert owner in unchecked()
+
+
 def test_mathematics_typed_as_plain_text_is_flagged_and_latex_passes() -> None:
     # Given one lesson that types a discount, a conditional and an equation as plain characters.
     content = study()
@@ -1096,6 +1242,114 @@ def test_a_summary_that_repeats_an_objective_is_flagged() -> None:
     unit["summary"] = "Which direction does a qubit point in, and what does its phase change?"
     flags = quality_flags(StudyContent.model_validate(content), None)
     assert ("summary_repeats_objective", unit["key"]) not in {(f["flag"], f["item"]) for f in flags}
+
+
+def test_a_lesson_with_too_few_words_for_its_minutes_is_flagged() -> None:
+    # QC (F2): eleven recipe lessons gave 12-29 words per stated minute and passed, because
+    # thin_unit only compares a lesson with the course median.
+    value = study()
+    unit = value["units"][0]
+    words = " ".join(["word"] * 59)
+    unit["blocks"] = [
+        {
+            "kind": "text",
+            "key": "only",
+            "title": "Edges",
+            "sources": [unit["sources"][0]["key"]],
+            "pages": "1-2",
+            "paragraphs": [words],
+        }
+    ]
+
+    def thin(minutes: int) -> bool:
+        unit["minutes"] = minutes
+        flags = quality_flags(StudyContent.model_validate(value), None)
+        return unit["key"] in {f["item"] for f in flags if f["flag"] == "thin_for_minutes"}
+
+    # 60 words (title and paragraph; keys and citations are not teaching text).
+    assert thin(3)
+    assert not thin(2)
+    # A drawing's SVG markup is not teaching text either.
+    drawing = '<line class="ink" x1="0" y1="0" x2="10" y2="10"/>' * 20
+    unit["blocks"].append(
+        {
+            "kind": "figure",
+            "key": "sketch",
+            "sources": [unit["sources"][0]["key"]],
+            "pages": "1",
+            "alt": "Sketch",
+            "svg": f'<svg viewBox="0 0 320 200">{drawing}</svg>',
+        }
+    )
+    assert thin(3)
+    # Gate review: nor are a diagram's labels.
+    catalogue = json.loads((files("tum_mcp") / "bundled/exemplars/blocks.json").read_bytes())
+    diagram = deepcopy(catalogue["diagram"]) | {
+        "key": "queue",
+        "sources": [unit["sources"][0]["key"]],
+    }
+    diagram["nodes"] = [
+        {"key": f"n{n}", "label": "Ready queue entry", "shape": "box", "row": n // 6, "col": n % 6}
+        for n in range(30)
+    ]
+    diagram["edges"] = []
+    unit["blocks"].append(diagram)
+    assert thin(3)
+    unit["blocks"].pop()
+    # Code and a project's files are read differently from teaching prose, and LaTeX command
+    # names are notation, so none of them make up for missing explanation.
+    unit["blocks"].append(
+        {
+            "kind": "code",
+            "key": "loop",
+            "sources": [unit["sources"][0]["key"]],
+            "language": "python",
+            "code": "for node in graph.nodes:\n    visit(node)\n" * 10,
+            "explanation": "Visit each node.",
+        }
+    )
+    unit["blocks"][0]["paragraphs"].append(r"\(\mathrm{a} \cdot \mathrm{b}\)" * 10)
+    assert thin(3)
+    # Gate review: nor does inline code, a project file's solved code, or the authoring note
+    # on why rebuilt files were rebuilt, which the student never sees.
+    unit["blocks"][0]["paragraphs"].append("`" + "; ".join(["x = x + 1"] * 24) + "`")
+    assert thin(3)
+    unit["blocks"].append(
+        {
+            "kind": "files",
+            "key": "project",
+            "sources": [unit["sources"][0]["key"]],
+            "description": "A counter.",
+            "origin": "rebuilt",
+            "rebuilt_because": " ".join(["note"] * 200),
+            "files": [
+                {
+                    "path": "main.py",
+                    "code": "count = 0\n",
+                    "editable": True,
+                    "solution": "count += 1\n" * 400,
+                }
+            ],
+        }
+    )
+    assert thin(3)
+    # The words around the code still count.
+    unit["blocks"][0]["paragraphs"].append(" ".join(["word"] * 27))
+    assert not thin(3)
+
+
+def test_a_lesson_stated_above_ninety_minutes_is_flagged() -> None:
+    # FAI (F3): four lessons of 120-180 minutes, one of 12,170 words, passed every check.
+    value = study()
+    unit = value["units"][0]
+
+    def long(minutes: int) -> bool:
+        unit["minutes"] = minutes
+        flags = quality_flags(StudyContent.model_validate(value), None)
+        return unit["key"] in {f["item"] for f in flags if f["flag"] == "long_lesson"}
+
+    assert long(91)
+    assert not long(90)
 
 
 def test_a_graph_listed_as_edge_rows_is_flagged() -> None:
@@ -1397,6 +1651,143 @@ def test_a_code_answer_is_read_as_code_not_as_maths() -> None:
         f["flag"] == "compressed_code" and str(f["item"]).startswith(f"{exercise['key']}/")
         for f in flags
     )
+
+
+def test_solved_files_and_part_labels_are_not_read_as_maths() -> None:
+    # RtS (F7): lint read the loop variables of a solved C file and the sheet's part labels
+    # δ, θ and ΔT as untypeset maths, so the author renamed code and relabelled the parts.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+
+    def typed() -> list[dict[str, JsonValue]]:
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        return [f for f in flags if f["flag"] == "plain_math"]
+
+    before = typed()
+    solved = (
+        "/* Returns the Fibonacci number f(n), with f(0) = 0 and f(1) = 1. */\n"
+        "int sum_distinct(const int array[], int size)\n{\n    int sum = 0;\n\n"
+        "    for (int i = 0; i < size; i++) {\n        for (int j = 0; j < i; j++) {\n"
+        "            sum += array[j];\n        }\n    }\n    return sum;\n}\n"
+    )
+    exercise["statement"].append(
+        {
+            "kind": "files",
+            "key": "project",
+            "sources": [source],
+            "description": "Single-file C program; compile it with gcc main.c -o main.",
+            "origin": "authored",
+            "files": [
+                {"path": "main.c", "code": "/* TODO */\n", "editable": True, "solution": solved}
+            ],
+        }
+    )
+    labels = ["δ", "θ", "ΔT"]
+    exercise["parts"] = labels
+    # Each part opens with a statement block titled by its label, as on the sheet.
+    exercise["part_blocks"] = {label: f"part-{n}" for n, label in enumerate(labels)}
+    exercise["statement"][1:1] = [
+        {
+            "kind": "text",
+            "key": f"part-{n}",
+            "title": label,
+            "sources": [source],
+            "paragraphs": ["Compute this quantity from the four readings."],
+        }
+        for n, label in enumerate(labels)
+    ]
+    answer = exercise["solution"]["answers"][0]
+    exercise["solution"]["answers"] = [answer | {"label": label} for label in labels]
+    for step, label in zip(exercise["steps"], labels, strict=True):
+        step["part"] = label
+    # The fixture's own typed maths is reported as before, and nothing more.
+    assert typed() == before
+    # The same characters in a guide's prose are still untypeset maths.
+    step = exercise["steps"][1]
+    step["prompt"] = "Compute δ for i = 0."
+    assert f"{exercise['key']}/{step['key']}" in {str(f["item"]) for f in typed()}
+
+
+def test_guide_prose_that_is_exactly_a_part_label_is_still_maths() -> None:
+    # Release gate: the part-label exemption hid an authored hint reading exactly "δ" while a
+    # "λ" hint in the same field was flagged. Only the fields that render part labels skip.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+    labels = ["δ", "θ"]
+    exercise["parts"] = labels
+    exercise["part_blocks"] = {label: f"part-{n}" for n, label in enumerate(labels)}
+    exercise["statement"][1:1] = [
+        {
+            "kind": "text",
+            "key": f"part-{n}",
+            "title": label,
+            "sources": [source],
+            "paragraphs": ["Compute this quantity from the four readings."],
+        }
+        for n, label in enumerate(labels)
+    ]
+    answer = exercise["solution"]["answers"][0]
+    exercise["solution"]["answers"] = [answer | {"label": label} for label in labels]
+    steps = exercise["steps"][: len(labels)]
+    exercise["steps"] = steps
+    for step, label in zip(steps, labels, strict=True):
+        step["part"] = label
+
+    def typed(hint: str) -> set[str]:
+        steps[1]["hints"] = [hint]
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        return {str(f["item"]) for f in flags if f["flag"] == "plain_math"}
+
+    owner = f"{exercise['key']}/{steps[1]['key']}"
+    assert owner not in typed("Start from the first reading.")
+    assert owner in typed("λ")
+    assert owner in typed("θ")
+
+
+def test_a_part_named_with_its_instruction_is_still_checked_as_prose() -> None:
+    # Release gate: a part may be named with its instruction, "(a) Compute δ for i = 0.", which
+    # also titles its statement heading; exempting it as a label hid that prose from
+    # plain_math and markdown_markup. Only a bare identifier is exempt.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+
+    def found(name: str) -> tuple[int, set[str]]:
+        exercise["parts"] = [name]
+        exercise["part_blocks"] = {name: "part-a"}
+        exercise["statement"][1:] = [
+            {
+                "kind": "text",
+                "key": "part-a",
+                "title": name,
+                "sources": [source],
+                "paragraphs": ["Use the four readings."],
+            }
+        ]
+        exercise["solution"]["answers"] = [exercise["solution"]["answers"][0] | {"label": name}]
+        exercise["steps"] = exercise["steps"][:1]
+        exercise["steps"][0]["part"] = name
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        typed = sum(
+            int(str(f["detail"]).split(" ", 1)[0]) for f in flags if f["flag"] == "plain_math"
+        )
+        return typed, {str(f["flag"]) for f in flags}
+
+    # The fixture already types some maths as plain text; a bare label adds none, while the
+    # same label inside an instruction is counted in each field that shows it.
+    bare, _ = found("δ")
+    named, _ = found("(a) Compute δ for i = 0.")
+    assert named > bare
+    assert "markdown_markup" in found("(a) **Estimate the cost**.")[1]
+    # A short name is not a label either when it is markup or a formula.
+    assert "markdown_markup" in found("**Cost**")[1]
+    assert found("x=0")[0] > bare
+    # Gate review: nor is an exponent or index written with Unicode, which 0.29.1 flagged.
+    assert found("x²")[0] > bare
+    assert found("x₁")[0] > bare
+    assert found("xᵈ")[0] > bare and found("xⁿ")[0] > bare
 
 
 def test_guide_working_is_checked_but_a_released_statement_keeps_its_words() -> None:
@@ -1785,3 +2176,178 @@ def test_a_word_in_math_mode_is_flagged_and_text_or_a_matrix_passes() -> None:
     assert flagged(r"Here \(P(A=true)\) holds.")
     assert not flagged(r"Here \(P(A=\mathrm{true})\) holds.")
     assert not flagged(r"Here \(\begin{pmatrix}1 & 0\end{pmatrix}\) is a row.")
+
+
+def test_a_part_instruction_is_checked_when_only_its_label_is_reused() -> None:
+    # Gate review: with an ungrouped guide the instruction appears only in `parts`, and the
+    # answer is labelled "(a)"; exempting the labels dropped the whole parts field.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+
+    def typed(part: str) -> int:
+        exercise["parts"] = [part]
+        exercise["solution"]["answers"] = [exercise["solution"]["answers"][0] | {"label": "(a)"}]
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        return sum(
+            int(str(f["detail"]).split(" ", 1)[0]) for f in flags if f["flag"] == "plain_math"
+        )
+
+    assert typed("(a) Compute ΔT using the two readings.") > typed("(a)")
+
+
+def test_a_solved_file_is_still_checked_for_wrong_arithmetic() -> None:
+    # Pre-gate review: exempting solved files from maths notation must not hide a wrong
+    # result in their comments, which blocks on 0.29.1.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+    exercise["statement"].append(
+        {
+            "kind": "files",
+            "key": "project",
+            "sources": [source],
+            "description": "Single-file C program.",
+            "origin": "authored",
+            "files": [
+                {
+                    "path": "main.c",
+                    "code": "/* TODO */\n",
+                    "editable": True,
+                    "solution": "/* Expected count after three ticks: 2 + 3 = 6 */\n",
+                }
+            ],
+        }
+    )
+    flags = quality_flags(None, ExerciseContent.model_validate(payload))
+    assert [f["detail"] for f in flags if f["flag"] == "arithmetic"] == [
+        "2 + 3 = 6 (computes to 5)"
+    ]
+    # Gate review: so are words set in maths, and markup, which block on 0.29.1.
+    project = exercise["statement"][-1]["files"][0]
+    project["solution"] = "/* The actual condition is \\(P(A=true)\\). */\n"
+    flags = quality_flags(None, ExerciseContent.model_validate(payload))
+    assert any(f["flag"] == "math_word" for f in flags)
+    project = exercise["statement"][-1]["files"][0]
+    project["solution"] = "# **Loop invariant**\nint main(void) { return 0; }\n"
+    flags = quality_flags(None, ExerciseContent.model_validate(payload))
+    assert any(f["flag"] == "markdown_markup" for f in flags)
+
+
+def test_part_labels_are_read_by_every_check_but_untypeset_maths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Gate review: a German sheet's part named "IN" is a word for the language check, which
+    # 0.29.1 read it in; only the untypeset-maths scan skips part labels.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    exercise["parts"] = ["IN"]
+    exercise["solution"]["answers"] = [exercise["solution"]["answers"][0] | {"label": "IN"}]
+    read: list[str] = []
+    monkeypatch.setattr(report, "foreign_language", lambda text, _: read.append(text))
+    report.language_flags({"exercises": "de"}, None, ExerciseContent.model_validate(payload), None)
+    assert re.search(r"\bIN\b", read[0])
+
+
+def test_a_heading_is_a_part_label_only_on_its_own_part() -> None:
+    # Gate review: part (a)'s heading titled "δ" is untypeset maths, even though another
+    # part is named δ; only the block a part starts at carries that part's label.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+    steps = exercise["steps"]
+
+    def typed(first_title: str) -> int:
+        exercise["parts"] = ["(a) Compute voltage.", "δ"]
+        exercise["part_blocks"] = {"(a) Compute voltage.": "part-a", "δ": "part-b"}
+        exercise["statement"][1:] = [
+            {
+                "kind": "text",
+                "key": key,
+                "title": title,
+                "sources": [source],
+                "paragraphs": ["Use the four readings."],
+            }
+            for key, title in (("part-a", first_title), ("part-b", "Reading"))
+        ]
+        answer = exercise["solution"]["answers"][0]
+        exercise["solution"]["answers"] = [
+            answer | {"label": "(a)"},
+            answer | {"label": "δ"},
+        ]
+        exercise["steps"] = steps[:2]
+        for step, part in zip(exercise["steps"], exercise["parts"], strict=True):
+            step["part"] = part
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        return sum(
+            int(str(f["detail"]).split(" ", 1)[0]) for f in flags if f["flag"] == "plain_math"
+        )
+
+    assert typed("δ") > typed("Voltage")
+
+
+def test_a_definition_title_study_does_not_show_is_reported() -> None:
+    # RtS (F1): definitions carried section titles that Study never shows, so 4 of 10
+    # headings were lost. Study renders as 0.29.1 does; the report names each such title.
+    value = study()
+    unit = value["units"][0]
+    source = unit["blocks"][0]["sources"][0]
+    definition = {
+        "kind": "definition",
+        "term": "Utilisation",
+        "statement": "The share of time the tasks need.",
+        "sources": [source],
+    }
+    unit["blocks"] += [definition | {"title": "Utilisation"}, definition | {"title": "Bounds"}]
+    flags = quality_flags(StudyContent.model_validate(value), None)
+    hidden = [f for f in flags if f["flag"] == "definition_title_unshown"]
+    assert [f["item"] for f in hidden] == [f"{unit['key']}/Bounds"]
+    assert "'Bounds'" in hidden[0]["detail"]
+
+
+def test_a_heading_no_part_starts_at_is_not_a_part_label() -> None:
+    # Gate review: with no part_blocks, an unkeyed statement heading titled like a part
+    # matched "no mapping" to "no key" and skipped plain_math.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+    exercise["parts"] = ["δ"]
+    exercise["solution"]["answers"] = [exercise["solution"]["answers"][0] | {"label": "δ"}]
+
+    def typed(title: str) -> int:
+        exercise["statement"][1:] = [
+            {"kind": "text", "title": title, "sources": [source], "paragraphs": ["Use it."]}
+        ]
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        return sum(
+            int(str(f["detail"]).split(" ", 1)[0]) for f in flags if f["flag"] == "plain_math"
+        )
+
+    assert typed("δ") > typed("Data")
+
+
+def test_only_a_files_block_has_solved_code() -> None:
+    # Gate review: a walkthrough's nodes keyed `path` and `solution` matched the solved-file
+    # exemption, which hid the untypeset maths in the node value.
+    assert report.plain_math({"node_values": {"path": "visited", "solution": "δ = 4"}})
+    files = {"kind": "files", "files": [{"path": "main.c", "solution": "int δ = 4;"}]}
+    assert not report.plain_math(files)
+
+
+def test_drawn_walkthrough_values_are_no_teaching_words() -> None:
+    # Gate review: three-word node values on every step cleared thin_for_minutes without any
+    # teaching prose; they are labels drawn on the stage.
+    step = {
+        "action": "Relax the edge.",
+        "node_values": {f"n{n}": "d equals four" for n in range(10)},
+    }
+    assert report._words({"steps": [step] * 5}) == 3 * 5
+    marks = [{"cell": f"{n}:0", "label": "start cell"} for n in range(10)]
+    assert report._words({"steps": [{"action": "Move.", "grid_marks": marks}] * 2}) == 2
+    series = ["observed-estimated-worst-case-end-to-end-response-time-by-job"]
+    assert report._words({"steps": [{"action": "Plot.", "series": series}] * 2}) == 2
+    # A code stage's step marks the lines running as "12-18".
+    assert report._words({"steps": [{"action": "Run it.", "lines": "12-18"}] * 10}) == 20
+    # Nor is a list's marker style.
+    assert report._words({"steps": ["Go."], "steps_marker": "lower-alpha"}) == 1
+    # Nor is the file a project opens with.
+    assert report._words({"kind": "files", "description": "A counter.", "open": "main.py"}) == 2

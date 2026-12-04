@@ -257,6 +257,35 @@ def test_exercise_passage_comment_saves_privately_and_survives_reload(
         context.close()
 
 
+LOCATE_EXERCISE_PASSAGE = """async anchor => {
+    const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+    const found = locatePassage(document.querySelector('.commented-reading > div'), null, anchor);
+    return found && { gone: Boolean(found.gone), text: found.range?.toString(),
+        field: found.section?.dataset.field };
+}"""
+
+
+# Selects the whole of `element`, as a reader drags across it.
+SELECT_ELEMENT = """element => {
+    const range = document.createRange(); range.selectNodeContents(element);
+    getSelection().removeAllRanges(); getSelection().addRange(range);
+}"""
+
+
+def _deletes(page) -> list[str]:
+    """The comment deletions the page posts from now on."""
+    posted: list[str] = []
+    page.on(
+        "request",
+        lambda request: (
+            posted.append(request.post_data or "")
+            if request.method == "POST" and '"delete"' in (request.post_data or "")
+            else None
+        ),
+    )
+    return posted
+
+
 def test_blocked_storage_keeps_the_current_session_usable(
     course_browser: Browser, exercise_url: str
 ) -> None:

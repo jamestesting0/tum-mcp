@@ -1,0 +1,13 @@
+id: rts-scheduling-ptp-review
+# Resume from a run of rts-scheduling-ptp after turn 2 (`--from ROUND/RUN@2`); only turn 3 runs.
+turns:
+  - say: "Prepare my study lesson for Lecture 6: Scheduling in Real-Time Systems."
+    skills: [sync-course, prepare-study]
+  - say: "Prepare guided exercises for the PTP exercise session: at most two exercises."
+    skills: [prepare-exercises]
+  - say: "Review the scheduling lesson and the PTP exercises and fix any issues."
+    skills: [review-course]
+replies:
+  another: "No, that is enough for now."
+  course: "Echtzeitsysteme / Real-Time Systems (IN2060), this semester."
+  default: "Your choice, go ahead."

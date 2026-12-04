@@ -203,7 +203,8 @@ def _extra_defects(content: dict, touched: set[int]) -> list[dict]:
 
     for unit in content["units"]:
         for question in unit.get("questions", []):
-            for option in question["options"]:
+            # A numeric question has an answer instead of options and a correct key.
+            for option in question.get("options", ()):
                 if option["key"] != question["correct"]:
                     replace("empty_feedback", unit, option, "feedback", "Not this option.")
             replace(

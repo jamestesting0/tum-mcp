@@ -679,6 +679,8 @@ def _practice(content: StudyContent, flag: Flag) -> None:
 
 
 def _correct(question) -> str:
+    if question.answer is not None:
+        return str(question.answer.answer)
     return next(option.text for option in question.options if option.key == question.correct)
 
 

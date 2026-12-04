@@ -177,6 +177,28 @@ def test_question_schema_rejects_an_answer_key_missing_from_its_options() -> Non
         StudyContent.model_validate(content)
 
 
+def test_a_question_asks_for_a_computed_value_or_a_choice_but_not_both() -> None:
+    # F4: every practice question was multiple choice because a question required options,
+    # so a lesson that computes a value could only ask the student to pick among values.
+    path = files("tum_mcp") / "bundled/course_app/example/content.json"
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    choice = {"options": question.pop("options"), "correct": question.pop("correct")}
+    answer = {"kind": "numeric", "answer": 12, "unit": "ms", "feedback": "Count both ends."}
+
+    question["answer"] = answer
+    numeric = StudyContent.model_validate(content).units[0].questions[0]
+    assert numeric.answer is not None and numeric.answer.answer == "12"
+    assert not numeric.options and numeric.correct is None
+
+    question.update(choice)
+    with pytest.raises(ValidationError, match="not both"):
+        StudyContent.model_validate(content)
+    del question["answer"], question["options"], question["correct"]
+    with pytest.raises(ValidationError, match="numeric answer"):
+        StudyContent.model_validate(content)
+
+
 def test_source_links_cannot_embed_credentials() -> None:
     with pytest.raises(ValidationError):
         Resource(
@@ -331,3 +353,47 @@ def test_derivations_align_lines_label_results_and_walk_through_with_visuals() -
                 "groups": [{"lines": [{"latex": r"\frac{1}"}]}],
             }
         )
+
+
+@pytest.mark.parametrize(
+    ("answer", "kept"),
+    [
+        (9007199254740993, "9007199254740993"),
+        (2**60, "1152921504606846976"),
+        ("4e-324", "4e-324"),
+        ("10000000000000001.0", "10000000000000001.0"),
+        (" 0.25 ", "0.25"),
+    ],
+)
+def test_a_practice_answer_keeps_its_authored_digits(answer: object, kept: str) -> None:
+    # Gate review: stored as a double, 9007199254740993 became ...992, 4e-324 became 5e-324
+    # and the exact digits of 2^60 were marked wrong. Practice keeps the authored digits.
+    path = files("tum_mcp") / "bundled/course_app/example/content.json"
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": answer, "feedback": "Count."}
+    assert StudyContent.model_validate(content).units[0].questions[0].answer.answer == kept
+
+
+@pytest.mark.parametrize(
+    "answer", [0.25, "1/4", "1e400", True, "١.٥", "1" * 101, "1e-400"], ids=str
+)
+def test_a_practice_answer_must_be_digits_the_app_can_show(answer: object) -> None:
+    # A JSON decimal is already rounded when read, so it must be written as a string; the
+    # digits are ASCII, fit Practice's 200-character field, and are a double's range.
+    path = files("tum_mcp") / "bundled/course_app/example/content.json"
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": answer, "feedback": "Count."}
+    with pytest.raises(ValidationError, match="answer"):
+        StudyContent.model_validate(content)
+
+
+def test_an_exercise_numeric_check_keeps_any_answer_0_29_1_took() -> None:
+    # Gate review: the digit limit is Practice's; a saved exercise check is read as before.
+    from tum_mcp.course.content.responses import NumericCheck
+
+    check = {"kind": "numeric", "answer": 9007199254740993, "feedback": "Count."}
+    assert NumericCheck.model_validate(check).answer == 9007199254740992

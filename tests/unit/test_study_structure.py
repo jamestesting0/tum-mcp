@@ -1,12 +1,17 @@
 import copy
 import json
+from importlib.resources import files
 from pathlib import Path
 
+from pydantic import TypeAdapter
+
+from tum_mcp.course.app.build import unit_revision
 from tum_mcp.course.checks.structure import course_map, structure_flags, structure_revision
-from tum_mcp.course.content.exam import Concept, ExamContent
+from tum_mcp.course.content.exam import Concept, ExamContent, variant_revision
 from tum_mcp.course.content.exercises import ExerciseContent
-from tum_mcp.course.content.study import StudyContent
+from tum_mcp.course.content.study import Block, StudyContent
 from tum_mcp.course.lecture.content import LectureContent
+from tum_mcp.course.project.store import digest
 from tum_mcp.course.review.models import INVARIANT_FLAGS
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -102,6 +107,87 @@ def test_long_flat_outlines_are_reviewed_and_heading_edits_stale_the_course() ->
     for block in unit["blocks"]:
         block["level"] = 1
     assert ("flat_sections", f"study/{unit['key']}") not in flags(content)
+
+
+def test_a_titled_definition_keeps_its_saved_level_and_the_unit_revision() -> None:
+    # Ratings and comment anchors are stored under the unit revision. The app draws a
+    # definition's own title as a heading and changes nothing saved, so a lesson holding one
+    # keeps its saved levels and hashes as 0.29.1 hashed it (its unit_revision, inlined here).
+    content = study()
+    unit = content["units"][0]
+    source = unit["sources"][0]["key"]
+    text = {"kind": "text", "sources": [source], "paragraphs": [PASSAGE]}
+    unit["blocks"] = [
+        text | {"title": "Shortest paths", "level": 1},
+        text | {"title": "Relaxing edges", "level": 2},
+        {"kind": "definition", "title": "Keeping the cheaper route", "term": "Relaxation"}
+        | {"statement": PASSAGE, "sources": [source]},
+        text | {"title": "Why it ends", "level": 3},
+        {"kind": "definition", "title": "Never raising a distance", "term": "Monotone"}
+        | {"statement": PASSAGE, "sources": [source], "level": 3},
+    ]
+    parsed = StudyContent.model_validate(content).units[0]
+    assert [block.level for block in parsed.blocks] == [1, 2, 1, 3, 3]
+    released = digest(
+        parsed.model_dump_json(
+            exclude={"path", "lectures", "explore"}, exclude_none=True, exclude_defaults=True
+        ).encode()
+    )
+    assert unit_revision(parsed) == released
+    headings = course_map(StudyContent.model_validate(content), None, None, None)["study"]
+    assert [item["title"] for item in headings["units"][0]["headings"]] == [
+        "Shortest paths",
+        "Relaxing edges",
+        "Why it ends",
+    ]
+
+
+def test_exam_guides_and_solutions_keep_their_saved_outline() -> None:
+    # Exam questions reuse the exercise guide and solution models, but their outline was never
+    # checked. Saved exams must keep validating, and a definition keeps its saved level,
+    # because guided past-question attempts are stored under the variant's revision.
+    exam = json.loads((files("tum_mcp") / "bundled/course_app/example/exam.json").read_bytes())
+    question = exam["sittings"][0]["variants"][0]["questions"][0]
+    sources = question["statement"][0]["sources"]
+    steps = question["guidance"]["steps"]
+    steps[0]["blocks"] = [
+        {"kind": "text", "title": "Setting up", "level": 2, "sources": sources}
+        | {"paragraphs": [PASSAGE]}
+    ]
+    steps.append(
+        copy.deepcopy(steps[0])
+        | {
+            "key": "with-definition",
+            "blocks": [
+                {"kind": "text", "title": "Queues", "level": 1, "sources": sources}
+                | {"paragraphs": [PASSAGE]},
+                {"kind": "definition", "title": "First in, first out", "term": "Queue"}
+                | {"level": 3, "statement": PASSAGE, "sources": sources},
+            ],
+        }
+    )
+    variant = ExamContent.model_validate(exam).sittings[0].variants[0]
+    guidance = variant.questions[0].guidance
+    assert guidance is not None
+    assert [block.level for block in guidance.steps[-1].blocks] == [1, 3]
+    authored = tuple(TypeAdapter(Block).validate_python(block) for block in steps[-1]["blocks"])
+    saved = guidance.model_copy(
+        update={
+            "steps": (
+                *guidance.steps[:-1],
+                guidance.steps[-1].model_copy(update={"blocks": authored}),
+            )
+        }
+    )
+    shown = variant.model_copy(
+        update={
+            "questions": (
+                variant.questions[0].model_copy(update={"guidance": saved}),
+                *variant.questions[1:],
+            )
+        }
+    )
+    assert variant_revision(variant) == variant_revision(shown)
 
 
 def test_flags_teaching_and_practice_repeated_across_units() -> None:
