@@ -5,6 +5,7 @@ import json
 import operator
 import re
 import statistics
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from functools import cache
@@ -736,7 +737,7 @@ def _stage_content(block: Sourced) -> str:
     return json.dumps(body, sort_keys=True)
 
 
-def _shows_instance(block: Block) -> bool:
+def _shows_instance(block: Block, steps: tuple | None = None) -> bool:
     """A block that puts a worked instance on screen. A walkthrough does when its stage shows
     the instance from step 1; a diagram stage whose first step reveals only some nodes is a
     search tree being built, not the instance. Examples and derivations are other worked
@@ -745,15 +746,17 @@ def _shows_instance(block: Block) -> bool:
         return True
     if not isinstance(block, WalkthroughBlock) or block.stage is None:
         return False
+    # The run asked about, the primary by default: a variant shares the stage, not step 1.
+    first_step = (steps or block.steps)[0]
     # A plot stage whose first step draws no series shows empty axes until a later step.
     if block.stage.kind == "plot":
         # A step without its own list draws every series of the stage.
-        drawn = block.steps[0].series
+        drawn = first_step.series
         if not (block.stage.series if drawn is None else drawn):
             return False
     if not isinstance(block.stage, GraphStage):
         return True
-    first = block.steps[0].visible_nodes
+    first = first_step.visible_nodes
     return first is None or {node.key for node in block.stage.nodes} <= set(first)
 
 
@@ -2006,16 +2009,21 @@ def quality_flags(
                     "the title is meant to head a new section, put it on the text block that "
                     "opens that section; otherwise give the definition its term as its title.",
                 )
-            if (
-                isinstance(block, WalkthroughBlock)
-                and len(block.steps) >= TRACE_STEPS
-                and not _shows_instance(block)
-                and not _instance_before(unit.blocks[:index])
-            ):
+            # Each run on its own: a variant is a second trace over the same stage.
+            long_runs = (
+                [
+                    run
+                    for run in (block.steps, *((block.variant.steps,) if block.variant else ()))
+                    if len(run) >= TRACE_STEPS and not _shows_instance(block, run)
+                ]
+                if isinstance(block, WalkthroughBlock)
+                else []
+            )
+            if long_runs and not _instance_before(unit.blocks[:index]):
                 flag(
                     location,
                     "trace_without_inputs",
-                    f"'{_name(block)}' runs {len(block.steps)} steps, and nothing in its "
+                    f"'{_name(block)}' runs {max(map(len, long_runs))} steps, and nothing in its "
                     "section before step 1 draws an instance. Check whether the student can see "
                     "what it works on; if not, show it right before the trace with every "
                     "quantity the first step uses: a table for a task set or values, a diagram "
@@ -2647,6 +2655,16 @@ PART_LABEL_CHARS = 8
 PART_LABEL = re.compile(r"\(?[^\W_]+(?:\.[^\W_]+)*['′]?\)?")
 
 
+def _label_char(char: str) -> bool:
+    """A letter of any script written plainly, or an ASCII digit. Superscript, subscript and
+    modifier letters (x², xᵈ, xⁿ) normalize to other characters: they write an expression."""
+    if char in "0123456789":
+        return True
+    return unicodedata.category(char) in {"Lu", "Ll", "Lt", "Lo"} and (
+        unicodedata.normalize("NFKC", char) == char
+    )
+
+
 def _bare_label(part: str) -> bool:
     """A part name that is only an identifier, such as (a), δ, ΔT or 2.1.3: letters of any
     script and ASCII digits. A superscript or subscript (x², x₁) makes it an expression."""
@@ -2654,7 +2672,7 @@ def _bare_label(part: str) -> bool:
     return (
         len(name.strip("()")) <= PART_LABEL_CHARS
         and bool(PART_LABEL.fullmatch(name))
-        and all(char.isalpha() or char in "0123456789" for char in re.sub(r"[().'′]", "", name))
+        and all(_label_char(char) for char in re.sub(r"[().'′]", "", name))
     )
 
 

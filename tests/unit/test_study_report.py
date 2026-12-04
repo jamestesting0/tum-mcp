@@ -285,8 +285,19 @@ def test_a_long_trace_whose_instance_is_not_on_screen_is_flagged() -> None:
     assert not flagged(opener, task_set, remark, bound, trace)
     assert not flagged(opener, task_set, remark, bound | {"title": "Utilisation bound"}, trace)
     # A short run is not a trace that needs its instance first.
+    five = trace["steps"]
     trace["steps"] = trace["steps"][:4]
     assert not flagged(opener, trace)
+    # Gate review: a variant is a trace of its own; a long one needs the instance too.
+    variant = {
+        "label": "LLF",
+        "steps": [{**step, "action": f"Pick {step['action']}"} for step in five],
+    }
+    trace.update(steps=five[:2], label="EDD", contrast="LLF runs longer.", variant=variant)
+    assert flagged(opener, trace)
+    trace["steps"] = five[:4]
+    for extra in ("label", "contrast", "variant"):
+        del trace[extra]
     # A graph stage shows its instance only if the first step reveals every node; revealing
     # some is a search tree being built.
     stage = deepcopy(catalogue["walkthrough-tree"]["stage"])
@@ -1776,6 +1787,7 @@ def test_a_part_named_with_its_instruction_is_still_checked_as_prose() -> None:
     # Gate review: nor is an exponent or index written with Unicode, which 0.29.1 flagged.
     assert found("x²")[0] > bare
     assert found("x₁")[0] > bare
+    assert found("xᵈ")[0] > bare and found("xⁿ")[0] > bare
 
 
 def test_guide_working_is_checked_but_a_released_statement_keeps_its_words() -> None:
