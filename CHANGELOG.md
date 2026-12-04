@@ -25,8 +25,8 @@ Fundamentals of AI).
   exercise guide step without a check (`step_without_check`). A files block's solved code
   and bare part labels are no longer flagged as untypeset math; every other check still
   reads them.
-- Make review packets readable by a checker: each item's passages go once into a text
-  file beside the packets, one per line, instead of into every packet of the item.
+- Make review packets readable by a checker: each item's passages also go once into a
+  text file beside the packets, one per line, named in the packet's `passage_file`.
   Checkers are told which tools they have.
 - Name the reason when a checker answer has a shape recording cannot read, instead of
   failing with an internal error; as before, nothing of it is saved.

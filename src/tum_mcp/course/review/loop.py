@@ -903,8 +903,6 @@ def _packets(
     read_digest = _digest_reader(context.root)
     groups: dict[str, list[dict[str, JsonValue]]] = {}
     writes: list[Write] = []
-    # The size of each item's passage file: what its checker reads besides the packet.
-    sizes: dict[str, int] = {}
     for key in state.scope:
         if key not in context.items:
             continue
@@ -918,7 +916,6 @@ def _packets(
         body = _passage_file(lines)
         name = _passages_name(key, body)
         writes.append(Write(name, read_bytes(confined(context.root, name)), body))
-        sizes[key] = len(body)
         groups.setdefault(item.profile, []).append(
             {
                 "item": key,
@@ -982,7 +979,10 @@ def _packets(
                 **_study_context(context, item),
                 "concepts": _concepts(context.root, item),
                 "blocks": sorted(item.blocks),
-                "passages": {"path": name, "lines": len(lines)},
+                # As in 0.29.1, which checkers and their scripts read; the same passages are
+                # also in a text file, one per line, for a checker that pages and searches.
+                "passages": [{"path": path, "text": text} for path, text in lines],
+                "passage_file": {"path": name, "lines": len(lines)},
                 **({"evidence": item.evidence} if item.evidence else {}),
                 **({"annotations": item.annotations} if item.annotations else {}),
             }
@@ -993,7 +993,7 @@ def _packets(
         size = verdicts = 0
         batches: list[list[dict[str, JsonValue]]] = []
         for entry in entries:
-            length = sizes[entry["item"]]
+            length = len(json.dumps(entry["passages"]))
             asked = sum(len(entry[task]) for task in ("needs", "verify", "visuals", "rule"))
             if batch and (size + length > PACKET_CHARS or verdicts + asked > PACKET_VERDICTS):
                 batches.append(batch)
@@ -1017,7 +1017,7 @@ def _packets(
             ]
             # An item longer than one packet's text leaves less room per verdict, so it is
             # asked fewer checks at a time (a 125 KB pattern lost verdicts at 30).
-            length = sizes[items[0]["item"]]
+            length = len(json.dumps(items[0]["passages"]))
             limit = max(
                 PACKET_VERDICTS // 3, PACKET_VERDICTS * PACKET_CHARS // max(length, PACKET_CHARS)
             )

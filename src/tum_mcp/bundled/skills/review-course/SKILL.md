@@ -45,9 +45,9 @@ scores.
       `.tum-mcp/review/packets/`. Each holds its checks with a pass and a fail example,
       the items with their block ids, the report flags, the answer key's
       result, the digests of the cited sources, the findings to verify and the findings
-      already rejected with their reasons. Each item's `passages` names one text file,
-      one passage per line: its path, a tab, the text, each escaped as in a JSON string. A
-      checker reads it a page of lines at a time and finds a passage by searching it;
+      already rejected with their reasons. Each item lists its `passages`, and its
+      `passage_file` holds the same ones, one per line: its path, a tab, the text, each
+      escaped as in a JSON string. A checker reads that file a page of lines at a time and finds a passage by searching it;
       a concept's `example_block` holds the block itself. A `run-checker` session for Claude
       loads only Read, Grep and Glob: no shell, write tools, MCP servers or skills, and
       no hooks. A Codex session gets a read-only shell and skips the user's Codex config,

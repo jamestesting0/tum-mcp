@@ -141,12 +141,11 @@ VISUAL_GUIDANCE = (
 )
 PROMPT = (
     "You are a fresh course reviewer. You did not write this content. Read the review packet "
-    "at {packet} and the course files it names. {tools}Each item's `passages` names a text "
-    "file with one passage per line: its path, a tab, then its text, each escaped as in a "
-    "JSON string, so \\n is a line break. Read it a page of lines at a time, or find a passage "
-    "by searching its words or its path (escape [ and ]). Copy quotes and "
-    "locations from that file into your answer unchanged. An older packet lists `passages` "
-    "inline instead, each with its path and text; use them the same way. For cited PDF "
+    "at {packet} and the course files it names. {tools}Each item's `passage_file` names a "
+    "text file holding its `passages`, one per line: its path, a tab, then its text, each "
+    "escaped as in a JSON string, so \\n is a line break. Read it a page of lines at a time, "
+    "or find a passage by searching its words or its path (escape [ and ]). Copy quotes and "
+    "locations from it, or from the packet's `passages`, into your answer unchanged. For cited PDF "
     "pages, look up the source path and revision in .tum-mcp/state.json. If the revisions "
     "match, open any existing "
     ".tum-mcp/cache/pages/<sha256>/<page>.png with your image tool before trying to render "

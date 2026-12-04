@@ -27,11 +27,11 @@ def one_packet_per_item(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def read_packet(project: Path, name: str) -> dict:
-    """A packet with each item's passages read from its passage file, as a checker reads them."""
+    """A packet whose passage files hold exactly its inline passages, one per line."""
     packet = json.loads((project / name).read_text(encoding="utf-8"))
     for entry in packet["items"]:
-        lines = (project / entry["passages"]["path"]).read_text(encoding="utf-8")
-        entry["passages"] = [
+        lines = (project / entry["passage_file"]["path"]).read_text(encoding="utf-8")
+        assert entry["passages"] == [
             {"path": json.loads(f'"{path}"'), "text": json.loads(f'"{text}"')}
             for path, _, text in (line.partition("\t") for line in lines.splitlines())
         ]
@@ -1675,19 +1675,19 @@ def test_a_packet_asks_no_more_verdicts_than_one_checker_reply_can_hold(
 def test_split_batches_of_one_item_share_one_passages_file(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # R1 (FAI round): 90 of 556 packets were over 256 KB, the largest 1,169 KB, because each
-    # inlined the item's passages and every split batch repeated them; checkers could not
-    # Read such files and sliced them with a shell they did not have.
+    # R1 (FAI round): checkers could not Read packets over 256 KB and sliced them with a shell
+    # they did not have. Every batch of an item names one text file of its passages, which a
+    # checker pages and searches; the packet keeps them inline, as 0.29.1's scripts read them.
     monkeypatch.setattr(loop, "PACKET_VERDICTS", 8)
     loop.start(project, workspaces=("study",))
     opened = loop.next_round(project)
     refs: dict[str, list] = {}
     for listed in opened["packets"]:
         for entry in json.loads((project / listed["path"]).read_bytes())["items"]:
-            refs.setdefault(entry["item"], []).append(entry["passages"])
+            refs.setdefault(entry["item"], []).append(entry["passage_file"])
+            assert isinstance(entry["passages"], list)
     key = next(key for key, found in refs.items() if len(found) > 1)
     ref = refs[key][0]
-    assert isinstance(ref, dict), "passages are inlined in the packet"
     assert all(other == ref for other in refs[key])
     lines = (project / ref["path"]).read_text(encoding="utf-8").splitlines()
     assert len(lines) == ref["lines"]
@@ -1796,11 +1796,11 @@ def test_status_names_a_pending_packet_whose_item_changed(project: Path) -> None
 
 
 def test_the_checker_prompt_reads_inline_passages_of_an_older_packet() -> None:
-    # PR 86 gate: a packet written before passage files lists its passages inline; the brief
-    # only described the passage file.
+    # PR 86 gate: a packet written before passage files has only inline passages; the brief
+    # names both, so a checker of either packet finds them.
     from tum_mcp.course.review import runner
 
-    assert "inline" in runner.PROMPT
+    assert "`passage_file`" in runner.PROMPT and "packet's `passages`" in runner.PROMPT
 
 
 def test_incomplete_checker_answers_report_the_entire_missing_verdict_set(project: Path) -> None:
