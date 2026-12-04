@@ -6,13 +6,12 @@ when the student asks; while it is off nothing is written.
 """
 
 import json
-import os
 import secrets
-import tempfile
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
+from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from tum_mcp.course.project.store import private_path
@@ -73,58 +72,33 @@ def consent(root: Path) -> str:
     return Consent.model_validate_json(path.read_bytes()).state if path.is_file() else "off"
 
 
+def _consent_lock(root: Path) -> FileLock:
+    """Held while the record's choice is written, so setup's default never races a choice."""
+    return FileLock(_consent_path(root).with_name("consent.lock"))
+
+
 def set_consent(
     root: Path, state: Literal["on", "off"], via: Literal["setup", "command", "default"]
 ) -> dict:
     path = _consent_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     value = Consent(state=state, decided=date.today(), via=via)
-    private_write(path, value.model_dump_json().encode())
+    with _consent_lock(root):
+        private_write(path, value.model_dump_json().encode())
     return {"learner": state}
 
 
 def default_consent(root: Path) -> None:
-    """Record the record as off unless a choice exists, without ever replacing one: a
-    `learner enable` that runs while setup decides is kept."""
+    """Record the record as off unless a choice exists. A choice written meanwhile, such as
+    by `learner enable`, holds the same lock, so it is never replaced; the write is atomic."""
     path = _consent_path(root)
     if path.is_file():
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    content = Consent(state="off", decided=date.today(), via="default").model_dump_json().encode()
-    # Written whole to a private temporary file, then linked into place, which fails rather
-    # than replace a choice recorded meanwhile.
-    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=".write-")
-    temporary = Path(name)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        try:
-            os.link(temporary, path)
-        except FileExistsError:
-            return
-        except OSError:
-            # A volume without hard links (ExFAT): create the file only if it does not exist.
-            _create_new(path, content)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def _create_new(path: Path, content: bytes) -> None:
-    """Create `path` with `content` unless it exists; a failed write leaves no partial file."""
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        return
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
+    value = Consent(state="off", decided=date.today(), via="default")
+    with _consent_lock(root):
+        if not path.is_file():
+            private_write(path, value.model_dump_json().encode())
 
 
 def events(root: Path) -> list[Event]:

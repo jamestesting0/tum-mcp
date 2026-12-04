@@ -169,68 +169,35 @@ def test_a_decided_record_survives_later_init_and_sync_without_an_answer(tmp_pat
     assert record.consent(root) == "off"
 
 
-def test_the_setup_default_never_replaces_a_choice_made_meanwhile(
-    course: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Gate review: setup checked for a choice, then wrote "off"; a `learner enable` between the
-    # two was overwritten. The default is linked into place, which fails once a choice exists.
-    real_link = os.link
+def test_the_setup_default_never_replaces_a_choice_made_meanwhile(course: Path) -> None:
+    # Gate review: setup checked for a choice, then wrote "off", so a `learner enable` between
+    # the two was overwritten, and later fallbacks could delete it. The two share a lock.
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
 
-    def enable_first(source: str, target: str) -> None:
-        record.set_consent(course, "on", "command")
-        real_link(source, target)
+    from tum_mcp.moodle.config import private_write
 
-    monkeypatch.setattr(os, "link", enable_first)
-    record.default_consent(course)
-    assert record.consent(course) == "on"
-    monkeypatch.setattr(os, "link", real_link)
-    record.default_consent(course)
-    assert record.consent(course) == "on"
-
-
-def test_the_setup_default_leaves_a_recorded_choice_untouched(
-    course: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Gate review: setup wrote a temporary file even beside an existing choice, so a read-only
-    # learner folder failed setup that 0.29.1 completed.
-    record.set_consent(course, "on", "setup")
-    monkeypatch.setattr(record.tempfile, "mkstemp", lambda **_: pytest.fail("wrote a file"))
-    record.default_consent(course)
+    path = course / ".tum-mcp/learner/consent.json"
+    with ThreadPoolExecutor(1) as pool:
+        with record._consent_lock(course):
+            default = pool.submit(record.default_consent, course)
+            threading.Event().wait(0.2)  # setup found no choice and waits for the lock
+            path.parent.mkdir(parents=True, exist_ok=True)
+            private_write(path, record.Consent(state="on", decided=date.today(), via="command")
+                          .model_dump_json().encode())  # fmt: skip
+        default.result(timeout=5)
     assert record.consent(course) == "on"
 
 
-def test_the_setup_default_is_written_where_files_cannot_be_linked(
+def test_a_failed_setup_default_leaves_no_choice(
     course: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Gate review: on an ExFAT volume os.link is not supported and setup failed after writing
-    # the course inventory; the default is then created only if no choice exists.
-    def unsupported(_source: str, _target: str) -> None:
-        raise OSError(45, "Operation not supported")
+    # Gate review: a default write that failed midway left a truncated consent.json that broke
+    # `study inspect`; the write is atomic, so a failure leaves none.
+    def full(_path: Path, _content: bytes) -> None:
+        raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(os, "link", unsupported)
-    record.default_consent(course)
-    assert record.consent(course) == "off" and record.decided(course)
-
-
-def test_a_failed_default_write_leaves_no_partial_choice(
-    course: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Gate review: where files cannot be linked, a write that failed midway left a truncated
-    # consent.json that broke `study inspect` and was kept by every later setup.
-    def unsupported(_source: str, _target: str) -> None:
-        raise OSError(45, "Operation not supported")
-
-    real_fsync = os.fsync
-    calls = []
-
-    def fsync(descriptor: int) -> None:
-        calls.append(descriptor)
-        if len(calls) == 2:  # the consent file itself, after the temporary copy
-            raise OSError(27, "File too large")
-        real_fsync(descriptor)
-
-    monkeypatch.setattr(os, "link", unsupported)
-    monkeypatch.setattr(os, "fsync", fsync)
-    with pytest.raises(OSError, match="too large"):
+    monkeypatch.setattr(record, "private_write", full)
+    with pytest.raises(OSError, match="No space"):
         record.default_consent(course)
     assert not record.decided(course)

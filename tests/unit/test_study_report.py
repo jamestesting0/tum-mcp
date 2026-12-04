@@ -2330,3 +2330,5 @@ def test_drawn_walkthrough_values_are_no_teaching_words() -> None:
     assert report._words({"steps": [{"action": "Move.", "grid_marks": marks}] * 2}) == 2
     series = ["observed-estimated-worst-case-end-to-end-response-time-by-job"]
     assert report._words({"steps": [{"action": "Plot.", "series": series}] * 2}) == 2
+    # A code stage's step marks the lines running as "12-18".
+    assert report._words({"steps": [{"action": "Run it.", "lines": "12-18"}] * 10}) == 20
