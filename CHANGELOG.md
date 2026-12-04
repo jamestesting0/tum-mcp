@@ -8,9 +8,9 @@ Fundamentals of AI).
 - Keep the private learning record off unless the student asks for it. `study init`
   no longer requires `--learner` and records the record as off by default; setup no
   longer asks about it. An existing choice is kept by later `init` and `sync`.
-- Show the heading of a definition whose title differs from its term: the title appears as a
-  heading in its section, above the term, and in the Contents list (the scheduling lesson
-  had lost 4 of its 10 headings). Sections and saved comments are unchanged.
+- Report a definition whose title differs from its term (`definition_title_unshown`):
+  Study shows only the term, and the scheduling lesson had lost 4 of its 10 headings
+  this way. Put a section's title on the text block that opens it.
 - Show math in a Contents entry once instead of twice.
 - Wrap a formula of several relations, such as `a = b, \qquad c = d`, only between its
   relations, so no relation breaks across lines; a relation too wide even when shrunk

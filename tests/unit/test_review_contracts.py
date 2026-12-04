@@ -53,3 +53,23 @@ def test_the_passage_file_keeps_one_line_per_passage_with_line_breaks_in_paths()
     ]
     rows = loop._passage_file(lines).decode().splitlines()
     assert [tuple(json.loads(f'"{cell}"') for cell in row.split("\t")) for row in rows] == lines
+
+
+@pytest.mark.parametrize("field", ["checks", "findings"])
+def test_a_repair_replaces_a_malformed_part_of_the_original_answer(field: str) -> None:
+    # Gate review: a reply with `checks: null` was sent for repair, then merging the repaired
+    # answer called update() on null and stopped the run before recording it.
+    original = {"packet": "p", "items": [{"item": "study/a", "checks": {}, "findings": []}]}
+    original["items"][0][field] = None
+    repair = {
+        "items": [
+            {
+                "item": "study/a",
+                "checks": {"clarity.one_reading": {"verdict": "pass"}},
+                "findings": [{"check": "clarity.one_reading", "why": "w", "fix": "f"}],
+            }
+        ]
+    }
+    (merged,) = runner.merge_answers(original, repair)["items"]
+    assert merged["checks"] == {"clarity.one_reading": {"verdict": "pass"}}
+    assert merged["findings"] == [{"check": "clarity.one_reading", "why": "w", "fix": "f"}]

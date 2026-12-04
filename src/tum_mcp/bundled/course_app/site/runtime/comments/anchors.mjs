@@ -2,7 +2,7 @@
 import data from '../../data.mjs';
 import { studyText, SECTION_HEADING, plainText } from '../shell/dom.mjs';
 // KaTeX's visible layer is aria-hidden (its MathML copy is spoken), yet it is what readers select.
-const excluded = 'button:not(.flashcard),input,textarea,select,svg:not(.katex *),.source-note,.definition-heading,.lecture-thumb,.lecture-when,.lecture-coverage,[data-comment-ui],[hidden],[aria-hidden="true"]:not(.katex-html)';
+const excluded = 'button:not(.flashcard),input,textarea,select,svg:not(.katex *),.source-note,.lecture-thumb,.lecture-when,.lecture-coverage,[data-comment-ui],[hidden],[aria-hidden="true"]:not(.katex-html)';
 export function annotate(element, unit, item, view, field) {
   const owner = item.origin || unit;
   Object.assign(element.dataset, { commentTarget: view, unitKey: owner.key, unitRevision: owner.revision, itemKey: item.key, field });
@@ -51,9 +51,7 @@ export function selectedPassage(root, unit, given = null) {
   const element = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
   const material = element.closest('[data-comment-target]');
   if (!material || !root.contains(material) || !material.contains(range.endContainer)) return null;
-  // A selection may cross a definition's heading, which is left out of its text: a
-  // triple-click on the passage above one ends at the start of that heading.
-  if ([...material.querySelectorAll(excluded)].some(item => !item.closest('.definition-heading') && range.intersectsNode(item))) return null;
+  if ([...material.querySelectorAll(excluded)].some(item => range.intersectsNode(item))) return null;
   const index = textIndex(material); let from = null, to = null;
   for (const segment of index.segments) {
     const start = range.startContainer === segment.node ? range.startOffset : range.comparePoint(segment.node, 0) >= 0 ? 0 : segment.node.length;
@@ -147,8 +145,6 @@ export function locatePassage(root, unit, anchor, indexes = new Map()) {
       [section] = matching;
     }
     material = section.querySelector('.reading-material');
-    // A development build saved notes on a definition entry, which holds no passage of its own.
-    if (!material) return null;
   } else {
     material = [...root.querySelectorAll('[data-comment-target]')].find(item => item.dataset.unitKey === anchor.unit_key && item.dataset.itemKey === anchor.item_key && item.dataset.field === anchor.field && !item.closest('[hidden],[aria-hidden="true"]'));
     const source = sourceText(anchor);
@@ -170,35 +166,8 @@ export function locatePassage(root, unit, anchor, indexes = new Map()) {
   const focus = view === 'lectures' ? section.querySelector('h2,h3') || section : view === 'exercises' || view === 'exam' ? root.querySelector('h1') : view === 'content' || view === 'explore' ? section.querySelector(SECTION_HEADING) || section : material.closest('.flashcard') || root.querySelector('.practice-question legend');
   return { range, section, focus };
 }
-// A passage marked across a definition's heading leaves the heading unmarked: the heading is
-// no passage text, and 0.29.1 drew no heading there.
-export function passageRanges(range) {
-  const common = range.commonAncestorContainer;
-  const container = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
-  const parts = []; let rest = range.cloneRange();
-  for (const heading of container.querySelectorAll('.definition-heading')) {
-    if (!range.intersectsNode(heading)) continue;
-    const part = rest.cloneRange(); part.setEndBefore(heading);
-    if (!part.collapsed) parts.push(part);
-    rest = rest.cloneRange(); rest.setStartAfter(heading);
-  }
-  if (!rest.collapsed) parts.push(rest);
-  return parts;
-}
-// The client rects of a passage, without a definition heading drawn inside it.
-export function passageRects(range) {
-  return passageRanges(range).flatMap(part => [...part.getClientRects()]);
-}
-// The box around a passage's own text, for placing what points at it.
-export function passageBox(range) {
-  const boxes = passageRanges(range).map(part => part.getBoundingClientRect());
-  if (boxes.length < 2) return boxes[0] || range.getBoundingClientRect();
-  const left = Math.min(...boxes.map(box => box.left)), top = Math.min(...boxes.map(box => box.top));
-  const right = Math.max(...boxes.map(box => box.right)), bottom = Math.max(...boxes.map(box => box.bottom));
-  return new DOMRect(left, top, right - left, bottom - top);
-}
 export function highlightPassages(ranges, focused = []) {
   if (!globalThis.CSS?.highlights || !globalThis.Highlight) return;
-  CSS.highlights.set('study-comments', new Highlight(...ranges.flatMap(passageRanges)));
-  CSS.highlights.set('study-comment-focus', new Highlight(...focused.flatMap(passageRanges)));
+  CSS.highlights.set('study-comments', new Highlight(...ranges));
+  CSS.highlights.set('study-comment-focus', new Highlight(...focused));
 }

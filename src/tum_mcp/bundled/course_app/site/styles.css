@@ -536,12 +536,6 @@ table > :last-child > tr:last-child > :last-child { border-end-end-radius: calc(
 .definition-item dt { font-weight: 650; }
 .definition-item dd { margin: 0; }
 .definition-item ul { margin: var(--s1) 0 0; font-size: var(--text-ui); }
-/* A definition's own title: a heading above its term, inside the passage it continues. */
-.reading-material > .definition-heading { margin-top: var(--space-block); padding-block: var(--s1); }
-.reading-material > .definition-heading:first-child { margin-top: 0; }
-.reading-material > .definition-heading + .definitions { margin-top: var(--s2); }
-h3.definition-heading { font-size: var(--text-subsection); line-height: 1.4; }
-:is(h4, h5, h6).definition-heading { font-size: var(--text-body); font-weight: 600; line-height: 1.5; }
 
 /* A defined term in running text; activating it shows the definition beside it. */
 .term-tip { position: relative; }

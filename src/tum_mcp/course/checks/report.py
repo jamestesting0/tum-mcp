@@ -754,11 +754,9 @@ def _instance_before(blocks: tuple[Block, ...]) -> bool:
             return True
         if opened:
             return False
-        # A walkthrough's title names its run, so it ends no look-back; a definition titled
-        # apart from its term shows a heading the reader sees as a new topic.
-        opened = bool(block.title) and block.kind != "walkthrough"
-        if isinstance(block, DefinitionBlock) and block.title == block.term:
-            opened = False
+        # A walkthrough's title names its run, and a definition shows no title of its own, so
+        # neither ends the look-back.
+        opened = bool(block.title) and block.kind not in {"walkthrough", "definition"}
     return False
 
 
@@ -1985,6 +1983,15 @@ def quality_flags(
                     )
             if isinstance(block, WalkthroughBlock):
                 _walkthrough_flags(location, block, flag)
+            if isinstance(block, DefinitionBlock) and block.title and block.title != block.term:
+                flag(
+                    location,
+                    "definition_title_unshown",
+                    f"Definition '{block.term}' has the title '{block.title}', which Study does "
+                    "not show: a definition shows its term and continues the section above. If "
+                    "the title is meant to head a new section, put it on the text block that "
+                    "opens that section; otherwise give the definition its term as its title.",
+                )
             if (
                 isinstance(block, WalkthroughBlock)
                 and len(block.steps) >= TRACE_STEPS
@@ -2652,7 +2659,10 @@ def _without_part_labels(exercise: dict[str, JsonValue]) -> dict[str, JsonValue]
             {name: inner for name, inner in entry.items() if name != field}
             if isinstance(entry, dict)
             and entry.get(field) in labels
-            and (not keyed or starts.get(entry.get(field)) == entry.get("key"))
+            and (
+                not keyed
+                or (entry.get("key") is not None and starts.get(entry.get(field)) == entry["key"])
+            )
             else entry
             for entry in entries
         ]

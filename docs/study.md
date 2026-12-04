@@ -205,6 +205,9 @@ section before step 1 (`trace_without_inputs`; any such block clears it, so chec
 is the trace's own instance), a lesson with fewer than 30 words of teaching prose and maths
 per stated minute, not counting code or drawings (`thin_for_minutes`), more than 90 stated
 minutes (`long_lesson`), and an exercise guide step without a check (`step_without_check`).
+A definition shows its term and continues the section above, so a title that differs
+from its term is not shown (`definition_title_unshown`); a section's title belongs on the
+text block that opens it.
 
 The course home introduces the course, resumes where you left off and lists topics
 with progress. Each view ends with a Next link through cards and practice to the

@@ -270,6 +270,10 @@ def merge_answers(original: dict, repair: dict) -> dict:
             items[key] = correction
             continue
         item = items[key]
+        # A repair replaces a malformed original instead of merging into it.
+        for field, empty in (("checks", {}), ("findings", [])):
+            if not isinstance(item.get(field, empty), type(empty)):
+                item[field] = empty
         item.setdefault("checks", {}).update(correction.get("checks", {}))
         for field, identity in (("verify", "finding"), ("flags", "key"), ("visuals", "visual")):
             entries = item.setdefault(field, [])

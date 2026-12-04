@@ -138,11 +138,8 @@ all parts.
 - Learning definitions use the supplied stacked reference at every width: the bold
   term sits above its explanation and conditions, which use the full reading width.
   Preserve semantic definition lists, the existing quiet rule and integration into
-  the current passage. Do not reserve a side column for labels or add a section,
-  box or repeated title. A definition whose `title` differs from its term shows that
-  title as a heading in its section, above the term; without one, or with a title
-  equal to the term, it shows no heading. Consecutive definitions remain one list,
-  unless such a heading starts a new one.
+  the current passage. Do not reserve a side column for labels or add a section
+  heading, box or repeated title. Consecutive definitions remain one list.
 - Exam facts: a semantic definition list directly under the page header, without
   a redundant section heading. Use full-width rows with neutral
   dividers and 12px vertical padding. Labels use `--text-ui` and `--muted`;

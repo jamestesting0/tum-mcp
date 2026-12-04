@@ -273,8 +273,7 @@ def test_a_long_trace_whose_instance_is_not_on_screen_is_flagged() -> None:
     # The task set right before the trace, or just before its section opens, is on screen.
     assert not flagged(opener, task_set, trace)
     assert not flagged(task_set, opener, trace)
-    # A definition titled as its term shows no heading, so the task set stays in view; one
-    # titled apart shows a heading the reader takes as a new topic.
+    # A definition shows no heading, so the task set stays in view, whatever its title.
     remark = {"kind": "text", "sources": [source], "paragraphs": ["Read the deadlines first."]}
     bound = {
         "kind": "definition",
@@ -284,7 +283,7 @@ def test_a_long_trace_whose_instance_is_not_on_screen_is_flagged() -> None:
         "sources": [source],
     }
     assert not flagged(opener, task_set, remark, bound, trace)
-    assert flagged(opener, task_set, remark, bound | {"title": "Utilisation bound"}, trace)
+    assert not flagged(opener, task_set, remark, bound | {"title": "Utilisation bound"}, trace)
     # A short run is not a trace that needs its instance first.
     trace["steps"] = trace["steps"][:4]
     assert not flagged(opener, trace)
@@ -2210,3 +2209,43 @@ def test_a_heading_is_a_part_label_only_on_its_own_part() -> None:
         )
 
     assert typed("δ") > typed("Voltage")
+
+
+def test_a_definition_title_study_does_not_show_is_reported() -> None:
+    # RtS (F1): definitions carried section titles that Study never shows, so 4 of 10
+    # headings were lost. Study renders as 0.29.1 does; the report names each such title.
+    value = study()
+    unit = value["units"][0]
+    source = unit["blocks"][0]["sources"][0]
+    definition = {
+        "kind": "definition",
+        "term": "Utilisation",
+        "statement": "The share of time the tasks need.",
+        "sources": [source],
+    }
+    unit["blocks"] += [definition | {"title": "Utilisation"}, definition | {"title": "Bounds"}]
+    flags = quality_flags(StudyContent.model_validate(value), None)
+    hidden = [f for f in flags if f["flag"] == "definition_title_unshown"]
+    assert [f["item"] for f in hidden] == [f"{unit['key']}/Bounds"]
+    assert "'Bounds'" in hidden[0]["detail"]
+
+
+def test_a_heading_no_part_starts_at_is_not_a_part_label() -> None:
+    # Gate review: with no part_blocks, an unkeyed statement heading titled like a part
+    # matched "no mapping" to "no key" and skipped plain_math.
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    source = exercise["statement"][0]["sources"][0]
+    exercise["parts"] = ["δ"]
+    exercise["solution"]["answers"] = [exercise["solution"]["answers"][0] | {"label": "δ"}]
+
+    def typed(title: str) -> int:
+        exercise["statement"][1:] = [
+            {"kind": "text", "title": title, "sources": [source], "paragraphs": ["Use it."]}
+        ]
+        flags = quality_flags(None, ExerciseContent.model_validate(payload))
+        return sum(
+            int(str(f["detail"]).split(" ", 1)[0]) for f in flags if f["flag"] == "plain_math"
+        )
+
+    assert typed("δ") > typed("Data")
