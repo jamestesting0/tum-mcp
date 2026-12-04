@@ -2116,3 +2116,74 @@ def test_a_custom_checker_command_keeps_the_runner_stdin(
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
     runner._ask(tmp_path, "Check.", "claude", "my-checker {prompt}")
     assert seen == [None]
+
+
+def test_finding_text_the_app_refuses_becomes_a_repairable_problem(project: Path) -> None:
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    key = packet["items"][0]["item"]
+    response = answer(packet, fail={key: "clarity.one_reading"})
+    response["items"][0]["findings"][0]["why"] = r"It needs \(\badcommand{U}\)."
+
+    with pytest.raises(loop.AnswerError) as refused:
+        loop.record(project, response, "fresh")
+
+    assert [(p["kind"], p["id"]) for p in refused.value.problems] == [("finding", "0")]
+    assert "why: Value error, Formula" in refused.value.problems[0]["message"]
+    assert not loop.load(project).record(key).findings
+
+
+def test_unknown_covered_blocks_are_named_with_the_expected_form(project: Path) -> None:
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    entry = packet["items"][0]
+    block = next(name for name in entry["blocks"] if name.startswith("blocks:"))
+    bare = block.removeprefix("blocks:")
+    check = "correctness.source_match"
+
+    with pytest.raises(loop.AnswerError) as refused:
+        loop.record(project, answer(packet, covers={entry["item"]: {check: [bare]}}), "fresh")
+
+    (message,) = [p["message"] for p in refused.value.problems if p["id"] == check]
+    assert f"unknown blocks {bare};" in message and "blocks:" in message
+
+
+def test_a_blank_note_on_a_visual_scored_three_throughout_is_no_note(project: Path) -> None:
+    from tum_mcp.course.review.models import VisualReview
+
+    review = VisualReview.model_validate(
+        {"visual": "block:3", "scores": dict.fromkeys(CRITERIA, 3), "note": " "}
+    )
+
+    assert review.note is None
+
+
+@pytest.mark.parametrize("repaired", [True, False], ids=["repair", "malformed-repair"])
+def test_run_checker_asks_for_a_repair_of_a_refused_finding(
+    project: Path, monkeypatch: pytest.MonkeyPatch, repaired: bool
+) -> None:
+    # Real runs: a finding whose text the app refuses ended run-checker without a repair, and
+    # a repair reply in another shape crashed it with a TypeError.
+    from tum_mcp.course.review import runner
+
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    key = packet["items"][0]["item"]
+    first = answer(packet, fail={key: "clarity.one_reading"})
+    finding = dict(first["items"][0]["findings"][0])
+    first["items"][0]["findings"][0]["fix"] = r"Show \(\badcommand{U}\)."
+    repair = (
+        {"items": [{"item": key, "findings": [finding | {"_index": 0}]}]}
+        if repaired
+        else {"items": [f"{key}: fixed"]}
+    )
+    replies = iter([first, repair])
+    monkeypatch.setattr(runner, "_ask", lambda *args: next(replies))
+
+    if not repaired:
+        with pytest.raises(CampusError, match="repair is not in the answers shape"):
+            runner.run(project, packet["id"], "codex")
+        assert not loop.load(project).record(key).checks
+        return
+    assert key in runner.run(project, packet["id"], "codex")["recorded"]
+    assert [f.fix for f in loop.load(project).record(key).findings] == [finding["fix"]]

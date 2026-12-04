@@ -18,6 +18,8 @@ MATH_ATTRS = {
     "display",
     # \left and \right mark their fences prefix and postfix.
     "form",
+    # \det, \gcd, \Pr, \liminf and \limsup set their limits' placement.
+    "movablelimits",
     "mathvariant",
     "displaystyle",
     "stretchy",

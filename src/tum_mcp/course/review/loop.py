@@ -1127,7 +1127,10 @@ ANSWER_FORMAT: dict[str, JsonValue] = {
                     "missing": "uncertain only: the specific unavailable artifact or source page "
                     "and why it cannot be opened; incomplete sampling is not missing evidence",
                     "evidence": "default_fail checks: the script output, map or steps that pass it",
-                    "covers": ["block scope only: the blocks you judged, else omit"],
+                    "covers": [
+                        "block scope only: the blocks you judged, named as in this item's "
+                        "blocks list (blocks:KEY), else omit"
+                    ],
                 }
             },
             "findings": [
@@ -1195,6 +1198,26 @@ def _block(item: ReviewItem, location: str) -> str:
                 return block
             return f"{name}:{index}"
     return head
+
+
+def invalid(error: ValidationError) -> str:
+    """The refused fields and why, so a checker can repair exactly those."""
+    return "; ".join(
+        f"{'.'.join(str(part) for part in detail['loc']) or 'value'}: {detail['msg']}"
+        for detail in error.errors()[:3]
+    )
+
+
+class _Refused(Exception):
+    """A field of one item's answer that recording cannot accept; the item records nothing."""
+
+    kind: str
+    identifier: str
+    message: str
+
+    def __init__(self, kind: str, identifier: str, message: str) -> None:
+        self.kind, self.identifier, self.message = kind, identifier, message
+        super().__init__(message)
 
 
 class AnswerError(CampusError):
@@ -1282,6 +1305,15 @@ def record(
             recorded = _record_item(context, item, asked[key], answer, number, provenance, problems)
         except CampusError:
             raise
+        except (_Refused, ValidationError) as error:
+            # Nothing of this item is recorded. The problem names the refused field, so
+            # run-checker asks for a repair instead of ending the run.
+            if isinstance(error, ValidationError):
+                error = _Refused("item", key, f"{key}: cannot be recorded ({invalid(error)}).")
+            problems.append(
+                {"item": key, "kind": error.kind, "id": error.identifier, "message": error.message}
+            )
+            continue
         except Exception as error:
             # 0.29.1's recording, unchanged, cannot read this answer's shape; as there, the
             # run ends before anything is written, now with the reason instead of a traceback.
@@ -1411,22 +1443,29 @@ def _record_item(
         score = 1 if str(raw.get("score")) == "1" else 2
         block = _block(item, location)
         previous = verdicts.get(check.id)
-        candidate = Finding(
-            id=f"F{next_id + index}",
-            check=check.id,
-            also=tuple(dict.fromkeys(also)),
-            quote=quote,
-            location=location,
-            why=raw["why"],
-            fix=raw["fix"],
-            score=score,
-            opened=number,
-            block=block,
-            blocks_at_open=dict(item.blocks),
-            late=previous is not None
-            and previous.verdict == "pass"
-            and is_current(previous, check, item),
-        )
+        try:
+            candidate = Finding(
+                id=f"F{next_id + index}",
+                check=check.id,
+                also=tuple(dict.fromkeys(also)),
+                quote=quote,
+                location=location,
+                why=raw["why"],
+                fix=raw["fix"],
+                score=score,
+                opened=number,
+                block=block,
+                blocks_at_open=dict(item.blocks),
+                late=previous is not None
+                and previous.verdict == "pass"
+                and is_current(previous, check, item),
+            )
+        except ValidationError as error:
+            raise _Refused(
+                "finding",
+                str(index),
+                f"{key}: finding {index} for {check.id} cannot be recorded ({invalid(error)}).",
+            ) from error
         duplicates = [f for f in candidates if _same_defect(f, candidate)]
         if not duplicates:
             candidates.append(candidate)
@@ -1488,8 +1527,14 @@ def _record_item(
             continue
         verdict = given.get("verdict")
         covers = tuple(given.get("covers") or ("*",)) if check.scope == "block" else ("*",)
-        if any(block != "*" and block not in item.blocks for block in covers):
-            problem("check", check_id, f"{key}: {check_id} covers unknown blocks.")
+        if unknown := [block for block in covers if block != "*" and block not in item.blocks]:
+            problem(
+                "check",
+                check_id,
+                f"{key}: {check_id} covers unknown blocks {', '.join(map(str, unknown[:5]))}; "
+                "name blocks exactly as the packet's blocks list does, such as "
+                f"{next((b for b in item.blocks if b.startswith('blocks:')), 'blocks:KEY')}.",
+            )
             continue
         closest = None
         if verdict == "fail" and check_id not in failed:
@@ -1526,7 +1571,14 @@ def _record_item(
                     f"{key}: {check_id} needs a quote found at its location and a reason.",
                 )
                 continue
-            closest = ClosestCall(quote=given["quote"], location=location, reason=given["reason"])
+            try:
+                closest = ClosestCall(
+                    quote=given["quote"], location=location, reason=given["reason"]
+                )
+            except ValidationError as error:
+                raise _Refused(
+                    "check", check_id, f"{key}: {check_id} cannot be recorded ({invalid(error)})."
+                ) from error
         if verdict == "pass" and check.default_fail and not given.get("evidence"):
             problem("check", check_id, f"{key}: {check_id} passes only with cited evidence.")
             continue
@@ -1565,23 +1617,28 @@ def _record_item(
                 "check", check_id, f"{key}: {check_id} verdict must be pass, fail or uncertain."
             )
             continue
-        verdicts[check_id] = Verdict(
-            verdict=verdict,
-            method=str(given.get("method") or "read"),
-            round=number,
-            provenance=provenance,
-            fingerprint=covered(item, covers, check.id),
-            covers=covers,
-            version=check.version,
-            finding_ids=tuple(
-                finding.id
-                for finding in reported
-                if verdict == "fail" and check_id in (finding.check, *finding.also)
-            ),
-            closest=closest,
-            evidence=given.get("evidence"),
-            missing=given.get("missing") if verdict == "uncertain" else None,
-        )
+        try:
+            verdicts[check_id] = Verdict(
+                verdict=verdict,
+                method=str(given.get("method") or "read"),
+                round=number,
+                provenance=provenance,
+                fingerprint=covered(item, covers, check.id),
+                covers=covers,
+                version=check.version,
+                finding_ids=tuple(
+                    finding.id
+                    for finding in reported
+                    if verdict == "fail" and check_id in (finding.check, *finding.also)
+                ),
+                closest=closest,
+                evidence=given.get("evidence"),
+                missing=given.get("missing") if verdict == "uncertain" else None,
+            )
+        except ValidationError as error:
+            raise _Refused(
+                "check", check_id, f"{key}: {check_id} cannot be recorded ({invalid(error)})."
+            ) from error
     resolved = 0
     verifying = {finding["id"] for finding in asked["verify"]}
     for check in verify_answers(answer):
@@ -1674,7 +1731,7 @@ def _record_item(
                 problem(
                     "visual",
                     str(visual.get("visual", "")),
-                    f"{key}: visual scores invalid ({error.errors()[0]['msg']}).",
+                    f"{key}: visual scores invalid ({invalid(error)}).",
                 )
                 continue
             if reviewed.visual not in asked["visuals"]:

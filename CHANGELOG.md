@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+Fixes from the first review rounds run on 0.30.0.
+
+- Accept `\det`, `\gcd`, `\Pr`, `\liminf` and `\limsup` in formulas; their MathML
+  was refused in lessons and in checker findings alike.
+- `review run-checker` asks the checker to repair a finding or verdict whose text the
+  app refuses, naming the field, instead of ending the run with "this answer's shape
+  cannot be recorded". The item still records nothing until it is repaired.
+- A checker's repair in another shape ends the run with a clear message instead of a
+  `TypeError`.
+- Name the unknown blocks in a `covers` list and the expected `blocks:KEY` form; a
+  blank note on a visual scored 3 throughout counts as no note.
+
 ## 0.30.0 — 2026-12-04
 
 Fixes from a review of three real course runs (Real-Time Systems, Quantum Computing,
