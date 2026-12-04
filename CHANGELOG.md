@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.30.1 — 2026-12-04
+
 Fixes from the first review rounds run on 0.30.0.
 
 - Accept `\det`, `\gcd`, `\Pr`, `\liminf` and `\limsup` in formulas; their MathML
