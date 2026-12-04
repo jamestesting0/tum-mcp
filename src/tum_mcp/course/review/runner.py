@@ -272,12 +272,13 @@ def merge_answers(original: dict, repair: dict) -> dict:
         item = items[key]
         # A repair that gives a field replaces a malformed one; a field it leaves out stays
         # as given, so recording refuses the answer again instead of dropping what it held.
+        # A malformed repair ends the run.
         for field, kind in (("checks", dict), ("findings", list)):
-            given = correction.get(field, kind())
+            if not isinstance(correction.get(field, kind()), kind):
+                # 0.29.1 failed on a malformed repair before saving anything.
+                raise CampusError(Code.INVALID_RESPONSE, f"The repaired {field} are malformed.")
             if field in correction and not isinstance(item.get(field, kind()), kind):
                 item[field] = kind()
-            if not isinstance(given, kind):
-                item[field] = given
         if isinstance(item.setdefault("checks", {}), dict):
             item["checks"].update(correction.get("checks", {}))
         for field, identity in (("verify", "finding"), ("flags", "key"), ("visuals", "visual")):

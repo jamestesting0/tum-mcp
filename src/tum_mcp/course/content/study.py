@@ -1545,6 +1545,15 @@ class NumericCheck(Frozen):
     unit: Text | None = None
     feedback: Text
 
+    @field_validator("answer", mode="before")
+    @classmethod
+    def exact(cls, value: object) -> object:
+        # Practice compares the typed digits with the answer's, so a whole number a double
+        # cannot hold would be stored, and checked, as another number.
+        if isinstance(value, int) and not isinstance(value, bool) and float(value) != value:
+            raise ValueError("A numeric answer must be a number a double holds exactly.")
+        return value
+
 
 class Question(Frozen):
     """One stand-alone question on what the lesson taught: its blocks show the situation (graph,

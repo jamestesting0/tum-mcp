@@ -21,9 +21,11 @@ export function divergence(first, second) {
 function stageView(stage, renderBody, steps, runs = [steps]) {
   switch (stage.kind) {
     case 'diagram': {
-      // A value that only repeats the node's label is not written twice under it.
-      const labels = new Map(stage.nodes.map(item => [item.key, item.label]));
-      const valueOf = (step, key) => { const value = step.node_values?.[key]; return value === labels.get(key) ? undefined : value; };
+      // A node whose every value only repeats its label is not written twice; a value that
+      // changes is shown at every step, also where it equals the label.
+      const repeats = new Set(stage.nodes.filter(item => steps.some(step => step.node_values?.[item.key] !== undefined)
+        && steps.every(step => [undefined, item.label].includes(step.node_values?.[item.key]))).map(item => item.key));
+      const valueOf = (step, key) => repeats.has(key) ? undefined : step.node_values?.[key];
       // Every value a node shows in any step, so the layout leaves room for the widest.
       const values = Object.fromEntries(stage.nodes.map(item => [item.key, steps.map(step => valueOf(step, item.key)).filter(Boolean)]));
       const { graph, groups } = drawGraph(stage, plainText(stage.description), values);

@@ -958,6 +958,25 @@ def test_a_tree_node_whose_value_repeats_its_label_shows_it_once(
             expect(page.locator('[data-node-key="a"] .node-value')).to_have_text("f = 2")
             expect(page.locator('[data-node-key="r"] .node-value')).to_have_count(0)
             expect(page.locator('[data-node-key="r"]')).to_have_text("start")
+            # Gate review: a value that changes is shown at every step, also where it equals
+            # the label, as 0.29.1 shows it; a node labelled 0 counts 1, then 0.
+            page.evaluate(
+                """async () => {
+                    const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+                    const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
+                        nodes: [{ key: 'r', label: '0' }, { key: 'a', label: 'T1' }],
+                        edges: [{ start: 'r', end: 'a', directed: true }] };
+                    const step = values => ({ action: 'Count.', why: 'Each visit counts.',
+                        active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
+                        node_values: values });
+                    const walk = renderWalkthrough({ stage, steps: [step({ r: '1' }),
+                        step({ r: '0' })] }, () => null);
+                    document.querySelector('main').replaceChildren(walk);
+                }"""
+            )
+            expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("1")
+            page.get_by_role("button", name="Next step", exact=True).click()
+            expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("0")
     finally:
         server.shutdown()
         worker.join(timeout=3)

@@ -353,3 +353,17 @@ def test_derivations_align_lines_label_results_and_walk_through_with_visuals() -
                 "groups": [{"lines": [{"latex": r"\frac{1}"}]}],
             }
         )
+
+
+def test_a_numeric_answer_a_double_cannot_hold_is_refused() -> None:
+    # Gate review: 9007199254740993 was stored as 9007199254740992, so Practice marked the
+    # authored digits wrong and the rounded number right.
+    path = files("tum_mcp") / "bundled/course_app/example/content.json"
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": 9007199254740993, "feedback": "Count."}
+    with pytest.raises(ValidationError, match="double holds exactly"):
+        StudyContent.model_validate(content)
+    question["answer"]["answer"] = 9007199254740992
+    assert StudyContent.model_validate(content).units[0].questions[0].answer

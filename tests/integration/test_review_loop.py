@@ -2131,3 +2131,30 @@ def test_a_repair_that_leaves_a_malformed_field_out_records_nothing(
         runner.run(project, packet["id"], "codex")
     assert not loop.load(project).record(first["item"]).checks
     assert packet["id"] in loop.status(project)["pending_packets"]
+
+
+def test_a_malformed_repair_ends_the_run_without_saving(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: a repair with malformed findings replaced the original's valid finding,
+    # and a later repair emptied them, so a partial answer was saved without it. 0.29.1
+    # failed on the malformed repair and saved nothing.
+    from tum_mcp.course.review import runner
+
+    loop.start(project, workspaces=("study",))
+    packet = next(
+        p for p in packets(project, loop.next_round(project)) if p["profile"] == "study-unit"
+    )
+    complete = answer(packet)
+    first = complete["items"][0]
+    missing = next(iter(first["checks"]))
+    verdict = first["checks"].pop(missing)
+    malformed = {"items": [{"item": first["item"], "checks": {missing: verdict}}]}
+    malformed["items"][0]["findings"] = {"bad": True}
+    emptied = {"items": [{"item": first["item"], "findings": []}]}
+    replies = iter((complete, malformed, emptied))
+    monkeypatch.setattr(runner, "_ask", lambda *args: next(replies))
+
+    with pytest.raises(CampusError, match="repaired findings are malformed"):
+        runner.run(project, packet["id"], "codex")
+    assert not loop.load(project).record(first["item"]).checks

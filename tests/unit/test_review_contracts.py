@@ -7,6 +7,7 @@ import pytest
 from tum_mcp.course.review import loop, registry, runner
 from tum_mcp.course.review.items import ReviewItem
 from tum_mcp.course.review.ledger import Verdict
+from tum_mcp.errors import CampusError
 
 
 @pytest.mark.parametrize("check", registry.checks().values(), ids=list(registry.checks()))
@@ -83,3 +84,9 @@ def test_a_repair_that_leaves_a_malformed_field_out_keeps_it_for_refusal() -> No
     (merged,) = runner.merge_answers(original, repair)["items"]
     assert merged["findings"] == {}
     assert merged["checks"] == {"clarity.one_reading": {}}
+
+
+def test_a_malformed_repair_is_not_merged() -> None:
+    original = {"packet": "p", "items": [{"item": "study/a", "checks": {}, "findings": []}]}
+    with pytest.raises(CampusError, match="malformed"):
+        runner.merge_answers(original, {"items": [{"item": "study/a", "findings": {}}]})
