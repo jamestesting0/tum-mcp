@@ -5,7 +5,6 @@ import pytest
 from httpx2 import Client as RealClient
 from moodle_semester_fixture import MoodleSite, moodle_site
 
-from tum_mcp.moodle import auth
 from tum_mcp.moodle.auth import Cookie, Session, SessionStore
 from tum_mcp.moodle.config import Paths
 from tum_mcp.moodle.errors import MoodleError
@@ -22,9 +21,6 @@ def test_refresh_sends_nothing_with_a_sign_in_that_replaced_its_own(
     # were fetched with the replacement session's cookies and stored in the library.
     service = Service()
     store = SessionStore(Paths.default())
-    # The sign-in happens on the thread holding the request lock, so logout cannot take that
-    # lock and invalidates the session anyway, like a logout whose wait for it ran out.
-    monkeypatch.setattr(auth, "LOGOUT_REQUEST_WAIT", 0.05)
     sent: list[str] = []
     signed_in_again: list[bool] = []
     domain = "www.moodle.tum.de"

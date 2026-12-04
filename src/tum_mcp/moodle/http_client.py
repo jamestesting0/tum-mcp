@@ -160,9 +160,7 @@ class MoodleHTTP:
                         for c in client.cookies.jar
                         if c.domain.lstrip(".") in {"moodle.tum.de", "www.moodle.tum.de"}
                     ]
-                    self.store.save(
-                        session.model_copy(update={"cookies": updated}), cookie_update=True
-                    )
+                    self.store.save(session.model_copy(update={"cookies": updated}))
                     return result
         except Timeout:
             raise MoodleError(
