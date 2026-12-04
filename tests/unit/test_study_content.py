@@ -355,15 +355,32 @@ def test_derivations_align_lines_label_results_and_walk_through_with_visuals() -
         )
 
 
-def test_a_numeric_answer_a_double_cannot_hold_is_refused() -> None:
-    # Gate review: 9007199254740993 was stored as 9007199254740992, so Practice marked the
-    # authored digits wrong and the rounded number right.
+@pytest.mark.parametrize(
+    "answer",
+    [9007199254740993, 9007199254740993.0, 2**60, 0.1234567890123456],
+    ids=["above-2-53", "above-2-53-written-as-decimal", "2-60", "16-digits"],
+)
+def test_a_practice_answer_holds_at_most_15_significant_digits(answer: float) -> None:
+    # Gate review: the app stores the answer as a double and compares the typed digits with
+    # its digits, so 9007199254740993 became 9007199254740992 and the exact digits of 2^60
+    # were marked wrong. Up to 15 significant digits a decimal survives the double.
     path = files("tum_mcp") / "bundled/course_app/example/content.json"
     content = json.loads(path.read_bytes())
     question = content["units"][0]["questions"][0]
     del question["options"], question["correct"]
-    question["answer"] = {"kind": "numeric", "answer": 9007199254740993, "feedback": "Count."}
-    with pytest.raises(ValidationError, match="double holds exactly"):
+    question["answer"] = {"kind": "numeric", "answer": answer, "feedback": "Count."}
+    with pytest.raises(ValidationError, match="15 significant digits"):
         StudyContent.model_validate(content)
-    question["answer"]["answer"] = 9007199254740992
+    question["answer"]["answer"] = 123456789012345
     assert StudyContent.model_validate(content).units[0].questions[0].answer
+    question["answer"]["answer"] = 10**309
+    with pytest.raises(ValidationError, match="valid number"):
+        StudyContent.model_validate(content)
+
+
+def test_an_exercise_numeric_check_keeps_any_answer_0_29_1_took() -> None:
+    # Gate review: the digit limit is Practice's; a saved exercise check is read as before.
+    from tum_mcp.course.content.responses import NumericCheck
+
+    check = {"kind": "numeric", "answer": 9007199254740993, "feedback": "Count."}
+    assert NumericCheck.model_validate(check).answer == 9007199254740992

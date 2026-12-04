@@ -82,7 +82,8 @@ iteration count), the value the student works out is often better evidence than 
 choice among values: four printed results let a student check candidates or eliminate
 by magnitude instead of computing. Give such a question a numeric `answer` in place of
 `options` and `correct`. Practice accepts exactly that number, typed with a point for
-decimals, so state the rounding and the unit in the prompt; the unit field is shown
+decimals, so state the rounding and the unit in the prompt; the answer has at most 15
+significant digits; the unit field is shown
 beside the input. Its `feedback` names the usual slip and is shown after a wrong value. Keep options where the decision
 itself is the point (which method, which rule applies, which state comes next).
 

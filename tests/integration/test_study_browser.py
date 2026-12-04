@@ -977,6 +977,24 @@ def test_a_tree_node_whose_value_repeats_its_label_shows_it_once(
             expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("1")
             page.get_by_role("button", name="Next step", exact=True).click()
             expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("0")
+            # A value set from step 2 that equals the label is shown there.
+            page.evaluate(
+                """async () => {
+                    const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+                    const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
+                        nodes: [{ key: 'r', label: 'A' }, { key: 'a', label: 'T1' }],
+                        edges: [{ start: 'r', end: 'a', directed: true }] };
+                    const step = values => ({ action: 'Assign.', why: 'It is set now.',
+                        active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
+                        node_values: values });
+                    const walk = renderWalkthrough({ stage, steps: [step({}),
+                        step({ r: 'A' })] }, () => null);
+                    document.querySelector('main').replaceChildren(walk);
+                }"""
+            )
+            expect(page.locator('[data-node-key="r"] .node-value')).to_have_count(0)
+            page.get_by_role("button", name="Next step", exact=True).click()
+            expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("A")
     finally:
         server.shutdown()
         worker.join(timeout=3)

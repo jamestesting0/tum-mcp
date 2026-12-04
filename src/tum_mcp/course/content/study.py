@@ -1545,14 +1545,8 @@ class NumericCheck(Frozen):
     unit: Text | None = None
     feedback: Text
 
-    @field_validator("answer", mode="before")
-    @classmethod
-    def exact(cls, value: object) -> object:
-        # Practice compares the typed digits with the answer's, so a whole number a double
-        # cannot hold would be stored, and checked, as another number.
-        if isinstance(value, int) and not isinstance(value, bool) and float(value) != value:
-            raise ValueError("A numeric answer must be a number a double holds exactly.")
-        return value
+
+PRACTICE_DIGITS = 15
 
 
 class Question(Frozen):
@@ -1576,6 +1570,23 @@ class Question(Frozen):
     explanation: Text
     hint: Text | None = None
     sources: tuple[Key, ...] = Field(min_length=1)
+
+    @field_validator("answer", mode="before")
+    @classmethod
+    def held_exactly(cls, value: object) -> object:
+        # Practice compares the typed digits with the answer's. Up to 15 significant digits a
+        # decimal survives the double the app stores it as; more could turn into another
+        # number. Counted on the authored value, never converted, so no size overflows.
+        number = value.get("answer") if isinstance(value, dict) else None
+        if isinstance(number, (int, float)) and not isinstance(number, bool):
+            text = str(abs(number)) if isinstance(number, int) else repr(abs(number))
+            digits = text.lower().split("e")[0].replace(".", "").strip("0")
+            if len(digits) > PRACTICE_DIGITS:
+                raise ValueError(
+                    f"A practice answer has at most {PRACTICE_DIGITS} significant digits; "
+                    "round it and state the rounding in the prompt."
+                )
+        return value
 
     @model_validator(mode="after")
     def choices(self) -> "Question":
