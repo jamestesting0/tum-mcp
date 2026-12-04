@@ -204,12 +204,15 @@ export function formulaParts(latex) {
 // part did; otherwise (a ~ or \ space at the cut, an infix \over, a cut KaTeX rejects) it
 // stays whole.
 const STYLE_SWITCH = /\\(?:rm|bf|it|sf|tt|cal|mit|frak|bold|displaystyle|textstyle|scriptstyle|scriptscriptstyle|tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge|color|rmfamily|bfseries|itshape|sffamily|ttfamily|mdseries|upshape|normalfont)(?![A-Za-z])/;
-function relationPieces(latex, readsAlike) {
+// A declared symbol (`marks`, as symbolMarks finds them) stays whole: a cut inside one, such as
+// the \quad of a vector [a \quad b], would take its meaning's click target away.
+function relationPieces(latex, readsAlike, marks = []) {
   const bounds = []; let depth = 0, after = 0;
   for (const { 0: token, index } of latex.matchAll(/\\(?:[A-Za-z]+|.)|./gs)) {
     if (/^(?:\{|\\left|\\begin)$/.test(token)) depth++;
     else if (/^(?:\}|\\right|\\end)$/.test(token)) depth--;
     if (depth || index < after || !/^\\q?quad$/.test(token)) continue;
+    if (marks.some(([start, end]) => index > start && index < end)) continue;
     const space = latex.slice(index).match(SPACING)[0];
     bounds.push({ at: index, end: index + space.length, gap: /qquad/.test(space) ? 'qquad' : 'quad' });
     after = index + space.length;
@@ -319,7 +322,7 @@ export function texElement(latex, { display = false, mathml = null, symbols = nu
         return part.textContent;
       };
       const readsAlike = (whole, pieces) => { try { return read(whole) === pieces.map(read).join(''); } catch { return false; } };
-      const pieces = display && relationPieces(latex, readsAlike);
+      const pieces = display && relationPieces(latex, readsAlike, symbols?.length ? symbolMarks(latex, symbols) : []);
       if (pieces) appendRelations(span, katex, pieces, display, symbols, seen);
       else for (const part of display ? formulaParts(latex) : [{ latex, gap: null }]) {
         span.append(typeset(katex, part.latex, display, symbols, seen));

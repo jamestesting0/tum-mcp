@@ -270,11 +270,16 @@ def merge_answers(original: dict, repair: dict) -> dict:
             items[key] = correction
             continue
         item = items[key]
-        # A repair replaces a malformed original instead of merging into it.
-        for field, empty in (("checks", {}), ("findings", [])):
-            if not isinstance(item.get(field, empty), type(empty)):
-                item[field] = empty
-        item.setdefault("checks", {}).update(correction.get("checks", {}))
+        # A repair that gives a field replaces a malformed one; a field it leaves out stays
+        # as given, so recording refuses the answer again instead of dropping what it held.
+        for field, kind in (("checks", dict), ("findings", list)):
+            given = correction.get(field, kind())
+            if field in correction and not isinstance(item.get(field, kind()), kind):
+                item[field] = kind()
+            if not isinstance(given, kind):
+                item[field] = given
+        if isinstance(item.setdefault("checks", {}), dict):
+            item["checks"].update(correction.get("checks", {}))
         for field, identity in (("verify", "finding"), ("flags", "key"), ("visuals", "visual")):
             entries = item.setdefault(field, [])
             for changed in correction.get(field, []):
@@ -287,7 +292,7 @@ def merge_answers(original: dict, repair: dict) -> dict:
                 else:
                     entries[existing] = changed
         findings = item.setdefault("findings", [])
-        for changed in correction.get("findings", []):
+        for changed in correction.get("findings", []) if isinstance(findings, list) else ():
             changed = dict(changed)
             index = changed.pop("_index", None)
             if index is None:

@@ -1061,3 +1061,27 @@ def test_a_negative_numeric_answer_can_be_typed_and_a_decimal_comma_is_explained
     finally:
         server.shutdown()
         worker.join(timeout=3)
+
+
+def test_a_numeric_answer_of_zero_accepts_only_a_typed_zero(
+    course_browser: Browser, project: Path
+) -> None:
+    # Gate review: "1e-325" is too small for a double and read as 0, so it was marked right
+    # against an answer of 0.
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context() as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            page.locator("[data-block-index]").first.wait_for()
+            judged = page.evaluate(
+                """async typed => {
+                const { valueRight } = await import('./runtime/study/question-review.mjs');
+                return typed.map(value => valueRight({ answer: 0 }, value));
+            }""",
+                ["0", "0.000", "-0", "0e5", "1e-325", "0.1"],
+            )
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    assert judged == [True, True, True, True, False, False]

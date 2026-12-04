@@ -2098,3 +2098,31 @@ def test_a_later_round_keeps_the_passages_an_earlier_packet_names(project: Path)
     path.write_text(json.dumps(document))
     loop.next_round(project)
     assert read_packet(project, first) == before
+
+
+def test_a_repair_that_leaves_a_malformed_field_out_records_nothing(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gate review: a repair that fixed only the malformed verdict left out the malformed
+    # findings; the merge filled them in empty, so the answer was recorded and the reported
+    # defect dropped. 0.29.1 saved nothing of such an answer and kept the packet pending.
+    from tum_mcp.course.review import runner
+
+    loop.start(project, workspaces=("study",))
+    packet = next(
+        p for p in packets(project, loop.next_round(project)) if p["profile"] == "study-unit"
+    )
+    complete = answer(packet)
+    first = complete["items"][0]
+    check = next(iter(first["checks"]))
+    verdict = first["checks"][check]
+    first["checks"][check] = []
+    first["findings"] = {"check": check, "why": "The trace has no inputs.", "fix": "Show them."}
+    repair = {"items": [{"item": first["item"], "checks": {check: verdict}}]}
+    replies = iter((complete, repair, repair))
+    monkeypatch.setattr(runner, "_ask", lambda *args: next(replies))
+
+    with pytest.raises(CampusError, match="findings must be a list"):
+        runner.run(project, packet["id"], "codex")
+    assert not loop.load(project).record(first["item"]).checks
+    assert packet["id"] in loop.status(project)["pending_packets"]

@@ -493,3 +493,24 @@ def test_a_style_switch_is_never_cut_from_the_rest_of_its_group(
         )
     for split, whole in styled:
         assert split == whole
+
+
+def test_a_declared_symbol_holding_a_quad_stays_one_click_target(
+    course_browser: Browser, example_url: str
+) -> None:
+    # Gate review: grouping relations cut the vector [a \quad b] at its \quad, so the symbol
+    # declared for it lost the element that opens its meaning on a click.
+    with course_browser.new_page() as page:
+        page.goto(example_url + "#study/components/content")
+        expect(page.locator(".tex-equation .katex").first).to_be_visible()
+        marked = page.evaluate(
+            """async () => {
+              // A derivation marks its declared symbols, as derivation.mjs does.
+              const { texElement } = await import('./runtime/reading/mathml.mjs');
+              const box = texElement(String.raw`v = [a \\quad b], \\qquad w = c`,
+                  { display: true, symbols: [String.raw`[a \\quad b]`] });
+              document.querySelector('.reading-material').prepend(box);
+              return [...box.querySelectorAll('[data-v]')].map(item => item.textContent);
+            }"""
+        )
+    assert any("a" in text and "b" in text for text in marked), marked

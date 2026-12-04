@@ -12,7 +12,9 @@ import { numeric } from '../exercises/graph-response.mjs';
 // "1,000" could mean either 1 or 1000.
 const plain = typed => (typed ?? '').replaceAll('\u2212', '-');
 export const valueTyped = typed => numeric(plain(typed));
-export const valueRight = (check, typed) => valueTyped(typed) && Number(plain(typed)) === check.answer;
+// A typed value too small for a double reads as 0; only digits that are all zero mean 0.
+const exactly = text => Number(text) !== 0 || !/[1-9]/.test(text.split(/e/i)[0]) ? Number(text) : NaN;
+export const valueRight = (check, typed) => valueTyped(typed) && exactly(plain(typed)) === check.answer;
 export const valueText = check => `${check.answer}${check.unit ? ` ${check.unit}` : ''}`;
 
 export function reviewQuestion(context) {
