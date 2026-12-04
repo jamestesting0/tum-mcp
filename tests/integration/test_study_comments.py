@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from documents import content_file
@@ -8,7 +9,13 @@ from study_comments_data import operation
 from typer.testing import CliRunner
 
 from tum_mcp.cli import app
-from tum_mcp.course.app.comment_models import Anchor, Create, Delete, Edit, SetStatus
+from tum_mcp.course.app.comment_models import (
+    Anchor,
+    Create,
+    Delete,
+    Edit,
+    SetStatus,
+)
 from tum_mcp.course.app.comments import change_comment, read_comments
 from tum_mcp.errors import CampusError, Code
 
@@ -197,6 +204,187 @@ def test_activity_targets_remain_filterable_and_legacy_content_notes_load(projec
     assert read_comments(project)["comments"][1]["anchor"]["view"] == "content"
     assert raw.read_bytes() == before
     assert saved["comments"][0]["anchor"]["view"] == "practice"
+
+
+# The anchor fields the released 0.29.1 app reads. It forbids any other key and then rejects
+# the whole comments file, so a field this build writes beyond these breaks a rollback.
+RELEASED_ANCHOR_FIELDS = {
+    "Anchor": {
+        "view",
+        "unit_key",
+        "unit_revision",
+        "block_index",
+        "block_title",
+        "item_key",
+        "field",
+        "quote",
+        "prefix",
+        "suffix",
+    },
+    "ExploreAnchor": {
+        "view",
+        "unit_key",
+        "item_key",
+        "block_key",
+        "semantic_revision",
+        "quote",
+        "prefix",
+        "suffix",
+    },
+    "ExerciseAnchor": {
+        "workspace",
+        "view",
+        "set_key",
+        "exercise_key",
+        "exercise_revision",
+        "step_key",
+        "field",
+        "block_title",
+        "quote",
+        "prefix",
+        "suffix",
+    },
+    "ExamAnchor": {
+        "workspace",
+        "view",
+        "item_key",
+        "item_revision",
+        "field",
+        "block_title",
+        "quote",
+        "prefix",
+        "suffix",
+    },
+    "LectureAnchor": {
+        "view",
+        "lecture_key",
+        "section_key",
+        "semantic_revision",
+        "quote",
+        "prefix",
+        "suffix",
+    },
+}
+
+
+def test_comments_written_now_stay_readable_by_the_released_app(project: Path) -> None:
+    from tum_mcp.course.app import comment_models
+
+    first = operation(project)
+    saved = change_comment(project, first)
+    edit = Edit(
+        op="edit",
+        id=first.id,
+        course_identity=first.course_identity,
+        expected_revision=saved["revision"],
+        text="A rewritten note",
+    )
+    change_comment(project, edit)
+    document = json.loads((project / ".tum-mcp/comments.json").read_bytes())
+    [written] = document["comments"]
+    assert set(written["anchor"]) <= RELEASED_ANCHOR_FIELDS["Anchor"]
+    # Every anchor is written with all its fields, so each kind must have only released ones.
+    for name, fields in RELEASED_ANCHOR_FIELDS.items():
+        assert set(getattr(comment_models, name).model_fields) == fields, name
+
+
+def test_anchor_versions_from_the_development_build_load_and_are_not_written_back(
+    project: Path,
+) -> None:
+    # Gate review: a build between 0.29.1 and this one saved "version": 1 or 2 on section,
+    # exercise and exam anchors, and a file holding one could no longer be read at all.
+    first = operation(project)
+    saved = change_comment(project, first)
+    raw = project / ".tum-mcp/comments.json"
+    document = json.loads(raw.read_bytes())
+    [content] = document["comments"]
+    revision = content["anchor"]["unit_revision"]
+    exercise = {
+        "workspace": "exercises",
+        "view": "exercises",
+        "set_key": "week-1",
+        "exercise_key": "bound",
+        "exercise_revision": revision,
+        "field": "statement",
+        "block_title": "Exercise 1",
+        "quote": "Compute the bound.",
+        "version": 2,
+    }
+    exam = {
+        "workspace": "exam",
+        "view": "exam",
+        "item_key": "pattern:bound",
+        "item_revision": revision,
+        "field": "method",
+        "block_title": "Bounds",
+        "quote": "Compute the bound.",
+        "version": 1,
+    }
+    content["anchor"]["version"] = 2
+    for anchor in (exercise, exam):
+        document["comments"].append(content | {"id": str(uuid4()), "anchor": anchor})
+    raw.write_text(json.dumps(document), encoding="utf-8")
+
+    loaded = read_comments(project)
+    assert [set(item["anchor"]) & {"version"} for item in loaded["comments"]] == [set()] * 3
+    assert loaded["revision"] != saved["revision"]  # the revision still names the file as saved
+    change_comment(
+        project,
+        Edit(
+            op="edit",
+            id=first.id,
+            course_identity=first.course_identity,
+            expected_revision=loaded["revision"],
+            text="A rewritten note",
+        ),
+    )
+    released = {
+        "content": RELEASED_ANCHOR_FIELDS["Anchor"],
+        "exercises": RELEASED_ANCHOR_FIELDS["ExerciseAnchor"],
+        "exam": RELEASED_ANCHOR_FIELDS["ExamAnchor"],
+    }
+    rewritten = json.loads(raw.read_bytes())["comments"]
+    assert [item["anchor"]["view"] for item in rewritten] == ["content", "exercises", "exam"]
+    for item in rewritten:
+        assert set(item["anchor"]) <= released[item["anchor"]["view"]]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"version": 3},
+        {"version": True},
+        {"version": "2"},
+        {"revision": 2},
+        # Release gate: a damaged view raised TypeError before validation could report it.
+        {"view": ["content"], "version": 2},
+    ],
+    ids=["unknown-version", "boolean", "text", "other-field", "array-view"],
+)
+def test_only_the_known_anchor_version_is_ignored(project: Path, extra: dict[str, object]) -> None:
+    change_comment(project, operation(project))
+    raw = project / ".tum-mcp/comments.json"
+    document = json.loads(raw.read_bytes())
+    document["comments"][0]["anchor"] |= extra
+    raw.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(CampusError) as caught:
+        read_comments(project)
+    assert caught.value.code == Code.INVALID_RESPONSE
+
+
+def test_a_deeply_nested_comment_file_is_reported_invalid(project: Path) -> None:
+    # Release gate review: the legacy-version migration parsed the file itself and let
+    # RecursionError escape, so the usual invalid-file error was never returned.
+    change_comment(project, operation(project))
+    raw = project / ".tum-mcp/comments.json"
+    document = json.loads(raw.read_bytes())
+    saved = json.dumps(document)
+    nested = saved.replace('"comments": [', '"comments": [' + "[" * 20_000 + "]" * 20_000 + ", ", 1)
+    assert nested != saved
+    raw.write_text(nested, encoding="utf-8")
+    with pytest.raises(CampusError) as caught:
+        read_comments(project)
+    assert caught.value.code == Code.INVALID_RESPONSE
 
 
 def test_explore_comment_targets_reject_stale_content_and_keep_schema_version(

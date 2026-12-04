@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+Fixes from a review of three real course runs (Real-Time Systems, Quantum Computing,
+Fundamentals of AI).
+
+- Keep the private learning record off unless the student asks for it. `study init`
+  no longer requires `--learner` and records the record as off by default; setup no
+  longer asks about it. An existing choice is kept by later `init` and `sync`.
+- Report a definition whose title differs from its term (`definition_title_unshown`):
+  Study shows only the term, and the scheduling lesson had lost 4 of its 10 headings
+  this way. Put a section's title on the text block that opens it.
+- Show math in a Contents entry once instead of twice.
+- Show a tree node's value once when it repeats the label at every step; label two
+  recordings of one day as Part 1 and Part 2; keep the body line height in a wrapped
+  highlight step title.
+- Practice questions can ask for a value: a question takes a numeric `answer` instead of
+  options. Practice and Revision check the typed number, explain text that is not a
+  number, and keep whether it was right in the browser's progress, as for options.
+- `study report` flags a walkthrough of 5 or more steps whose inputs are not on screen
+  before step 1 (`trace_without_inputs`), a lesson with fewer than 30 words of teaching
+  text per stated minute (`thin_for_minutes`) or over 90 minutes (`long_lesson`), and an
+  exercise guide step without a check (`step_without_check`). A files block's solved code
+  and bare part labels are no longer flagged as untypeset math; every other check still
+  reads them.
+- Make review packets readable by a checker: each item's passages also go once into a
+  text file beside the packets, one per line, named in the packet's `passage_file`.
+  Checkers are told which tools they have.
+- Name the reason when a checker answer has a shape recording cannot read, instead of
+  failing with an internal error; as before, nothing of it is saved.
+- Queue concurrent Moodle requests instead of reporting `OFFLINE` after 60 s of waiting
+  for the request lock; a request's 60 s limit starts once it runs, and a queue longer
+  than 10 minutes is reported as rate limited.
+
 ## 0.29.1 — 2026-12-01
 
 - `study visuals` no longer stops with `Cannot read properties of undefined` on an

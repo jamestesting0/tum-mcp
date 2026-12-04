@@ -15,7 +15,10 @@ exercise step of the course in the browser, where text revealed only on interact
 
 1. Practice questions: answer before Check. Pick a wrong option first; its
    feedback must name the mistake that leads there. The hint recalls the idea without
-   naming the option. Then expand the explanation of every other option.
+   naming the option. Then expand the explanation of every other option. For a numeric
+   question, type a wrong value first: its feedback must name the usual slip, and the
+   correct value with its unit must match the rounding the prompt states. Type a
+   non-number once; the app refuses it without scoring.
 2. Traces: step through every frame. Each caption says why its step happens, and the
    state rows change exactly as the caption says.
 3. Exercise steps: attempt the step before opening hints, then inspect the useful hint

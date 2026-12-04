@@ -43,11 +43,16 @@ scores.
 2. **Each round.**
    1. `tum-mcp review next PROJECT` writes bounded packets per profile under
       `.tum-mcp/review/packets/`. Each holds its checks with a pass and a fail example,
-      the items with their passages and block ids, the report flags, the answer key's
+      the items with their block ids, the report flags, the answer key's
       result, the digests of the cited sources, the findings to verify and the findings
-      already rejected with their reasons. An oversized item is split into batches of
-      checks, visuals, fixes and rulings. Each retains the full passages, outline, sources
-      and captures; every batch must be recorded before its scores are current.
+      already rejected with their reasons. Each item lists its `passages`, and its
+      `passage_file` holds the same ones, one per line: its path, a tab, the text, each
+      escaped as in a JSON string. A checker reads that file a page of lines at a time and finds a passage by searching it;
+      a concept's `example_block` holds the block itself. A `run-checker` session for Claude may use only Read, Grep and Glob; a Codex
+      session gets a read-only shell. An oversized
+      item is split into batches of checks, visuals, fixes and rulings. Each points at the same passage file and keeps
+      the outline, sources and captures; every batch must be recorded before its scores
+      are current.
       The weakness is partial review presented as complete. Splitting a packet changes
       its workload, not its context or the checks required for a pass.
       For items that need visual scores,
@@ -149,7 +154,8 @@ scores.
       `tum-mcp review verify PROJECT` in the open round. Give its packets to fresh
       checkers and record every batch. For items marked `full_item`, judge the assigned
       checks on the entire new item and its cited sources. For other items, judge the
-      changed blocks and how they fit their surroundings. Read each changed block
+      changed blocks and how they fit their surroundings. A defect a change causes in
+      another block opens a finding there like any other. Read each changed block
       against its cited source pages and the reference selection. A finding demanding
       another worked example must name the missing understanding or decision the existing examples cannot show;
       otherwise it is not a defect. The weakness is repetition added without a teaching

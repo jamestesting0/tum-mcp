@@ -175,7 +175,7 @@ that link is provenance, not required research. No certified dictionary claim.
 ## Retrieval and assessment
 
 Cards test one recall item or discriminating comparison. Keep backs short and
-avoid clues. Follow [practice](practice.md) for multiple-choice questions.
+avoid clues. Follow [practice](practice.md) for practice questions, multiple choice or numeric.
 
 Audit objective → explanation → card/question → source. Work the example, trace or
 counterexample independently of the written answer. A schema pass cannot verify

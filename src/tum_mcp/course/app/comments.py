@@ -36,6 +36,32 @@ from tum_mcp.errors import CampusError, Code
 LIMIT = 2 * 1024 * 1024
 
 
+def _without_development_versions(before: bytes) -> bytes:
+    """The comment file without the "version" that a development build between 0.29.1 and
+    this one saved on section, exercise and exam anchors. 0.29.1 rejects that field, so it is
+    never written back; the anchor is otherwise read as saved. A file holding no such version,
+    or not readable as comments, is returned as it is, for validation to accept or report."""
+    try:
+        document = json.loads(before)
+        anchors = [comment["anchor"] for comment in document.get("comments", [])]
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return before
+    legacy = [
+        anchor
+        for anchor in anchors
+        if isinstance(anchor, dict)
+        and isinstance(view := anchor.get("view"), str)
+        and view in {"content", "flashcards", "practice", "exercises", "exam"}
+        and type(anchor.get("version")) is int
+        and anchor["version"] in {1, 2}
+    ]
+    if not legacy:
+        return before
+    for anchor in legacy:
+        del anchor["version"]
+    return json.dumps(document).encode()
+
+
 def _read(root: Path) -> tuple[Comments, bytes | None]:
     state = load_state(root)
     identity = digest(json.dumps([state.course.key, state.course.semester]).encode())
@@ -45,7 +71,7 @@ def _read(root: Path) -> tuple[Comments, bytes | None]:
     before = read_bytes(path)
     try:
         document = (
-            Comments.model_validate_json(before)
+            Comments.model_validate_json(_without_development_versions(before))
             if before is not None
             else Comments(course_identity=identity)
         )

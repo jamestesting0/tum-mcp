@@ -5,7 +5,11 @@ import { renderCommentedView } from '../comments/comments.mjs';
 import { nextStep } from '../shell/navigation.mjs';
 import { renderBlockBody } from '../reading/reading.mjs';
 
-const sorted = () => [...(data.lectures?.lectures || [])].sort((a, b) => b.recording.recorded_on.localeCompare(a.recording.recorded_on) || a.key.localeCompare(b.key));
+// Newest first. Recordings of one day follow their recording ids; a published site drops the
+// ids and numbers each day's recordings in that order instead.
+const recordedAt = lecture => lecture.recording.recording_id ?? lecture.recording.part;
+const sorted = () => [...(data.lectures?.lectures || [])].sort((a, b) => b.recording.recorded_on.localeCompare(a.recording.recorded_on)
+  || recordedAt(b) - recordedAt(a) || a.key.localeCompare(b.key));
 let lectures = sorted();
 // An Ask agent edit swaps the course data in place; the redraw that follows reads the new list.
 addEventListener('course-data', () => { lectures = sorted(); });
@@ -13,6 +17,11 @@ export const lectureLink = (lecture, highlight) => `#lectures/${encodeURICompone
 function date(value) {
   const day = new Date(value.length === 10 ? value + 'T12:00:00Z' : value);
   return Number.isFinite(day.getTime()) ? new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(day) : 'Date unavailable';
+}
+// Recordings of one day read as its parts, in the order they were recorded.
+function when(lecture) {
+  const day = lecture.recording.recorded_on, same = lectures.filter(item => item.recording.recorded_on === day);
+  return same.length < 2 ? date(day) : `${date(day)} · Part ${same.length - same.indexOf(lecture)}`;
 }
 export function clock(value) {
   const seconds = Math.floor(value), h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60;
@@ -36,7 +45,7 @@ export function lectureOutline(current = '') {
   const nav = node('nav', 'unit-list'); nav.setAttribute('aria-label', 'Lecture');
   for (const lecture of lectures) {
     const link = node('a', 'unit-link'); link.href = lectureLink(lecture);
-    link.append(node('span', 'small', date(lecture.recording.recorded_on)), studyText('span', 'unit-title', lecture.title));
+    link.append(node('span', 'small', when(lecture)), studyText('span', 'unit-title', lecture.title));
     if (lecture.key === current) link.setAttribute('aria-current', 'page');
     nav.append(link);
   }
@@ -191,7 +200,7 @@ export function renderLectures(hash) {
       if (item.notes.length) parts.push(`${item.notes.length} note${item.notes.length === 1 ? '' : 's'}`);
       if (item.highlights.length) parts.push(`${item.highlights.length} highlight${item.highlights.length === 1 ? '' : 's'}`, `${duration(watchTime(item))} of ${duration(item.recording.duration_s)}`);
       const count = parts.join(' · ') || 'No lecture additions';
-      const row = topicRow(lectureLink(item), item.title, [date(item.recording.recorded_on), item.summary, node('span', 'small lecture-count', count)]);
+      const row = topicRow(lectureLink(item), item.title, [when(item), item.summary, node('span', 'small lecture-count', count)]);
       const cover = item.highlights[0]?.thumbnail.asset || item.chapters?.find(chapter => chapter.slide_preview)?.slide_preview;
       if (cover) row.querySelector('a').prepend(previewImage(cover));
       list.append(row);
@@ -200,7 +209,7 @@ export function renderLectures(hash) {
     return { root, heading, title: 'Lecture' };
   }
   const heading = studyText('h1', '', lecture.title), header = node('div', 'unit-header');
-  header.append(node('p', 'eyebrow', date(lecture.recording.recorded_on)), heading, studyText('p', 'unit-summary', lecture.summary));
+  header.append(node('p', 'eyebrow', when(lecture)), heading, studyText('p', 'unit-summary', lecture.summary));
   // The Study topics that teach this lecture, so highlights and lessons lead to each other.
   const taught = data.units.filter(unit => (unit.lectures || []).includes(lecture.key));
   if (taught.length) {
@@ -229,7 +238,7 @@ export function renderLectures(hash) {
   if (!chapters.length && !lecture.notes.length && !lecture.highlights.length) root.append(node('p', 'small', 'No notes or highlights for this lecture.'));
   // The list shows the newest first; Next follows the course, from one lecture to the one after it.
   const following = lectures[lectures.indexOf(lecture) - 1];
-  if (following) root.append(nextStep({ href: lectureLink(following), title: following.title, detail: date(following.recording.recorded_on) }));
+  if (following) root.append(nextStep({ href: lectureLink(following), title: following.title, detail: when(following) }));
   const comments = renderCommentedView(lecture, 'lectures', root);
   return { root: comments.root, heading, title: lecture.title, current: lecture.key, lecture };
 }

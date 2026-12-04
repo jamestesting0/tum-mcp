@@ -175,8 +175,9 @@ have a Wrap lines toggle. Every unit has:
   domains) beside the drawing, marking what changed.
 - Flashcards for recall. On a keyboard, arrows move, Space flips and 1/2 rate a card.
 - Practice questions with options in a stable shuffled order, an optional hint and
-  feedback for every option. A question about a situation shows it (a graph, a
-  drawing, a table, a formula) beside the question and states each fact once.
+  feedback for every option, or a computed value the student types and checks. A
+  question about a situation shows it (a graph, a drawing, a table, a formula) beside
+  the question and states each fact once.
 
 The agent uses stored material first, so local content edits work offline. Ask for
 an upstream refresh when you want new course content; an existing check is reused
@@ -196,6 +197,17 @@ cells use `discarded` for rejected or pruned items, distinct from cutoff and unr
 states; answer keys can check graph roles with `@discarded`. A node or cell marked
 current and discarded or cut off in one step shows its outcome. A selected picture's teaching
 payload includes how to read its regions, boundaries, directions and legend.
+
+The report also raises signals to inspect where a lesson may not deliver its stated time
+or a followable trace. They are heuristics, not verdicts: a walkthrough of five or more
+steps with no drawn instance (a stage, table, figure, diagram or similar block) in its
+section before step 1 (`trace_without_inputs`; any such block clears it, so check that it
+is the trace's own instance), a lesson with fewer than 30 words of teaching prose and maths
+per stated minute, not counting code or drawings (`thin_for_minutes`), more than 90 stated
+minutes (`long_lesson`), and an exercise guide step without a check (`step_without_check`).
+A definition shows its term and continues the section above, so a title that differs
+from its term is not shown (`definition_title_unshown`); a section's title belongs on the
+text block that opens it.
 
 The course home introduces the course, resumes where you left off and lists topics
 with progress. Each view ends with a Next link through cards and practice to the
@@ -289,10 +301,16 @@ check phone and narrow layouts as well. It then asks before the review loop.
 Ask `review-course` to run the review loop (Phase B, `tum-mcp review`). Each round writes
 bounded packets per kind of item (study unit, exercise, exam pattern, cheatsheet, mock
 question, lecture entry, course): the checks with a pass and a fail example each
-(`review checklist --profile P`), the items' passages with block ids, the report flags,
-the answer keys' results and the cited sources' digests. An oversized item is split at
-60 requested checks, visual scores, fixes and rulings per batch. Every batch keeps the
-item's full passages, outline, sources and captures, with the same content fingerprint.
+(`review checklist --profile P`), the items' block ids, the report flags, the answer
+keys' results and the cited sources' digests. Each item's passages are listed in the
+packet, as in 0.29.1, and written once to its `passage_file`,
+`.tum-mcp/review/passages/ITEM-HASH.txt`, named by its item and content so a later round never
+rewrites it, one per line (path, a tab, then the text, each escaped as in a
+JSON string), so a checker with only file reading and search can page and grep them.
+An oversized item is split at
+30 requested checks, visual scores, fixes and rulings per batch, and at 10 to 30 for an
+item longer than one packet's text. Every batch points at the item's one passage file
+and keeps its outline, sources and captures, with the same content fingerprint.
 All batches must be recorded before the item has current scores or passes the gate.
 Fresh checkers, sessions that did
 not write the content, answer with a verdict per check and quoted findings; `review
@@ -307,7 +325,9 @@ defect is filed once, under the check that owns it, with the other checks it fai
 to it. Reworded retries with the same owner, location and quote keep the existing
 open or fixed finding. Finish all original findings and draft repairs before `review verify`:
 fresh checkers confirm or reopen each fix and judge again every check the repairs made
-stale, so the round can close with current verdicts. After that pass, repair only findings
+stale, so the round can close with current verdicts. A verify pass judges the changed
+blocks and how they fit their surroundings; a defect an edit causes elsewhere opens a
+finding like any other. After that pass, repair only findings
 it opened, then run `review verify` again. This second pass asks everything stale only
 for items changed since the first pass, including checks, visuals, fixed findings and
 rulings. Each round permits at most two verify passes. Repairs after the second remain
@@ -912,7 +932,7 @@ stages a source snapshot with exact course identity, coverage and resource revis
 The helper does not authenticate the snapshot or grant any campus access itself.
 
 ```sh
-tum-mcp study init PROJECT --course "Exact course title" --snapshot snapshot.json --learner on
+tum-mcp study init PROJECT --course "Exact course title" --snapshot snapshot.json
 tum-mcp study sync PROJECT --snapshot snapshot.json
 ```
 
@@ -941,11 +961,11 @@ exclude private comments/classification reasons. `study demo PROJECT` shows an e
 ## Learning record
 
 A course can keep a private record of how its student is doing, so a new chat continues
-where the last one stopped. It is asked about once, when the course is first set up:
-sync-course asks the student and runs `study init ... --learner on` or `--learner off`.
-After that it records without asking again. Courses set up before this feature start off;
-saying "keep a learning record for this course" (or `tum-mcp study learner enable .`)
-turns it on.
+where the last one stopped. It is off by default and nobody asks about it at setup:
+`study init` records it as off unless the student explicitly asked for it
+(`study init ... --learner on`). Saying "keep a learning record for this course" (or
+`tum-mcp study learner enable .`) turns it on; after that it records without asking again.
+A later `study init` without `--learner`, or any `study sync`, keeps the existing choice.
 
 | Stored in `.tum-mcp/learner/` | Never stored |
 | --- | --- |

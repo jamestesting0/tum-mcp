@@ -132,3 +132,16 @@ def test_catalogue_covers_ten_dimensions_without_breaking_content_schema(tmp_pat
     assert {defect["dimension"] for defect in planted["defects"]} == set(DIMENSIONS)
     StudyContent.model_validate(read_document(root, "study"))
     ExamContent.model_validate(read_document(root, "exam"))
+
+
+def test_a_numeric_practice_question_takes_the_defects_that_fit_it(tmp_path):
+    # A numeric question has an answer instead of options, so it has no feedback to empty.
+    project = course(tmp_path)
+    content = read_document(project, "study")
+    answer = {"kind": "numeric", "answer": 3, "feedback": "Count each edge once."}
+    numeric = {"key": "q", "prompt": "How many edges?", "answer": answer}
+    content["units"][0]["questions"] = [numeric]
+    write_document(project, "study", content)
+    planted = calibrate.plant(tmp_path)
+    names = {defect["defect"] for defect in planted["defects"]}
+    assert "unpractised_outcome" in names and "empty_feedback" not in names

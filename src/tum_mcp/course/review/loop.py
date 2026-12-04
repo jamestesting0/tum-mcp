@@ -5,6 +5,7 @@ fixes to verify and the dependents a change reaches, so each round costs less th
 """
 
 import datetime
+import hashlib
 import json
 import re
 from collections import Counter
@@ -599,8 +600,26 @@ def _concepts(root: Path, item: ReviewItem) -> list[dict[str, JsonValue]]:
     ]
 
 
-def _passages(item: ReviewItem) -> list[dict[str, str]]:
-    return [{"path": path, "text": text} for path, text in item.passages()]
+def _passages_name(key: str, body: bytes) -> str:
+    """Named by its item and content, so a later round never rewrites what an earlier packet
+    names; flat, as one item's key may extend another's (a lecture and its notes)."""
+    item = hashlib.sha256(key.encode()).hexdigest()[:12]
+    return private_name(
+        Path("."), f"review/passages/{item}-{hashlib.sha256(body).hexdigest()[:16]}.txt"
+    )
+
+
+def _passage_file(lines: list[tuple[str, str]]) -> bytes:
+    """One passage per line, path and text split by a tab; each is escaped as in a JSON
+    string, so a checker can page and search them and copy them into its answer unchanged.
+    A path may hold a line break: a part's own text names its statement block."""
+    # JSON leaves these line separators unescaped; line readers would split on them.
+    separators = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029", "\x85": "\\u0085"})
+
+    def escaped(value: str) -> str:
+        return json.dumps(value, ensure_ascii=False)[1:-1].translate(separators)
+
+    return "".join(f"{escaped(path)}\t{escaped(text)}\n" for path, text in lines).encode()
 
 
 def _snapshot_name(key: str) -> str:
@@ -885,6 +904,7 @@ def _packets(
     sheets = current_sheets(context.root) if context.visuals else {}
     read_digest = _digest_reader(context.root)
     groups: dict[str, list[dict[str, JsonValue]]] = {}
+    writes: list[Write] = []
     for key in state.scope:
         if key not in context.items:
             continue
@@ -894,6 +914,10 @@ def _packets(
             tasks["needs"] = [check.id for check in registry.judged(item.profile)]
         if not (tasks["needs"] or tasks["verify"] or tasks["visuals"] or tasks["rule"]):
             continue
+        lines = item.passages()
+        body = _passage_file(lines)
+        name = _passages_name(key, body)
+        writes.append(Write(name, read_bytes(confined(context.root, name)), body))
         groups.setdefault(item.profile, []).append(
             {
                 "item": key,
@@ -957,13 +981,15 @@ def _packets(
                 **_study_context(context, item),
                 "concepts": _concepts(context.root, item),
                 "blocks": sorted(item.blocks),
-                "passages": _passages(item),
+                # As in 0.29.1, which checkers and their scripts read; the same passages are
+                # also in a text file, one per line, for a checker that pages and searches.
+                "passages": [{"path": path, "text": text} for path, text in lines],
+                "passage_file": {"path": name, "lines": len(lines)},
                 **({"evidence": item.evidence} if item.evidence else {}),
                 **({"annotations": item.annotations} if item.annotations else {}),
             }
         )
     packets: list[str] = []
-    writes: list[Write] = []
     for profile, entries in groups.items():
         batch: list[dict[str, JsonValue]] = []
         size = verdicts = 0
@@ -1252,7 +1278,19 @@ def record(
                 }
             )
             continue
-        recorded = _record_item(context, item, asked[key], answer, number, provenance, problems)
+        try:
+            recorded = _record_item(context, item, asked[key], answer, number, provenance, problems)
+        except CampusError:
+            raise
+        except Exception as error:
+            # 0.29.1's recording, unchanged, cannot read this answer's shape; as there, the
+            # run ends before anything is written, now with the reason instead of a traceback.
+            raise CampusError(
+                Code.INVALID_RESPONSE,
+                f"{key}: this answer's shape cannot be recorded ({type(error).__name__}: "
+                f"{str(error).splitlines()[0] if str(error) else 'no detail'}); nothing was "
+                "saved. Answer again with the packet's shapes.",
+            ) from error
         recorded_items.add(key)
         opened += recorded[0]
         resolved += recorded[1]

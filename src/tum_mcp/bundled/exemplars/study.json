@@ -9,7 +9,7 @@
       "label": "Search",
       "title": "Breadth-first search",
       "summary": "How a queue makes the first path found the one with the fewest edges.",
-      "minutes": 15,
+      "minutes": 11,
       "objectives": [
         {
           "key": "trace-bfs",

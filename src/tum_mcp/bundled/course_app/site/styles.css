@@ -1801,7 +1801,8 @@ button.walk-jump:hover, button.walk-jump[aria-expanded="true"] { background: var
 .lecture-highlight .lecture-steps li > p { margin: 0; }
 .lecture-highlight .lecture-steps li > p + p { margin-top: var(--s1); }
 .lecture-step-action { font-weight: 600; }
-.lecture-step-action .lecture-time { font-weight: 400; margin-right: var(--s1); }
+/* Inline in a title that may wrap, so it keeps the text's line height rather than a button's. */
+.lecture-step-action .lecture-time { display: inline; min-height: 0; font-weight: 400; margin-right: var(--s1); }
 .lecture-step-why { color: var(--muted); }
 .lecture-highlight .lecture-recall { margin-top: var(--s3); }
 

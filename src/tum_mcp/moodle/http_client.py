@@ -9,7 +9,7 @@ from typing import Literal
 from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 
 import httpx2
-from filelock import FileLock, Timeout
+from filelock import Timeout
 from pydantic import JsonValue, TypeAdapter
 
 from tum_mcp.moodle.auth import Cookie, Session, SessionStore
@@ -85,8 +85,11 @@ class Download:
 
 
 class MoodleHTTP:
-    def __init__(self, store: SessionStore) -> None:
+    def __init__(self, store: SessionStore, generation: str | None = None) -> None:
         self.store = store
+        # Every request belongs to the sign-in current when the call began, not when it is sent:
+        # a tool call makes several requests and must not finish them with a replacement login.
+        self.generation = store.generation() if generation is None else generation
         self._sesskey: str | None = None
 
     def get(self, url: str) -> Download:
@@ -124,10 +127,17 @@ class MoodleHTTP:
     def _request(
         self, target: str, method: Literal["GET", "POST"] = "GET", payload: str | None = None
     ) -> Download:
-        session = self.store.load()
-        deadline = time.monotonic() + 60
         try:
-            with FileLock(self.store.paths.file("requests.lock"), timeout=60):
+            # Requests run one at a time, so this wait is queueing behind parallel calls, not an
+            # outage. It is bounded because each waiter holds a shared MCP worker thread.
+            with self.store.requests_lock(timeout=600):
+                # Load only once it is this call's turn: a logout while it was queued must stop
+                # it before any request carries the old cookies.
+                session = self.store.load()
+                # A new sign-in while it was queued must not lend this call its session either.
+                if session.generation != self.generation:
+                    raise MoodleError(ErrorCode.SESSION_EXPIRED, "The session was disconnected.")
+                deadline = time.monotonic() + 60
                 public_address()
                 with httpx2.Client(
                     cookies=cookie_jar(session),
@@ -152,7 +162,12 @@ class MoodleHTTP:
                     ]
                     self.store.save(session.model_copy(update={"cookies": updated}))
                     return result
-        except (httpx2.HTTPError, socket.gaierror, TimeoutError, Timeout):
+        except Timeout:
+            raise MoodleError(
+                ErrorCode.RATE_LIMITED,
+                "Other Moodle requests are still queued; retry with fewer at once.",
+            ) from None
+        except (httpx2.HTTPError, socket.gaierror, TimeoutError):
             raise MoodleError(
                 ErrorCode.OFFLINE, "Could not reach Moodle; retry when online."
             ) from None
@@ -167,6 +182,10 @@ class MoodleHTTP:
     ) -> Download:
         for _hop in range(6):
             self._rate_limit()
+            # A logout may have started during the address check, the rate-limit wait or the
+            # previous hop: send nothing after it.
+            if not self.store.current(self.generation):
+                raise MoodleError(ErrorCode.SESSION_EXPIRED, "The session was disconnected.")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise MoodleError(ErrorCode.OFFLINE, "Moodle request exceeded its time limit.")

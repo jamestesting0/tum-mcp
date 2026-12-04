@@ -1,5 +1,6 @@
 """Source-linked study content with editable LaTeX and legacy MathML inputs."""
 
+import math
 import re
 from collections.abc import Iterable, Iterator
 from typing import Annotated, Literal, assert_never, get_args
@@ -1536,10 +1537,52 @@ class Option(Frozen):
     feedback: Text
 
 
+# A plain decimal as typed: ASCII digits with an optional point and power of ten.
+DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+# Practice's answer field takes 200 characters; an answer fits it with room to spare.
+DECIMAL_CHARS = 100
+
+
+class PracticeNumber(Frozen):
+    """A number the student computes and types; Practice accepts exactly these digits. The
+    feedback names the usual slip."""
+
+    kind: Literal["numeric"]
+    # The authored digits, kept as text so no rounding changes them: a whole number may be
+    # written as a number; a decimal is written as a string, such as "0.25" or "1.5e-3".
+    answer: str
+    unit: Text | None = None
+    feedback: Text
+
+    @field_validator("answer", mode="before")
+    @classmethod
+    def digits(cls, value: object) -> object:
+        if isinstance(value, int) and not isinstance(value, bool):
+            value = str(value)
+        if not isinstance(value, str) or not DECIMAL.fullmatch(value.strip()):
+            raise ValueError(
+                'Write the answer as a whole number or a decimal string, such as "0.25", so '
+                "its digits are kept."
+            )
+        value = value.strip()
+        if len(value) > DECIMAL_CHARS:
+            raise ValueError(f"Write the answer in at most {DECIMAL_CHARS} characters.")
+        # A student's typed number is read as a double first, so the answer must be one it
+        # can be: neither beyond its range nor a nonzero value it rounds to zero.
+        number = float(value)
+        if not math.isfinite(number) or (
+            number == 0 and re.search(r"[1-9]", value.split("e")[0].split("E")[0])
+        ):
+            raise ValueError("The answer is outside the range the app can read.")
+        return value
+
+
 class Question(Frozen):
     """One stand-alone question on what the lesson taught: its blocks show the situation (graph,
     table, code, formula) and the prompt only asks. It needs a new input or decision, never
-    a replay of a worked case; four options by default; feedback names the reasoning break."""
+    a replay of a worked case. It offers options (four by default) whose feedback names the
+    reasoning break, or asks for a numeric `answer` the student computes and types; Practice
+    accepts exactly that value, so the prompt states any rounding."""
 
     key: Key
     objective: Key
@@ -1548,16 +1591,22 @@ class Question(Frozen):
     # The situation the question is about, shown beside it in Practice and Revision.
     # Every question needs one that carries information; a text-only question holds readiness.
     blocks: tuple[Block, ...] = Field(default=(), max_length=3)
-    options: tuple[Option, ...] = Field(min_length=3, max_length=5)
-    correct: Key
+    options: tuple[Option, ...] = Field(default=(), max_length=5)
+    correct: Key | None = None
+    # Left out when absent so the review revisions of existing choice questions stay the same.
+    answer: PracticeNumber | None = Field(default=None, exclude_if=lambda value: value is None)
     explanation: Text
     hint: Text | None = None
     sources: tuple[Key, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
     def choices(self) -> "Question":
+        if self.answer is not None and (self.options or self.correct is not None):
+            raise ValueError("A question takes options or a numeric answer, not both.")
+        if self.answer is None and len(self.options) < 3:
+            raise ValueError("Question needs three to five options or a numeric answer.")
         ids = {item.key for item in self.options}
-        if len(ids) != len(self.options) or self.correct not in ids:
+        if self.options and (len(ids) != len(self.options) or self.correct not in ids):
             raise ValueError("Question needs distinct options and one correct key.")
         if len({item.text.strip().casefold() for item in self.options}) != len(ids):
             raise ValueError("Question options must have different meanings/text.")

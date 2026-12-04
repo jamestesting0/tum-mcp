@@ -5,6 +5,7 @@ import struct
 from functools import partial
 from pathlib import Path
 from threading import Thread
+from uuid import uuid4
 
 import pytest
 from playwright.sync_api import Browser, expect
@@ -802,3 +803,334 @@ def test_grid_arrows_and_labels_never_cover_a_cell_value(
     finally:
         server.shutdown()
         worker.join(timeout=3)
+
+
+def _rebuild_with_blocks(project: Path, blocks: list[dict]) -> None:
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    unit = next(item for item in content["units"] if item["key"] == "graphs")
+    unit["blocks"] += [{"sources": ["graphs"], **block} for block in blocks]
+    path.write_text(json.dumps(content))
+    build(project, publish=False)
+
+
+LOCATE_STUDY_PASSAGE = """async anchor => {
+    const { locatePassage } = await import('./runtime/comments/anchors.mjs');
+    const { default: data } = await import('./data.mjs');
+    const root = document.querySelector('.commented-reading > div');
+    const found = locatePassage(root, data.units.find(unit => unit.key === 'graphs'), anchor);
+    return found && { gone: Boolean(found.gone), text: found.range?.toString(),
+        section: found.section?.dataset.blockIndex };
+}"""
+
+
+@pytest.mark.parametrize(
+    ("latex", "quote"),
+    [
+        (r"x, y \quad z", "x, y z"),
+        # A \quad hidden from the line breaks by the parentheses, then a ~ space KaTeX draws.
+        (r"f(x,\quad~y)", "f(x, y)"),
+    ],
+)
+def test_a_note_saved_on_a_formula_by_the_released_app_survives_an_unchanged_reload(
+    course_browser: Browser, project: Path, latex: str, quote: str
+) -> None:
+    # Release gate: 0.29.1 read "x, y \quad z" as "x, y z" and saved that quote. Grouping the
+    # formula's relations for layout read it as "x,y z", so the unchanged note was reported
+    # gone, a delete request was posted and the note was removed from storage. Cutting
+    # "f(x,\quad~y)" between its relations likewise dropped the space of its ~.
+    from tum_mcp.course.app.build import read_content, unit_revision
+    from tum_mcp.course.app.comment_models import Anchor, Create
+    from tum_mcp.course.app.comments import change_comment, read_comments
+
+    _rebuild_with_blocks(
+        project,
+        [
+            {
+                "kind": "formula",
+                "title": "Coordinate pairs",
+                "latex": latex,
+                "plain": "x, y and z",
+                "symbols": [{"symbol": r"\(x\)", "meaning": "the first coordinate"}],
+            }
+        ],
+    )
+    unit = next(item for item in read_content(project).units if item.key == "graphs")
+    current = read_comments(project)
+    saved = change_comment(
+        project,
+        Create(
+            op="create",
+            id=uuid4(),
+            course_identity=current["course_identity"],
+            expected_revision=current["revision"],
+            text="Why a quad here?",
+            anchor=Anchor(
+                unit_key=unit.key,
+                unit_revision=unit_revision(unit),
+                block_index=len(unit.blocks) - 1,
+                block_title="Coordinate pairs",
+                # As 0.29.1 saved a selection of the whole formula.
+                quote=quote,
+            ),
+        ),
+    )
+    requests: list[str] = []
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.on(
+                "request",
+                lambda request: (
+                    requests.append(request.post_data or "") if request.method == "POST" else None
+                ),
+            )
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.locator(".tex-equation .katex").last).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            expect(page.locator('.comment-marker[data-count="1"]')).to_be_visible()
+            [anchor] = [item["anchor"] for item in saved["comments"]]
+            located = page.evaluate(LOCATE_STUDY_PASSAGE, anchor)
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    assert requests == []
+    assert located == {"gone": False, "text": located["text"], "section": located["section"]}
+    assert [item["text"] for item in read_comments(project)["comments"]] == ["Why a quad here?"]
+
+
+def test_the_outline_shows_a_heading_with_math_once(course_browser: Browser, project: Path) -> None:
+    # U2: QC's outline read "Decode ∣ 𝛽 11 ⟩ ∣β 11⟩": innerText also read KaTeX's MathML copy.
+    _rebuild_with_blocks(
+        project,
+        [
+            {
+                "kind": "text",
+                "title": r"Decode \(\lvert\beta_{11}\rangle\)",
+                "paragraphs": ["Apply the inverse circuit."],
+                "points": [],
+            }
+        ],
+    )
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            expect(page.locator(".read-section h2 .katex").first).to_be_visible()
+            entry = page.locator(".page-outline a").filter(has_text="Decode")
+            expect(entry).to_have_count(1)
+            text = entry.evaluate("link => link.textContent")
+            assert text.count("β") == 1 and text.count("⟩") == 1, text
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_a_tree_node_whose_value_repeats_its_label_shows_it_once(
+    course_browser: Browser, project: Path
+) -> None:
+    # U4a: the RtS Bratley tree's root read "start start": its value repeated its label.
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
+            page.locator("[data-block-index]").first.wait_for()
+            page.evaluate(
+                """async () => {
+                    const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+                    const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
+                        nodes: [{ key: 'r', label: 'start' }, { key: 'a', label: 'T1' }],
+                        edges: [{ start: 'r', end: 'a', directed: true }] };
+                    const step = { action: 'Expand the root.', why: 'It is first.',
+                        active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
+                        node_values: { r: 'start', a: 'f = 2' } };
+                    const walk = renderWalkthrough({ stage, steps: [step] }, () => null);
+                    document.querySelector('main').replaceChildren(walk);
+                }"""
+            )
+            expect(page.locator('[data-node-key="a"] .node-value')).to_have_text("f = 2")
+            expect(page.locator('[data-node-key="r"] .node-value')).to_have_count(0)
+            expect(page.locator('[data-node-key="r"]')).to_have_text("start")
+            # Gate review: a value that changes is shown at every step, also where it equals
+            # the label, as 0.29.1 shows it; a node labelled 0 counts 1, then 0.
+            page.evaluate(
+                """async () => {
+                    const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+                    const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
+                        nodes: [{ key: 'r', label: '0' }, { key: 'a', label: 'T1' }],
+                        edges: [{ start: 'r', end: 'a', directed: true }] };
+                    const step = values => ({ action: 'Count.', why: 'Each visit counts.',
+                        active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
+                        node_values: values });
+                    const walk = renderWalkthrough({ stage, steps: [step({ r: '1' }),
+                        step({ r: '0' })] }, () => null);
+                    document.querySelector('main').replaceChildren(walk);
+                }"""
+            )
+            expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("1")
+            page.get_by_role("button", name="Next step", exact=True).click()
+            expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("0")
+            # A value set from step 2 that equals the label is shown there.
+            page.evaluate(
+                """async () => {
+                    const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+                    const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
+                        nodes: [{ key: 'r', label: 'A' }, { key: 'a', label: 'T1' }],
+                        edges: [{ start: 'r', end: 'a', directed: true }] };
+                    const step = values => ({ action: 'Assign.', why: 'It is set now.',
+                        active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
+                        node_values: values });
+                    const walk = renderWalkthrough({ stage, steps: [step({}),
+                        step({ r: 'A' })] }, () => null);
+                    document.querySelector('main').replaceChildren(walk);
+                }"""
+            )
+            expect(page.locator('[data-node-key="r"] .node-value')).to_have_count(0)
+            page.get_by_role("button", name="Next step", exact=True).click()
+            expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("A")
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_a_numeric_practice_question_checks_the_entered_value(
+    course_browser: Browser, project: Path
+) -> None:
+    # F4: a lesson that computes a value could only offer four precomputed values to pick
+    # from; Practice must take the student's own number and say whether it is right.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    slip = "Each edge has two endpoints, so it adds two to the degree sum, not one."
+    question["answer"] = {"kind": "numeric", "answer": 12, "unit": "degrees", "feedback": slip}
+    path.write_text(json.dumps(content), encoding="utf-8")
+    build(project, publish=False)
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 390, "height": 800}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/practice")
+            value = page.get_by_role("textbox", name="Your answer")
+            check = page.get_by_role("button", name="Check", exact=True)
+            value.fill("twelve")
+            check.click()
+            # Text that is not a number is explained instead of silently keeping Check off.
+            expect(page.locator(".practice-question")).to_contain_text("Enter a number such as")
+            expect(value).to_have_attribute("aria-invalid", "true")
+            assert page.locator(".feedback").count() == 0
+            value.fill("6")
+            expect(value).not_to_have_attribute("aria-invalid", "true")
+            check.click()
+            expect(page.get_by_role("heading", name="Not quite", exact=True)).to_be_focused()
+            feedback = page.locator(".feedback")
+            expect(feedback).to_contain_text(slip)
+            expect(feedback).to_contain_text("Correct answer: 12 degrees")
+            expect(feedback).to_contain_text(question["explanation"].split("\\(")[0])
+            expect(value).to_be_disabled()
+            page.get_by_role("button", name="Try again", exact=True).click()
+            value = page.get_by_role("textbox", name="Your answer")
+            expect(value).to_have_value("")
+            value.fill(" 12.0 ")
+            page.get_by_role("button", name="Check", exact=True).click()
+            expect(page.get_by_role("heading", name="Correct", exact=True)).to_be_visible()
+            expect(page.locator(".feedback")).not_to_contain_text(slip)
+            assert page.locator(".option-explanations").count() == 0
+            # The first, wrong attempt stays the saved result, so the set's summary offers it
+            # for review with the value the student typed.
+            page.get_by_role("button", name="Next question", exact=True).last.click()
+            page.locator(".practice-question .option").first.click()
+            page.get_by_role("button", name="Check", exact=True).click()
+            page.locator(".summary-item").first.click()
+            dialog = page.get_by_role("dialog")
+            expect(dialog).to_contain_text("Your answer: 12.0")
+            expect(dialog).to_contain_text(question["explanation"].split("\\(")[0])
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_a_negative_numeric_answer_can_be_typed_and_a_decimal_comma_is_explained(
+    course_browser: Browser, project: Path
+) -> None:
+    # Review of F4: the field opened the phone decimal pad, which may have no minus key and
+    # types a comma in German locales; a comma or the minus sign copied from rendered math
+    # (U+2212) left Check disabled with no message, so a negative lateness could not be entered.
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    question = content["units"][0]["questions"][0]
+    del question["options"], question["correct"]
+    question["answer"] = {"kind": "numeric", "answer": "-1.5", "feedback": "Lateness is C - d."}
+    path.write_text(json.dumps(content), encoding="utf-8")
+    build(project, publish=False)
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context(viewport={"width": 390, "height": 800}) as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/practice")
+            value = page.get_by_role("textbox", name="Your answer")
+            expect(value).not_to_have_attribute("inputmode", "decimal")
+            value.fill("-1,5")
+            value.press("Enter")
+            expect(page.locator(".practice-question")).to_contain_text(
+                "Enter a number such as -1 or 2.5, with a point for decimals."
+            )
+            expect(value).to_have_attribute("aria-invalid", "true")
+            assert page.locator(".feedback").count() == 0
+            value.fill("\u22121.5")
+            value.press("Enter")
+            expect(page.get_by_role("heading", name="Correct", exact=True)).to_be_visible()
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_a_numeric_answer_of_zero_accepts_only_a_typed_zero(
+    course_browser: Browser, project: Path
+) -> None:
+    # Gate review: "1e-325" is too small for a double and read as 0, and 9007199254740993 rounds
+    # to 9007199254740992, so each was marked right; the typed digits must be the answer's.
+    server, worker = _serve(project)
+    try:
+        with course_browser.new_context() as context:
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
+            page.locator("[data-block-index]").first.wait_for()
+            judged = page.evaluate(
+                """async typed => {
+                const { valueRight } = await import('./runtime/study/question-review.mjs');
+                return [...typed.map(value => valueRight({ answer: 0 }, value)),
+                    valueRight({ answer: 9007199254740992 }, '9007199254740993'),
+                    valueRight({ answer: 9007199254740992 }, '9.007199254740992e15'),
+                    valueRight({ answer: 0.1 }, '0.10'),
+                    valueRight({ answer: 0.1 }, '0.10000000000000001'),
+                    valueRight({ answer: '4e-324' }, '4e-324'),
+                    valueRight({ answer: '4e-324' }, '5e-324'),
+                    valueRight({ answer: '1152921504606846976' }, '1152921504606846976'),
+                    valueRight({ answer: '1152921504606846976' }, '1152921504606847000'),
+                    valueRight({ answer: '1e-9007199254740992' }, '1e-9007199254740993')];
+            }""",
+                ["0", "0.000", "-0", "0e5", "1e-325", "0.1"],
+            )
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+    assert judged == [
+        *(True, True, True, True, False, False, False, True, True, False),
+        *(True, False, True, False, False),
+    ]

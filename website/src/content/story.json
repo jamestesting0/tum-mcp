@@ -327,7 +327,7 @@
           },
           {
             "role": "agent",
-            "text": "Graph Search is set up with 6 sources in materials/ and a handbook in .tum-mcp/course.md. Keep a private learning record of your attempts for this course?"
+            "text": "Graph Search is set up with 6 sources in materials/ and a handbook in .tum-mcp/course.md. Next, I can prepare its study, exercise and exam workspaces from these sources."
           }
         ],
         "files": [
@@ -354,7 +354,7 @@
       "folder": true,
       "editor": "AGENTS.md",
       "chat": {
-        "compose": "No record, thanks. Prepare study, exercises and the exam."
+        "compose": "Prepare study, exercises and the exam."
       }
     },
     {
@@ -369,7 +369,7 @@
       "folder": true,
       "editor": "app/study/units/bfs.json",
       "chat": {
-        "send": "No record, thanks. Prepare study, exercises and the exam.",
+        "send": "Prepare study, exercises and the exam.",
         "messages": [
           {
             "role": "tool",

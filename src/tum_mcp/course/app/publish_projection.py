@@ -18,8 +18,9 @@ from tum_mcp.lecture_processing.timeline import watch_link
 def project(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
     """Strip document provenance without removing internal learning references."""
     recordings: dict[str, JsonValue] = {}
-    for lecture in payload.get("lectures", {}).get("lectures", []):
-        recording = Recording.model_validate(lecture["recording"])
+    lectures = payload.get("lectures", {}).get("lectures", [])
+    validated = [Recording.model_validate(lecture["recording"]) for lecture in lectures]
+    for lecture, recording in zip(lectures, validated, strict=True):
         url = watch_link(recording, 0).removesuffix("?t=0")
         recordings[recording.key] = {"title": lecture["title"], "url": url}
         lecture["source_link"] = url
@@ -32,9 +33,15 @@ def project(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
             chapter.pop("slide_preview", None)
             chapter.pop("preview_page", None)
             chapter["url"] = watch_link(recording, chapter["interval"]["start_s"])
+        # The public data has no recording ids, and lecture keys need not follow them, so a
+        # recording keeps its place among the day's recordings as a part number.
+        day = sorted(
+            item.recording_id for item in validated if item.recorded_on == recording.recorded_on
+        )
         lecture["recording"] = {
             "recorded_on": recording.recorded_on.isoformat(),
             "duration_s": recording.duration_s,
+            "part": day.index(recording.recording_id) + 1,
         }
         lecture["coverage"] = {
             name: lecture["coverage"][name] for name in ("status", "missing", "uncertain")

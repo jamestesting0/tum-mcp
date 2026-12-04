@@ -40,7 +40,7 @@ fails while a flag has no row or a row names a check that no longer exists.
 | P6 | No "all/none of the above", no unmarked negative stem | `all_of_above`, `negative_stem` |
 | P7 | No word shared only by the stem and the key | `stem_key_overlap` |
 | P8 | Feedback names the specific error of each option; the explanation appears once | `repeated_feedback` |
-| P9 | Multiple choice uses one layout everywhere: prompt, context, options, Check, feedback, Explain; every other step uses Compare | skill |
+| P9 | Multiple choice uses one layout everywhere: prompt, context, options, Check, feedback, Explain; a numeric practice question uses Check with a typed value; every other step uses Compare | skill |
 
 ## Exercises
 

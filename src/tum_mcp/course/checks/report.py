@@ -5,6 +5,7 @@ import json
 import operator
 import re
 import statistics
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from functools import cache
@@ -31,6 +32,7 @@ from tum_mcp.course.content.study import (
     MARKS,
     Block,
     CodeBlock,
+    DefinitionBlock,
     DerivationBlock,
     DiagramBlock,
     GraphStage,
@@ -229,6 +231,28 @@ DRAWN = frozenset({"diagram", "plot", "figure", "code"})
 TITLE_CITATION = re.compile(r"\b(?:slides?|pages?|p\.)\s*\d", re.IGNORECASE)
 ASIDE_TITLE = re.compile(r"\b(?:assumptions?|sources?|references?)\b", re.IGNORECASE)
 FLAT_OUTLINE_UNITS = 4
+# Thresholds set on three real courses: recipe lessons ran at 12-29 words of teaching text per
+# stated minute while complete ones ran at 33 or more; lessons of 120-180 minutes held several
+# topics.
+WORDS_PER_MINUTE = 30
+LONG_LESSON_MINUTES = 90
+# Fields that name, cite or place content rather than teach it: keys, layout, the node keys,
+# layers and image a step marks on its stage, a file or outline path. Code is left out too:
+# a listing or a project's files is read differently from explanation and cannot stand in for it.
+UNCOUNTED = NON_PROSE | {
+    "layout", "shape", "level", "row", "col", "start", "end", "svg", "path", "code", "solution",
+    "rebuilt_because", "origin", "node_values", "grid_values", "grid_marks", "grid_arrows",
+    "regions", "series", "layers", "cells", "lines",
+    "open", "steps_marker",
+    "active", "frontier", "visited", "cutoff", "discarded", "visible_nodes", "frame",
+}  # fmt: skip
+LATEX_COMMAND = re.compile(r"\\[A-Za-z]+")
+INLINE_CODE = re.compile(r"`[^`\n]+`")
+# Drawings, as blocks or walkthrough stages: their labels and captions are no teaching prose.
+DRAWINGS = frozenset({"diagram", "figure", "grid", "plot", "tree", "uml"})
+# A trace this long needs the instance it runs on (a task set, a graph) on screen before it.
+TRACE_STEPS = 5
+INSTANCE_KINDS = frozenset({"table", "figure", "diagram", "grid", "code", "plot", "uml"})
 TRACE_VERBS = re.compile(r"\b(trace|execute|simulate|step through|run|apply)\b", re.IGNORECASE)
 # "1 + 0.5 × 6 = 4.5": numbers joined by + - × · * / and an equals sign, outside math and code.
 NUMBER = r"\(?[-−]?\d+(?:\.\d+)?\)?"
@@ -540,7 +564,7 @@ def _strings(value: JsonValue, path: str = "") -> Iterator[tuple[str, str]]:
                 yield from _strings(item, f"{path}[{index}]")
         case dict():
             for key, item in value.items():
-                if key not in LITERAL_FIELDS and not _code_answer(value, key):
+                if key not in LITERAL_FIELDS and not _code_model_answer(value, key):
                     yield from _strings(item, f"{path}.{key}" if path else key)
         case _:
             return
@@ -711,6 +735,59 @@ def _stage_content(block: Sourced) -> str:
         | {"caption", "description", "frames", "walkthrough", "explanation"},
     )
     return json.dumps(body, sort_keys=True)
+
+
+def _shows_instance(block: Block, steps: tuple | None = None) -> bool:
+    """A block that puts a worked instance on screen. A walkthrough does when its stage shows
+    the instance from step 1; a diagram stage whose first step reveals only some nodes is a
+    search tree being built, not the instance. Examples and derivations are other worked
+    cases."""
+    if block.kind in INSTANCE_KINDS:
+        return True
+    if not isinstance(block, WalkthroughBlock) or block.stage is None:
+        return False
+    # The run asked about, the primary by default: a variant shares the stage, not step 1.
+    first_step = (steps or block.steps)[0]
+    # A plot stage whose first step draws no series shows empty axes until a later step.
+    if block.stage.kind == "plot":
+        # A step without its own list draws every series of the stage.
+        drawn = first_step.series
+        if not (block.stage.series if drawn is None else drawn):
+            return False
+    if not isinstance(block.stage, GraphStage):
+        return True
+    first = first_step.visible_nodes
+    return first is None or {node.key for node in block.stage.nodes} <= set(first)
+
+
+def _instance_before(blocks: tuple[Block, ...]) -> bool:
+    """Whether an instance is on screen at the end of `blocks`: within the current section,
+    or in the one block just before the section opens."""
+    opened = False
+    for block in reversed(blocks):
+        if _shows_instance(block):
+            return True
+        if opened:
+            return False
+        # A walkthrough's title names its run, and a definition shows no title of its own, so
+        # neither ends the look-back.
+        opened = bool(block.title) and block.kind not in {"walkthrough", "definition"}
+    return False
+
+
+def _words(value: JsonValue) -> int:
+    """Words of teaching prose and maths; a LaTeX command name is notation, not a word."""
+    match value:
+        case str():
+            # Inline `code` is code, like a code block, not teaching prose.
+            prose = INLINE_CODE.sub(" ", value)
+            return len(re.findall(r"\w+", LATEX_COMMAND.sub(" ", prose)))
+        case list():
+            return sum(_words(entry) for entry in value)
+        case dict() if value.get("kind") not in DRAWINGS:
+            return sum(_words(entry) for field, entry in value.items() if field not in UNCOUNTED)
+        case _:
+            return 0
 
 
 def _sections(blocks: tuple) -> list[tuple[str, list]]:
@@ -1130,13 +1207,14 @@ def _prose_text_flags(value: JsonValue, item: str, flag: Flag, *, plain: bool = 
     tall: dict[str, list[str]] = {}
     copied: dict[str, list[str]] = {}
     marked: dict[str, list[str]] = {}
+    for owner, text in _prose(value, item, notation=True):
+        if found := _typed_math(text):
+            typed.setdefault(owner, []).append(found[0])
     for owner, text in _prose(value, item):
         if bold := MARKDOWN_BOLD.search(CODE_OR_MATH.sub("", text)):
             marked.setdefault(owner, []).append(bold[0])
         if reused := _long_sentences(text) & _exemplar_sentences():
             copied.setdefault(owner, []).extend(sorted(reused))
-        if found := _typed_math(text):
-            typed.setdefault(owner, []).append(found[0])
         if spelled := DESCRIBED_OBJECT.search(text):
             described.setdefault(owner, []).append(spelled[0])
         for expression in INLINE_SPANS.finditer(text):
@@ -1922,6 +2000,35 @@ def quality_flags(
                     )
             if isinstance(block, WalkthroughBlock):
                 _walkthrough_flags(location, block, flag)
+            if isinstance(block, DefinitionBlock) and block.title and block.title != block.term:
+                flag(
+                    location,
+                    "definition_title_unshown",
+                    f"Definition '{block.term}' has the title '{block.title}', which Study does "
+                    "not show: a definition shows its term and continues the section above. If "
+                    "the title is meant to head a new section, put it on the text block that "
+                    "opens that section; otherwise give the definition its term as its title.",
+                )
+            # Each run on its own: a variant is a second trace over the same stage.
+            long_runs = (
+                [
+                    run
+                    for run in (block.steps, *((block.variant.steps,) if block.variant else ()))
+                    if len(run) >= TRACE_STEPS and not _shows_instance(block, run)
+                ]
+                if isinstance(block, WalkthroughBlock)
+                else []
+            )
+            if long_runs and not _instance_before(unit.blocks[:index]):
+                flag(
+                    location,
+                    "trace_without_inputs",
+                    f"'{_name(block)}' runs {max(map(len, long_runs))} steps, and nothing in its "
+                    "section before step 1 draws an instance. Check whether the student can see "
+                    "what it works on; if not, show it right before the trace with every "
+                    "quantity the first step uses: a table for a task set or values, a diagram "
+                    "for a graph or map, or a walkthrough stage that shows it from step 1.",
+                )
         worked = any(
             block.kind == "derivation"
             or (
@@ -1947,6 +2054,24 @@ def quality_flags(
                 "thin_unit",
                 f"{len(unit.blocks)} sections against a course median of {median:g}; check "
                 "every outcome of its source is taught.",
+            )
+        words = _words([block.model_dump(mode="json") for block in unit.blocks])
+        if words < WORDS_PER_MINUTE * unit.minutes:
+            flag(
+                unit.key,
+                "thin_for_minutes",
+                f"{words} words of teaching prose and maths (code and drawings not counted) "
+                f"for {unit.minutes} stated minutes, under {WORDS_PER_MINUTE} a minute. A count "
+                "is a signal, not a verdict: check that each objective's definition and rule "
+                "are written out, or correct the stated minutes.",
+            )
+        if unit.minutes > LONG_LESSON_MINUTES:
+            flag(
+                unit.key,
+                "long_lesson",
+                f"{unit.minutes} stated minutes, over {LONG_LESSON_MINUTES}. A duration is a "
+                "signal, not a verdict: check whether the lesson holds more than one topic, or "
+                "correct the stated minutes.",
             )
         summary = _normalized(unit.summary)
         if any(_normalized(objective.text) == summary for objective in unit.objectives):
@@ -2123,14 +2248,15 @@ def quality_flags(
                     "Wrong options share one feedback or repeat the explanation shown after "
                     "Check; name the mistake behind each option.",
                 )
-            flags.extend(
-                option_flags(
-                    f"{unit.key}/{question.key}",
-                    question.prompt,
-                    question.options,
-                    question.correct,
+            if question.correct is not None:
+                flags.extend(
+                    option_flags(
+                        f"{unit.key}/{question.key}",
+                        question.prompt,
+                        question.options,
+                        question.correct,
+                    )
                 )
-            )
         for location, block in (
             *((f"{unit.key}#{i}", block) for i, block in enumerate(unit.blocks)),
             *(
@@ -2270,6 +2396,15 @@ def quality_flags(
                     )
             for step in exercise.steps:
                 item = f"{exercise.key}/{step.key}"
+                if step.check is None:
+                    flag(
+                        item,
+                        "step_without_check",
+                        f"Step '{step.key}' has no check, so the student has nothing to compare "
+                        "their answer with. Give it the check that fits the answer: numeric, "
+                        "table, graph, plot, choice or text, or self_check with a rubric for a "
+                        "proof or design.",
+                    )
                 blank = any(
                     isinstance(block, TableBlock)
                     and any(
@@ -2439,7 +2574,7 @@ def math_words(value: JsonValue, field: str = "") -> list[str]:
             return [
                 word
                 for key, entry in value.items()
-                if key not in {"code", "svg"} and not _code_answer(value, key)
+                if key not in {"code", "svg"} and not _code_model_answer(value, key)
                 for word in math_words(entry, key)
             ]
         case _:
@@ -2458,7 +2593,7 @@ def math_word_flag(item: str, words: list[str]) -> dict[str, JsonValue]:
 
 def plain_math(value: JsonValue) -> list[str]:
     """Mathematics typed as characters or words in the rendered text of any content."""
-    return [found[0] for _, text in _prose(value) if (found := _typed_math(text))]
+    return [found[0] for _, text in _prose(value, notation=True) if (found := _typed_math(text))]
 
 
 # A quotient written with a slash in displayed mathematics, outside units and derivatives.
@@ -2471,32 +2606,115 @@ def slash_quotients(latex: str) -> list[str]:
     return [match[0] for match in _SLASH.finditer(stripped)]
 
 
-def _code_answer(value: dict[str, JsonValue], field: str) -> bool:
-    """A code-format answer, which is literal code, not prose or maths."""
+def _unsolved(file: JsonValue) -> JsonValue:
+    """A files block's project file without its solved code, which is code, not maths."""
+    return {k: v for k, v in file.items() if k != "solution"} if isinstance(file, dict) else file
+
+
+def _code_model_answer(value: dict[str, JsonValue], field: str) -> bool:
+    """A code-format self-check answer. A solved project file is still read for arithmetic:
+    a wrong result in its comments blocks as before."""
     return field == "model_answer" and value.get("format") == "code"
 
 
-def _prose(value: JsonValue, item: str = "") -> Iterator[tuple[str, str]]:
-    """Rendered text with the unit or exercise it belongs to; drawings and code are skipped."""
+def _prose(
+    value: JsonValue, item: str = "", *, notation: bool = False
+) -> Iterator[tuple[str, str]]:
+    """Rendered text with the unit or exercise it belongs to; drawings and code are skipped.
+    For the untypeset-maths scan (`notation`), so are the solved code of a files block's
+    project files and an exercise's part labels: names such as δ or ΔT, not maths. Every
+    other check reads them."""
     match value:
         case str():
             yield item, value
         case list():
             for entry in value:
-                yield from _prose(entry, item)
+                yield from _prose(entry, item, notation=notation)
         case dict() if value.get("kind") not in DRAWN:
             key = value.get("key") if "blocks" in value or "statement" in value else None
             # A nested step or question stays under the unit or exercise it belongs to.
             owner = (f"{item}/{key}" if item else key) if isinstance(key, str) else item
+            if notation and "steps" in value and isinstance(value.get("parts"), list):
+                value = _without_part_labels(value)
+            if notation and value.get("kind") == "files" and isinstance(value.get("files"), list):
+                value = value | {"files": [_unsolved(file) for file in value["files"]]}
             for field, entry in value.items():
                 if (
                     field not in LITERAL_FIELDS
                     and field not in NON_PROSE
-                    and not _code_answer(value, field)
+                    and not _code_model_answer(value, field)
                 ):
-                    yield from _prose(entry, owner)
+                    yield from _prose(entry, owner, notation=notation)
         case _:
             return
+
+
+PART_LABEL_CHARS = 8
+# Letters and digits in any script, joined by dots or followed by a prime, in optional
+# parentheses: (a), δ, ΔT, 2.1.3, b'. Markup, operators and spaces make it prose.
+PART_LABEL = re.compile(r"\(?[^\W_]+(?:\.[^\W_]+)*['′]?\)?")
+
+
+def _label_char(char: str) -> bool:
+    """A letter of any script written plainly, or an ASCII digit. Superscript, subscript and
+    modifier letters (x², xᵈ, xⁿ) normalize to other characters: they write an expression."""
+    if char in "0123456789":
+        return True
+    return unicodedata.category(char) in {"Lu", "Ll", "Lt", "Lo"} and (
+        unicodedata.normalize("NFKC", char) == char
+    )
+
+
+def _bare_label(part: str) -> bool:
+    """A part name that is only an identifier, such as (a), δ, ΔT or 2.1.3: letters of any
+    script and ASCII digits. A superscript or subscript (x², x₁) makes it an expression."""
+    name = part.strip()
+    return (
+        len(name.strip("()")) <= PART_LABEL_CHARS
+        and bool(PART_LABEL.fullmatch(name))
+        and all(_label_char(char) for char in re.sub(r"[().'′]", "", name))
+    )
+
+
+def _without_part_labels(exercise: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    """The exercise without the fields that render its part labels (δ, ΔT), the sheet's names
+    for its parts: the parts, each step's part, each answer's label and the titles of the
+    statement headings the parts start at. The same label typed anywhere else is prose."""
+    parts = exercise["parts"]
+    # Only a bare identifier is a label; a part named with its instruction is prose.
+    labels: set[object] = (
+        {part for part in parts if isinstance(part, str) and _bare_label(part)}
+        if isinstance(parts, list)
+        else set()
+    )
+    mapped = exercise.get("part_blocks")
+    starts = mapped if isinstance(mapped, dict) else {}
+
+    def drop(entries: JsonValue, field: str, keyed: bool = False) -> JsonValue:
+        # A heading's title is its part's label only on the block that part starts at.
+        if not isinstance(entries, list):
+            return entries
+        return [
+            {name: inner for name, inner in entry.items() if name != field}
+            if isinstance(entry, dict)
+            and entry.get(field) in labels
+            and (
+                not keyed
+                or (entry.get("key") is not None and starts.get(entry.get(field)) == entry["key"])
+            )
+            else entry
+            for entry in entries
+        ]
+
+    trimmed = dict(exercise)
+    if isinstance(parts, list):
+        trimmed["parts"] = [part for part in parts if part not in labels]
+    trimmed["steps"] = drop(exercise["steps"], "part")
+    if "statement" in exercise:
+        trimmed["statement"] = drop(exercise["statement"], "title", keyed=True)
+    if isinstance(solution := exercise.get("solution"), dict) and "answers" in solution:
+        trimmed["solution"] = solution | {"answers": drop(solution["answers"], "label")}
+    return trimmed
 
 
 SLIDE_RATIOS = (4 / 3, 16 / 9, 16 / 10)

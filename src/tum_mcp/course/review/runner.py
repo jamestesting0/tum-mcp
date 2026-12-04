@@ -17,9 +17,21 @@ from tum_mcp.course.project.store import confined, private_name
 from tum_mcp.course.review import loop
 from tum_mcp.errors import CampusError, Code
 
+CLAUDE_TOOLS = "Read,Grep,Glob"
 HOSTS = {
     "claude": ["claude", "-p", "{prompt}", "--allowedTools", "Read,Grep,Glob"],
     "codex": ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "{prompt}"],
+}
+
+# What each host's checker can run, stated in its brief: in the FAI round about 390 of 850
+# failed Claude checker calls were python, jq or compound shell the host never allows.
+# `tum-mcp study text` stays out: it writes the extracted text cache into the project.
+TOOLS = {
+    "claude": "Your only tools are Read, Grep and Glob. There is no shell: python, jq, "
+    "piped commands and tum-mcp do not run. Your working directory is the project: use paths "
+    "relative to it, such as app/study/units/X.json or .tum-mcp/review/passages/ID-HASH.txt. "
+    "Read a cited PDF's pages with Read. ",
+    "codex": "You have a read-only shell; read and search files with it (sed -n, grep -n). ",
 }
 VISUAL_GUIDANCE = (
     "For requested visuals, open the item's current desktop captures (phone only when asked) under "
@@ -28,8 +40,13 @@ VISUAL_GUIDANCE = (
 )
 PROMPT = (
     "You are a fresh course reviewer. You did not write this content. Read the review packet "
-    "at {packet} and the course files it names. For cited PDF pages, look up the source "
-    "path and revision in .tum-mcp/state.json. If the revisions match, open any existing "
+    "at {packet} and the course files it names. {tools}Each item's `passage_file` names a "
+    "text file holding its `passages`, one per line: its path, a tab, then its text, each "
+    "escaped as in a JSON string, so \\n is a line break. Read it a page of lines at a time, "
+    "or find a passage by searching its words or its path (escape [ and ]). Copy quotes and "
+    "locations from it, or from the packet's `passages`, into your answer unchanged. For cited PDF "
+    "pages, look up the source path and revision in .tum-mcp/state.json. If the revisions "
+    "match, open any existing "
     ".tum-mcp/cache/pages/<sha256>/<page>.png with your image tool before trying to render "
     "the PDF again. The project is read-only. Report limits on the evidence you could inspect. "
     "Before judging, apply the packet's `guidance` for its `profile` when interpreting the "
@@ -77,8 +94,8 @@ PROMPT = (
 )
 REPAIR_PROMPT = (
     "You are the course reviewer whose answers at {answer} for the packet at {packet} were "
-    "refused: {problems} Reply with only a partial answers JSON object containing the refused "
-    "entries. To replace a finding, include `_index` with its zero-based index from the "
+    "refused: {problems} {tools}Reply with only a partial answers JSON object containing the "
+    "refused entries. To replace a finding, include `_index` with its zero-based index from the "
     "problem; omit it to append a new finding. Never substitute a blanket pass: use "
     "uncertain only with a missing field naming the specific artifact or source page that "
     "cannot be opened and why. 'Not independently verified' or 'did not inspect every' is "
@@ -168,7 +185,8 @@ def run(
 
 
 def _run_packet(root: Path, name: str, packet: str, host: str, command: str | None) -> dict:
-    answers = _ask(root, PROMPT.format(packet=name), host, command)
+    tools = "" if command else TOOLS[host]
+    answers = _ask(root, PROMPT.format(packet=name, tools=tools), host, command)
     answers["packet"] = packet
     saved = private_name(Path("."), f"review/packets/{packet}.answer.json")
     path = confined(root, saved)
@@ -182,7 +200,7 @@ def _run_packet(root: Path, name: str, packet: str, host: str, command: str | No
             repaired = _ask(
                 root,
                 REPAIR_PROMPT.format(
-                    packet=name, answer=saved, problems=json.dumps(error.problems)
+                    packet=name, answer=saved, problems=json.dumps(error.problems), tools=tools
                 ),
                 host,
                 command,
