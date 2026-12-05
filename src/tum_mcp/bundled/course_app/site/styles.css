@@ -571,8 +571,16 @@ button.term-more { align-self: flex-start; min-height: 0; padding: 0; border: 0;
 .model-answer > .block-body + .block-body { margin-top: var(--space-block); }
 
 /* A Study passage opened beside an exercise; full screen on narrower displays. */
-.reference-panel { position: fixed; inset: 0 0 0 auto; z-index: 8; width: min(440px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0; padding: var(--s6); overflow: auto; overscroll-behavior: contain; border: 0; border-inline-start: 1px solid var(--line); color: var(--ink); background: var(--canvas); }
+:root { --reference-width: 440px; }
+.reference-panel { position: fixed; inset: 0 0 0 auto; z-index: 8; width: min(var(--reference-width), 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0; padding: var(--s6); overflow: auto; overscroll-behavior: contain; border: 0; border-inline-start: 1px solid var(--line); color: var(--ink); background: var(--canvas); }
 .reference-panel::backdrop { background: var(--scrim); }
+.reference-panel:modal { inset: 0; width: 100%; border: 0; }
+.reference-divider { position: fixed; inset: 0 calc(var(--reference-width) - 9px) 0 auto; width: 9px; box-shadow: inset -7px 0 var(--canvas); }
+.reference-panel:modal .reference-divider { display: none; }
+.reference-panel:modal .reference-panel-header { position: sticky; top: calc(-1 * var(--s6)); z-index: 3; padding-block: var(--s3); background: var(--canvas); }
+:root:has(.reference-panel[open]:not(.ask-panel, :modal)) .main { margin-inline-end: var(--reference-width); }
+:root:has(.reference-panel[open]:not(.ask-panel, :modal)) :is(.page-outline, .contents-toggle) { display: none; }
+:root:has(.reference-panel[open]:not(.ask-panel, :modal)) .page-layout.has-contents { display: block; }
 .reference-panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s4); }
 .reference-panel-header h2 { margin: 0; font-size: var(--text-section); line-height: 1.3; }
 .reference-panel-header p { margin: 0; }
@@ -581,15 +589,6 @@ button.term-more { align-self: flex-start; min-height: 0; padding: 0; border: 0;
 .related-work { margin: var(--s3) 0 0; color: var(--muted); }
 .exercise-list .pending { margin: var(--s1) 0 var(--s2); color: var(--muted); }
 .related-label { font-weight: 500; }
-@media (min-width: 1200px) {
-  [data-reference="open"] .main { padding-inline-end: min(440px, 100vw); }
-  [data-reference="open"] .has-contents > .page-outline, [data-reference="open"] .contents-toggle { display: none; }
-  [data-contents="open"][data-reference="open"] .page-layout.has-contents { grid-template-columns: minmax(0, 1fr) minmax(0, calc(var(--measure) + 2 * var(--s12))) minmax(0, 1fr); }
-}
-@media (max-width: 1199px) {
-  .reference-panel { inset: 0; width: 100%; border: 0; }
-  .reference-panel-header { position: sticky; top: calc(-1 * var(--s6)); z-index: 3; padding-block: var(--s3); background: var(--canvas); }
-}
 .diagram-controls { display: flex; align-items: center; justify-content: center; gap: var(--s3); border-top: 1px solid var(--line); padding-top: var(--s4); }
 .plot svg { display: block; max-width: 100%; height: auto; overflow: visible; }
 .plot-drawing { width: 100%; }
@@ -1635,9 +1634,10 @@ button.ide-toggle[aria-expanded="true"] { background: var(--wash); color: var(--
 .ide-code { display: flex; min-width: 0; min-height: 0; }
 .ide-code > .project { flex: 1 1 auto; min-width: 0; }
 .ide-task { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--s6) var(--s6) var(--s12); }
-.ide-divider, .project-tree-divider { background: var(--line); cursor: col-resize; touch-action: none; }
+:is(.ide-divider, .project-tree-divider, .reference-divider) { background: var(--line); cursor: col-resize; touch-action: none; }
 .ide-divider { box-shadow: inset 2px 0 var(--canvas), inset -2px 0 var(--canvas); }
-:is(.ide-divider, .project-tree-divider):is(:hover, :focus-visible) { background: var(--accent); outline: none; }
+:is(.ide-divider, .project-tree-divider, .reference-divider):is(:hover, :focus-visible),
+.reference-divider:active { background: var(--accent); outline: none; }
 .project.in-workspace { height: 100%; margin: 0; border: 0; border-radius: 0; }
 .in-workspace .project-body { grid-template-columns: var(--tree-width, 220px) 1px minmax(0, 1fr); height: 100%; min-height: 0; }
 .in-workspace .project-body.tree-hidden { grid-template-columns: minmax(0, 1fr); }

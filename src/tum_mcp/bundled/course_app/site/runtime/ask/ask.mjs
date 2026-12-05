@@ -827,7 +827,7 @@ function close() {
 
 function ensurePanel() {
   if (panel) return;
-  document.querySelector('dialog.reference-panel')?.close();
+  document.querySelector('dialog.reference-panel[open]')?.close();
   const dialog = node('dialog', 'reference-panel ask-panel');
   panel = dialog;
   dialog.setAttribute('aria-label', 'Ask agent');
