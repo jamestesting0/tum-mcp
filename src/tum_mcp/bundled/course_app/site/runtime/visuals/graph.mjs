@@ -375,20 +375,17 @@ export function drawGraph(block, label = '', values = {}) {
       box.style.marginLeft = `${left - column.left}px`;
       box.style.marginRight = `${column.width - width - (left - column.left)}px`;
     };
-    // The reading area changes width only when the window resizes or the outline or reference
-    // panel opens. Fitting sets the region's margins, so a size observer on the area would see
-    // its own change (a ResizeObserver loop); a resize listener cannot. The card's container
-    // keeps its width whatever the card's margins are, so observing it catches only the
-    // diagram being shown or hidden.
     const refit = () => {
-      if (!graph.isConnected) { removeEventListener('resize', refit); changes.disconnect(); shown.disconnect(); return; }
+      if (!graph.isConnected) { removeEventListener('resize', refit); changes.disconnect(); geometry.disconnect(); return; }
       requestAnimationFrame(fit);
     };
     const changes = new MutationObserver(refit);
-    const shown = new ResizeObserver(refit);
-    shown.observe(box.parentElement);
+    const geometry = new ResizeObserver(refit);
+    geometry.observe(box.parentElement);
+    const main = reading.closest('main');
+    if (main) geometry.observe(main);
     addEventListener('resize', refit);
-    changes.observe(document.documentElement, { attributes: true, attributeFilter: ['data-contents', 'data-reference'] });
+    changes.observe(document.documentElement, { attributeFilter: ['data-contents'] });
     graph.addEventListener('graphdraw', fit);
     fit();
   });

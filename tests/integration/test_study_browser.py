@@ -183,15 +183,38 @@ def test_wide_tree_fits_available_reading_space(
                     shot = _shoot(page, "#wide-test-tree", width)
                     assert shot is not None
                     assert struct.unpack(">I", shot[16:20])[0] >= metrics["natural"] * 12 / 14
+                    page.set_viewport_size({"width": 1560, "height": 900})
                     page.evaluate("""async () => {
-                      document.documentElement.dataset.reference = 'open';
-                      await new Promise(resolve =>
-                        requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                      document.documentElement.dataset.contents = 'closed';
+                      await new Promise(done =>
+                        requestAnimationFrame(() => requestAnimationFrame(done)));
                     }""")
-                    assert graph.evaluate("""region => {
-                      const main = document.querySelector('main').getBoundingClientRect();
-                      return region.getBoundingClientRect().right <= main.right - 440 + 1;
+                    reading = page.locator("main .reading")
+                    reading_width = reading.evaluate("el => el.offsetWidth")
+                    page.evaluate("""async () => {
+                      const { openPanel } = await import('./runtime/shell/reference-panel.mjs');
+                      openPanel({ eyebrow: 'Study', title: 'Graph reference',
+                        body: document.createElement('p'),
+                        more: {label: 'Open in Study', href: '#bfs/content'} },
+                        document.querySelector('.reading'));
                     }""")
+                    panel = page.get_by_role("dialog", name="Graph reference")
+                    expect(panel).to_be_visible()
+                    assert reading.evaluate("el => el.offsetWidth") == reading_width
+                    graph_fits = """() => {
+                      const region = document.querySelector('#wide-test-tree .graph-region');
+                      const panel = document.querySelector('dialog.reference-panel[open]');
+                      return region.getBoundingClientRect().right <=
+                        panel.getBoundingClientRect().left + 1;
+                    }"""
+                    page.wait_for_function(graph_fits, timeout=5000)
+                    divider = panel.get_by_role("separator", name="Resize reference")
+                    divider.focus()
+                    for _ in range(7):
+                        page.keyboard.press("ArrowLeft")
+                    assert panel.evaluate("el => el.offsetWidth") == 552
+                    assert reading.evaluate("el => el.offsetWidth") == reading_width
+                    page.wait_for_function(graph_fits, timeout=5000)
         finally:
             server.shutdown()
             worker.join(timeout=3)
