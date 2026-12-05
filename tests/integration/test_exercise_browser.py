@@ -704,10 +704,64 @@ def test_study_passages_terms_and_answers_open_in_place_without_losing_work(
         # The Recall chip names the idea; its reminder leads on to the whole passage.
         chip = page.locator(".recall-chip", has_text="Relaxation")
         chip.click()
-        page.get_by_role("button", name="Open lesson", exact=True).click()
+        open_lesson = page.get_by_role("button", name="Open lesson", exact=True)
+        open_lesson.scroll_into_view_if_needed()
+        before = page.evaluate(scroll)
+        open_lesson.click()
         panel = page.get_by_role("dialog", name="Relaxation")
         expect(panel).to_contain_text("through a neighbor")
+        divider = panel.get_by_role("separator", name="Resize reference")
+        if width >= 1200:
+            chip.click()
+            open_lesson.scroll_into_view_if_needed()
+            before = page.evaluate(scroll)
+            open_lesson.click()
+            side_by_side = """() => {
+                const panel = document.querySelector('dialog.reference-panel[open]');
+                const page = document.querySelector('main .reading');
+                return !panel.matches(':modal') &&
+                    page.getBoundingClientRect().right <= panel.getBoundingClientRect().left + 1;
+            }"""
+            page.evaluate(
+                "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            )
+            assert page.evaluate(side_by_side)
+            default_width = panel.evaluate("(dialog) => dialog.offsetWidth")
+            expect(divider).to_be_visible()
+            divider.focus()
+            page.keyboard.press("ArrowLeft")
+            assert panel.evaluate("(dialog) => dialog.offsetWidth") > default_width
+            page.keyboard.press("ArrowRight")
+            assert panel.evaluate("(dialog) => dialog.offsetWidth") == default_width
+            edge = divider.bounding_box()
+            assert edge is not None
+            x, y = edge["x"] + edge["width"] / 2, edge["height"] / 2
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x - 100, y, steps=4)
+            page.mouse.up()
+            resized_width = panel.evaluate("(dialog) => dialog.offsetWidth")
+            assert resized_width == default_width + 100
+            assert page.evaluate(side_by_side)
+
+            page.set_viewport_size({"width": 980, "height": 900})
+            expect(panel.and_(page.locator("dialog:modal"))).to_be_visible()
+            expect(divider).to_be_hidden()
+            page.set_viewport_size({"width": width, "height": 900})
+            expect(panel.and_(page.locator("dialog[open]:not(:modal)"))).to_be_visible()
+            assert page.evaluate(side_by_side)
+            assert panel.evaluate("(dialog) => dialog.offsetWidth") == resized_width
+
+            chip.click()
+            open_lesson.scroll_into_view_if_needed()
+            before = page.evaluate(scroll)
+            open_lesson.click()
+            assert panel.evaluate("(dialog) => dialog.offsetWidth") == resized_width
+            expect(divider).to_have_attribute("aria-valuenow", str(resized_width))
+            divider.dblclick()
+            expect(divider).to_have_attribute("aria-valuenow", str(default_width))
         if width < 1200:
+            expect(divider).to_be_hidden()
             bounds = panel.bounding_box()
             assert bounds is not None
             assert abs(bounds["x"]) <= 1 and abs(bounds["y"]) <= 1
@@ -721,8 +775,6 @@ def test_study_passages_terms_and_answers_open_in_place_without_losing_work(
         evidence.mkdir(parents=True, exist_ok=True)
         page.evaluate("() => document.fonts.ready")
         page.screenshot(path=str(evidence / f"reference-{width}-{theme}.png"))
-        # Measured with the panel open: a click first scrolls its target into view.
-        before = page.evaluate(scroll)
         expect(panel.get_by_role("link", name="Open in Study")).to_have_attribute(
             "href", "#weighted/content/relaxation"
         )

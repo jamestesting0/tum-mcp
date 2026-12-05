@@ -6,8 +6,11 @@ import { iconButton } from './navigation.mjs';
 // A passage opened beside the task instead of in its place, so the step, drafts and scroll
 // position stay where the student left them.
 const wide = matchMedia('(min-width: 1200px)');
+const REFERENCE = { min: 320, start: 440, reading: 480 };
+let preferredWidth = REFERENCE.start;
+
 export function openPanel({ eyebrow, title, sources, body, more }, trigger) {
-  document.querySelector('dialog.reference-panel')?.close();
+  document.querySelector('dialog.reference-panel[open]')?.close();
   const panel = node('dialog', 'reference-panel'), heading = studyText('h2', '', title);
   heading.id = 'reference-panel-title'; panel.setAttribute('aria-labelledby', heading.id);
   const close = iconButton('Close', 'close', () => panel.close());
@@ -15,21 +18,76 @@ export function openPanel({ eyebrow, title, sources, body, more }, trigger) {
   if (sources) label.append(sources);
   const header = append(node('div', 'reference-panel-header'), append(node('div', ''), label, heading), close);
   const link = node('a', '', more.label); link.href = more.href;
-  panel.append(header, body, append(node('p', 'small reference-panel-more'), link));
-  // Returning focus can scroll the page; the student comes back to exactly where they were.
-  const scroller = trigger.closest('main')?.scrollHeight > trigger.closest('main')?.clientHeight ? trigger.closest('main') : document.scrollingElement;
-  const top = scroller.scrollTop;
-  panel.addEventListener('close', () => {
-    panel.remove(); delete document.documentElement.dataset.reference;
-    if (trigger.isConnected) trigger.focus({ preventScroll: true });
-    scroller.scrollTop = top;
+  const divider = node('div', 'reference-divider');
+  divider.setAttribute('role', 'separator'); divider.setAttribute('aria-orientation', 'vertical');
+  divider.setAttribute('aria-label', 'Resize reference'); divider.tabIndex = 0;
+  divider.setAttribute('aria-valuemin', String(REFERENCE.min));
+  divider.title = 'Drag to resize. Double-click to reset.';
+  panel.append(divider, header, body, append(node('p', 'small reference-panel-more'), link));
+
+  const root = document.documentElement, main = document.querySelector('.main');
+  let width, dragOffset;
+  function setWidth(wanted, remember = false) {
+    const available = root.clientWidth - main.getBoundingClientRect().left;
+    const max = Math.max(REFERENCE.min, Math.floor(available - REFERENCE.reading));
+    width = Math.min(max, Math.max(REFERENCE.min, wanted));
+    root.style.setProperty('--reference-width', `${width}px`);
+    divider.setAttribute('aria-valuemax', String(max));
+    divider.setAttribute('aria-valuenow', String(width));
+    if (remember) preferredWidth = width;
+  }
+  divider.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    divider.focus({ preventScroll: true });
+    divider.setPointerCapture(event.pointerId);
+    dragOffset = event.clientX - panel.getBoundingClientRect().left;
   });
+  divider.addEventListener('pointermove', event => {
+    if (wide.matches && divider.hasPointerCapture(event.pointerId)) {
+      setWidth(Math.round(root.clientWidth - event.clientX + dragOffset), true);
+    }
+  });
+  divider.addEventListener('keydown', event => {
+    const step = { ArrowLeft: 16, ArrowRight: -16 }[event.key];
+    if (step) { event.preventDefault(); setWidth(width + step, true); }
+  });
+  divider.addEventListener('dblclick', () => setWidth(REFERENCE.start, true));
+
+  const refreshWidth = () => {
+    if (panel.open && wide.matches) setWidth(preferredWidth);
+  };
+  const outline = new MutationObserver(refreshWidth);
+  // Returning focus can scroll the page; the student comes back to exactly where they were.
+  const scroller = main.scrollHeight > main.clientHeight ? main : document.scrollingElement;
+  const top = scroller.scrollTop;
+  const lifecycle = new AbortController();
+  const show = () => {
+    const focused = document.activeElement;
+    if (panel.open) panel.close();
+    if (wide.matches) {
+      setWidth(preferredWidth);
+      panel.show();
+    } else panel.showModal();
+    const target = panel.contains(focused) && (wide.matches || focused !== divider) ? focused : close;
+    target.focus({ preventScroll: true });
+  };
+  panel.addEventListener('close', () => {
+    if (panel.open) return;
+    lifecycle.abort();
+    outline.disconnect();
+    panel.remove();
+    if (document.querySelector('dialog.reference-panel[open]')) return;
+    if (trigger.isConnected) trigger.focus({ preventScroll: true });
+    scroller.scrollTo({ top, behavior: 'instant' });
+  }, { signal: lifecycle.signal });
   panel.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); panel.close(); } });
-  addEventListener('hashchange', () => panel.close(), { once: true });
+  addEventListener('hashchange', () => panel.close(), { signal: lifecycle.signal });
+  addEventListener('resize', refreshWidth, { signal: lifecycle.signal });
+  wide.addEventListener('change', () => { if (panel.open) show(); }, { signal: lifecycle.signal });
   document.body.append(panel);
-  // Wide screens keep the task readable beside the panel; narrower ones give the panel the screen.
-  if (wide.matches) { document.documentElement.dataset.reference = 'open'; panel.show(); } else panel.showModal();
-  close.focus();
+  show();
+  outline.observe(root, { attributeFilter: ['data-outline'] });
 }
 
 // The section a block opens, as Study shows it: the block, its untitled continuations
