@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.30.3 — 2026-12-05
+
+- Keep numbered questions visible when their labels match the exercise number.
+- Keep Recall lessons beside the exercise on wide screens when switching passages.
+  Drag the divider or use the arrow keys to resize, and double-click to reset.
+- Fit Study diagrams to the space available as the Recall pane changes width.
+
+To pick up the UI changes in an existing course, run
+`tum-mcp study build PROJECT --local-only` after updating, then reload the preview.
+
 ## 0.30.2 — 2026-12-05
 
 - Coding exercises open their file without automatically highlighting lines. The
