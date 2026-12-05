@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.30.2 — 2026-12-05
+
+- Coding exercises open their file without automatically highlighting lines. The
+  file tabs include a single Solution toggle, and Ask agent hides its toolbar
+  button while its panel is open.
+- Exercise labels keep their full number when no heading shows the prefix. For
+  example, the PTP questions display 1a, 1b and 2.
+- Ctrl+C stops the Study preview even while Ask agent is checking provider sign-ins.
+
+To pick up the UI changes in an existing course, run
+`tum-mcp study build PROJECT --local-only` after updating, then reload the preview.
+
 ## 0.30.1 — 2026-12-04
 
 Fixes from the first review rounds run on 0.30.0.

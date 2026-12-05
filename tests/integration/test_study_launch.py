@@ -1,9 +1,16 @@
 """The short launcher serves the current project without changing agent commands."""
 
 import errno
+import os
+import select
+import shlex
+import signal
 import socket
 import subprocess
+import sys
 from collections.abc import Callable
+from contextlib import closing
+from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -134,6 +141,56 @@ def test_launch_serves_current_project_on_a_free_port(
     assert result.exit_code == 0, result.output
     assert len(served) == 1 and served[0] in result.output
     assert opened == (served if automatic else [])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Uses POSIX SIGINT and a selectable pipe.")
+def test_interrupt_exits_while_an_agent_status_check_is_pending(
+    project: Path, tmp_path: Path
+) -> None:
+    readiness_timeout = 60
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    with socket.create_server(("127.0.0.1", 0)) as gate:
+        gate_address: tuple[str, int] = gate.getsockname()
+        port = gate_address[1]
+        probe = f"import socket; socket.create_connection(('127.0.0.1', {port})).recv(1)"
+        claude = commands / "claude"
+        _ = claude.write_text(
+            f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(probe)}\n"
+        )
+        claude.chmod(0o700)
+        gate.settimeout(readiness_timeout)
+        with subprocess.Popen[str](
+            [sys.executable, "-u", "-m", "tum_mcp", "study", "serve", ".", "--port", "0"],
+            cwd=project,
+            env={**os.environ, "PATH": str(commands)},
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as preview:
+            assert preview.stdout is not None
+            try:
+                assert select.select([preview.stdout], [], [], readiness_timeout)[0], (
+                    "Preview did not start"
+                )
+                line = preview.stdout.readline()
+                assert isinstance(line, str) and line.startswith("Study preview: ")
+                url = line.removeprefix("Study preview: ").strip()
+                address = urlsplit(url)
+                assert address.hostname == "127.0.0.1" and address.port
+                with closing(HTTPConnection(address.hostname, address.port, timeout=5)) as http:
+                    http.request("GET", "/_study/agent/status")
+                    pending = gate.accept()[0]
+                    with pending:
+                        preview.send_signal(signal.SIGINT)
+                        assert preview.wait(timeout=3) == 0
+                with (
+                    pytest.raises(ConnectionRefusedError),
+                    socket.create_connection((address.hostname, address.port), timeout=1),
+                ):
+                    pass
+            finally:
+                if preview.poll() is None:
+                    preview.kill()
 
 
 def test_launcher_without_a_built_site_preserves_the_directory(

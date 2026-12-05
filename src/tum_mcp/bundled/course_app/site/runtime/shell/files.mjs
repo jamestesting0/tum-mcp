@@ -177,9 +177,12 @@ export function renderFiles(block, ide = null) {
   const treeToggle = button('', () => setTree(treePanel.hidden), 'quiet project-tree-toggle');
   treeToggle.append(icon(ICON.tree));
   const tabs = node('div', 'project-tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Open files');
-  const pathBar = node('div', 'project-path');
+  const bar = append(node('div', 'project-bar'), treeToggle, tabs);
+  const pathBar = ide ? null : node('div', 'project-path');
+  const controls = node('div', 'project-controls');
+  (pathBar || bar).append(controls);
   const pane = node('div', 'project-pane'); pane.setAttribute('role', 'tabpanel');
-  const editor = append(node('div', 'project-editor'), append(node('div', 'project-bar'), treeToggle, tabs), pathBar, pane);
+  const editor = append(node('div', 'project-editor'), bar, pathBar || '', pane);
   const body = append(node('div', 'project-body'), treePanel, editor);
   root.append(body);
   if (ide) {
@@ -235,29 +238,36 @@ export function renderFiles(block, ide = null) {
       tabs.append(item);
     }
     for (const [path, control] of fileButtons) control.setAttribute('aria-current', String(path === active));
+    if (ide) queueMicrotask(() => {
+      const selected = tabs.querySelector('.project-tab-item.active').getBoundingClientRect();
+      const rail = tabs.getBoundingClientRect();
+      tabs.scrollLeft += Math.max(0, selected.right - rail.right) + Math.min(0, selected.left - rail.left);
+    });
   }
-  function paintPath(file) {
-    pathBar.replaceChildren();
-    // The folder path shortens from the left, so the file name always stays visible.
-    const folders = file.path.split('/').slice(0, -1).join('/');
-    const crumbs = append(node('span', 'project-crumbs'), append(node('span', 'project-crumbs-inner'), folders ? node('span', 'project-folders', `${folders}/`) : '', node('span', 'project-current', file.path.split('/').pop())));
-    crumbs.title = file.path;
-    const side = node('span', 'project-meta', [languageName(file.language, file.path), file.editable && !solved.has(file.path) ? 'editable' : 'read only'].filter(Boolean).join(' · '));
-    pathBar.append(crumbs, side);
+  function paintHeader(file) {
+    if (pathBar) {
+      // The folder path shortens from the left, so the file name always stays visible.
+      const folders = file.path.split('/').slice(0, -1).join('/');
+      const crumbs = append(node('span', 'project-crumbs'), append(node('span', 'project-crumbs-inner'), folders ? node('span', 'project-folders', `${folders}/`) : '', node('span', 'project-current', file.path.split('/').pop())));
+      crumbs.title = file.path;
+      const side = node('span', 'project-meta', [languageName(file.language, file.path), file.editable && !solved.has(file.path) ? 'editable' : 'read only'].filter(Boolean).join(' · '));
+      pathBar.replaceChildren(crumbs, side, controls);
+    }
+    controls.replaceChildren();
     if (typeof file.solution === 'string') {
-      // Yours is the student's file; Solution is the solved file with the task's changes marked.
-      const views = node('span', 'project-views'); views.setAttribute('role', 'group'); views.setAttribute('aria-label', 'Version');
-      for (const [label, on] of [['Yours', false], ['Solution', true]]) {
-        // Marked lines belong to one version, so switching clears them.
-        const choice = button(label, () => { if (on) solved.add(file.path); else solved.delete(file.path); marked = new Set(); paint(); }, 'quiet project-view');
-        choice.setAttribute('aria-pressed', String(solved.has(file.path) === on));
-        views.append(choice);
-      }
-      pathBar.append(views);
+      const showingSolution = solved.has(file.path);
+      const toggle = button('Solution', () => {
+        const hadFocus = toggle === document.activeElement;
+        if (showingSolution) solved.delete(file.path); else solved.add(file.path);
+        marked = new Set(); paint();
+        if (hadFocus) controls.querySelector('button.project-view').focus({ preventScroll: true });
+      }, 'quiet project-view');
+      toggle.setAttribute('aria-pressed', String(showingSolution));
+      controls.append(toggle);
     }
     if (file.editable && !solved.has(file.path) && typeof drafts[file.path] === 'string' && drafts[file.path] !== file.code) {
       const reset = iconButton('Reset file', 'reset', () => { delete drafts[file.path]; save(); paint(); });
-      reset.classList.add('project-reset'); pathBar.append(reset);
+      reset.classList.add('project-reset'); controls.prepend(reset);
     }
   }
   function paintPane(file) {
@@ -274,8 +284,8 @@ export function renderFiles(block, ide = null) {
       input.setAttribute('aria-label', `Edit ${file.path}`);
       input.addEventListener('input', () => {
         drafts[file.path] = input.value; save();
-        const wasChanged = pathBar.querySelector('.project-reset') !== null, changed = input.value !== file.code;
-        if (wasChanged !== changed) { paintTabs(); paintPath(file); }
+        const wasChanged = controls.querySelector('.project-reset') !== null, changed = input.value !== file.code;
+        if (wasChanged !== changed) { paintHeader(file); paintTabs(); }
       });
       pane.append(codeEditor(input, file.language || file.path.split('.').pop(), marked));
       return;
@@ -284,7 +294,7 @@ export function renderFiles(block, ide = null) {
   }
   function paint() {
     const file = files.get(active);
-    paintTabs(); paintPath(file); paintPane(file);
+    paintHeader(file); paintTabs(); paintPane(file);
   }
   function show(path, lines, { solution = false } = {}) {
     if (!open.includes(path)) open = [...open, path].slice(-6);
