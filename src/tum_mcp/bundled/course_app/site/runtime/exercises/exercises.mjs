@@ -59,7 +59,7 @@ function questionLabel(title, root, parents) {
   const tokens = matches.map(([token]) => token.toLowerCase());
   if (!tokens.length || tokens.join('') !== bare.toLowerCase().replace(/[\s().]/g, '')
     || !tokens.every(token => LABEL_TOKEN.test(token))) return null;
-  const rootLength = startsWithLabel(tokens, root) ? root.length : 0;
+  const rootLength = root.length < tokens.length && startsWithLabel(tokens, root) ? root.length : 0;
   const relative = tokens.slice(rootLength);
   const parent = parents.findLast(path => path && path.length < relative.length && startsWithLabel(relative, path));
   const remaining = relative.length - (parent?.length || 0);
@@ -250,7 +250,7 @@ export function exercisePage(exercise, options) {
     const title = heading?.querySelector(':scope > :is(h2, h3, h4, h5, h6)');
     const level = block.level || 1;
     if (title) parentLabels.length = level - 1;
-    const repeatsNumber = Boolean(title) && rootLabel.length > 0 && problemNumber(block.title) === number;
+    const repeatsNumber = title && level === 1 && !part && rootLabel.length > 0 && problemNumber(block.title) === number;
     const label = title && !repeatsNumber ? questionLabel(block.title, rootLabel, parentLabels) : null;
     const sourceKey = `${[...block.sources].sort().join(',')}|${block.pages || ''}`;
     if (label || repeatsNumber) {

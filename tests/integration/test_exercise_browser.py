@@ -741,7 +741,10 @@ def test_study_passages_terms_and_answers_open_in_place_without_losing_work(
         context.close()
 
 
-@pytest.mark.parametrize("layout", ["nested", "flat_numbered_parts", "repeated_prefixes"])
+@pytest.mark.parametrize(
+    "layout",
+    ["nested", "flat_numbered_parts", "repeated_prefixes", "numbered_questions", "numbered_parts"],
+)
 def test_question_labels_sit_inline_and_nest_under_their_question(
     course_browser: Browser, exercise_project: Path, exercise_url: str, layout: str
 ) -> None:
@@ -774,6 +777,28 @@ def test_question_labels_sit_inline_and_nest_under_their_question(
             text(title="2.1.1", paragraphs=["Compare the two routes."]),
             text(key="second", title="2.1.1(b)", level=2, paragraphs=["Which route is cheaper?"]),
             text(key="third", title="2.1.2c", level=2, paragraphs=["What changes on a tie?"]),
+        ]
+    elif layout in {"numbered_questions", "numbered_parts"}:
+        nested = layout == "numbered_questions"
+        level = 2 if nested else 1
+        expected = ["d.", "1.", "2.", "3."] if nested else ["1.", "2.", "3."]
+        exercise["label"] = "Task 1"
+        exercise["parts"] = ["d1", "d2", "d3"] if nested else ["1", "2", "3"]
+        exercise["part_blocks"] = dict(
+            zip(exercise["parts"], ["first", "second", "third"], strict=True)
+        )
+        exercise["statement"] = [
+            *(
+                [
+                    text(title="1", paragraphs=["Use the graph from the lecture."]),
+                    text(title="d", paragraphs=["Find the cost through A."]),
+                ]
+                if nested
+                else []
+            ),
+            text(key="first", title="1", level=level, paragraphs=["Find the cost through A."]),
+            text(key="second", title="2", level=level, paragraphs=["Which route is cheaper?"]),
+            text(key="third", title="3", level=level, paragraphs=["What changes on a tie?"]),
         ]
     else:
         expected = ["a.", "b.", "i.", "ii."]
@@ -813,6 +838,10 @@ def test_question_labels_sit_inline_and_nest_under_their_question(
         elif layout == "repeated_prefixes":
             assert abs(left["b."]["label"] - left["1."]["text"]) < 1
             assert abs(left["2c."]["label"] - left["b."]["label"]) < 1
+        elif layout in {"numbered_questions", "numbered_parts"}:
+            assert abs(left["1."]["label"] - left["2."]["label"]) < 1
+            if layout == "numbered_questions":
+                assert abs(left["1."]["label"] - left["d."]["text"]) < 1
         else:
             assert abs(left["a."]["label"] - left["b."]["label"]) < 1
             assert abs(left["i."]["label"] - left["b."]["text"]) < 1
