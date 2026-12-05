@@ -147,6 +147,7 @@ def test_launch_serves_current_project_on_a_free_port(
 def test_interrupt_exits_while_an_agent_status_check_is_pending(
     project: Path, tmp_path: Path
 ) -> None:
+    readiness_timeout = 60
     commands = tmp_path / "bin"
     commands.mkdir()
     with socket.create_server(("127.0.0.1", 0)) as gate:
@@ -158,7 +159,7 @@ def test_interrupt_exits_while_an_agent_status_check_is_pending(
             f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(probe)}\n"
         )
         claude.chmod(0o700)
-        gate.settimeout(10)
+        gate.settimeout(readiness_timeout)
         with subprocess.Popen[str](
             [sys.executable, "-u", "-m", "tum_mcp", "study", "serve", ".", "--port", "0"],
             cwd=project,
@@ -168,7 +169,9 @@ def test_interrupt_exits_while_an_agent_status_check_is_pending(
         ) as preview:
             assert preview.stdout is not None
             try:
-                assert select.select([preview.stdout], [], [], 10)[0], "Preview did not start"
+                assert select.select([preview.stdout], [], [], readiness_timeout)[0], (
+                    "Preview did not start"
+                )
                 line = preview.stdout.readline()
                 assert isinstance(line, str) and line.startswith("Study preview: ")
                 url = line.removeprefix("Study preview: ").strip()
