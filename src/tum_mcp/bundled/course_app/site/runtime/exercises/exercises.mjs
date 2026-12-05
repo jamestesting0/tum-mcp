@@ -50,20 +50,28 @@ function answerWithWorking(step, check, files) {
   return [root];
 }
 
-// "a", "(b)", "2.", "b(ii)" or "Part c" label a question: the last token prints as "ii." and
-// each token is one level of nesting. Words such as "Hint" are titles, not labels.
 const LABEL_TOKEN = /^(?:[a-z]|[ivx]{1,4}|\d{1,2})$/i;
-function questionLabel(title, prefix) {
-  const bare = title.replace(/^\s*part\s+/i, '');
-  const tokens = bare.match(/[a-z]+|\d+/gi) || [];
-  if (!tokens.length || tokens.join('') !== bare.replace(/[\s().]/g, '')
+const bareLabel = text => text.trim().replace(/\.+$/, '').replace(/^\(([^()]*)\)$/, '$1').trim();
+const startsWithLabel = (tokens, prefix) => prefix.every((token, index) => token === tokens[index]);
+function questionLabel(title, root, parents) {
+  const bare = bareLabel(title.replace(/^\s*part\s+/i, ''));
+  const matches = [...bare.matchAll(/[a-z]+|\d+/gi)];
+  const tokens = matches.map(([token]) => token.toLowerCase());
+  if (!tokens.length || tokens.join('') !== bare.toLowerCase().replace(/[\s().]/g, '')
     || !tokens.every(token => LABEL_TOKEN.test(token))) return null;
-  const root = /^\d+(?:\.\d+)*$/.test(prefix) ? prefix.split('.') : [];
-  const relative = root.length && root.every((token, index) => token === tokens[index])
-    ? tokens.slice(root.length) : tokens;
-  return relative.length && relative.length <= 3 ? { text: `${relative.at(-1)}.`, depth: relative.length } : null;
+  const rootLength = startsWithLabel(tokens, root) ? root.length : 0;
+  const relative = tokens.slice(rootLength);
+  const parent = parents.findLast(path => path && path.length < relative.length && startsWithLabel(relative, path));
+  const remaining = relative.length - (parent?.length || 0);
+  if (!remaining || remaining > 3) return null;
+  // Keep the original separators in every part of the label the reader has not already seen.
+  const lastPrefix = matches[tokens.length - remaining - 1];
+  const text = lastPrefix ? bareLabel(bare.slice(lastPrefix.index + lastPrefix[0].length).replace(/^[\s.)]+/, '')) : bare;
+  const nearest = parents.findLast(Boolean);
+  const path = nearest && relative.length === 1 ? [...nearest, ...relative] : relative;
+  return { text: text + '.', path };
 }
-const problemNumber = text => text.replace(/^\s*(?:problem|exercise|question|task)\s*/i, '').trim().toLowerCase();
+const problemNumber = text => bareLabel(text.replace(/^\s*(?:problem|exercise|question|task)\s*/i, '')).toLowerCase();
 
 // A category is named only when it groups several sets and says more than their titles.
 function categoryLabel(group) {
@@ -220,7 +228,9 @@ export function exercisePage(exercise, options) {
   const statement = options.untitledStatement ? append(node('div', 'exam-stem'), ...exercise.statement.map(renderBlockBody)) : renderReading({ blocks: exercise.statement });
   statement.id = 'exercise-question';
   [...statement.querySelectorAll(options.untitledStatement ? '.block-body' : '.reading-material')].forEach((element, index) => target(element, `statement:${index}`));
-  const partSections = new Map(), cited = new Set();
+  const partSections = new Map(), cited = new Set(), parentLabels = [];
+  const number = problemNumber(exercise.label);
+  const rootLabel = /^\d+(?:\.\d+)*$/.test(number) ? number.split('.') : [];
   let partSection = null, partLevel = 0, partDepth = 0;
   for (const section of [...statement.children]) {
     const block = exercise.statement[Number(section.dataset.blockIndex)];
@@ -238,8 +248,10 @@ export function exercisePage(exercise, options) {
     // the number is in the eyebrow, and a label hangs before its question text.
     const heading = section.querySelector(':scope > .reading-material > .section-heading');
     const title = heading?.querySelector(':scope > :is(h2, h3, h4, h5, h6)');
-    const repeatsNumber = Boolean(title) && problemNumber(block.title) === problemNumber(exercise.label);
-    const label = title && !repeatsNumber ? questionLabel(block.title, problemNumber(exercise.label)) : null;
+    const level = block.level || 1;
+    if (title) parentLabels.length = level - 1;
+    const repeatsNumber = Boolean(title) && rootLabel.length > 0 && problemNumber(block.title) === number;
+    const label = title && !repeatsNumber ? questionLabel(block.title, rootLabel, parentLabels) : null;
     const sourceKey = `${[...block.sources].sort().join(',')}|${block.pages || ''}`;
     if (label || repeatsNumber) {
       title.remove(); heading.classList.add('untitled');
@@ -248,14 +260,14 @@ export function exercisePage(exercise, options) {
     }
     cited.add(sourceKey);
     if (!label) continue;
-    const depth = Math.max(block.level || 1, label.depth);
+    parentLabels[level - 1] = label.path;
     const indented = part ? partSection : section;
     indented.classList.add('labelled');
-    indented.style.setProperty('--indent', String(depth - (part || !partSection ? 0 : partDepth)));
-    if (part) partDepth = depth;
+    indented.style.setProperty('--indent', String(level - (part || !partSection ? 0 : partDepth)));
+    if (part) partDepth = level;
     const marker = node('span', 'question-label', label.text);
     const first = section.querySelector('.block-body > p');
-    if (first) first.prepend(marker);
+    if (first) first.prepend(marker, ' ');
     else section.querySelector('.reading-material').prepend(append(node('p'), marker));
   }
   // A coding exercise's project leaves the statement for the editor workspace; comment anchors
@@ -275,7 +287,7 @@ export function exercisePage(exercise, options) {
   let workspace = null;
   const openStepFile = step => {
     const file = step.check?.kind === 'self_check' && step.check.file;
-    if (workspace && file) workspace.ide.open(file, (step.code || []).find(ref => ref.path === file)?.lines);
+    if (workspace && file) workspace.ide.open(file);
   };
   root.append(statement);
   // The lesson first, then the cheatsheet entry, then the exam patterns that use it.

@@ -741,8 +741,9 @@ def test_study_passages_terms_and_answers_open_in_place_without_losing_work(
         context.close()
 
 
+@pytest.mark.parametrize("layout", ["nested", "flat_numbered_parts", "repeated_prefixes"])
 def test_question_labels_sit_inline_and_nest_under_their_question(
-    course_browser: Browser, exercise_project: Path, exercise_url: str
+    course_browser: Browser, exercise_project: Path, exercise_url: str, layout: str
 ) -> None:
     # A pilot showed parts as headings "a" above their text, and some problems titled with
     # their own number; a label now prints as "a." before the text and "i." nests below it.
@@ -750,17 +751,42 @@ def test_question_labels_sit_inline_and_nest_under_their_question(
     payload = json.loads(path.read_bytes())
     exercise = payload["sets"][0]["exercises"][0]
     sources = exercise["statement"][0]["sources"]
-    exercise["label"] = "Problem 2.1"
-    exercise["parts"] = ["a", "b(i)", "b(ii)"]
-    exercise["part_blocks"] = {"a": "first", "b(i)": "second", "b(ii)": "third"}
     text = partial(dict, kind="text", sources=sources)
-    exercise["statement"] = [
-        text(title="2.1", paragraphs=["Use the graph from the lecture."]),
-        text(key="first", title="(a)", paragraphs=["Find the cost through A."]),
-        text(title="b", paragraphs=["Compare the two routes."]),
-        text(key="second", title="i", level=2, paragraphs=["Which route is cheaper?"]),
-        text(key="third", title="ii", level=2, paragraphs=["What changes on a tie?"]),
-    ]
+    if layout == "flat_numbered_parts":
+        expected = ["1a.", "1b.", "2.", "3.2."]
+        exercise["label"] = "Questions"
+        exercise["parts"] = ["1a", "1b", "2"]
+        exercise["part_blocks"] = {"1a": "first", "1b": "second", "2": "third"}
+        exercise["statement"] = [
+            text(key="first", title="1a", paragraphs=["Find the cost through A."]),
+            text(key="second", title="1b", paragraphs=["Which route is cheaper?"]),
+            text(key="third", title="2", paragraphs=["What changes on a tie?"]),
+            text(title="3.2", paragraphs=["Explain your choice."]),
+        ]
+    elif layout == "repeated_prefixes":
+        expected = ["a.", "1.", "b.", "2c."]
+        exercise["label"] = "Problem 2.1"
+        exercise["parts"] = ["2.1a", "2.1.1(b)", "2.1.2c"]
+        exercise["part_blocks"] = {"2.1a": "first", "2.1.1(b)": "second", "2.1.2c": "third"}
+        exercise["statement"] = [
+            text(title="2.1", paragraphs=["Use the graph from the lecture."]),
+            text(key="first", title="2.1a", paragraphs=["Find the cost through A."]),
+            text(title="2.1.1", paragraphs=["Compare the two routes."]),
+            text(key="second", title="2.1.1(b)", level=2, paragraphs=["Which route is cheaper?"]),
+            text(key="third", title="2.1.2c", level=2, paragraphs=["What changes on a tie?"]),
+        ]
+    else:
+        expected = ["a.", "b.", "i.", "ii."]
+        exercise["label"] = "Problem 2.1"
+        exercise["parts"] = ["a", "b(i)", "b(ii)"]
+        exercise["part_blocks"] = {"a": "first", "b(i)": "second", "b(ii)": "third"}
+        exercise["statement"] = [
+            text(title="2.1", paragraphs=["Use the graph from the lecture."]),
+            text(key="first", title="(a)", paragraphs=["Find the cost through A."]),
+            text(title="b", paragraphs=["Compare the two routes."]),
+            text(key="second", title="i", level=2, paragraphs=["Which route is cheaper?"]),
+            text(key="third", title="ii", level=2, paragraphs=["What changes on a tie?"]),
+        ]
     for step, part in zip(exercise["steps"], exercise["parts"], strict=True):
         step["part"] = part
     answer = exercise["solution"]["answers"][0]
@@ -771,16 +797,26 @@ def test_question_labels_sit_inline_and_nest_under_their_question(
     try:
         page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
         question = page.locator("#exercise-question")
-        expect(question.locator(".question-label")).to_have_text(["a.", "b.", "i.", "ii."])
+        expect(question.locator(".question-label")).to_have_text(expected)
         expect(question.get_by_role("heading")).to_have_count(0)
+        expect(question.locator("p:has(> .question-label)").first).to_have_text(
+            f"{expected[0]} Find the cost through A."
+        )
         left = page.evaluate(
             """() => Object.fromEntries([...document.querySelectorAll('.question-label')].map(
                 label => [label.textContent, {label: label.getBoundingClientRect().left,
                     text: label.parentElement.getBoundingClientRect().left}]))"""
         )
-        assert abs(left["a."]["label"] - left["b."]["label"]) < 1
-        assert abs(left["i."]["label"] - left["b."]["text"]) < 1
-        assert abs(left["i."]["label"] - left["ii."]["label"]) < 1
+        if layout == "flat_numbered_parts":
+            labels = [position["label"] for position in left.values()]
+            assert max(labels) - min(labels) < 1
+        elif layout == "repeated_prefixes":
+            assert abs(left["b."]["label"] - left["1."]["text"]) < 1
+            assert abs(left["2c."]["label"] - left["b."]["label"]) < 1
+        else:
+            assert abs(left["a."]["label"] - left["b."]["label"]) < 1
+            assert abs(left["i."]["label"] - left["b."]["text"]) < 1
+            assert abs(left["i."]["label"] - left["ii."]["label"]) < 1
         expect(page.locator(".exercise-part")).to_have_count(3)
     finally:
         page.close()
@@ -1267,12 +1303,14 @@ def test_project_files_open_referenced_lines_and_keep_edits(
         expect(page.get_by_role("button", name="Open Counter.java")).to_have_count(0)
         editor = page.get_by_label("Edit src/Counter.java", exact=True)
         expect(editor).to_have_value(re.compile(r"// TODO: add one"))
+        expect(project.locator(".code-line.marked")).to_have_count(0)
         editor.evaluate(
             "e => e.setSelectionRange(e.value.indexOf('// TODO'), e.value.indexOf('// TODO') + 15)"
         )
         editor.press_sequentially("count++;")
         page.reload()
         expect(editor).to_have_value(re.compile(r"count\+\+;"))
+        expect(project.locator(".code-line.marked")).to_have_count(0)
         expect(project.locator(".project-tab.changed")).to_have_count(1)
         page.get_by_role("button", name="Compare", exact=True).click()
         expect(page.locator(".model-code")).to_contain_text("count++;")
@@ -1287,6 +1325,23 @@ SOLVED_COUNTER = (
     "public class Counter {\n    private int count;\n\n    public void increment() {\n"
     "        count++;\n    }\n\n    public int value() {\n        return count;\n    }\n}\n"
 )
+
+
+@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
+def test_coding_workspace_hides_ask_launcher_until_panel_closes(
+    course_browser: Browser, exercise_url: str
+) -> None:
+    with course_browser.new_page(viewport={"width": 1280, "height": 900}) as page:
+        _ = page.route("**/_study/agent/status", lambda route: route.fulfill(json={}))
+        _ = page.goto(exercise_url + "#exercises/responses/project-files/write")
+        launcher = page.locator(".ide").get_by_role("button", name="Ask agent", exact=True)
+        launcher.click()
+        panel = page.get_by_role("dialog", name="Ask agent")
+        expect(panel.and_(page.locator("dialog[open]:not(:modal)"))).to_be_visible()
+        expect(launcher).to_be_hidden()
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(launcher).to_be_visible()
 
 
 @pytest.fixture
@@ -1348,7 +1403,8 @@ def test_solved_files_compare_and_the_workspace_layout_is_remembered(
         page.get_by_role("button", name="Collapse course outline").click()
         workspace = page.locator(".ide")
         expect(workspace).to_have_attribute("data-size", "wide")
-        expect(workspace.locator(".ide-origin")).to_have_text("Built from the problem statement")
+        provenance = workspace.get_by_text("Built from the problem statement", exact=True)
+        expect(provenance).to_have_count(0)
         # A diagram in the task panel keeps its drawn size; only the bar's icons are small.
         expect(page.locator(".ide-task svg.uml")).to_be_visible()
         assert page.locator(".ide-task svg.uml").bounding_box()["height"] > 60
@@ -1373,13 +1429,14 @@ def test_solved_files_compare_and_the_workspace_layout_is_remembered(
         note.click()
         expect(solved.locator(".code-line.marked")).to_have_count(0)
         solved.get_by_role("button", name="Open solved file").click()
-        version = workspace.locator(".project-views")
-        expect(version.get_by_role("button", name="Solution")).to_have_attribute(
-            "aria-pressed", "true"
+        version = workspace.locator(".project-bar").get_by_role(
+            "button", name="Solution", exact=True
         )
+        expect(version).to_have_attribute("aria-pressed", "true")
         pane = workspace.locator(".project-pane")
         expect(pane.locator(".code-gutter-row.changed")).to_have_count(1)
-        expect(workspace.locator(".project-meta")).to_have_text("Java · read only")
+        expect(workspace.locator(".project-path")).to_have_count(0)
+        expect(workspace.get_by_label("Edit src/Counter.java", exact=True)).to_have_count(0)
         # The solved lines open with the note inside them, as a guide's note does.
         card = pane.locator(".code-note-card")
         expect(card).to_contain_text("The field grows by one.")
@@ -1470,7 +1527,19 @@ def test_solved_files_compare_and_the_workspace_layout_is_remembered(
         phone.get_by_role("tab", name="Task").click()
         phone.locator(".ide-task .code-ref").get_by_role("button", name="Open in files").click()
         expect(narrow).to_have_attribute("data-view", "code")
-        expect(phone.get_by_label("Edit src/Counter.java", exact=True)).to_be_visible()
+        editor = phone.get_by_label("Edit src/Counter.java", exact=True)
+        expect(editor).to_be_visible()
+        toggle = narrow.locator(".project-bar").get_by_role("button", name="Solution", exact=True)
+        expect(narrow.locator(".project-bar").get_by_role("button", name="Yours")).to_have_count(0)
+        expect(toggle).to_have_attribute("aria-pressed", "false")
+        toggle.press("Enter")
+        expect(toggle).to_have_attribute("aria-pressed", "true")
+        expect(toggle).to_be_focused()
+        expect(editor).to_have_count(0)
+        toggle.press("Space")
+        expect(toggle).to_have_attribute("aria-pressed", "false")
+        expect(toggle).to_be_focused()
+        expect(editor).to_be_visible()
         assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert errors == []
     finally:

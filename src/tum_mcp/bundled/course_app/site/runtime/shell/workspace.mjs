@@ -53,7 +53,6 @@ export function editorWorkspace({ block, task, exerciseKey, stepLabel, notes, op
   const taskStep = node('span', 'ide-toggle-step');
   taskToggle.append(fileIcon('task'), node('span', '', 'Task'), taskStep);
   const bar = append(node('div', 'ide-bar'), filesToggle);
-  if (block.origin === 'rebuilt') bar.append(node('span', 'ide-origin', 'Built from the problem statement'));
   // Narrow pages switch between the three panels instead.
   const views = node('div', 'ide-views'); views.setAttribute('role', 'tablist'); views.setAttribute('aria-label', 'Panel');
   const viewButtons = new Map(['files', 'code', 'task'].map(name => {
