@@ -9,7 +9,8 @@ import secrets
 import threading
 import time
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import Future
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -121,15 +122,23 @@ class Service:
         checked = self.checked
         if not fresh and checked and time.monotonic() - checked[0] < CHECKED:
             return checked[1]
-        with ThreadPoolExecutor(3) as pool:
-            claude = pool.submit(ask_runtime.claude_status)
-            codex = pool.submit(self._codex_status)
-            cursor = pool.submit(ask_runtime.cursor_status)
-            providers = {
-                "claude": claude.result(),
-                "codex": codex.result(),
-                "cursor": cursor.result(),
-            }
+
+        def start_probe[Result](check: Callable[[], Result]) -> Future[Result]:
+            result: Future[Result] = Future()
+
+            def probe() -> None:
+                try:
+                    result.set_result(check())
+                except BaseException as error:
+                    result.set_exception(error)
+
+            threading.Thread(target=probe, daemon=True).start()
+            return result
+
+        claude = start_probe(ask_runtime.claude_status)
+        codex = start_probe(self._codex_status)
+        cursor = start_probe(ask_runtime.cursor_status)
+        providers = {"claude": claude.result(), "codex": codex.result(), "cursor": cursor.result()}
         self.checked = (time.monotonic(), providers)
         return providers
 
