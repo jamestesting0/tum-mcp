@@ -23,14 +23,16 @@ video numbers and never renumbers.
   viewer will understand, and a short map of the sections. State the selected
   scope as what the viewer will learn; never narrate what the video leaves out or
   how it was made ("this overview leaves ... to Study" is meta, not teaching).
-- **Depth over survey.** A unit is not a checklist of its sections. Give its central
-  mechanisms (a loop, a memory trace, an expected-value choice) a sustained visual
-  each. A further mechanism the unit teaches (an architecture's information flow) gets
-  at least one diagram that builds, never a silent omission; only a list or definition
-  table may stay in Study. Size the lesson so the request ends published: a long unit
-  teaches its core deeply and bridges the rest briefly, and the overview says what the
-  video teaches. Two or three label beats per section is a narrated summary, not a
-  lesson.
+- **One mechanism, taught fully.** A video teaches one central mechanism (a loop, a
+  memory trace, a rotation, an expected-value choice) so that a viewer can name every
+  symbol, trace every line and do the next step alone. A unit is not a checklist: the
+  outline gives each section one mechanism beat and starts every other block on the page.
+  Move a block into a beat only when the mechanism needs it; leave the rest with
+  `reason: "scope: ..."` naming where the page teaches it. A long unit becomes a short
+  series of videos, one mechanism each, rather than one fast survey. `storyboard check`
+  refuses survey pacing: a new formula line faster than one per 12 s in a chapter, a
+  derivation given under 8 s per worked line, an exercise part whose working takes less
+  than half its time, and the same intent sentence in more than two beats.
 - **R2 Concrete before abstract.** Show the course's own worked example, diagram
   frames, plot data or practice givens before the general rule. If the unit has no
   concrete instance, report the gap to prepare-study instead of inventing one.
@@ -44,8 +46,12 @@ video numbers and never renumbers.
   screen. Name essential referents for orientation; do not force narration to
   replace the visual construction. A video transcript is not an audio-only lesson.
 - **R6 Signaling.** Highlight or indicate what is being named, never by color alone.
-  The same symbol keeps the same color in every video of the course
-  (`videos/style.json` `symbol_colors`).
+  Declare every symbol a newcomer must know in the storyboard's `symbols` with its
+  meaning in plain words (the outline seeds them from the source). The renderer colours
+  each occurrence; name it on screen where it is first used (`self.name`, or a
+  `self.legend` kept beside the working). One letter means one thing in a chapter: limit
+  a reused letter with `chapters` and say on screen when its meaning changes. The same
+  symbol keeps its color across the course (`videos/style.json` `symbol_colors`).
 - **R7 Coherence.** No decorative motion, music, sound effects or filler. Every
   animation shows a relationship or a state change.
 - **R8 Sections and knowledge points.** Chapters are meaningful sections. Each
@@ -78,10 +84,13 @@ a final synthesis are teaching; branding intros and stock goodbyes add nothing.
 ## Storyboards
 
 `tum-mcp video-notes outline PROJECT STEM` writes a draft with every locator, its
-fingerprint and the unit hash; never compute them. Each beat lists the locators it
-teaches from. A block or objective the video does not present goes to `left_to_page`
-with the reason the page serves it better (a long table, a proof to read at one's own
-pace); length alone is no reason. `storyboard check` fails on stale units, changed
+fingerprint and the unit hash; never compute them. Each section starts with one
+mechanism beat; every other block starts in `left_to_page` with a reason to write. Each
+beat lists the locators it teaches from. A block or objective the video does not present
+stays in `left_to_page` with the reason the page serves it better (a long table, a proof
+to read at one's own pace, `scope: ...` for a part outside this video's mechanism);
+length alone is no reason. Write `intent` as what the picture shows and what changes in
+it during the beat, different for every beat. `storyboard check` fails on stale units, changed
 locators, parts neither presented nor left to the page, unknown questions, missing
 overview/recap and unnamed knowledge points.
 A beat with no narration needs a pause of at

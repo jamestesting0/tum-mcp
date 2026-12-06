@@ -39,7 +39,10 @@ the reason the page serves it better.
 2. **Strategy:** explain why this method fits the givens and requested quantity.
 3. **Work:** show meaningful transformations, live state and reasons in order.
    Retain earlier results when reused. Group only routine arithmetic, not the
-   inference the exercise tests.
+   inference the exercise tests. That inference gets most of the part's time: show it
+   on a `self.board()`, one operation per sentence, with the entries or terms it uses
+   named and coloured. Work one decisive instance fully (one cofactor, one product
+   entry) and let the viewer anticipate the analogous next one before showing it.
 4. **Verify:** independently check domain, signs, units, substitution, residual,
    boundary conditions or the logical claim as applicable.
 5. **Answer:** emphasize the requested result after its explanation and check.

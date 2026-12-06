@@ -135,6 +135,7 @@ def render(request: dict) -> dict:
         "frames": frames,
         "duration": round(frames / quality["fps"], 4),
         "layout": context.issues,
+        "trace": context.trace,
     }
 
 

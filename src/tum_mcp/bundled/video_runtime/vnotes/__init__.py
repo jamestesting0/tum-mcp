@@ -10,9 +10,16 @@ from typing import Any
 
 import numpy as np
 from manim import (
+    DOWN,
     LEFT,
     RIGHT,
     UP,
+    Animation,
+    AnimationGroup,
+    Create,
+    FadeIn,
+    FadeOut,
+    Indicate,
     Line,
     MathTex,
     MathTypst,
@@ -26,7 +33,7 @@ from manim import (
     config,
 )
 
-from vnotes import style
+from vnotes import parts, style
 
 
 class VideoNotesError(Exception):
@@ -41,6 +48,8 @@ class Context:
     fonts: Path
     assets: Path
     issues: list[dict[str, str]] = field(default_factory=list)
+    # One record per played beat: what it showed, named, pointed at and replaced.
+    trace: list[dict[str, Any]] = field(default_factory=list)
 
 
 CONTEXT: Context | None = None
@@ -124,6 +133,69 @@ class Grid(VGroup):
         return band
 
 
+class Board:
+    """Worked lines that stay on screen: each step adds the next line below the last one,
+    dims the earlier lines, carries matching terms across and shows the step's reason beside
+    it. When the region fills, the oldest lines scroll away."""
+
+    def __init__(self, scene: "NotesScene", region: str) -> None:
+        self.scene = scene
+        self.left, self.right, self.bottom, self.top = scene.region(region)
+        self.lines: list[Mobject] = []
+        self.notes: list[Mobject] = []
+
+    def step(self, key: str, why: str | None = None, *, run_time: float = 0.8) -> Mobject:
+        scene = self.scene
+        line = scene.math(key)
+        width = self.right - self.left - 0.2
+        if line.width > width:
+            line.scale_to_fit_width(width)
+        x = self.left + 0.1 + line.width / 2
+        if self.lines:
+            line.next_to(self.lines[-1], DOWN, buff=0.4)
+            line.set_x(self.lines[0].get_left()[0] + line.width / 2)
+        else:
+            line.move_to([x, self.top - 0.1 - line.height / 2, 0])
+        note = None
+        if why is not None:
+            note = scene.label(why, size=26, color="muted")
+            if line.get_right()[0] + 0.5 + note.width <= self.right:
+                note.next_to(line, RIGHT, buff=0.5)
+            else:
+                note.next_to(line, DOWN, buff=0.15).align_to(line, LEFT)
+        lowest = note if note is not None and note.get_bottom()[1] < line.get_bottom()[1] else line
+        shift = max(0.0, self.bottom + 0.1 - lowest.get_bottom()[1])
+        animations: list[Animation] = []
+        if shift:
+            moved = VGroup(*self.lines, *self.notes)
+            line.shift(UP * shift)
+            if note is not None:
+                note.shift(UP * shift)
+            animations.append(moved.animate.shift(UP * shift))
+        gone = [m for m in (*self.lines, *self.notes) if m.get_top()[1] + shift > self.top + 0.05]
+        animations += [FadeOut(m) for m in gone]
+        animations += [n.animate.set_opacity(0) for n in self.notes if n not in gone]
+        animations += [m.animate.set_opacity(0.4) for m in self.lines[-1:] if m not in gone]
+        previous = self.lines[-1] if self.lines else None
+        if previous is not None and previous not in gone:
+            from manim import TransformMatchingShapes
+
+            animations.append(TransformMatchingShapes(previous.copy(), line))
+            scene._link(previous, line)
+        else:
+            animations.append(FadeIn(line, shift=0.1 * DOWN))
+        if note is not None:
+            animations.append(FadeIn(note))
+        scene.play(*animations, run_time=run_time)
+        for m in gone:
+            scene.remove(m)
+        self.lines = [m for m in self.lines if m not in gone] + [line]
+        self.notes = [n for n in self.notes if n not in gone] + ([note] if note else [])
+        scene._record("board", True)
+        scene._record("part_action", True)
+        return line
+
+
 @dataclass
 class BeatHandle:
     key: str
@@ -170,6 +242,26 @@ class NotesScene(Scene):
         self.camera.background_color = self.tokens["background"]
         self.kept: set[int] | None = None
         self.wipes = 0
+        self.symbols: dict[str, dict[str, Any]] = {}
+        readable = [
+            self.tokens[name]
+            for name in ("accent", "positive", "negative", "emphasis", "frontier")
+            if isinstance(self.tokens.get(name), str)
+        ]
+        readable += [
+            color
+            for color in self.tokens.get("palette", ())
+            if style.contrast(color, self.tokens["background"]) >= 4.5 and color not in readable
+        ]
+        chosen = context.style.get("symbol_colors", {})
+        for index, symbol in enumerate(context.storyboard.get("symbols", ())):
+            scope = symbol.get("chapters") or ()
+            if scope and self.chapter_key not in scope:
+                continue
+            color = chosen.get(symbol["name"]) or readable[index % len(readable)]
+            self.symbols[symbol["name"]] = {**symbol, "color": color}
+        self.record: dict[str, Any] | None = None
+        self.links: set[tuple[int, int]] = set()
 
     def tear_down(self) -> None:
         missing = [key for key in self.beat_order if key not in self.done]
@@ -201,6 +293,23 @@ class NotesScene(Scene):
         handle = BeatHandle(key=key, duration=timing["duration"], started=self.time, scene=self)
         self.active_beat = key
         self.last_cue = 0
+        self.record = {
+            "chapter": self.chapter_key,
+            "beat": key,
+            "kind": self.beat_specs[key].get("kind"),
+            "shown": set(),
+            "named": set(),
+            "math": False,
+            "drawing": False,
+            "part_action": False,
+            "board": False,
+            "replaced": 0,
+            "fill": 0.0,
+            "math_size": 0.0,
+            "formulas": set(),
+            "keys": None,
+        }
+        self._observe()
         try:
             yield handle
         finally:
@@ -221,7 +330,17 @@ class NotesScene(Scene):
             self.wait((target - current + 0.5) / config.frame_rate, frozen_frame=True)
         self.done.append(key)
         self._probe(key)
+        self._observe()
         self._visual(key)
+        record = self.record or {}
+        record.pop("keys", None)
+        _context().trace.append(
+            {
+                name: sorted(value) if isinstance(value, set) else value
+                for name, value in record.items()
+            }
+        )
+        self.record = None
 
     @contextmanager
     def cue(self, index: int) -> Iterator[BeatHandle]:
@@ -247,6 +366,7 @@ class NotesScene(Scene):
         self.active_cue = True
         self.last_cue = index
         self._probe(key)
+        self._observe()
         try:
             yield BeatHandle(
                 key=f"{key}/cue-{index}",
@@ -265,6 +385,7 @@ class NotesScene(Scene):
         if current < end:
             self.wait((end - current + 0.5) / config.frame_rate, frozen_frame=True)
         self._probe(key)
+        self._observe()
 
     def _item(self, key: str, kind: str) -> dict[str, Any]:
         item = self.screen.get(key)
@@ -319,19 +440,198 @@ class NotesScene(Scene):
                 )
         return self._mark(mobject, key, "label", size)
 
-    def math(self, key: str, *, size: float = 40, color: str | None = None) -> Mobject:
+    def math(self, key: str, *, size: float = 56, color: str | None = None) -> Mobject:
+        """A storyboard math item. Every declared symbol it contains is a coloured part:
+        `self.part(formula, name)` selects it and `self.name(formula, name)` explains it."""
         item = self._item(key, "math")
         size = self._size("math", size)
+        found: list[str] = []
         if _context().style.get("math") == "latex" and item.get("source_latex"):
             mobject = MathTex(item["source_latex"], font_size=size, color=self._text_color(color))
         else:
-            mobject = MathTypst(
-                item["typst"],
-                font_size=size,
-                color=self._text_color(color),
-                font_paths=[str(_context().fonts)],
-            )
+            spellings = [(name, info["typst"]) for name, info in self.symbols.items()]
+            marked, found = parts.wrap(item["typst"], spellings)
+            try:
+                mobject = self._math_typst(marked if found else item["typst"], size, color)
+            except Exception:  # noqa: BLE001 - an unmarkable formula still renders, reported
+                mobject = self._math_typst(item["typst"], size, color)
+                self._issue(
+                    _context(),
+                    self.active_beat or "?",
+                    "symbols.unmarked",
+                    f"{key}: its symbols could not be marked; spell them as separate terms",
+                    None,
+                )
+                found = []
+            for name in found:
+                if color is None:
+                    mobject.select(name).set_color(self.symbols[name]["color"])
+        mobject.vnotes_symbols = tuple(found)
         return self._mark(mobject, key, "math", size)
+
+    def _math_typst(self, code: str, size: float, color: str | None) -> Mobject:
+        return MathTypst(
+            code,
+            font_size=size,
+            color=self._text_color(color),
+            font_paths=[str(_context().fonts)],
+        )
+
+    def part(self, formula: Mobject, symbol: str) -> VGroup:
+        """Every occurrence of a declared symbol in a formula from self.math."""
+        if symbol not in getattr(formula, "vnotes_symbols", ()):
+            raise VideoNotesError(
+                f"'{getattr(formula, 'vnotes_key', '?')}' has no symbol '{symbol}'; declare it "
+                "in the storyboard's symbols and spell it as the formula does."
+            )
+        group = formula.select(symbol)
+        group.vnotes_part = symbol
+        return group
+
+    def name(
+        self,
+        formula: Mobject,
+        symbol: str,
+        *,
+        direction: Any = DOWN,
+        run_time: float = 0.7,
+    ) -> VGroup:
+        """Flash a symbol in a formula and write its meaning beside it, joined by a short line.
+        Returns the meaning and its line, to fade out when the space is needed."""
+        info = self.symbols[symbol]
+        target = self.part(formula, symbol)
+        label = self._typst(_typst_string(info["meaning"]), 28, info["color"])
+        self._mark(label, f"name:{symbol}:{len(_context().trace)}", "label", 28)
+        label.next_to(target[0], direction, buff=0.55)
+        left, right, bottom, top = style.safe_box()
+        label.shift(RIGHT * max(0.0, left + 0.05 - label.get_left()[0]))
+        label.shift(LEFT * max(0.0, label.get_right()[0] - right + 0.05))
+        label.shift(UP * max(0.0, bottom + 0.05 - label.get_bottom()[1]))
+        label.shift(DOWN * max(0.0, label.get_top()[1] - top + 0.05))
+        line = Line(
+            label.get_critical_point(-np.array(direction)),
+            target[0].get_critical_point(np.array(direction)),
+            buff=0.08,
+            stroke_width=2.5,
+            color=info["color"],
+        )
+        group = VGroup(label, line)
+        group.vnotes_names = (symbol,)
+        self.play(
+            Indicate(target, color=info["color"], scale_factor=1.15),
+            FadeIn(label),
+            Create(line),
+            run_time=run_time,
+        )
+        self._record("named", symbol)
+        return group
+
+    def legend(self, *symbols: str, size: float = 28) -> VGroup:
+        """Declared symbols with their meanings, one per row, to keep beside the working.
+        While it is on screen it names those symbols."""
+        rows = []
+        for symbol in symbols:
+            info = self.symbols.get(symbol)
+            if info is None:
+                raise VideoNotesError(f"No declared symbol '{symbol}' in this chapter.")
+            mark = self._math_typst(info["typst"], size + 8, None).set_color(info["color"])
+            self._mark(mark, f"legend:{symbol}", "math", size + 8)
+            text = self._typst(_typst_string(info["meaning"]), size, self.tokens["ink"])
+            self._mark(text, f"legend-text:{symbol}", "label", size)
+            rows.append(VGroup(mark, text).arrange(RIGHT, buff=0.3))
+        group = VGroup(*rows).arrange(DOWN, aligned_edge=LEFT, buff=0.25)
+        group.vnotes_legend = tuple(symbols)
+        return group
+
+    def board(self, region: str = "main") -> Board:
+        """Worked lines that stay on screen; see Board.step."""
+        return Board(self, region)
+
+    # Trace: what each beat showed, named and pointed at, for the render's teaching checks.
+
+    def _record(self, name: str, value: Any) -> None:
+        if self.record is None:
+            return
+        if isinstance(self.record.get(name), set):
+            self.record[name].add(value)
+        else:
+            self.record[name] = value
+
+    def _link(self, source: Mobject, target: Mobject) -> None:
+        self.links.add((id(source), id(target)))
+
+    def play(self, *animations: Any, **kwargs: Any) -> None:
+        if self.record is not None:
+            self._watch(animations)
+        super().play(*animations, **kwargs)
+
+    def _watch(self, animations: Any) -> None:
+        maths = [m for m in self._texts() if m.vnotes_kind == "math"]
+        leaves = {id(m): {id(x) for x in m.get_family()} for m in maths}
+        for animation in animations:
+            mobject = getattr(animation, "mobject", None)
+            target = getattr(animation, "target_mobject", None) or getattr(
+                animation, "to_add", None
+            )
+            source = getattr(animation, "to_remove", None)
+            source = source[0] if isinstance(source, list) and source else mobject
+            if getattr(source, "vnotes_key", None) and getattr(target, "vnotes_key", None):
+                self._link(source, target)
+            if isinstance(animation, AnimationGroup):
+                self._watch(animation.animations)
+                continue
+            for candidate in (mobject, target):
+                if candidate is None or getattr(candidate, "vnotes_key", None):
+                    continue
+                family = {id(x) for x in candidate.get_family() if x.has_points()}
+                if family and any(family < whole for whole in leaves.values()):
+                    self._record("part_action", True)
+
+    def _observe(self) -> None:
+        record = self.record
+        if record is None:
+            return
+        texts = self._texts()
+        maths = [
+            m for m in texts if m.vnotes_kind == "math" and not m.vnotes_key.startswith("legend:")
+        ]
+        for mobject in maths:
+            record["math"] = True
+            record["shown"].update(getattr(mobject, "vnotes_symbols", ()))
+            record["formulas"].add(mobject.vnotes_key)
+            effective = mobject.vnotes_font * mobject.height / mobject.vnotes_height
+            record["math_size"] = max(record["math_size"], round(effective, 1))
+        for mobject in self.mobjects:
+            for member in mobject.get_family():
+                if getattr(member, "vnotes_legend", None) and self._visible(member):
+                    record["named"].update(member.vnotes_legend)
+        boxes = [
+            (t.get_left()[0], t.get_right()[0], t.get_bottom()[1], t.get_top()[1]) for t in texts
+        ]
+        if any(self._drawing(mobject, boxes) for mobject in self.mobjects):
+            record["drawing"] = True
+        content = [
+            m
+            for m in self.mobjects
+            if self._visible(m) and m.get_center()[1] < style.REGIONS["title"][2]
+        ]
+        if content:
+            # Bounds directly: scenes mix VMobjects with plain Groups, which VGroup refuses.
+            left = min(m.get_left()[0] for m in content)
+            right = max(m.get_right()[0] for m in content)
+            bottom = min(m.get_bottom()[1] for m in content)
+            top = max(m.get_top()[1] for m in content)
+            area = ((right - left) / style.FRAME_WIDTH) * ((top - bottom) / style.FRAME_HEIGHT)
+            record["fill"] = max(record["fill"], round(min(1.0, area), 3))
+        keys = {id(m): m for m in maths}
+        previous = record["keys"]
+        if previous is not None:
+            removed = [m for i, m in previous.items() if i not in keys]
+            added = [m for i, m in keys.items() if i not in previous]
+            linked = any((id(r), id(a)) in self.links for r in removed for a in added)
+            if removed and added and not linked:
+                record["replaced"] += 1
+        record["keys"] = keys
 
     def number(self, key: str, *, size: float = 32, color: str | None = None) -> Mobject:
         item = self._item(key, "number")

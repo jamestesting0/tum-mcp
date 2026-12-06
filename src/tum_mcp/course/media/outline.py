@@ -3,6 +3,7 @@ part of their source item. The author writes the words, the pictures and the sce
 text still to write starts with the placeholder, and the checks refuse it until it is replaced."""
 
 import json
+import re
 from itertools import islice
 from pathlib import Path
 
@@ -56,6 +57,105 @@ def _chapters(groups: list[tuple[str, list[Json], Json]]) -> list[Json]:
     ]
 
 
+GREEK = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε",
+    "zeta": "ζ", "eta": "η", "theta": "θ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ",
+    "nu": "ν", "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "upsilon": "υ",
+    "phi": "φ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ",
+    "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ",
+    "Omega": "Ω",
+}  # fmt: skip
+ACCENTS = {"vec": "arrow", "hat": "hat", "bar": "overline", "tilde": "tilde"}
+_GREEK = r"\\(" + "|".join(sorted(GREEK, key=len, reverse=True)) + r")(?![A-Za-z])"
+
+
+def _typst(latex: str) -> str | None:
+    """A Typst spelling for a simple LaTeX symbol (a letter, a Greek letter, an accent, a
+    subscript or a dagger), or None when it needs an author."""
+    text = latex.strip().removeprefix("\\(").removesuffix("\\)").strip()
+    if "," in text or " " in text.strip("\\ "):
+        text = text if re.fullmatch(r"\\[a-z]+\s+[A-Za-z]", text) else ""
+    for name, typst in ACCENTS.items():
+        text = re.sub(r"\\" + name + r"\s*\{(\\?[A-Za-z]+)\}", typst + r"(\1)", text)
+        text = re.sub(r"\\" + name + r"\s*(\\[A-Za-z]+|[A-Za-z])", typst + r"(\1)", text)
+    text = re.sub(_GREEK, lambda m: m[1].removeprefix("var"), text)
+    text = re.sub(r"\^\{?\\dagger\}?", "^dagger", text)
+    text = re.sub(r"_\{([^{}]+)\}", r"_(\1)", text)
+    if not text or any(c in text for c in "\\{} ,") or len(text) > 40:
+        return None
+    return text
+
+
+def _plain(meaning: str) -> str | None:
+    """A meaning with its inline LaTeX turned into plain text, or None when that is unsafe."""
+
+    def words(match: re.Match[str]) -> str:
+        math = match[1]
+        math = re.sub(r"\\vec\s*\{?([A-Za-z])\}?", "\\1\u20d7", math)
+        math = re.sub(_GREEK, lambda m: GREEK[m[1]], math)
+        for latex, text in (
+            (r"\times", "×"), (r"\cdot", "·"), (r"\dagger", "†"), (r"\to", "→"),
+            (r"\lvert", "|"), (r"\rangle", "⟩"), (r"\langle", "⟨"), (r"\rvert", "|"),
+            (r"\ne", "≠"), (r"\le", "≤"), (r"\ge", "≥"), (r"\,", " "), (r"\in", "∈"),
+        ):  # fmt: skip
+            math = math.replace(latex, text)
+        return re.sub(r"[{}]", "", math)
+
+    plain = re.sub(r"\\\((.+?)\\\)", words, meaning)
+    if "\\" in plain or len(plain) > 150:
+        return None
+    return plain
+
+
+def _name(spelling: str) -> str:
+    name = re.sub(r"[A-Z]", lambda m: m[0].lower() + "_cap", spelling)
+    name = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:28] or "symbol"
+    return name if name[0].isalpha() else f"s_{name}"[:31]
+
+
+def _symbols(data: object) -> list[Json]:
+    """Seed the storyboard's symbol table from every symbol meaning the source declares."""
+    found: list[tuple[str, str]] = []
+
+    def visit(value: object) -> None:
+        if isinstance(value, dict):
+            for item in value.get("symbols") or ():
+                if isinstance(item, dict) and "symbol" in item and "meaning" in item:
+                    latex = str(item["symbol"])
+                    pieces = latex.split(",") if not latex.strip().startswith("(") else [latex]
+                    found.extend((piece.strip(), str(item["meaning"])) for piece in pieces)
+            for item in value.values():
+                visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+
+    visit(data)
+    symbols: list[Json] = []
+    names: set[str] = set()
+    seen: set[str] = set()
+    for latex, meaning in found:
+        if latex in seen:
+            continue
+        seen.add(latex)
+        typst = _typst(latex)
+        name = _name(typst or latex)
+        while name in names:
+            name = f"{name[:27]}_{len(names)}"
+        names.add(name)
+        plain = _plain(meaning)
+        symbols.append(
+            {
+                "name": name,
+                "typst": typst or f"{PLACEHOLDER} Typst for {latex}"[:40],
+                "meaning": plain or f"{PLACEHOLDER} in plain words: {meaning}"[:150],
+            }
+        )
+        if len(symbols) == 40:
+            break
+    return symbols
+
+
 def _unit(unit: Unit, beat: _Beats) -> Json:
     sections: list[list[int]] = []
     for index, block in enumerate(unit.blocks):
@@ -77,19 +177,38 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
             {},
         )
     ]
+    # One mechanism beat per section, not one beat per block: a beat per block makes a survey
+    # that names everything and teaches nothing. Every other block starts on the page; move a
+    # block into a beat only when this video's mechanism needs it.
+    left: list[Json] = []
     for section in sections:
         first = unit.blocks[section[0]]
         title = getattr(first, "title", None) or f"{PLACEHOLDER} chapter title"
+        lead = next(
+            (i for i in section if unit.blocks[i].kind in {"derivation", "example", "walkthrough"}),
+            section[0],
+        )
         beats = [
             beat(
-                "instance" if unit.blocks[i].kind in {"example", "walkthrough"} else "mechanism",
-                [_locator(unit, "block", f"blocks[{i}]")],
-                f"what blocks[{i}] teaches",
+                "instance" if unit.blocks[lead].kind in {"example", "walkthrough"} else "mechanism",
+                [_locator(unit, "block", f"blocks[{lead}]")],
+                f"how blocks[{lead}] works, shown step by step",
                 point=point,
             )
-            for i in section
         ]
         groups.append((str(title)[:150], beats, {}))
+        for i in section:
+            if i == lead:
+                continue
+            block = unit.blocks[i]
+            name = getattr(block, "title", None) or getattr(block, "term", None) or block.kind
+            left.append(
+                {
+                    "locator": _locator(unit, "block", f"blocks[{i}]"),
+                    "reason": f"{PLACEHOLDER} {block.kind} '{str(name)[:60]}': teach it in a beat "
+                    "or write 'scope: ...' with where the page teaches it",
+                }
+            )
     groups.append(
         ("Recap", [beat("recap", [_locator(unit, "summary", "summary")], "the taught results")], {})
     )
@@ -97,7 +216,9 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
         "unit": unit.key,
         "unit_hash": teaching_hash(unit),
         "objectives": [objective.key for objective in unit.objectives],
+        "symbols": _symbols(unit.model_dump(mode="json")),
         "chapters": _chapters(groups),
+        "left_to_page": left,
     }
 
 
@@ -137,6 +258,7 @@ def _exercise(exercise: Exercise, group: str, beat: _Beats) -> Json:
     return {
         "exercise": {"set": group, "exercise": exercise.key},
         "exercise_hash": teaching_hash(exercise),
+        "symbols": _symbols(exercise.model_dump(mode="json")),
         "answers": [_locator(exercise, "answer", f"answers[{i}]") for i in range(len(answers))],
         "chapters": _chapters(groups),
     }
@@ -219,6 +341,7 @@ def _pattern(pattern: Pattern, beat: _Beats) -> Json:
     return {
         "pattern": pattern.key,
         "pattern_hash": teaching_hash(pattern),
+        "symbols": _symbols(pattern.model_dump(mode="json")),
         "chapters": _chapters(groups),
         "left_to_page": left,
     }

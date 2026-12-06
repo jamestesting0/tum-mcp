@@ -70,6 +70,7 @@ from tum_mcp.course.media.video_sources import (
     read_sources,
 )
 from tum_mcp.course.media.video_style import staged_bytes
+from tum_mcp.course.media.video_trace import teaching_issues
 from tum_mcp.course.project.store import confined
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
@@ -702,6 +703,7 @@ def _render_run(
                     shared,
                     classes.get(key.upper(), ""),
                     spec.model_dump(mode="json"),
+                    [symbol.model_dump(mode="json") for symbol in storyboard.symbols],
                     beat_times,
                     inputs["style"],
                     inputs["assets"],
@@ -736,6 +738,7 @@ def _render_run(
             cache.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(target, video)
             kept = {k: result[k] for k in ("chapter", "ok", "frames", "duration", "layout")}
+            kept["trace"] = result.get("trace", [])
             private_write(record, json.dumps(kept).encode())
         return result
 
@@ -765,6 +768,7 @@ def _render_run(
                     done[key] = {
                         "frames": int(result["frames"]),
                         "layout": result.get("layout", []),
+                        "trace": result.get("trace", []),
                         "cached": bool(result.get("cached")),
                     }
                     current = _pending(folder) or {}
@@ -788,6 +792,9 @@ def _render_run(
     order = [chapter.key for chapter in storyboard.chapters]
     frame_counts = [done[key]["frames"] for key in order]
     layout = [issue for key in order for issue in done[key]["layout"]]
+    trace = [record for key in order for record in done[key].get("trace", [])]
+    taught, teaching = teaching_issues(storyboard, timings, trace)
+    layout += taught
     bounds, clock = [], 0
     for chapter, frames in zip(storyboard.chapters, frame_counts, strict=True):
         bounds.append(
@@ -859,6 +866,7 @@ def _render_run(
         estimated=seconds,
         check={"passed": list(result.passed), "failed": list(result.failed)},
         layout=layout,
+        teaching=teaching,
         sheets=[_display(root, sheet) for sheet in sheets],
         formulas=[
             {

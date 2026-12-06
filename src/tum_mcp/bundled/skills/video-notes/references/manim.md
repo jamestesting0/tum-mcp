@@ -53,7 +53,11 @@ beginning because the whole beat mentions it eventually.
 | Call | Returns |
 | --- | --- |
 | `self.label(key, size=32, color=None, width=None)` | Plain-text label in the house font; an explicit scene width wraps without shrinking. |
-| `self.math(key, size=40, color=None)` | Typst math (LaTeX only if the course style opts in). |
+| `self.math(key, size=56, color=None)` | Typst math (LaTeX only if the course style opts in). Every declared symbol in it is a coloured part. |
+| `self.part(formula, "name")` | The occurrences of a declared symbol in a formula, to highlight or move. |
+| `self.name(formula, "name", direction=DOWN)` | Flashes the symbol and writes its meaning beside it with a short line; returns the meaning to fade out later. |
+| `self.legend("a", "b")` | A column of declared symbols with their meanings; while it is on screen it names them. |
+| `self.board(region="main")` | Worked lines: `board.step("math-key", why="label-key")` adds a line under the last, dims earlier lines, carries matching terms and shows the reason. Old lines scroll away when the region fills. |
 | `self.number(key, size=32, color=None)` | Formatted storyboard number with its unit. |
 | `self.value(key)` | The number as a float, for geometry or `tracker.set_value(self.value("k"))`. |
 | `self.code(key, size=24)` | `VGroup` of code lines; `lines[i]` is line i + 1. |
@@ -61,6 +65,14 @@ beginning because the whole beat mentions it eventually.
 | `self.color(token)`, `self.symbol(name)` | Colors (see visuals). |
 | `self.anchor(row, column)`, `self.region(name)` | Layout positions. |
 | `self.asset(name)` | An SVG from `videos/assets/`. |
+
+Every render also traces each beat and reports `symbols.introduced` (a declared symbol
+used before it is named), `visual.formula_static` (a working beat shows whole formulas
+and points at nothing), `visual.replaced_working` (a formula replaced without carrying
+its terms), `layout.fill` (content under 30 % of the frame), `layout.viewing_size`
+(largest formula under 56 pt) and `pace.formula` (formula narration above 145 words a
+minute). Like layout issues they block the final check; a beat's `layout_waiver` with a
+real reason keeps one. The render result's `teaching` block summarises them.
 
 Every render reports `visual.text_only` for a teaching beat (bridge, instance,
 mechanism, generalize, pitfall, work, verify) that ends with only label text and

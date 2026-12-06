@@ -30,7 +30,8 @@ grid cell inside the safe box (row 0 at the top); place items on anchors or next
 their target with `next_to`, not at arbitrary coordinates.
 
 Minimum sizes are enforced: labels and numbers 24, math 30, code 20. Prefer 32 for
-labels and 40 to 48 for primary math. After `scale()`, text below 90% of the
+labels and 56 to 72 for primary math: at 45 a digit is under 9 px tall in a phone
+player. Split a long line rather than shrinking it. After `scale()`, text below 90% of the
 minimum is reported. Text never overlaps other text; dim context beside new content
 (opacity about 0.15) and fade out anything that new content will cover. If a
 deliberate overlap is right (a label on its node is not text-on-text), add a

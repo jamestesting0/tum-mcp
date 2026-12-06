@@ -1,0 +1,228 @@
+"""Videos that teach one mechanism with named symbols, not a fast survey of formulas.
+
+The 5 December 2026 course videos passed every check while showing a new formula every
+7 s, naming no symbol and replacing each line with the next. These tests pin the checks
+that would have refused them."""
+
+import pytest
+
+from tum_mcp.course.media import outline
+from tum_mcp.course.media.video_content import (
+    READING_HOLD,
+    ExerciseStoryboard,
+    beat_seconds,
+)
+from tum_mcp.course.media.video_density import density_errors
+from tum_mcp.course.media.video_lint import lint
+from tum_mcp.course.media.video_parts import occurs, wrap
+from tum_mcp.course.media.video_teaching import symbol_errors
+from tum_mcp.course.media.video_trace import teaching_issues
+
+SENTENCE = "Multiply the first row by the column and add the three products in order."
+
+
+def board(beats_per_part: list[list[tuple[str, int]]], **extra: object) -> ExerciseStoryboard:
+    """An exercise storyboard; each beat is (kind, number of formula lines on screen)."""
+    answers = [
+        {"kind": "answer", "ref": f"answers[{i}]", "fingerprint": "a" * 64}
+        for i in range(len(beats_per_part))
+    ]
+    chapters, number = [], 0
+    for part, beats in enumerate(beats_per_part):
+        rows = []
+        for kind, lines in beats:
+            number += 1
+            rows.append(
+                {
+                    "key": f"b{number:02d}",
+                    "kind": kind,
+                    "narration": [SENTENCE],
+                    "intent": f"Picture {number}: the matrix with row {number} outlined.",
+                    "locators": [answers[part]],
+                    "on_screen": [
+                        {"key": f"m{number}-{i}", "kind": "math", "typst": f"a_{i} + b_{i} = c"}
+                        for i in range(lines)
+                    ],
+                }
+            )
+        chapters.append(
+            {"key": f"c{part + 1:02d}", "title": f"Part {part}", "answer": answers[part],
+             "beats": rows}
+        )  # fmt: skip
+    return ExerciseStoryboard.model_validate(
+        {
+            "video": "01_walkthrough",
+            "exercise": {"set": "sheet", "exercise": "problem"},
+            "exercise_hash": "b" * 64,
+            "title": "Walkthrough",
+            "language": "en",
+            "answers": answers,
+            "chapters": chapters,
+            **extra,
+        }
+    )
+
+
+STAGES = [("setup", 0), ("strategy", 0), ("work", 1), ("work", 1), ("verify", 0), ("answer", 0)]
+
+
+def rules(errors: list[str]) -> set[str]:
+    return {error.split(" ", 1)[0].rstrip(":") for error in errors}
+
+
+def test_a_formula_every_few_seconds_is_refused_and_a_steady_pace_passes() -> None:
+    survey = board([[("setup", 0), ("strategy", 0), ("work", 4), ("work", 4), ("verify", 1),
+                     ("answer", 0)]])  # fmt: skip
+    assert "density.formula_rate" in rules(density_errors(survey, None))
+    assert "density.formula_rate" not in rules(density_errors(board([STAGES]), None))
+
+
+def test_an_exercise_part_spends_most_of_its_time_on_the_working() -> None:
+    frame = [("setup", 0), ("strategy", 0), ("verify", 0), ("answer", 0)]
+    thin = board([[*frame[:2], ("work", 1), *frame[2:]]])
+    assert "density.work_share" in rules(density_errors(thin, None))
+    worked = board([[*frame[:2], *[("work", 1)] * 5, *frame[2:]]])
+    assert "density.work_share" not in rules(density_errors(worked, None))
+
+
+def test_a_boilerplate_intent_repeated_across_beats_is_refused() -> None:
+    data = board([STAGES]).model_dump(mode="json")
+    for beat in data["chapters"][0]["beats"]:
+        beat["intent"] = "Advance the current visual state at each narration cue."
+    repeated = ExerciseStoryboard.model_validate(data)
+    assert "intent.repeated" in rules(density_errors(repeated, None))
+
+
+def test_math_beats_hold_the_screen_after_each_sentence() -> None:
+    working = board([STAGES]).beats()[2]
+    talking = board([STAGES]).beats()[0]
+    assert beat_seconds(working) - beat_seconds(talking) == pytest.approx(READING_HOLD - 0.2)
+
+
+def test_formulas_need_declared_symbols_each_with_one_meaning() -> None:
+    assert "symbols.none" in rules(symbol_errors(board([STAGES, STAGES])))
+    two = [
+        {"name": "alpha_amp", "typst": "alpha", "meaning": "Amplitude of zero"},
+        {"name": "alpha_phase", "typst": "alpha", "meaning": "Global phase angle"},
+    ]
+    assert "symbols.rebound" in rules(symbol_errors(board([STAGES], symbols=two)))
+    scoped = [two[0] | {"chapters": ["c01"]}, two[1] | {"chapters": ["c02"]}]
+    errors = symbol_errors(board([STAGES, STAGES], symbols=scoped))
+    assert "symbols.rebound" not in rules(errors)
+    assert "symbols.unused" in rules(errors)  # alpha is spelled in no math item here
+
+
+@pytest.mark.parametrize(
+    ("typst", "symbols", "marked"),
+    [
+        (
+            "R_(arrow(v)) (theta)=cos(theta/2) I",
+            [("axis", "arrow(v)"), ("v", "v"), ("angle", "theta")],
+            "R_({{ arrow(v) : axis }}) ({{ theta : angle }})=cos({{ theta : angle }}/2) I",
+        ),
+        ("vartheta + theta_1 + theta", [("t", "theta")], "vartheta + theta_1 + {{ theta : t }}"),
+        ('"cost"(A) + A^2', [("a", "A")], '"cost"({{ A : a }}) + {{ A : a }}^2'),
+    ],
+)
+def test_symbols_are_marked_whole_and_never_inside_longer_names(
+    typst: str, symbols: list[tuple[str, str]], marked: str
+) -> None:
+    assert wrap(typst, symbols)[0] == marked
+    assert occurs(typst, symbols[-1][1])
+
+
+@pytest.mark.parametrize(
+    ("latex", "typst"),
+    [
+        (r"\vec v", "arrow(v)"),
+        (r"\vec{\sigma}", "arrow(sigma)"),
+        (r"\sigma_j", "sigma_j"),
+        (r"U^{\dagger}", "U^dagger"),
+        (r"\(\theta\)", "theta"),
+        (r"\lvert\psi\rangle", None),
+        (r"(j, k, l)", None),
+    ],
+)
+def test_outline_seeds_simple_symbols_and_leaves_the_rest_to_the_author(
+    latex: str, typst: str | None
+) -> None:
+    assert outline._typst(latex) == typst
+
+
+def test_outline_meanings_become_plain_words() -> None:
+    seeded = outline._symbols(
+        {
+            "symbols": [
+                {"symbol": r"\sigma_j", "meaning": r"Pauli matrix \(X\) for \(j = 1\)"},
+                {"symbol": "A", "meaning": "Square complex matrix"},
+                {"symbol": "a", "meaning": "Real part"},
+            ]
+        }  # fmt: skip
+    )
+    assert [s["name"] for s in seeded] == ["sigma_j", "a_cap", "a"]
+    assert seeded[0]["meaning"] == "Pauli matrix X for j = 1"
+
+
+def record(beat: str, kind: str = "work", **fields: object) -> dict:
+    base = {"chapter": "c01", "beat": beat, "kind": kind, "shown": [], "named": [], "math": True,
+            "drawing": False, "part_action": False, "board": False, "replaced": 0, "fill": 0.5,
+            "math_size": 60, "formulas": []}  # fmt: skip
+    return base | fields
+
+
+def test_render_trace_finds_unnamed_symbols_static_formulas_and_replaced_working() -> None:
+    from tum_mcp.course.media.video_content import compose_timing
+
+    symbols = [{"name": "theta", "typst": "theta", "meaning": "Rotation angle"}]
+    story = board([STAGES], symbols=symbols)
+    timing = compose_timing(story, "a" * 64, "silent", {
+        f"{b.key}/1": (6.0, None) for b in story.beats()})  # fmt: skip
+    trace = [
+        record("b01", "setup", math=False),
+        record("b03", shown=["theta"]),  # used before it is named
+        record("b04", shown=["theta"], replaced=2, fill=0.12, math_size=45),
+    ]
+    issues, summary = teaching_issues(story, timing, trace)
+    found = {(issue["rule"], issue["beat"]) for issue in issues}
+    assert ("symbols.introduced", "b03") in found
+    assert ("symbols.introduced", "b04") not in found
+    assert ("visual.formula_static", "b03") in found
+    assert ("visual.replaced_working", "b04") in found
+    assert ("layout.fill", "b04") in found and ("layout.viewing_size", "b04") in found
+    assert summary["symbols_named_first"] == 0
+
+    good = [
+        record("b03", shown=["theta"], named=["theta"], part_action=True),
+        record("b04", shown=["theta"], board=True, replaced=1, part_action=True),
+    ]
+    assert teaching_issues(story, timing, good)[0] == []
+
+
+def test_formula_narration_faster_than_reading_speed_is_reported() -> None:
+    from tum_mcp.course.media.video_content import compose_timing
+
+    story = board([STAGES])
+    fast = compose_timing(story, "a" * 64, "kokoro@" + "0" * 16, {
+        f"{b.key}/1": (4.0, None) for b in story.beats()})  # fmt: skip
+    slow = compose_timing(story, "a" * 64, "kokoro@" + "0" * 16, {
+        f"{b.key}/1": (7.0, None) for b in story.beats()})  # fmt: skip
+    assert any(i["rule"] == "pace.formula" for i in teaching_issues(story, fast, [])[0])
+    assert not any(i["rule"] == "pace.formula" for i in teaching_issues(story, slow, [])[0])
+
+
+def test_scene_helpers_take_declared_symbols_and_storyboard_keys() -> None:
+    story = board([STAGES], symbols=[{"name": "theta", "typst": "a_0", "meaning": "Angle"}])
+    good = (
+        "from vnotes import NotesScene\n"
+        "class C01(NotesScene):\n"
+        "    def construct(self):\n"
+        + "".join(f"        with self.beat('{b.key}'):\n            pass\n" for b in story.beats())
+        + "        f = self.math('m3-0')\n"
+        "        self.name(f, 'theta')\n"
+        "        self.board().step('m4-0')\n"
+    )
+    assert not lint(good, story).errors
+    bad = good.replace("'theta'", "'phi'").replace(".step('m4-0')", ".step(key)")
+    errors = lint(bad, story).errors
+    assert any("'phi' is not in the storyboard's symbols" in error for error in errors)
+    assert any("board.step() needs a literal math key" in error for error in errors)

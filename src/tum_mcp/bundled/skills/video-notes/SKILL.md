@@ -52,7 +52,10 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    `left_to_page` with the reason the page serves it better. `unit`, `exercise` or
    `pattern` prints the source itself. `schema --example unit-beat` prints a beat with its
    rule; `exercise-beat`, `pattern-beat`, `on-screen` and `left-to-page` work the same way. Then
-   run `storyboard check PROJECT STEM`. For lessons, name sections and their
+   run `storyboard check PROJECT STEM`. The outline starts each section with one
+   mechanism beat and every other block on the page, and seeds `symbols` from the
+   source; write each symbol's meaning in plain words. The check refuses survey pacing
+   and undeclared or doubled symbols. For lessons, name sections and their
    knowledge points, then an overview, sustained explanation and closing synthesis.
    For Exercises, establish the problem and work through every part to an emphasized
    checked answer. For an Exam pattern, teach the method a student reuses: its cues,
@@ -73,7 +76,8 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    A screen of label text is a slide, not an explanation. `render PROJECT STEM
    --draft` lints, renders, mixes, checks and writes contact sheets.
 7. **Repair.** Fix every reported issue (`visual.text_only`, `visual.no_thread`,
-   layout) and what the entry/middle/exit sheets show, then render again. Repeat
+   `symbols.introduced`, `visual.formula_static`, `visual.replaced_working`, layout,
+   pace) and what the entry/middle/exit sheets show, then render again. Repeat
    until the sheets pass the six visual criteria; a defect you can see is yours to
    fix in this request, not a note for the student.
 8. **Final and publish.** A requested video with narration ends published. One that

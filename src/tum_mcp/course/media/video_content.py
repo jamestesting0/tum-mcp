@@ -40,6 +40,13 @@ WORDS_PER_SECOND = 2.33
 BEAT_LEAD_IN = 0.25
 SENTENCE_GAP = 0.3
 BEAT_TAIL = 0.2
+# After a sentence in a beat that works with mathematics, the screen holds still long enough
+# to read the line just shown before the next sentence starts.
+READING_HOLD = 1.0
+WORKING_KINDS = frozenset(
+    {"bridge", "instance", "mechanism", "generalize", "pitfall", "work", "verify", "step", "case"}
+    | {"example"}
+)
 
 
 def canonical(value: JsonValue) -> bytes:
@@ -191,6 +198,19 @@ class OnScreen(Frozen):
         return self
 
 
+class SymbolMeaning(Frozen):
+    """A symbol the video's mathematics uses and what it stands for here, in plain words. The
+    renderer colours every occurrence of `typst` in math items; `self.name(formula, name)`
+    writes the meaning beside the term and `self.legend(...)` keeps a list on screen. Name each
+    symbol on screen before or when it is first used. `chapters` limits a symbol to some
+    chapters, so one letter may mean something else elsewhere (amplitudes, then angles)."""
+
+    name: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,30}$")]
+    typst: Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[^#\r\n]+$")]
+    meaning: Short
+    chapters: tuple[ChapterKey, ...] = Field(default=(), max_length=12)
+
+
 class Beat(Frozen):
     """One moment of a lesson video: what is said, what is shown and which unit parts it
     presents. Open with an `overview`, close with a `recap`; every teaching beat names its
@@ -259,6 +279,7 @@ class Storyboard(Frozen):
     title: Short
     language: Language
     objectives: tuple[Key, ...] = Field(min_length=1, max_length=12)
+    symbols: tuple[SymbolMeaning, ...] = Field(default=(), max_length=40)
     chapters: tuple[Chapter, ...] = Field(min_length=1, max_length=12)
     left_to_page: tuple[PageLeft, ...] = Field(default=(), max_length=60)
 
@@ -323,23 +344,42 @@ def locator_fingerprint(unit: Unit, locator: Locator) -> str | None:
     return fingerprint(value)
 
 
-def estimate_seconds(storyboard: "Storyboard | ExerciseStoryboard") -> tuple[float, int]:
+def reads_math(beat: "Beat | ExerciseBeat | PatternBeat") -> bool:
+    """Whether a beat works with mathematics on screen, so each sentence is followed by a
+    reading hold."""
+    return beat.kind in WORKING_KINDS and any(item.kind == "math" for item in beat.on_screen)
+
+
+def gaps(beat: "Beat | ExerciseBeat | PatternBeat") -> tuple[float, float]:
+    """The pause between sentences and after the last one."""
+    if reads_math(beat):
+        return READING_HOLD, READING_HOLD
+    return SENTENCE_GAP, BEAT_TAIL
+
+
+def beat_seconds(beat: "Beat | ExerciseBeat | PatternBeat") -> float:
+    """A beat's planned length before audio exists, at the planning speech rate."""
+    between, tail = gaps(beat)
+    spoken = sum(len(s.split()) for s in beat.narration) / WORDS_PER_SECOND
+    pauses = between * max(0, len(beat.narration) - 1)
+    return (BEAT_LEAD_IN + tail if beat.narration else 0) + spoken + pauses + beat.pause_s
+
+
+def estimate_seconds(
+    storyboard: "Storyboard | ExerciseStoryboard | PatternStoryboard",
+) -> tuple[float, int]:
     words = sum(len(s.split()) for beat in storyboard.beats() for s in beat.narration)
-    seconds = 0.0
-    for beat in storyboard.beats():
-        spoken = sum(len(s.split()) for s in beat.narration) / WORDS_PER_SECOND
-        gaps = SENTENCE_GAP * max(0, len(beat.narration) - 1)
-        seconds += (BEAT_LEAD_IN + BEAT_TAIL if beat.narration else 0) + spoken + gaps
-        seconds += beat.pause_s
-    return round(seconds, 1), words
+    return round(sum(beat_seconds(beat) for beat in storyboard.beats()), 1), words
 
 
 def check_storyboard(storyboard: Storyboard, content: StudyContent) -> StoryboardReport:
+    from tum_mcp.course.media.video_density import density_errors
     from tum_mcp.course.media.video_teaching import lesson_errors
 
     errors = lesson_errors(storyboard) + unwritten(storyboard.model_dump(mode="json"))
     warnings: list[str] = []
     unit = next((item for item in content.units if item.key == storyboard.unit), None)
+    errors += density_errors(storyboard, unit)
     if unit is None:
         errors.append(f"unit.missing: prepared content has no unit '{storyboard.unit}'")
     else:
@@ -561,6 +601,7 @@ class ExerciseStoryboard(Frozen):
     title: Short
     language: Language
     answers: tuple[ExerciseLocator, ...] = Field(min_length=1, max_length=50)
+    symbols: tuple[SymbolMeaning, ...] = Field(default=(), max_length=40)
     chapters: tuple[ExerciseChapter, ...] = Field(min_length=1, max_length=99)
     left_to_page: tuple[ExercisePageLeft, ...] = Field(default=(), max_length=60)
 
@@ -653,6 +694,7 @@ class PatternStoryboard(Frozen):
     pattern_hash: Digest
     title: Short
     language: Language
+    symbols: tuple[SymbolMeaning, ...] = Field(default=(), max_length=40)
     chapters: tuple[PatternChapter, ...] = Field(min_length=1, max_length=40)
     left_to_page: tuple[PageLeft, ...] = Field(default=(), max_length=60)
 
@@ -924,11 +966,12 @@ def compose_timing(
         for beat in chapter.beats:
             start = clock
             cues: list[Cue] = []
+            between, tail = gaps(beat)
             if beat.narration:
                 clock += BEAT_LEAD_IN
                 for index, sentence in enumerate(beat.narration, 1):
                     if index > 1:
-                        clock += SENTENCE_GAP
+                        clock += between
                     length, audio = durations[f"{beat.key}/{index}"]
                     cues.append(
                         Cue(
@@ -939,7 +982,7 @@ def compose_timing(
                         )
                     )
                     clock += length
-                clock += BEAT_TAIL
+                clock += tail
             clock += beat.pause_s
             beats.append(
                 BeatTiming(

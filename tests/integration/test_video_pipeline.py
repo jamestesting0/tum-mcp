@@ -649,7 +649,9 @@ def prepare_walkthrough(root: Path, tmp_path: Path, parts: int = 1, *, timed: bo
                     "key": beat,
                     "kind": kind,
                     "narration": ["The candidate cost is three."],
-                    "intent": "Connect the path cost to the result.",
+                    # Distinct pictures, and the working holds longest, as storyboard check asks.
+                    "intent": f"Show {kind} stage {j} of the path cost for answer {i}.",
+                    "pause_s": 8.5 if kind == "work" else 0,
                     "locators": [statement, answer] if kind == "answer" else [statement],
                     "on_screen": (
                         [{"key": screen, "kind": "math", "typst": "2 + 1 = 3"}]

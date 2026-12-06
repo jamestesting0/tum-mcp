@@ -8,9 +8,12 @@ screen by name plus a non-color cue ("the circled frontier node c"), never "this
 alone. Do not read on-screen text aloud word for word, and do not narrate the
 production. Write symbols and acronyms the way they should be spoken; keep a
 pronunciation map in `videos/voice.json` and apply it when writing sentences.
-About 130 to 150 words per minute is a starting point, not a target. Each storyboard
-sentence becomes one audio file and one caption cue, so keep sentences under about
-25 words.
+Each sentence names one new thing, so its cue has one thing to show. Narration over
+formulas runs at 120 to 140 words per minute: set the voice profile's speed so it does
+(Kokoro `speed` about 0.8; 0.94 gave 160 to 170). The render reports formula beats
+above 145 as `pace.formula`. Timing holds the screen still for a second after each
+sentence in a beat that shows mathematics. Each storyboard sentence becomes one audio
+file and one caption cue, so keep sentences under about 25 words.
 
 ## Voice provider
 

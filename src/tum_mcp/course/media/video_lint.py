@@ -117,6 +117,7 @@ def lint(source: str, storyboard: Storyboard | ExerciseStoryboard) -> LintReport
     except SyntaxError as error:
         return LintReport((f"syntax line {error.lineno}: {error.msg}",), ())
     screen = storyboard.screen()
+    symbols = {symbol.name for symbol in storyboard.symbols}
     used: set[str] = set()
     beats_by_chapter = {c.key: [b.key for b in c.beats] for c in storyboard.chapters}
     classes: dict[str, list[str]] = {}
@@ -210,6 +211,32 @@ def lint(source: str, storyboard: Storyboard | ExerciseStoryboard) -> LintReport
                     )
                 else:
                     used.add(key)
+            if is_self and name in {"name", "part", "legend"}:
+                given = node.args[1:] if name in {"name", "part"} else node.args
+                if not given:
+                    errors.append(f"symbol {where(node)}: self.{name}() needs a symbol name")
+                for argument in given[:1] if name in {"name", "part"} else given:
+                    symbol = _literal(argument)
+                    if symbol is None:
+                        errors.append(f"symbol {where(node)}: self.{name}() takes literal names")
+                    elif symbol not in symbols:
+                        errors.append(
+                            f"symbol {where(node)}: '{symbol}' is not in the storyboard's symbols"
+                        )
+            if not is_self and name == "step":
+                key = _literal(node.args[0]) if node.args else None
+                why = next((_literal(k.value) for k in node.keywords if k.arg == "why"), None)
+                if key is None:
+                    errors.append(f"key {where(node)}: board.step() needs a literal math key")
+                elif key not in screen or screen[key].kind != "math":
+                    errors.append(f"key {where(node)}: board.step('{key}') needs a math item")
+                else:
+                    used.add(key)
+                if any(k.arg == "why" for k in node.keywords):
+                    if why is None or why not in screen or screen[why].kind != "label":
+                        errors.append(f"key {where(node)}: step(why=...) needs a label key")
+                    else:
+                        used.add(why)
             if is_self and name == "grid":
                 rows = node.args[0] if node.args else None
                 cells = (

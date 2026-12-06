@@ -32,9 +32,51 @@ def screen_errors(
     ]
 
 
+def symbol_errors(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -> list[str]:
+    """A video whose formulas use symbols declares them, each spelling means one thing in a
+    chapter, and every declared symbol actually appears."""
+    from tum_mcp.course.media.speech import PLACEHOLDER
+    from tum_mcp.course.media.video_density import formula_lines
+    from tum_mcp.course.media.video_parts import occurs
+
+    errors: list[str] = []
+    beats = board.beats()
+    if not board.symbols and sum(formula_lines(beat) for beat in beats) >= 3:
+        errors.append(
+            "symbols.none: the formulas use symbols but the storyboard declares none; list each "
+            "symbol a newcomer must know in `symbols` with its meaning in plain words (outline "
+            "seeds them from the source), so the video can colour and name it"
+        )
+    names = [symbol.name for symbol in board.symbols]
+    if len(set(names)) != len(names):
+        errors.append("symbols.duplicate: symbol names must be unique")
+    everywhere = tuple(chapter.key for chapter in board.chapters)
+    for index, first in enumerate(board.symbols):
+        for second in board.symbols[index + 1 :]:
+            if first.typst.strip() != second.typst.strip():
+                continue
+            shared = set(first.chapters or everywhere) & set(second.chapters or everywhere)
+            if shared:
+                errors.append(
+                    f"symbols.rebound {first.name}/{second.name}: '{first.typst}' means two "
+                    f"things in {', '.join(sorted(shared))}; limit each meaning to its chapters "
+                    "with `chapters` and say on screen when the meaning changes"
+                )
+    math = [item.typst or "" for beat in beats for item in beat.on_screen if item.kind == "math"]
+    for symbol in board.symbols:
+        if not math or symbol.typst.startswith(PLACEHOLDER):
+            continue
+        if not any(occurs(text, symbol.typst) for text in math):
+            errors.append(
+                f"symbols.unused {symbol.name}: no math item contains '{symbol.typst}'; spell "
+                "it exactly as the math items do, or remove it"
+            )
+    return errors
+
+
 def lesson_errors(board: Storyboard) -> list[str]:
     beats = board.beats()
-    errors = screen_errors(beats)
+    errors = screen_errors(beats) + symbol_errors(board)
     if beats[0].kind != "overview":
         errors.append("lesson.overview: open with the learning question and section map")
     if beats[-1].kind != "recap":
@@ -52,7 +94,7 @@ def lesson_errors(board: Storyboard) -> list[str]:
 
 def pattern_errors(board: PatternStoryboard, pattern: Pattern | None = None) -> list[str]:
     beats = board.beats()
-    errors = screen_errors(beats)
+    errors = screen_errors(beats) + symbol_errors(board)
     if beats[0].kind != "cue":
         errors.append("pattern.cue: open with when the pattern applies, from its cues")
     if beats[-1].kind != "recap":
@@ -100,7 +142,7 @@ def pattern_errors(board: PatternStoryboard, pattern: Pattern | None = None) -> 
 
 
 def exercise_errors(board: ExerciseStoryboard) -> list[str]:
-    errors = screen_errors(board.beats())
+    errors = screen_errors(board.beats()) + symbol_errors(board)
     if board.beats()[0].kind != "setup":
         errors.append("exercise.setup: establish the actual problem before solving it")
     groups = groupby(board.chapters, key=lambda chapter: chapter.answer)
