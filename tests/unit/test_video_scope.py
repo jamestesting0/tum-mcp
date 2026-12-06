@@ -122,6 +122,8 @@ def test_formulas_need_declared_symbols_each_with_one_meaning() -> None:
         ),
         ("vartheta + theta_1 + theta", [("t", "theta")], "vartheta + theta_1 + {{ theta : t }}"),
         ('"cost"(A) + A^2', [("a", "A")], '"cost"({{ A : a }}) + {{ A : a }}^2'),
+        ("d(v) = d(u) + 1", [("d", "d")], "{{ d : d }}(v) = {{ d : d }}(u) + 1"),
+        ("cos(x) + c", [("c", "c")], "cos(x) + {{ c : c }}"),
     ],
 )
 def test_symbols_are_marked_whole_and_never_inside_longer_names(

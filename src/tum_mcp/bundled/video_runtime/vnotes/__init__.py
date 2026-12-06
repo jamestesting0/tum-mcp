@@ -262,6 +262,9 @@ class NotesScene(Scene):
             self.symbols[symbol["name"]] = {**symbol, "color": color}
         self.record: dict[str, Any] | None = None
         self.links: set[tuple[int, int]] = set()
+        # Every storyboard item made in this chapter. Write() leaves an item's glyphs in the
+        # scene instead of the item, so the trace finds items through their glyphs.
+        self.marked: list[Mobject] = []
 
     def tear_down(self) -> None:
         missing = [key for key in self.beat_order if key not in self.done]
@@ -394,6 +397,8 @@ class NotesScene(Scene):
         return item
 
     def _mark(self, mobject: Mobject, key: str, kind: str, size: float) -> Mobject:
+        if hasattr(self, "marked"):
+            self.marked.append(mobject)
         mobject.vnotes_key = key
         mobject.vnotes_kind = kind
         mobject.vnotes_font = size
@@ -566,7 +571,7 @@ class NotesScene(Scene):
         super().play(*animations, **kwargs)
 
     def _watch(self, animations: Any) -> None:
-        maths = [m for m in self._texts() if m.vnotes_kind == "math"]
+        maths = [m for m in self._shown_items() if m.vnotes_kind == "math"]
         leaves = {id(m): {id(x) for x in m.get_family()} for m in maths}
         for animation in animations:
             mobject = getattr(animation, "mobject", None)
@@ -587,11 +592,21 @@ class NotesScene(Scene):
                 if family and any(family < whole for whole in leaves.values()):
                     self._record("part_action", True)
 
+    def _shown_items(self) -> list[Mobject]:
+        """Storyboard items with a visible glyph in the scene, however they were added."""
+        present = {id(x): x for m in self.mobjects for x in m.get_family() if x.has_points()}
+        shown = []
+        for item in self.marked:
+            leaves = [x for x in item.get_family() if x.has_points()]
+            if any(id(x) in present and self._visible(present[id(x)]) for x in leaves):
+                shown.append(item)
+        return shown
+
     def _observe(self) -> None:
         record = self.record
         if record is None:
             return
-        texts = self._texts()
+        texts = self._shown_items()
         maths = [
             m for m in texts if m.vnotes_kind == "math" and not m.vnotes_key.startswith("legend:")
         ]
@@ -608,7 +623,8 @@ class NotesScene(Scene):
         boxes = [
             (t.get_left()[0], t.get_right()[0], t.get_bottom()[1], t.get_top()[1]) for t in texts
         ]
-        if any(self._drawing(mobject, boxes) for mobject in self.mobjects):
+        glyphs = {id(x) for item in self.marked for x in item.get_family()}
+        if any(self._drawing(mobject, boxes, glyphs) for mobject in self.mobjects):
             record["drawing"] = True
         content = [
             m
@@ -815,12 +831,19 @@ class NotesScene(Scene):
                 spec.get("layout_waiver"),
             )
 
-    def _drawing(self, mobject: Mobject, boxes: list[tuple[float, float, float, float]]) -> bool:
+    def _drawing(
+        self,
+        mobject: Mobject,
+        boxes: list[tuple[float, float, float, float]],
+        glyphs: set[int] | None = None,
+    ) -> bool:
         """Visible geometry other than text and frames hugging a single text."""
         if getattr(mobject, "vnotes_key", None) is not None or not self._visible(mobject):
             return False
+        if glyphs is not None and id(mobject) in glyphs:
+            return False
         if mobject.submobjects:
-            return any(self._drawing(child, boxes) for child in mobject.submobjects)
+            return any(self._drawing(child, boxes, glyphs) for child in mobject.submobjects)
         if not mobject.has_points():
             return False
         left, right = mobject.get_left()[0], mobject.get_right()[0]

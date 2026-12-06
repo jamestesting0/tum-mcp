@@ -21,7 +21,7 @@ from vnotes import NotesScene
 class C01(NotesScene):
     def construct(self):
         with self.beat("b01") as b:
-            node = Circle(radius=0.6, color=self.color("accent"))
+            node = Circle(radius=2.1, color=self.color("accent")).shift(DOWN * 0.9 + LEFT * 2.5)
             label = self.label("start").move_to(node)
             with self.cue(1) as cue:
                 self.play(Create(node), FadeIn(label), run_time=cue.share(0.5))
@@ -32,7 +32,8 @@ class C01(NotesScene):
         with self.beat("b02") as b:
             formula = self.math("rule").to_edge(UP, buff=1)
             self.play(Write(formula), node.animate.set_fill(self.color("active"), opacity=1),
-                      label.animate.set_color(self.color("active_ink")), run_time=b.share(0.5))
+                      label.animate.set_color(self.color("active_ink")), run_time=b.share(0.4))
+            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))
 
 
 class C02(NotesScene):
@@ -112,6 +113,7 @@ def course(tmp_path: Path, scene: str) -> Path:
     ][0]
     board = {
         "video": STEM,
+        "symbols": [{"name": "d", "typst": "d", "meaning": "Depth of a node"}],
         "unit": "bfs",
         "unit_hash": info["unit_hash"],
         "title": "Follow the frontier",
@@ -189,7 +191,7 @@ def course(tmp_path: Path, scene: str) -> Path:
     for item in project.narration(root, STEM, "tone"):
         target = root / item["file"]
         target.parent.mkdir(parents=True, exist_ok=True)
-        speech_like(target, len(item["text"].split()) / 2.6)
+        speech_like(target, len(item["text"].split()) / 2.2)
     project.timing(root, STEM, profile="tone", silent=False)
     return root
 
@@ -356,7 +358,7 @@ def slides(tmp_path: Path, body: str) -> Path:
         target = root / item["file"]
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
-            speech_like(target, len(item["text"].split()) / 2.6)
+            speech_like(target, len(item["text"].split()) / 2.2)
     project.timing(root, STEM, profile="tone", silent=False)
     return root
 
@@ -385,15 +387,20 @@ def test_label_slides_are_reported_and_a_grid_is_a_drawing(installed: Path, tmp_
     result = project.render(
         slides(tmp_path, grid), STEM, quality="draft", jobs=1, max_minutes=None, run=None
     )
-    assert [issue["beat"] for issue in result["layout"]] == ["b02"]
+    slides_only = [i["beat"] for i in result["layout"] if i["rule"].startswith("visual.")]
+    assert slides_only == ["b02"]
 
 
 def test_real_probe_reports_overlap_and_overrun(installed: Path, tmp_path: Path) -> None:
-    overlap = SCENE.replace(
-        'label = self.label("start").move_to(node)',
-        'label = self.label("start").move_to(node)\n'
-        '            self.add(self.math("rule").move_to(node))',
-    ).replace('formula = self.math("rule").to_edge(UP, buff=1)', "formula = Dot()")
+    overlap = (
+        SCENE.replace(
+            'label = self.label("start").move_to(node)',
+            'label = self.label("start").move_to(node)\n'
+            '            self.add(self.math("rule").move_to(node))',
+        )
+        .replace('formula = self.math("rule").to_edge(UP, buff=1)', "formula = Dot()")
+        .replace('self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))', "pass")
+    )
     root = course(tmp_path, overlap)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert not result["ok"]
@@ -433,6 +440,12 @@ def test_exercise_source_uses_the_same_native_worker_without_study(
 
     content_file(exercise_project, "study").unlink()
     stem = prepare_walkthrough(exercise_project, tmp_path, parts=2, timed=False)
+    path = exercise_project / f"videos/storyboards/{stem}.json"
+    board = json.loads(path.read_bytes())
+    for chapter in board["chapters"]:
+        for beat in chapter["beats"]:
+            beat["layout_waiver"] = "Plumbing fixture: its beats deliberately draw nothing."
+    path.write_text(json.dumps(board), encoding="utf-8")
     for item in project.narration(exercise_project, stem, "narrator"):
         speech_like(exercise_project / item["file"], 2.0)
     project.timing(exercise_project, stem, profile="narrator", silent=False)
@@ -455,3 +468,26 @@ def test_exercise_source_uses_the_same_native_worker_without_study(
         visual_review="not_performed",
     )
     assert len(receipt.answers) == 2 and receipt.chapters[1].answer.ref == "answers[1]"
+
+
+def test_named_symbols_and_a_board_pass_where_a_bare_formula_is_reported(
+    installed: Path, tmp_path: Path
+) -> None:
+    # The December 2026 course videos showed whole formulas while the voice named their
+    # terms. The trace sees a formula written in, its unnamed symbol and nothing pointed at.
+    root = course(tmp_path, SCENE)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert result["ok"], result.get("check")
+    assert result["teaching"]["symbols_named_first"] == 1
+    assert result["teaching"]["formula_beats_pointed"] == 1
+    shutil.rmtree(tmp_path / "course")
+    bare = SCENE.replace('self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))', "pass")
+    bare = bare.replace(
+        'node = Circle(radius=2.1, color=self.color("accent")).shift(DOWN * 0.9 + LEFT * 2.5)',
+        'node = Square(side_length=4.2, color=self.color("accent")).shift(DOWN * 0.9)',
+    )
+    root = course(tmp_path, bare)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    rules = {(issue["beat"], issue["rule"]) for issue in result["layout"]}
+    assert ("b02", "symbols.introduced") in rules
+    assert not result["ok"]

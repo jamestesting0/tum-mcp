@@ -7,7 +7,10 @@ import re
 # Text a symbol may not continue: a longer name (`theta` in `vartheta`), a function call, a
 # field access, a string or an existing group label.
 _BEFORE = r"(?<![A-Za-z0-9_.\"{:\\])"
-_AFTER = r"(?![A-Za-z0-9_(])"
+# Typst's math functions have names of two or more letters (cos, det, arrow); a one-letter
+# symbol before a bracket is the symbol applied to something, as in d(v) or f(x).
+_AFTER_NAME = r"(?![A-Za-z0-9_(])"
+_AFTER_LETTER = r"(?![A-Za-z0-9_])"
 _PROTECTED = re.compile(r'"[^"]*"|\{\{.*?\}\}')
 
 
@@ -20,7 +23,8 @@ def _spans(text: str, spelling: str) -> list[tuple[int, int]]:
     if not spelling:
         return []
     blocked = _protected(text)
-    pattern = re.compile(_BEFORE + re.escape(spelling) + _AFTER)
+    after = _AFTER_NAME if len(spelling) > 1 and spelling[-1].isalpha() else _AFTER_LETTER
+    pattern = re.compile(_BEFORE + re.escape(spelling) + after)
     return [
         (match.start(), match.end())
         for match in pattern.finditer(text)
