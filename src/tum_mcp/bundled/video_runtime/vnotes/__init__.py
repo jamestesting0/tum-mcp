@@ -458,6 +458,10 @@ class NotesScene(Scene):
             marked, found = parts.wrap(item["typst"], spellings)
             try:
                 mobject = self._math_typst(marked if found else item["typst"], size, color)
+                for name in found:
+                    part = mobject.select(name)
+                    if color is None:
+                        part.set_color(self.symbols[name]["color"])
             except Exception:  # noqa: BLE001 - an unmarkable formula still renders, reported
                 mobject = self._math_typst(item["typst"], size, color)
                 self._issue(
@@ -468,9 +472,6 @@ class NotesScene(Scene):
                     None,
                 )
                 found = []
-            for name in found:
-                if color is None:
-                    mobject.select(name).set_color(self.symbols[name]["color"])
         mobject.vnotes_symbols = tuple(found)
         return self._mark(mobject, key, "math", size)
 

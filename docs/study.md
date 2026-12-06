@@ -785,8 +785,9 @@ then make the BFS one first.
 ```
 
 The agent proposes which topics get a video and records a reason for each topic it
-leaves text-first. Concept videos develop one topic with sustained visual reasoning,
-without a duration target. They adapt the prepared lesson: the problem first, the
+leaves text-first. A concept video teaches one mechanism fully rather than surveying a
+whole lesson; a long lesson becomes a short series. Concept videos develop that
+mechanism with sustained visual reasoning, without a duration target. They adapt the prepared lesson: the problem first, the
 course's own example before the general rule, and consistent objects and symbols.
 They open with the learning question and section map, develop named knowledge
 points within those sections, and finish by connecting the results. Storyboard
@@ -816,9 +817,14 @@ A video request registers each planned video with `tum-mcp study task start PROJ
 stage command names the next one, so the agent carries the video through to publication.
 
 Behind the skill, `tum-mcp video-notes` does the checkable work. `outline` writes a
-draft storyboard with one chapter per source section and every required part already
-located; the checks refuse text still marked `Write:`, and a part the video does not
-present is listed in `left_to_page` with its reason. `schema --example` prints each
+draft storyboard with one chapter per source section, one mechanism beat per section
+and every other part already located in `left_to_page`, where the author either moves
+it into a beat or keeps it on the page with a reason such as `scope: ...`. It also
+seeds a `symbols` table from the source's symbol meanings. The checks refuse text still
+marked `Write:`, survey pacing (a new formula faster than one per 12 s in a chapter, a
+derivation under 8 s per worked line, an exercise part that spends less than half its
+time on working, the same intent sentence in more than two beats), formulas without
+declared symbols, and one spelling with two meanings in a chapter. `schema --example` prints each
 beat kind with its rule. The tool rejects storyboards whose sources changed. It
 measures one narration file per sentence and renders the scenes with a pinned Manim
 and Typst runtime (no LaTeX needed). It enforces that animations fit their narration
@@ -830,7 +836,13 @@ for review, and the final video is checked for codec,
 sync, loudness, captions and chapters before publication. A render fails when a
 teaching chapter only shows text labels or clears the screen at every step, and
 storyboards reject arithmetic typed as plain labels; tables use the `self.grid`
-helper. After publishing, `video-notes listen` transcribes the narration, checks each
+helper. The renderer colours every declared symbol; `self.name` writes a symbol's
+meaning beside it, `self.legend` keeps a list on screen and `self.board` keeps worked
+lines while the next one is added. A per-beat trace fails a render that uses a symbol
+before naming it, shows formulas in a working beat without pointing at anything,
+replaces a line instead of carrying it, fills under 30 % of the frame, sets the main
+formula below 56 pt or narrates formulas faster than 145 words a minute; the render
+result's `teaching` block summarises these. After publishing, `video-notes listen` transcribes the narration, checks each
 sentence and its timing against the cues and takes a frame while each sentence is
 spoken. Unchanged chapters are
 reused, interrupted runs resume, and a failed publication restores the previous
