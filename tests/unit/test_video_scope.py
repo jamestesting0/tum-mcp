@@ -228,3 +228,56 @@ def test_scene_helpers_take_declared_symbols_and_storyboard_keys() -> None:
     errors = lint(bad, story).errors
     assert any("'phi' is not in the storyboard's symbols" in error for error in errors)
     assert any("board.step() needs a literal math key" in error for error in errors)
+
+
+def test_a_presented_derivation_shows_each_of_its_worked_lines() -> None:
+    from types import SimpleNamespace
+
+    from tum_mcp.course.media.video_density import _working_shown
+
+    lines = [
+        SimpleNamespace(latex=x)
+        for x in (
+            "A - \\lambda I = \\begin{pmatrix}-\\lambda & 1\\end{pmatrix}",
+            "\\det(A - \\lambda I) = -\\lambda^3",
+        )
+    ]
+    step = SimpleNamespace(
+        key="c1",
+        blocks=(),
+        explanation=(SimpleNamespace(kind="derivation", groups=(SimpleNamespace(lines=lines),)),),
+    )
+    exercise = SimpleNamespace(steps=(step,))
+    data = board([STAGES]).model_dump(mode="json")
+    work = data["chapters"][0]["beats"][2]
+    work["locators"].append({"kind": "step", "ref": "c1", "fingerprint": "c" * 64})
+    work["on_screen"] = [
+        {"key": "only", "kind": "math", "typst": "det(A - lambda I) = -lambda^3",
+         "source_latex": "\\det(A - \\lambda I) = -\\lambda^3"}
+    ]  # fmt: skip
+    from tum_mcp.course.content.exercises import Exercise
+
+    skipped = ExerciseStoryboard.model_validate(data)
+    errors = _working_shown(skipped, exercise)  # type: ignore[arg-type]
+    assert errors and "worked line(s) 1 of 2" in errors[0]
+    work["on_screen"].append(
+        {
+            "key": "first",
+            "kind": "math",
+            "typst": "A - lambda I = mat(-lambda, 1)",
+            "source_latex": "A - \\lambda I = \\begin{pmatrix}-\\lambda & 1\\end{pmatrix}",
+        }
+    )
+    assert not _working_shown(ExerciseStoryboard.model_validate(data), exercise)  # type: ignore[arg-type]
+    assert Exercise  # the real model is what check_exercise passes
+
+
+def test_a_diagram_on_screen_does_not_excuse_replaced_working() -> None:
+    from tum_mcp.course.media.video_content import compose_timing
+
+    story = board([STAGES])
+    timing = compose_timing(story, "a" * 64, "silent", {
+        f"{b.key}/1": (6.0, None) for b in story.beats()})  # fmt: skip
+    trace = [record("b03", replaced=1, drawing=True, part_action=True)]
+    rules = {issue["rule"] for issue in teaching_issues(story, timing, trace)[0]}
+    assert "visual.replaced_working" in rules

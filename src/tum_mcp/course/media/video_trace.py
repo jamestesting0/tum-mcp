@@ -76,7 +76,8 @@ def teaching_issues(
                     waived,
                 )
             )
-        if record["replaced"] and not record["drawing"] and not record["board"]:
+        # A diagram on screen does not carry a formula's terms into the next line.
+        if record["replaced"] and not record["board"]:
             issues.append(
                 _issue(
                     record,

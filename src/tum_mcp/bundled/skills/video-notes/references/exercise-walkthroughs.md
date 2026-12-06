@@ -41,7 +41,9 @@ the reason the page serves it better.
    Retain earlier results when reused. Group only routine arithmetic, not the
    inference the exercise tests. That inference gets most of the part's time: show it
    on a `self.board()`, one operation per sentence, with the entries or terms it uses
-   named and coloured. Work one decisive instance fully (one cofactor, one product
+   named and coloured. Every worked line of the prepared step appears on screen with its
+   LaTeX as `source_latex`; where the prepared working itself skips a step, report the gap
+   to prepare-exercises rather than inventing it. Work one decisive instance fully (one cofactor, one product
    entry) and let the viewer anticipate the analogous next one before showing it.
 4. **Verify:** independently check domain, signs, units, substitution, residual,
    boundary conditions or the logical claim as applicable.

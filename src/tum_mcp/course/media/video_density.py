@@ -95,6 +95,60 @@ def _worked_time(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise) 
     ]
 
 
+def _derivation_lines(item: Unit | Exercise) -> dict[tuple[str, str], list[str]]:
+    """The worked lines (LaTeX) of each source part that holds a derivation."""
+    found: dict[tuple[str, str], list[str]] = {}
+    if isinstance(item, Unit):
+        for index, block in enumerate(item.blocks):
+            if block.kind == "derivation":
+                lines = [line.latex for group in block.groups for line in group.lines]
+                found[("block", f"blocks[{index}]")] = lines
+    else:
+        for step in item.steps:
+            blocks = step.explanation if isinstance(step.explanation, tuple) else ()
+            lines = [
+                line.latex
+                for block in (*step.blocks, *blocks)
+                if block.kind == "derivation"
+                for group in block.groups
+                for line in group.lines
+            ]
+            if lines:
+                found[("step", step.key)] = lines
+    return found
+
+
+def _same(latex: str) -> str:
+    return re.sub(r"\\[,;!: ]|\s+|\\left|\\right|\\big|\\Big|\\tfrac|\\dfrac|\\frac", "", latex)
+
+
+def _covered(line: str, shown: list[str]) -> bool:
+    """A worked line is on screen when a math item carries it, alone or within a longer
+    line, or carries a substantial part of it."""
+    return any(line and (line in item or (len(item) > 8 and item in line)) for item in shown)
+
+
+def _working_shown(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise) -> list[str]:
+    """A beat that presents a derivation shows each of its worked lines: the course's own
+    intermediate steps, not only the first and last."""
+    derivations = _derivation_lines(item)
+    errors = []
+    for part, lines in derivations.items():
+        beats = [b for b in board.beats() if any((loc.kind, loc.ref) == part for loc in b.locators)]
+        if not beats:
+            continue
+        shown = [_same(o.source_latex) for b in beats for o in b.on_screen if o.source_latex]
+        missing = [n for n, line in enumerate(lines, 1) if not _covered(_same(line), shown)]
+        if missing:
+            numbers = ", ".join(map(str, missing))
+            errors.append(
+                f"working.lines {part[0]} {part[1]}: worked line(s) {numbers} of {len(lines)} "
+                "never appear on screen; add a math item per line with that line's LaTeX as "
+                "source_latex (a board step each), or leave the whole derivation to the page"
+            )
+    return errors
+
+
 def _work_share(board: ExerciseStoryboard) -> list[str]:
     errors = []
     for answer, chapters in groupby(board.chapters, key=lambda chapter: chapter.answer):
@@ -137,7 +191,7 @@ def density_errors(
         return []  # Pacing is judged once the outline's placeholders are written.
     errors = _formula_rate(board) + _intents(board)
     if isinstance(board, (Storyboard, ExerciseStoryboard)) and isinstance(item, (Unit, Exercise)):
-        errors += _worked_time(board, item)
+        errors += _worked_time(board, item) + _working_shown(board, item)
     if isinstance(board, ExerciseStoryboard):
         errors += _work_share(board)
     return errors

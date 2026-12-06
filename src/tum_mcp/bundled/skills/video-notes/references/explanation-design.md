@@ -34,7 +34,11 @@ The viewer cannot tell which symbol is meant or where the line came from.
 | "Insert minus half the angle into the Euler formula" over a bare $R_{\vec v}(\theta)$ line. | The axis, angle and axis matrix are coloured; each is named where it first appears; braces say which term leaves the state alone and which turns it. |
 | "Expand along the first row" while the finished polynomial appears. | Row 1 is boxed, the 3/5 entry and its minor share a colour, the sign is named, the term is carried into the polynomial, and the analogous 4/5 term is left for the viewer. |
 
-Rules: a formula enters when the narration needs it; each new symbol is named where it
+Rules: a beat that presents a source derivation or an exercise step's working shows every
+worked line of it, each as a math item whose `source_latex` is that line, usually as one
+`board.step` per line; if the video cannot give it that time, leave the whole derivation to
+the page (`storyboard check` reports `working.lines`). A formula enters when the narration
+needs it; each new symbol is named where it
 stands (`self.name`) or listed in a `self.legend` beside the working; a derivation stays
 on a `self.board()` so the previous line is visible when the next one uses it; each
 sentence names one new thing, so each sentence cue has one thing to show; after a new
