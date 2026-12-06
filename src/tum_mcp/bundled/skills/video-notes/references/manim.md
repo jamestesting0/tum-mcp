@@ -57,7 +57,7 @@ beginning because the whole beat mentions it eventually.
 | `self.part(formula, "name")` | The occurrences of a declared symbol in a formula, to highlight or move. |
 | `self.name(formula, "name", direction=DOWN)` | Flashes the symbol and writes its meaning beside it with a short line; returns the meaning to fade out later. |
 | `self.legend("a", "b")` | A column of declared symbols with their meanings; while it is on screen it names them. |
-| `self.board(region="main")` | Worked lines: `board.step("math-key", why="label-key")` adds a line under the last, dims earlier lines, carries matching terms and shows the reason. Old lines scroll away when the region fills. |
+| `self.board(region="main")` | Worked lines: `board.step("math-key", why="label-key")` adds a line under the last, aligns its "=" under the previous line's, dims earlier lines, carries matching terms and shows the reason. Old lines scroll away when the region fills. Render lint requires a board step for every worked line of a derivation the beat presents. |
 | `self.number(key, size=32, color=None)` | Formatted storyboard number with its unit. |
 | `self.value(key)` | The number as a float, for geometry or `tracker.set_value(self.value("k"))`. |
 | `self.code(key, size=24)` | `VGroup` of code lines; `lines[i]` is line i + 1. |

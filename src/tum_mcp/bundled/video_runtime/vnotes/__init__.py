@@ -146,7 +146,7 @@ class Board:
 
     def step(self, key: str, why: str | None = None, *, run_time: float = 0.8) -> Mobject:
         scene = self.scene
-        line = scene.math(key)
+        line = scene.math(key, relation=True)
         width = self.right - self.left - 0.2
         if line.width > width:
             line.scale_to_fit_width(width)
@@ -154,6 +154,17 @@ class Board:
         if self.lines:
             line.next_to(self.lines[-1], DOWN, buff=0.4)
             line.set_x(self.lines[0].get_left()[0] + line.width / 2)
+            # Continue an equality chain: this line's "=" sits under the previous line's.
+            above = next((m for m in reversed(self.lines) if m.vnotes_relation), None)
+            if above is not None and line.vnotes_relation:
+                line.shift(
+                    RIGHT * (above.vnotes_relation.get_center()[0]
+                             - line.vnotes_relation.get_center()[0])
+                )  # fmt: skip
+                overflow = line.get_right()[0] - self.right
+                line.shift(
+                    LEFT * max(0.0, overflow) + RIGHT * max(0.0, self.left - line.get_left()[0])
+                )
         else:
             line.move_to([x, self.top - 0.1 - line.height / 2, 0])
         note = None
@@ -445,7 +456,9 @@ class NotesScene(Scene):
                 )
         return self._mark(mobject, key, "label", size)
 
-    def math(self, key: str, *, size: float = 56, color: str | None = None) -> Mobject:
+    def math(
+        self, key: str, *, size: float = 56, color: str | None = None, relation: bool = False
+    ) -> Mobject:
         """A storyboard math item. Every declared symbol it contains is a coloured part:
         `self.part(formula, name)` selects it and `self.name(formula, name)` explains it."""
         item = self._item(key, "math")
@@ -456,14 +469,17 @@ class NotesScene(Scene):
         else:
             spellings = [(name, info["typst"]) for name, info in self.symbols.items()]
             marked, found = parts.wrap(item["typst"], spellings)
+            if relation:
+                marked = parts.mark_relation(marked)
             try:
-                mobject = self._math_typst(marked if found else item["typst"], size, color)
+                mobject = self._math_typst(marked, size, color)
                 for name in found:
                     part = mobject.select(name)
                     if color is None:
                         part.set_color(self.symbols[name]["color"])
             except Exception:  # noqa: BLE001 - an unmarkable formula still renders, reported
                 mobject = self._math_typst(item["typst"], size, color)
+                relation = False
                 self._issue(
                     _context(),
                     self.active_beat or "?",
@@ -473,6 +489,12 @@ class NotesScene(Scene):
                 )
                 found = []
         mobject.vnotes_symbols = tuple(found)
+        mobject.vnotes_relation = None
+        if relation:
+            try:
+                mobject.vnotes_relation = mobject.select("relation")
+            except (KeyError, IndexError):
+                mobject.vnotes_relation = None
         return self._mark(mobject, key, "math", size)
 
     def _math_typst(self, code: str, size: float, color: str | None) -> Mobject:

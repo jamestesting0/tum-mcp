@@ -149,6 +149,25 @@ def _working_shown(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise
     return errors
 
 
+def worked_keys(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise | None) -> set[str]:
+    """The math items that carry a worked line of a derivation their beat presents; the scene
+    shows them as board steps so the working stays in order on screen."""
+    if not isinstance(item, (Unit, Exercise)):
+        return set()
+    keys: set[str] = set()
+    for part, lines in _derivation_lines(item).items():
+        wanted = [_same(line) for line in lines]
+        for beat in board.beats():
+            if not any((loc.kind, loc.ref) == part for loc in beat.locators):
+                continue
+            for screen in beat.on_screen:
+                if screen.source_latex and any(
+                    _covered(line, [_same(screen.source_latex)]) for line in wanted
+                ):
+                    keys.add(screen.key)
+    return keys
+
+
 def _work_share(board: ExerciseStoryboard) -> list[str]:
     errors = []
     for answer, chapters in groupby(board.chapters, key=lambda chapter: chapter.answer):

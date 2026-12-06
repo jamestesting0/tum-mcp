@@ -491,3 +491,40 @@ def test_named_symbols_and_a_board_pass_where_a_bare_formula_is_reported(
     rules = {(issue["beat"], issue["rule"]) for issue in result["layout"]}
     assert ("b02", "symbols.introduced") in rules
     assert not result["ok"]
+
+
+def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
+    installed: Path, tmp_path: Path
+) -> None:
+    # A candidate video stacked "= I" under the wrong matrix; board lines share one "=".
+    scene = SCENE.replace(
+        '            formula = self.math("rule").to_edge(UP, buff=1)\n',
+        '            board = self.board("right")\n'
+        '            formula = board.step("rule")\n'
+        '            chained = board.step("chain", why="because")\n'
+        "            first, second = formula.vnotes_relation, chained.vnotes_relation\n"
+        "            assert abs(first.get_center()[0] - second.get_center()[0]) < 0.02\n"
+        "            assert chained.get_top()[1] < formula.get_bottom()[1]\n",
+    ).replace("Write(formula), ", "")
+    root = course(tmp_path, scene)
+    path = root / f"videos/storyboards/{STEM}.json"
+    board = json.loads(path.read_bytes())
+    beat = board["chapters"][0]["beats"][1]
+    beat["narration"] = [
+        "Every neighbour joins the frontier before we go deeper, one layer at a time.",
+        "So the depth of a node is one more than the depth of the node that found it.",
+    ]
+    beat["on_screen"] += [
+        {"key": "chain", "kind": "math", "typst": "= d(u) + 1 + 0"},
+        {"key": "because", "kind": "label", "text": "adding zero"},
+    ]
+    path.write_text(json.dumps(board), encoding="utf-8")
+    for item in project.narration(root, STEM, "tone"):
+        target = root / item["file"]
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            speech_like(target, len(item["text"].split()) / 2.2)
+    project.timing(root, STEM, profile="tone", silent=False)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert not result.get("failures"), result.get("failures")
+    assert result["teaching"]["formula_beats_pointed"] == 1

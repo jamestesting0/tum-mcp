@@ -52,6 +52,7 @@ from tum_mcp.course.media.video_content import (
     unit_revision,
     voice_tag,
 )
+from tum_mcp.course.media.video_density import worked_keys
 from tum_mcp.course.media.video_lint import LintReport, lint
 from tum_mcp.course.media.video_media import (
     QUALITY,
@@ -599,7 +600,7 @@ def render(
             "Install the render runtime first: tum-mcp video-notes runtime install"
             + (f" ({'; '.join(runtime.commands)})" if runtime.commands else ""),
         )
-    storyboard, story_bytes, _ = _ready_storyboard(root, stem)
+    storyboard, story_bytes, sources = _ready_storyboard(root, stem)
     timings = load_timing(root, stem, story_bytes)
     scene_path = videos(root, f"scenes/{stem}/chapters.py")
     if not scene_path.is_file() or scene_path.stat().st_size > 512 * 1024:
@@ -607,7 +608,9 @@ def render(
     # Hash the bytes publish and inspect hash; read_text would normalize CRLF (Windows).
     scene_bytes = scene_path.read_bytes()
     source = scene_bytes.decode("utf-8")
-    report = lint(source, storyboard)
+    item = sources.items.get(_planned(root, stem)) if sources is not None else None
+    worked = frozenset(worked_keys(storyboard, item.data if item is not None else None))
+    report = lint(source, storyboard, worked)
     if not report.ok:
         return {
             "stem": stem,

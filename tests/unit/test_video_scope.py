@@ -281,3 +281,31 @@ def test_a_diagram_on_screen_does_not_excuse_replaced_working() -> None:
     trace = [record("b03", replaced=1, drawing=True, part_action=True)]
     rules = {issue["rule"] for issue in teaching_issues(story, timing, trace)[0]}
     assert "visual.replaced_working" in rules
+
+
+def test_worked_source_lines_must_be_board_steps() -> None:
+    story = board([STAGES])
+    beats = "".join(
+        f"        with self.beat('{b.key}'):\n            pass\n" for b in story.beats()
+    )
+    head = "from vnotes import NotesScene\nclass C01(NotesScene):\n    def construct(self):\n"
+    loose = head + beats + "        self.math('m3-0')\n"
+    errors = lint(loose, story, frozenset({"m3-0"})).errors
+    assert any(error.startswith("working.board: 'm3-0'") for error in errors)
+    stepped = head + beats + "        self.board().step('m3-0')\n"
+    assert not lint(stepped, story, frozenset({"m3-0"})).errors
+
+
+@pytest.mark.parametrize(
+    ("typst", "marked"),
+    [
+        ("A^2 = B = I", "A^2 {{ = : relation }} B = I"),
+        ("= I", "{{ = : relation }} I"),
+        ("a <= b = c", "a <= b {{ = : relation }} c"),
+        ('"x = y" + z = 1', '"x = y" + z {{ = : relation }} 1'),
+    ],
+)
+def test_the_first_relation_sign_is_marked_for_alignment(typst: str, marked: str) -> None:
+    from tum_mcp.course.media.video_parts import _module
+
+    assert _module.mark_relation(typst) == marked

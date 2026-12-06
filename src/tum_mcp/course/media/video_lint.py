@@ -109,7 +109,9 @@ def _literal(node: ast.AST) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
-def lint(source: str, storyboard: Storyboard | ExerciseStoryboard) -> LintReport:
+def lint(
+    source: str, storyboard: Storyboard | ExerciseStoryboard, worked: frozenset[str] = frozenset()
+) -> LintReport:
     errors: list[str] = []
     warnings: list[str] = []
     try:
@@ -307,6 +309,22 @@ def lint(source: str, storyboard: Storyboard | ExerciseStoryboard) -> LintReport
     extra = sorted(set(classes) - {key.upper() for key in beats_by_chapter})
     if extra:
         errors.append("classes without a storyboard chapter: " + ", ".join(extra))
+    stepped = {
+        _literal(call.args[0])
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "step"
+        and call.args
+    }
+    waived = {
+        item.key for beat in storyboard.beats() if beat.layout_waiver for item in beat.on_screen
+    }
+    for key in sorted(worked - stepped - waived):
+        errors.append(
+            f"working.board: '{key}' is a worked line of the source; show it with "
+            "board.step('" + key + "') so the derivation stays in order on screen"
+        )
     unused = sorted(set(screen) - used)
     if unused:
         warnings.append("on-screen items never shown: " + ", ".join(unused))

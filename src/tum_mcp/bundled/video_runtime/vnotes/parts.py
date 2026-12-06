@@ -49,3 +49,16 @@ def wrap(text: str, symbols: list[tuple[str, str]]) -> tuple[str, list[str]]:
     for start, end, name in sorted(chosen, reverse=True):
         out = out[:start] + "{{ " + out[start:end] + " : " + name + " }}" + out[end:]
     return out, sorted({name for _, _, name in chosen})
+
+
+_RELATION = re.compile(r"(?<![<>!:=])=(?![=>])")
+
+
+def mark_relation(text: str) -> str:
+    """Mark the first top-level "=" as the group `relation`, so worked lines can be aligned on
+    it. Text inside strings or existing groups is left alone."""
+    blocked = _protected(text)
+    for match in _RELATION.finditer(text):
+        if not any(start <= match.start() < end for start, end in blocked):
+            return text[: match.start()] + "{{ = : relation }}" + text[match.end() :]
+    return text
