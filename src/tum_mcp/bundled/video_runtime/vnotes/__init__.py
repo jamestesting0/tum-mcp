@@ -169,7 +169,11 @@ class Board:
             line.move_to([x, self.top - 0.1 - line.height / 2, 0])
         note = None
         if why is not None:
-            note = scene.label(why, size=26, color="muted")
+            # A reason that computes something (i(-i) = 1) is a math item, a small formula.
+            if scene.screen.get(why, {}).get("kind") == "math":
+                note = scene.math(why, size=40, color="muted")
+            else:
+                note = scene.label(why, size=26, color="muted")
             if line.get_right()[0] + 0.5 + note.width <= self.right:
                 note.next_to(line, RIGHT, buff=0.5)
             else:

@@ -42,7 +42,9 @@ the reason the page serves it better.
    inference the exercise tests. That inference gets most of the part's time: show it
    on a `self.board()`, one operation per sentence, with the entries or terms it uses
    named and coloured. Every worked line of the prepared step appears on screen with its
-   LaTeX as `source_latex`; where the prepared working itself skips a step, report the gap
+   LaTeX as `source_latex`, and so does each computation a line's reason states
+   (\(i \cdot (-i) = 1\)), usually as the `why` math of its board step (`working.inline`);
+   where the prepared working itself skips a step, report the gap
    to prepare-exercises rather than inventing it. Work one decisive instance fully (one cofactor, one product
    entry) and let the viewer anticipate the analogous next one before showing it.
 4. **Verify:** independently check domain, signs, units, substitution, residual,

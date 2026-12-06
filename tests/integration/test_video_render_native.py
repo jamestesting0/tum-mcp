@@ -504,7 +504,9 @@ def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
         '            chained = board.step("chain", why="because")\n'
         "            first, second = formula.vnotes_relation, chained.vnotes_relation\n"
         "            assert abs(first.get_center()[0] - second.get_center()[0]) < 0.02\n"
-        "            assert chained.get_top()[1] < formula.get_bottom()[1]\n",
+        "            assert chained.get_top()[1] < formula.get_bottom()[1]\n"
+        '            board.step("closed", why="zero")\n'
+        '            assert board.notes[-1].vnotes_kind == "math"\n',
     ).replace("Write(formula), ", "")
     root = course(tmp_path, scene)
     path = root / f"videos/storyboards/{STEM}.json"
@@ -517,6 +519,9 @@ def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
     beat["on_screen"] += [
         {"key": "chain", "kind": "math", "typst": "= d(u) + 1 + 0"},
         {"key": "because", "kind": "label", "text": "adding zero"},
+        # A reason that computes is a small formula beside its line.
+        {"key": "closed", "kind": "math", "typst": "= d(u) + 1"},
+        {"key": "zero", "kind": "math", "typst": "1 + 0 = 1"},
     ]
     path.write_text(json.dumps(board), encoding="utf-8")
     for item in project.narration(root, STEM, "tone"):

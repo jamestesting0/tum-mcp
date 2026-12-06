@@ -37,7 +37,11 @@ The viewer cannot tell which symbol is meant or where the line came from.
 Rules: a beat that presents a source derivation or an exercise step's working shows every
 worked line of it, each as a math item whose `source_latex` is that line, usually as one
 `board.step` per line; if the video cannot give it that time, leave the whole derivation to
-the page (`storyboard check` reports `working.lines`). A formula enters when the narration
+the page (`storyboard check` reports `working.lines`). The same holds for the small
+computations the source writes in a line's reason or a walkthrough step's action, such as
+\((\sqrt3+1)^2 = 4+2\sqrt3\) or \(140 + 253 = 393\): the narrator says them, so the screen
+shows them, as a math item with that LaTeX, usually the `why` of the step it justifies
+(`working.inline`). A formula enters when the narration
 needs it; each new symbol is named where it
 stands (`self.name`) or listed in a `self.legend` beside the working; a derivation stays
 on a `self.board()` so the previous line is visible when the next one uses it; each

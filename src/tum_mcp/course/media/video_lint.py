@@ -235,8 +235,12 @@ def lint(
                 else:
                     used.add(key)
                 if any(k.arg == "why" for k in node.keywords):
-                    if why is None or why not in screen or screen[why].kind != "label":
-                        errors.append(f"key {where(node)}: step(why=...) needs a label key")
+                    if (
+                        why is None
+                        or why not in screen
+                        or screen[why].kind not in {"label", "math"}
+                    ):
+                        errors.append(f"key {where(node)}: step(why=...) needs a label or math key")
                     else:
                         used.add(why)
             if is_self and name == "grid":

@@ -246,6 +246,7 @@ def test_a_presented_derivation_shows_each_of_its_worked_lines() -> None:
         key="c1",
         blocks=(),
         explanation=(SimpleNamespace(kind="derivation", groups=(SimpleNamespace(lines=lines),)),),
+        check=None,
     )
     exercise = SimpleNamespace(steps=(step,))
     data = board([STAGES]).model_dump(mode="json")
@@ -272,6 +273,51 @@ def test_a_presented_derivation_shows_each_of_its_worked_lines() -> None:
     assert Exercise  # the real model is what check_exercise passes
 
 
+def test_a_computation_in_a_reason_is_shown_when_its_step_is_presented() -> None:
+    # Two held-out videos said "(sqrt3+1)^2 = 4 + 2 sqrt3" and "140 + 253 = 393" aloud,
+    # from a line's reason and a walkthrough action, and showed only the result.
+    from types import SimpleNamespace
+
+    from tum_mcp.course.content.study import DerivationBlock
+    from tum_mcp.course.media.video_density import _inline_shown
+
+    working = DerivationBlock.model_validate(
+        {
+            "kind": "derivation",
+            "sources": ["sheet"],
+            "groups": [{"lines": [
+                {"latex": "\\lvert 11x\\rangle \\mapsto i\\lvert 11\\rangle (-iX\\lvert x\\rangle)",
+                 "reason": "Phase: \\(T\\lvert 1\\rangle = e^{i\\pi/4}\\lvert 1\\rangle\\)."},
+                {"latex": "= \\lvert 11\\bar{x}\\rangle",
+                 "reason": "\\(i \\cdot (-i) = 1\\), and \\(X\\) flips the target."},
+            ]}],
+        }
+    )  # fmt: skip
+    step = SimpleNamespace(key="c3", blocks=(), explanation=(working,), check=None)
+    exercise = SimpleNamespace(steps=(step,))
+    data = board([STAGES]).model_dump(mode="json")
+    work = data["chapters"][0]["beats"][2]
+    work["locators"].append({"kind": "step", "ref": "c3", "fingerprint": "c" * 64})
+
+    def errors() -> list[str]:
+        return _inline_shown(ExerciseStoryboard.model_validate(data), exercise)  # type: ignore[arg-type]
+
+    found = errors()
+    # A bare symbol (\(X\)) is not a computation; the two equations are.
+    assert len(found) == 1 and "2 of 2 equation(s)" in found[0]
+    assert "i \\cdot (-i) = 1" in found[0]
+    work["on_screen"] += [
+        {"key": "phase", "kind": "math", "typst": "i dot (-i) = 1",
+         "source_latex": "i \\cdot (-i) = 1"},
+        {"key": "t1", "kind": "math", "typst": "T|1> = e^(i pi/4)|1>",
+         "source_latex": "T\\lvert 1\\rangle = e^{i\\pi/4}\\lvert 1\\rangle"},
+    ]  # fmt: skip
+    assert not errors()
+    work["on_screen"] = work["on_screen"][:-2]
+    work["kind"] = "setup"  # a beat that only sets up the part owes none of its working
+    assert not errors()
+
+
 def test_a_diagram_on_screen_does_not_excuse_replaced_working() -> None:
     from tum_mcp.course.media.video_content import compose_timing
 
@@ -294,6 +340,9 @@ def test_worked_source_lines_must_be_board_steps() -> None:
     assert any(error.startswith("working.board: 'm3-0'") for error in errors)
     stepped = head + beats + "        self.board().step('m3-0')\n"
     assert not lint(stepped, story, frozenset({"m3-0"})).errors
+    # A reason may be a formula (the computation that justifies the line) or a label.
+    reasoned = head + beats + "        self.board().step('m3-0', why='m4-0')\n"
+    assert not lint(reasoned, story, frozenset({"m3-0"})).errors
 
 
 @pytest.mark.parametrize(

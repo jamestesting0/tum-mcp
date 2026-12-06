@@ -6,10 +6,11 @@ import re
 from collections import defaultdict
 from itertools import groupby
 
-from tum_mcp.course.content.exercises import Exercise
+from tum_mcp.course.content.exercises import Exercise, GuidanceStep
 from tum_mcp.course.content.study import Unit
 from tum_mcp.course.media.speech import unwritten
 from tum_mcp.course.media.video_content import (
+    WORKING_KINDS,
     Beat,
     ExerciseBeat,
     ExerciseStoryboard,
@@ -105,10 +106,9 @@ def _derivation_lines(item: Unit | Exercise) -> dict[tuple[str, str], list[str]]
                 found[("block", f"blocks[{index}]")] = lines
     else:
         for step in item.steps:
-            blocks = step.explanation if isinstance(step.explanation, tuple) else ()
             lines = [
                 line.latex
-                for block in (*step.blocks, *blocks)
+                for block in _step_blocks(step)
                 if block.kind == "derivation"
                 for group in block.groups
                 for line in group.lines
@@ -116,6 +116,82 @@ def _derivation_lines(item: Unit | Exercise) -> dict[tuple[str, str], list[str]]
             if lines:
                 found[("step", step.key)] = lines
     return found
+
+
+def _step_blocks(step: GuidanceStep) -> tuple:
+    """Every block that works a step: its own, its explanation and a self-check's model answer."""
+    explanation = step.explanation if isinstance(step.explanation, tuple) else ()
+    check = step.check
+    model = check.model_answer if check and check.kind == "self_check" else None
+    return (*step.blocks, *explanation, *(model if isinstance(model, tuple) else ()))
+
+
+# The prose that holds a step's own computation: a derivation line's reason and a walkthrough
+# or example step's action and result. Context (givens, why, paragraphs, rubrics) is left out.
+INLINE = re.compile(r"\\\((.+?)\\\)")
+INLINE_RELATION = re.compile(r"(?<![<>])=|<|>|\\(?:le|ge|leq|geq|approx|neq|mapsto)\b")
+WORKING_PROSE = frozenset({"reason", "action", "result"})
+
+
+def _prose(value: object, field: str = "") -> list[str]:
+    if isinstance(value, str):
+        return [value] if field in WORKING_PROSE else []
+    if isinstance(value, dict):
+        return [t for k, v in value.items() for t in _prose(v, k)]
+    if isinstance(value, (list, tuple)):
+        return [t for v in value for t in _prose(v, field)]
+    return []
+
+
+def _inline_lines(item: Unit | Exercise) -> dict[tuple[str, str], list[str]]:
+    """Equations a worked part states inside the prose of its steps, such as a reason's side
+    computation or a walkthrough's addition: working the narrator will say aloud."""
+    parts: dict[tuple[str, str], list] = {}
+    if isinstance(item, Unit):
+        for index, block in enumerate(item.blocks):
+            if block.kind in {"derivation", "walkthrough", "example"}:
+                parts[("block", f"blocks[{index}]")] = [block]
+    else:
+        for step in item.steps:
+            parts[("step", step.key)] = list(_step_blocks(step))
+    found = {}
+    for part, values in parts.items():
+        dumped = [v.model_dump(mode="json") for v in values if v is not None]
+        display = {_same(line) for line in _derivation_lines(item).get(part, [])}
+        equations = []
+        for text in _prose(dumped):
+            for span in INLINE.findall(text):
+                if INLINE_RELATION.search(span) and _same(span) not in display:
+                    if span not in equations:
+                        equations.append(span)
+        if equations:
+            found[part] = equations
+    return found
+
+
+def _inline_shown(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise) -> list[str]:
+    """A working beat that presents a part shows the equations its prose states, so a step
+    the narrator says aloud (140 + 253 = 393) is also on screen."""
+    errors = []
+    for part, equations in _inline_lines(item).items():
+        beats = [
+            b
+            for b in board.beats()
+            if b.kind in WORKING_KINDS and any((loc.kind, loc.ref) == part for loc in b.locators)
+        ]
+        if not beats:
+            continue
+        shown = [_same(o.source_latex) for b in beats for o in b.on_screen if o.source_latex]
+        missing = [eq for eq in equations if not _covered(_same(eq), shown)]
+        if missing:
+            listed = "; ".join(missing[:3]) + (" ..." if len(missing) > 3 else "")
+            errors.append(
+                f"working.inline {part[0]} {part[1]}: {len(missing)} of {len(equations)} "
+                f"equation(s) the source states in its prose never appear on screen ({listed}); "
+                "give each a math item with that LaTeX as source_latex, shown as a board step or "
+                "as the why of the step it justifies, or leave the part to the page"
+            )
+    return errors
 
 
 def _same(latex: str) -> str:
@@ -211,6 +287,7 @@ def density_errors(
     errors = _formula_rate(board) + _intents(board)
     if isinstance(board, (Storyboard, ExerciseStoryboard)) and isinstance(item, (Unit, Exercise)):
         errors += _worked_time(board, item) + _working_shown(board, item)
+        errors += _inline_shown(board, item)
     if isinstance(board, ExerciseStoryboard):
         errors += _work_share(board)
     return errors
