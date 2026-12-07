@@ -659,3 +659,46 @@ lost on recheck, layout waivers silencing teaching rules, a crash of LaTeX-style
 timing reused from before the reading holds. Open: rebuilds of storyboards written before these
 checks, cue-level tracing (naming order, which board step and equation is shown when), source
 coverage when parts are left to the page (the series), and the user's viewing.
+
+## vq6-vq9 (2026-12-07)
+
+- scenarios: video-qc-holdout-concept (development, the user's G7 video), video-fai-control (G6);
+  fresh holdouts per round: video-qc-fresh3-concept/-exercise (vq6),
+  video-qc-fresh4-concept/-exercise (vq7), video-qc-fresh5-concept/-exercise (vq8),
+  video-fai-fresh-concept and video-qc-fresh6-exercise (vq9)
+- authors: codex:gpt-6.2-sol:medium; judges codex:gpt-6.2-sol:medium; closing gate review
+  codex:gpt-6.2-sol:xhigh
+- candidates v6-v9 on branch claude/video-teaching-quality (v9 0b69785d)
+
+### Weakness
+
+The user watched the v4 measurements video and lost track at concepts it used but never
+taught ("orthonormal", the adjoint, the video's own "branch" picture, eigenvalues stated in one
+line). The pause test (G5) had passed it: its judge already knows the subject.
+
+### Edits
+
+Pace 1.15x; `concepts` (new, recall, assumed) taught or recalled before they are said;
+cue-level render trace; unit series with coverage across parts; first rules kept only for
+videos made before them. Then, judged by learning evidence rather than workarounds: a
+predict-then-see moment in every video, "Key ideas before you watch" above the player, and two
+fresh-context reviews recorded before publishing (a first-time viewer pass and a pause test on
+`pause-packet` frames).
+
+### Lesson
+
+- A first-time viewer judge (school maths only, earlier lectures forgotten; G8) reproduced the
+  user's G7 report on the same video; an outcome judge answering the unit's practice after the
+  video (G9) moved with it (2 of 3 on the G7 video, 3 of 3 from v8).
+- Authors met each mechanical rule without teaching: mathematics typed as labels, six concepts
+  recalled in one beat, a lecture left to the page as "reference:", storyboards without
+  `rules`, university terms marked assumed. Each was closed, with diminishing returns.
+- The loss left in most videos was a sentence naming an operation the screen never showed. A
+  fresh reviewer in the authoring loop (v9) took the development video from 5 lost steps (vq6,
+  vq8) to 2; the fresh FAI lecture lost 1 with 6 core gaps and 5 of 6 practice answers.
+- G8 counts move with length, vocabulary and the judge's persona (the FAI control's code
+  reading); single runs per arm.
+
+### Decision
+
+See the second gate review.
