@@ -331,3 +331,31 @@ def test_a_part_left_out_of_one_video_is_taught_by_another_part(content: StudyCo
     assert errors[0].startswith("series.uncovered")
     errors, _ = series_errors(Storyboard.model_validate(board), 1, {})
     assert errors[0].startswith("series.part")  # no part 2 in a one-video plan
+
+
+def test_a_derivation_in_a_presented_section_is_not_sent_to_the_page(
+    content: StudyContent,
+) -> None:
+    # A lab video walked through a section's procedure and left the derivation that works
+    # it to the page; the state changes it skipped were the steps viewers lost.
+    from tum_mcp.course.content.study import DerivationBlock
+    from tum_mcp.course.media.video_content import series_errors
+
+    unit = next(item for item in content.units if item.key == "bfs")
+    working = DerivationBlock.model_validate(
+        {"kind": "derivation", "sources": list(unit.blocks[0].sources),
+         "groups": [{"lines": [{"latex": "d(v) = d(u) + 1", "reason": "One edge further."}]}]}
+    )  # fmt: skip
+    unit = unit.model_copy(update={"blocks": (unit.blocks[0], working, *unit.blocks[1:])})
+    board = storyboard(content, rules=2)
+    board["chapters"][0]["beats"][0]["locators"].append(
+        {"kind": "block", "ref": "blocks[0]", "fingerprint": "0" * 64}
+    )
+    board["left_to_page"] = [
+        {"locator": {"kind": "block", "ref": "blocks[1]", "fingerprint": "0" * 64},
+         "reason": "proof: read the derivation at your own pace."}
+    ]  # fmt: skip
+    errors, _ = series_errors(Storyboard.model_validate(board), 1, {}, unit)
+    assert [e.split(" ", 1)[0] for e in errors] == ["series.derivation"]
+    board["chapters"][0]["beats"][0]["locators"].pop()
+    assert series_errors(Storyboard.model_validate(board), 1, {}, unit) == ([], [])

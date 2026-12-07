@@ -507,7 +507,10 @@ PAGE_REASONS = ("repeat:", "proof:", "table:", "list:", "reference:")
 
 
 def series_errors(
-    storyboard: Storyboard, parts: int, siblings: dict[int, "Storyboard | None"]
+    storyboard: Storyboard,
+    parts: int,
+    siblings: dict[int, "Storyboard | None"],
+    unit: Unit | None = None,
 ) -> tuple[list[str], list[str]]:
     """A long unit is a series of videos, one mechanism each: every block or objective a part
     leaves to the page names the part that teaches it, or why the page serves it better."""
@@ -517,8 +520,31 @@ def series_errors(
         return errors, warnings  # Judged once the outline's placeholders are written.
     if storyboard.part > parts:
         errors.append(f"series.part: the plan makes this unit a series of {parts} video(s)")
+    presented = {loc.ref for beat in storyboard.beats() for loc in beat.locators}
+    groups = []
+    if unit is not None:
+        from tum_mcp.course.media.outline import sections
+
+        groups = sections(unit)
     for item in storyboard.left_to_page:
         where = f"{item.locator.kind} {item.locator.ref}"
+        index = int(item.locator.ref[7:-1]) if item.locator.kind == "block" else -1
+        section = next((group for group in groups if index in group), [])
+        if (
+            item.part is None
+            and unit is not None
+            and 0 <= index < len(unit.blocks)
+            and unit.blocks[index].kind == "derivation"
+            and any(f"blocks[{other}]" in presented for other in section)
+        ):
+            # A lab video walked through a section's procedure and sent the derivation
+            # that works it to the page; the gate changes it skipped were the lost steps.
+            errors.append(
+                f"series.derivation {where}: a beat presents its section, so it shows this "
+                "working: locate the derivation in that beat and show its lines, or teach the "
+                "whole section in another part (`part`)"
+            )
+            continue
         if item.part is None:
             if item.locator.kind in {"block", "objective"} and not item.reason.lower().startswith(
                 PAGE_REASONS

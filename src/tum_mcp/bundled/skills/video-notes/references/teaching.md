@@ -126,6 +126,10 @@ A beat with no narration needs a pause of at
 least 0.5 seconds. On-screen text, math, numbers and code live in the beat's
 `on_screen` items; scene code shows them by key. Math items carry `typst` (no `#`)
 and, when copied from a formula block, the original `source_latex` for comparison.
+Mathematics is never label text: a label with kets, roots, Greek letters, subscripts or
+relations is refused (`screen.notation`); make it a math item, which Typst can mix with
+words. A section a beat presents keeps its derivation in the video: `series.derivation`
+refuses sending it to the page while another block of its section is on screen.
 
 ## Provenance
 

@@ -200,13 +200,19 @@ def _concepts(item: Item, study: StudyContent | None, unit: str | None = None) -
     return found[:40]
 
 
-def _unit(unit: Unit, beat: _Beats) -> Json:
-    sections: list[list[int]] = []
+def sections(unit: Unit) -> list[list[int]]:
+    """The unit's block indexes grouped into sections, each starting at a titled block."""
+    found: list[list[int]] = []
     for index, block in enumerate(unit.blocks):
-        if not sections or (getattr(block, "title", None) and len(sections) < 10):
-            sections.append([index])
+        if not found or (getattr(block, "title", None) and len(found) < 10):
+            found.append([index])
         else:
-            sections[-1].append(index)
+            found[-1].append(index)
+    return found
+
+
+def _unit(unit: Unit, beat: _Beats) -> Json:
+    sections_ = sections(unit)
     point = f"{PLACEHOLDER} name the knowledge point"
     overview = [_locator(unit, "summary", "summary")] + [
         _locator(unit, "objective", objective.key) for objective in unit.objectives
@@ -227,7 +233,7 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
     # without a derivation keeps a beat per block: merged, a beat said more than its picture
     # showed (lab round vq4, FAI control: 3 lost steps against 0 with a beat per block).
     left: list[Json] = []
-    for section in sections:
+    for section in sections_:
         first = unit.blocks[section[0]]
         title = getattr(first, "title", None) or f"{PLACEHOLDER} chapter title"
         if not any(unit.blocks[i].kind == "derivation" for i in section):

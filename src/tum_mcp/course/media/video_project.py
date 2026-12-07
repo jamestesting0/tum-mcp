@@ -327,7 +327,8 @@ def check(root: Path, stem: str) -> StoryboardReport:
                     except CampusError:
                         other = None
                     siblings[item.part] = other if isinstance(other, Storyboard) else None
-            found, notes = series_errors(storyboard, len(series), siblings)
+            unit = next((u for u in sources.study.units if u.key == storyboard.unit), None)
+            found, notes = series_errors(storyboard, len(series), siblings, unit)
             report = report.model_copy(
                 update={
                     "errors": report.errors + tuple(found),

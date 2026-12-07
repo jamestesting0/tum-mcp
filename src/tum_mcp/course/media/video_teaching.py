@@ -22,16 +22,47 @@ CALCULATION = re.compile(
 )
 
 
+# Mathematical notation typed as label text: kets and brackets, roots, tensor and sum
+# signs, relations, Greek letters, daggers, sub- and superscripts. A lab author wrote a whole
+# teleportation derivation as labels ("β₀₀ (|00⟩ + |11⟩) / √2"), which no symbol, working or
+# formula check could see.
+NOTATION = re.compile(
+    r"[\u27e8\u27e9\u2329\u232a\u221a\u2297\u2295\u2211\u220f\u222b\u2264\u2265"
+    r"\u2260\u2248\u21a6\u2020\u0391-\u03a9\u03b1-\u03c9\u2080-\u2089\u2070-\u2079"
+    r"\u00b2\u00b3\u00b9]|\|[^|\s]+\u27e9"
+)
+
+
 def screen_errors(
     beats: tuple[Beat, ...] | tuple[ExerciseBeat, ...] | tuple[PatternBeat, ...],
+    rules: int = 1,
 ) -> list[str]:
-    return [
+    errors = [
         f"screen.calculation {beat.key}: '{item.text}' is mathematics; make it a math item "
         "so it is typeset and can transform step by step"
         for beat in beats
         for item in beat.on_screen
         if item.kind == "label" and item.text and CALCULATION.search(item.text)
     ]
+    if rules >= 2:
+        for beat in beats:
+            typed = [
+                item.text
+                for item in beat.on_screen
+                if item.kind == "label"
+                and item.text
+                and NOTATION.search(item.text)
+                and not CALCULATION.search(item.text)
+            ]
+            if typed:
+                listed = ", ".join(f"'{text}'" for text in typed[:3])
+                errors.append(
+                    f"screen.notation {beat.key}: {listed}{' ...' if len(typed) > 3 else ''} "
+                    "is mathematics typed as a label; make each a math item (Typst math holds "
+                    'words too: m_2 " controls " X), so its symbols are named and its lines can '
+                    "be board steps"
+                )
+    return errors
 
 
 # Typst math functions and words that are not symbols a viewer must learn.
@@ -174,7 +205,7 @@ def undeclared(
 
 def lesson_errors(board: Storyboard) -> list[str]:
     beats = board.beats()
-    errors = screen_errors(beats) + symbol_errors(board) + cue_errors(board)
+    errors = screen_errors(beats, board.rules) + symbol_errors(board) + cue_errors(board)
     if beats[0].kind != "overview":
         errors.append("lesson.overview: open with the learning question and section map")
     if beats[-1].kind != "recap":
@@ -192,7 +223,7 @@ def lesson_errors(board: Storyboard) -> list[str]:
 
 def pattern_errors(board: PatternStoryboard, pattern: Pattern | None = None) -> list[str]:
     beats = board.beats()
-    errors = screen_errors(beats) + symbol_errors(board) + cue_errors(board)
+    errors = screen_errors(beats, board.rules) + symbol_errors(board) + cue_errors(board)
     if beats[0].kind != "cue":
         errors.append("pattern.cue: open with when the pattern applies, from its cues")
     if beats[-1].kind != "recap":
@@ -240,7 +271,7 @@ def pattern_errors(board: PatternStoryboard, pattern: Pattern | None = None) -> 
 
 
 def exercise_errors(board: ExerciseStoryboard) -> list[str]:
-    errors = screen_errors(board.beats()) + symbol_errors(board) + cue_errors(board)
+    errors = screen_errors(board.beats(), board.rules) + symbol_errors(board) + cue_errors(board)
     if board.beats()[0].kind != "setup":
         errors.append("exercise.setup: establish the actual problem before solving it")
     groups = groupby(board.chapters, key=lambda chapter: chapter.answer)

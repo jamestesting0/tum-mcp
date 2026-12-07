@@ -636,3 +636,21 @@ def test_concept_terms_match_plurals_and_hyphens_but_not_other_words() -> None:
     assert pattern("Measurement operators").search("one measurement operator per outcome")
     assert not pattern("trace").search("retrace the path")
     assert not pattern("norm").search("the normal vector")
+
+
+def test_mathematics_typed_as_label_text_must_be_a_math_item() -> None:
+    # A lab author wrote a whole teleportation derivation as labels, which no symbol,
+    # working or formula check could see.
+    from tum_mcp.course.media.video_teaching import screen_errors
+
+    data = board([STAGES]).model_dump(mode="json")
+    data["chapters"][0]["beats"][2]["on_screen"] += [
+        {"key": "bell", "kind": "label", "text": "β₀₀   (|00⟩ + |11⟩) / √2"},
+        {"key": "wire", "kind": "label", "text": "q₁"},
+        {"key": "plain", "kind": "label", "text": "Alice measures both wires"},
+    ]
+    story = ExerciseStoryboard.model_validate(data)
+    errors = [e for e in screen_errors(story.beats(), 2) if e.startswith("screen.notation")]
+    assert len(errors) == 1 and "β₀₀" in errors[0] and "q₁" in errors[0]
+    assert "Alice measures" not in errors[0]
+    assert not [e for e in screen_errors(story.beats(), 1) if e.startswith("screen.notation")]
