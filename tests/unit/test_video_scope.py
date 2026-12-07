@@ -591,7 +591,7 @@ def test_a_term_the_narration_leans_on_is_declared_and_taught_first() -> None:
     # A viewer lost track at "orthonormal" and "eigenvalue", each said once, never explained.
     from tum_mcp.course.media.video_concepts import concept_errors
 
-    said = ["Each term pairs an eigenvalue with its outcome.", "The basis is orthonormal."]
+    said = ["Each term pairs an eigenvalue with its outcome.", "The two arrows are orthonormal."]
     story = lesson([("overview", ["What does a measurement tell us?"]), ("mechanism", said),
                     ("recap", ["So a measurement reads one eigenvalue."])], [])  # fmt: skip
     errors = concept_errors(story, ["Projective measurement"])

@@ -33,7 +33,8 @@ LEXICON = (
     "standard-deviation random-variable probability-distribution conditional-probability "
     "joint-probability marginal likelihood posterior prior gradient partial-derivative "
     "Jacobian Hessian convex admissible heuristic branching-factor invariant isomorphism "
-    "homomorphism bijection injective surjective qubit ket bra"
+    "homomorphism bijection injective surjective qubit ket bra basis change-of-basis phase "
+    "operator linearity expected-value expectation"
 ).split()
 # Concepts one beat may make known, new and recalled together.
 MAX_CONCEPTS = 3
