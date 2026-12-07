@@ -104,6 +104,13 @@ level only when it passes there. A full trial is the last check, not the first:
 | L2 plan trial | a trial that stops when its storyboards pass, judged on narration (`video-viewer.py --narration-only`) | 10-20 min | author behaviour, concept and coverage rules |
 | L3 full trial | a scenario to published videos, with G5, G8 and G9 | 30-60 min per video | the teaching outcome |
 
+Judges are noisy, so read them by their spread, not by one run. The same video's newcomer gap
+count (G8) moved by about 8 between runs, more than most changes it was meant to compare, while
+the pause test (G5, steps lost) and practice transfer (G9, solved of asked) held steady. Decide
+on G5 and G9. Use G8 for the terms it names (the fix list) and as a count only when two runs
+differ by more than 8 gaps; for a closer call, take the median of three G8 runs of each side.
+Never compare a G8 count across judge models or prompts.
+
 ## A round
 
 A round judges candidate skills against a **baseline**: runs that already exist, normally the

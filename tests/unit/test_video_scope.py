@@ -902,3 +902,20 @@ def test_a_review_names_the_published_run_or_a_draft_with_the_same_content() -> 
         _check_review(review, "r-00final", ())  # the draft was a different video
     with pytest.raises(CampusError, match="Pause test"):
         _check_review("## Pause test\n\nok\n\nr-00final", "r-00final")  # a heading alone
+
+
+def test_a_series_shown_only_in_formulas_is_a_concept_to_declare() -> None:
+    # A lab video turned a power series into cosine and sine; no sentence named the series.
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    story = lesson([("overview", ["What does the exponential do?"]),
+                    ("mechanism", ["Sort the terms.", "They regroup."]),
+                    ("recap", ["Regrouped."])], [])  # fmt: skip
+    data = story.model_dump(mode="json")
+    data["chapters"][0]["beats"][1]["on_screen"] = [
+        {"key": "sum", "kind": "math", "typst": "1 - x^2/2! + x^4/4! - dots", "cue": 1}
+    ]
+    from tum_mcp.course.media.video_content import Storyboard
+
+    errors = concept_errors(Storyboard.model_validate(data))
+    assert errors and "'power series' (b02)" in errors[0]

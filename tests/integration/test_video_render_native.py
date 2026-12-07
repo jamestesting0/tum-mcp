@@ -4,6 +4,7 @@ import os
 import shlex
 import shutil
 import struct
+import subprocess
 import wave
 from pathlib import Path
 
@@ -752,3 +753,51 @@ def test_a_legend_and_a_name_find_free_space_by_themselves(installed: Path, tmp_
     assert not result.get("failures"), result.get("failures")
     crossed = [i for i in result["layout"] if i["rule"] == "layout.crossing"]
     assert not crossed, crossed
+
+
+CLIP = """import sys
+import av
+import numpy as np
+
+with av.open(sys.argv[1], "w") as container:
+    stream = container.add_stream("libx264", rate=25, options={"qp": "0", "g": "25"})
+    stream.width = stream.height = 64
+    stream.pix_fmt = "yuv420p"
+    for index in range(50):
+        image = np.full((64, 64, 3), 5 * index, np.uint8)
+        frame = av.VideoFrame.from_ndarray(image, format="rgb24")
+        container.mux(stream.encode(frame))
+    container.mux(stream.encode())
+"""
+
+
+@pytest.mark.parametrize(
+    ("times", "shown"),
+    [([0.5, 0.52], [12, 13]), ([1.62, 1.3], [40, 32]), ([1.3, 0.04], [32, 1])],
+)
+def test_a_contact_sheet_shows_the_frame_on_screen_at_each_time(
+    installed: Path, tmp_path: Path, times: list[float], shown: list[int]
+) -> None:
+    # Sheets seek to the keyframe before their first sample instead of decoding the track
+    # from its start; each tile must still be the frame on screen at its time. Frame i of
+    # the 25 fps clip is grey 5 * i, with keyframes at 0 s and 1 s.
+    from PIL import Image
+
+    clip = tmp_path / "clip.mp4"
+    runtime = str(video_runtime.python_path())
+    subprocess.run([runtime, "-I", "-c", CLIP, str(clip)], check=True)  # noqa: S603
+    sheet = tmp_path / "sheet.png"
+    result = video_runtime.call_worker(
+        {
+            "action": "frames",
+            "file": str(clip),
+            "times": times,
+            "labels": [str(t) for t in times],
+            "output": str(sheet),
+        }
+    )
+    assert result["count"] == len(times)
+    image = Image.open(sheet).convert("L")
+    tile = image.height - 28
+    greys = [image.getpixel((480 * i + 240, 28 + tile // 2)) for i in range(len(times))]
+    assert greys == pytest.approx([5 * i for i in shown], abs=2)

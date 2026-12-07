@@ -39,6 +39,12 @@ LEXICON = (
 ).split()
 # Concepts one beat may make known, new and recalled together.
 MAX_CONCEPTS = 3
+# Notation that shows a concept on screen even when no sentence names it.
+MATH_SIGNS = {
+    "power series": re.compile(
+        r"!.*(?:dots|\.\.\.|\u22ef|\u2026)|(?:dots|\.\.\.|\u22ef|\u2026).*!"
+    ),
+}
 # Spoken words that only look like a lexicon term.
 EVERYDAY = {"prior": ("prior to",)}
 
@@ -94,6 +100,21 @@ def concept_errors(
         ):
             continue
         seen[term.casefold()] = first.key
+    # Constructions the formulas show without the narration naming them: a series written with
+    # factorials and dots (a lab video turned one into cosine and sine with no lesson behind it).
+    for term, sign in MATH_SIGNS.items():
+        if term in seen or any(pattern(term).search(name) or "series" in name for name in names):
+            continue
+        shown = next(
+            (
+                beat
+                for beat in beats
+                if any(item.typst and sign.search(item.typst) for item in beat.on_screen)
+            ),
+            None,
+        )
+        if shown is not None:
+            seen[term] = shown.key
     if seen:
         listed = ", ".join(f"'{term}' ({beat})" for term, beat in list(seen.items())[:6])
         errors.append(

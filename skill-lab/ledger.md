@@ -711,3 +711,23 @@ later series parts, legacy timing hashes and eligibility, reviews accepted on he
 predict beats without a question. Open: per-glyph visibility and Transform identity in the
 trace, the user's viewing of the chain (G7), and an in-loop fresh reviewer on hosts that cannot
 start one.
+
+### Follow-up: drift, speed, the series step and judge noise (8 December 2026)
+
+- vq17's measurements video drifted from its plan (22 newcomer gaps rendered, 11 planned): the
+  Codex author could not start a fresh reviewer, reviewed in its own session and added
+  notation. `video-notes fresh-review` now starts the separate read-only session itself, and
+  `publish` requires its record (8df3f128).
+- Final renders took 54 of vq17's 80 minutes. Profiling one (8.8-minute measurements video,
+  469 s) found contact sheets at 350 s: each decoded the track from the start and converted
+  every frame to RGB. Seeking to the keyframe before the first sample and converting only the
+  shown frames gives pixel-identical sheets (10 sample groups compared) in 10 s instead of
+  362 s; the final render takes 137 s (62 s when its chapters are reused). More parallel
+  chapter jobs saved little (74 s at 2, about 60 s at 6). Reviewing the draft keeps final
+  renders to one per video (3e4c2c7a); not yet measured in a trial.
+- The gates video's Taylor-series step failed in every run: the course teaches no series, and
+  a series shown only as `x^2/2! + ... ` escaped the concept check. A formula with factorials
+  and dots is now a 'power series' to declare (replay: flagged in vq10 and vq17); the lesson
+  itself belongs in Study.
+- Judge noise: decide on G5 and G9; G8 counts only beyond a spread of 8 or as a median of
+  three runs (README, "Right first, then cheap before expensive").
