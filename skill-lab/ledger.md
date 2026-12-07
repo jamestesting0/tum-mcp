@@ -613,3 +613,49 @@ changed, read-only checker launches; queued Moodle requests.
 
 Kept (PR #86). Next round candidates: hints on practice questions; a check that numeric
 practice exists where a lesson computes values; coverage of every outcome by practice.
+
+## vq0-vq5 (2026-12-06/07)
+
+- scenarios: video-qc-concept, video-qc-exercise, video-fai-control (development);
+  video-qc-holdout-concept, video-qc-holdout-exercise, video-fai-holdout-concept (v3 holdouts);
+  video-qc-fresh-concept, video-qc-fresh-exercise, video-qc-fresh2-concept (later holdouts)
+- authors: codex:gpt-6.2-sol:medium; pause-test judges codex:gpt-6.2-sol:medium; closing gate
+  review codex:gpt-6.2-sol:xhigh
+- base: 8c8cd053; candidates v1-v5 on branch claude/video-teaching-quality (v5 f6bb787c)
+
+### Weakness
+
+Video Notes formulas appeared whole while the narration talked about their symbols; nothing on
+screen said which symbol was which, worked lines replaced each other, and a new formula
+arrived every 5-12 s. Every storyboard and render check passed these videos.
+
+### Edits
+
+Scope checks (formula rate, time per worked line, work share, repeated intents); a symbol
+table coloured and named on screen (`name`, `legend`, `part`); a render trace with
+`symbols.introduced`, `visual.formula_static`, `visual.replaced_working`, fill, size and pace;
+worked source lines required on screen as aligned board steps (`working.lines`,
+`working.board`); equations a reason or walkthrough action states required on screen
+(`working.inline`); one mechanism beat only for sections with a derivation.
+
+### Lesson
+
+- A blind pause test (frames at each sentence end plus the spoken text; a second pass with the
+  source separating video-dropped from source-compressed steps) found what the automated
+  gates missed: v3 passed G1-G4 on three holdouts and still lost 4, 2 and 5 steps.
+- The common cause was arithmetic said aloud from a reason or walkthrough action and never
+  shown; requiring those equations on screen took the same three videos to 0, 1 and 2.
+- Merging every section into one beat cost a formula-free lecture 3 lost steps against 0 on
+  main; limiting it to derivation sections removed the loss, but the author then covered a
+  fraction of the lecture (2:57, 16 parts left to the page).
+- Two frame-difference and content-word measures did not predict lost steps; no check was
+  built on them.
+- Single runs per arm; the designer saw the development cases and the v3 holdouts.
+
+### Decision
+
+Gate review (GPT 6.2 sol xhigh): revise, standard not met. Fixed after it: teaching findings
+lost on recheck, layout waivers silencing teaching rules, a crash of LaTeX-styled boards and
+timing reused from before the reading holds. Open: rebuilds of storyboards written before these
+checks, cue-level tracing (naming order, which board step and equation is shown when), source
+coverage when parts are left to the page (the series), and the user's viewing.
