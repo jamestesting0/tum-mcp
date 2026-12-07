@@ -716,3 +716,9 @@ def test_dirac_brackets_stay_line_height_and_crossed_labels_are_reported(
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert not result.get("failures"), result.get("failures")
     assert ("b01", "layout.crossing") in {(i["beat"], i["rule"]) for i in result["layout"]}
+    # A layout waiver cannot excuse text that lines run through.
+    board["chapters"][0]["beats"][0]["layout_waiver"] = "The label sits on its node on purpose."
+    path.write_text(json.dumps(board), encoding="utf-8")
+    project.timing(root, STEM, profile="tone", silent=False)
+    again = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert ("b01", "layout.crossing") in {(i["beat"], i["rule"]) for i in again["layout"]}

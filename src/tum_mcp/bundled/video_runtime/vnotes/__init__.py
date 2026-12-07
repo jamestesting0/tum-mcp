@@ -1094,7 +1094,9 @@ class NotesScene(Scene):
                  & (points[:, 1] > inner[2]) & (points[:, 1] < inner[3])).any()
                 for points in strokes
             ):  # fmt: skip
-                self._issue(context, beat, "layout.crossing", mobject.vnotes_key, waived)
+                # Never waived: unlike a label set on its own node, text that lines run through
+                # is never deliberate (a legend drawn across a sphere, seen by the user).
+                self._issue(context, beat, "layout.crossing", mobject.vnotes_key, None)
         for index, (first, a) in enumerate(boxes):
             for second, b in boxes[index + 1 :]:
                 width = min(a[1], b[1]) - max(a[0], b[0])

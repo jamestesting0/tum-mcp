@@ -45,7 +45,8 @@ Compose each beat as two balanced columns or one centred object, never scattered
 working on a board in `left` and its picture in `right` (or the board in `main` when there is
 no picture), each centred in its region, with a shared top line. A legend or a name label sits
 beside what it names, outside the drawing: a label that a drawing's lines cross is reported
-(`layout.crossing`). Side formulas (a reason, a check) are at least 44 pt, near the line they
+(`layout.crossing`) and no `layout_waiver` excuses it. Put a legend in its own region (`left`
+or `note`), never on top of the picture it explains. Side formulas (a reason, a check) are at least 44 pt, near the line they
 serve. Board lines fade in under the previous line; formulas write Dirac notation as `|psi⟩`,
 `⟨phi|psi⟩` and the renderer sets them as self-contained brackets.
 
