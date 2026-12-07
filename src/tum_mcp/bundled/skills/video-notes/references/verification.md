@@ -14,7 +14,7 @@ teaching review is not proof that students learn.
   plainer phrasing. A one-line definition with nothing shown does not make it known. The
   checks find course terms and common vocabulary only. You know the material, so you
   cannot see these gaps yourself: when your host can start a fresh agent, give it only the
-  transcript (`.build/STEM/transcript.txt`, from `storyboard check`) and the storyboard's
+  transcript (`videos/.build/STEM/transcript.txt`, written by `storyboard check`) and the storyboard's
   on-screen items, and this brief: "You are a first-year student who knows school
   mathematics only and has forgotten earlier lectures. Read the narration in order. For
   every word, symbol or picture you could not explain in your own words when it is used,
