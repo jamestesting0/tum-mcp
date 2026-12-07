@@ -247,6 +247,9 @@ class Concept(Frozen):
     kind: Literal["new", "recall", "assumed"]
     beat: BeatKey | None = None
     said: tuple[Short, ...] = Field(default=(), max_length=6)
+    # The Study unit that teaches a recalled concept, so "Key ideas" links to its lesson and
+    # video even when the course defines no term block for it (orthonormal, eigenvalue).
+    unit: Key | None = None
 
 
 # A long unit becomes a series of short videos, one mechanism each: part 1, 2, ...
@@ -436,6 +439,12 @@ def check_storyboard(storyboard: Storyboard, content: StudyContent) -> Storyboar
     warnings: list[str] = legacy(storyboard)
     unit = next((item for item in content.units if item.key == storyboard.unit), None)
     errors += density_errors(storyboard, unit) + concept_errors(storyboard, content.definitions())
+    known = {item.key for item in content.units}
+    errors += [
+        f"concepts.unit '{concept.term}': no Study unit '{concept.unit}'"
+        for concept in storyboard.concepts
+        if concept.unit is not None and concept.unit not in known
+    ]
     if unit is None:
         errors.append(f"unit.missing: prepared content has no unit '{storyboard.unit}'")
     else:
@@ -1252,8 +1261,8 @@ def key_ideas(
                 term=concept.term,
                 meaning=concept.meaning,
                 kind=concept.kind,
-                unit=info.get("unit"),
-                block=info.get("block"),
+                unit=info.get("unit") or concept.unit,
+                block=info.get("block") if info.get("unit") else None,
             )
         )
     return tuple(ideas)

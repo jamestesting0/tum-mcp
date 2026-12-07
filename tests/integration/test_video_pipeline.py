@@ -539,6 +539,8 @@ def test_the_player_lists_the_key_ideas_to_know_before_watching(
         {"term": "queue", "meaning": "A line where the first in is the first out", "kind": "new",
          "beat": "b01"},
         {"term": "fraction", "meaning": "One number over another", "kind": "assumed"},
+        {"term": "graph", "meaning": "Nodes joined by edges", "kind": "recall", "beat": "b01",
+         "unit": "graphs"},
     ]  # fmt: skip
     path.write_text(json.dumps(board), encoding="utf-8")
     narrate(course)
@@ -551,6 +553,7 @@ def test_the_player_lists_the_key_ideas_to_know_before_watching(
         {"term": "Tentative distance", "meaning": "The best distance found so far",
          "kind": "recall", "unit": "weighted", "block": "tentative-distance"},
         {"term": "queue", "meaning": "A line where the first in is the first out", "kind": "new"},
+        {"term": "graph", "meaning": "Nodes joined by edges", "kind": "recall", "unit": "graphs"},
     ]  # fmt: skip
 
 
