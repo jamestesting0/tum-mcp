@@ -41,6 +41,14 @@ Size the main object to fill the main region: a diagram, world or table spans at
 half of the frame width, and its labels sit at 32 or more. A small figure floating in
 white space reads as unfinished and is unreadable on a phone.
 
+Compose each beat as two balanced columns or one centred object, never scattered pieces: the
+working on a board in `left` and its picture in `right` (or the board in `main` when there is
+no picture), each centred in its region, with a shared top line. A legend or a name label sits
+beside what it names, outside the drawing: a label that a drawing's lines cross is reported
+(`layout.crossing`). Side formulas (a reason, a check) are at least 44 pt, near the line they
+serve. Board lines fade in under the previous line; formulas write Dirac notation as `|psi⟩`,
+`⟨phi|psi⟩` and the renderer sets them as self-contained brackets.
+
 Measure labels rather than guessing how many characters fit. `self.label(key,
 width=...)` wraps at the requested scene width without reducing its font size.
 If the wrapped text is too tall, shorten or recompose the scene, move a supporting

@@ -818,3 +818,21 @@ def test_a_legacy_scene_may_call_its_own_step_helpers() -> None:
     )
     assert not [e for e in lint(scene, legacy).errors if "step" in e]
     assert [e for e in lint(scene, board([STAGES])).errors if "step" in e]
+
+
+@pytest.mark.parametrize(
+    ("typst", "set_as"),
+    [
+        # A "(" once paired with a ket's "⟩": one giant bracket and a small real ")".
+        ("Z (cos(theta/2) | 0 ⟩ + sin(theta/2) | 1 ⟩)",
+         "Z (cos(theta\\/2) lr(|0⟩) + sin(theta\\/2) lr(|1⟩))"),
+        ("⟨+ | psi⟩ = 1/sqrt(2)", "\\⟨+\\|psi\\⟩ = 1/sqrt(2)"),
+        ("⟨psi | M | psi⟩", "\\⟨psi\\|M\\|psi\\⟩"),
+        ("| 1 ⟩ ⟨ 0 | = A", "lr(|1⟩) \\⟨0\\| = A"),
+        ("abs(alpha)^2 + |beta|^2 = 1", "abs(alpha)^2 + |beta|^2 = 1"),  # not Dirac notation
+    ],
+)  # fmt: skip
+def test_dirac_notation_is_set_in_self_contained_brackets(typst: str, set_as: str) -> None:
+    from tum_mcp.course.media.video_parts import _module
+
+    assert _module.dirac(typst) == set_as

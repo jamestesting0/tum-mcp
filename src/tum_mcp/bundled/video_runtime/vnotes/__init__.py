@@ -88,6 +88,28 @@ def _rows(glyphs: list[Mobject]) -> list[VGroup]:
     return [VGroup(*row) for row in rows]
 
 
+def _along(points: np.ndarray) -> np.ndarray:
+    """Points along a path of cubic Bezier segments: its anchors and three points inside each
+    segment, so a straight line through a label is found between its ends."""
+    count = len(points) // 4 * 4
+    if not count:
+        return points
+    p0, p1, p2, p3 = (points[:count].reshape(-1, 4, 3)[:, i] for i in range(4))
+    samples = [p0, p3]
+    for t in (0.25, 0.5, 0.75):
+        u = 1 - t
+        samples.append(u**3 * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t**3 * p3)
+    return np.concatenate(samples)
+
+
+def _stroked(mobject: Mobject) -> bool:
+    """Whether a leaf draws a visible line (images and plain points have no stroke)."""
+    try:
+        return mobject.get_stroke_opacity() > 0.05 and mobject.get_stroke_width() > 0
+    except (AttributeError, ValueError, IndexError):
+        return False
+
+
 def _typst_string(text: str) -> str:
     escaped = text.replace("\\", "\\\\").replace('"', '\\"')
     return f'#"{escaped}"'
@@ -204,12 +226,9 @@ class Board:
         animations += [n.animate.set_opacity(0) for n in self.notes if n not in gone]
         animations += [m.animate.set_opacity(0.4) for m in self.lines[-1:] if m not in gone]
         previous = self.lines[-1] if self.lines else None
-        if previous is not None and previous not in gone:
-            from manim import TransformMatchingShapes
-
-            animations.append(TransformMatchingShapes(previous.copy(), line))
-        else:
-            animations.append(FadeIn(line, shift=0.1 * DOWN))
+        # The new line fades in under the previous one, which stays. Morphing one line into
+        # the next scrambled the glyphs mid-way (seen by the user in a lab video).
+        animations.append(FadeIn(line, shift=0.1 * DOWN))
         if previous is not None:
             # The board carries the working on, even when the previous line scrolls away.
             scene._link(previous, line)
@@ -293,7 +312,12 @@ class NotesScene(Scene):
             if scope and self.chapter_key not in scope:
                 continue
             color = chosen.get(symbol["name"]) or readable[index % len(readable)]
-            self.symbols[symbol["name"]] = {**symbol, "color": color}
+            # Spelled as the formulas are set after Dirac notation is made safe (see math).
+            self.symbols[symbol["name"]] = {
+                **symbol,
+                "typst": parts.dirac(symbol["typst"]),
+                "color": color,
+            }
         self.record: dict[str, Any] | None = None
         self.links: set[tuple[int, int]] = set()
         # Every storyboard item made in this chapter. Write() leaves an item's glyphs in the
@@ -520,7 +544,7 @@ class NotesScene(Scene):
             relation = False
         else:
             spellings = [(name, info["typst"]) for name, info in self.symbols.items()]
-            marked, found = parts.wrap(item["typst"], spellings)
+            marked, found = parts.wrap(parts.dirac(item["typst"]), spellings)
             if relation:
                 marked = parts.mark_relation(marked)
             try:
@@ -530,7 +554,7 @@ class NotesScene(Scene):
                     if color is None:
                         part.set_color(self.symbols[name]["color"])
             except Exception:  # noqa: BLE001 - an unmarkable formula still renders, reported
-                mobject = self._math_typst(item["typst"], size, color)
+                mobject = self._math_typst(parts.dirac(item["typst"]), size, color)
                 relation = False
                 self._issue(
                     _context(),
@@ -1047,6 +1071,30 @@ class NotesScene(Scene):
                 self._issue(
                     context, beat, "layout.small_text", f"{name} at {effective:.0f}pt", waived
                 )
+        # A label crossed by a drawing's lines (a caption written across a sphere) is
+        # unreadable; math is left out, since crossing out wrong working is deliberate.
+        glyphs = {id(x) for item in self.marked for x in item.get_family()}
+        strokes = [
+            _along(leaf.points)
+            for mobject in self.mobjects
+            for leaf in mobject.get_family()
+            if not leaf.submobjects
+            and leaf.has_points()
+            and id(leaf) not in glyphs
+            and getattr(leaf, "vnotes_key", None) is None
+            and _stroked(leaf)
+        ]
+        for mobject, (left, right, bottom, top) in boxes:
+            if mobject.vnotes_kind != "label":
+                continue
+            dx, dy = (right - left) * 0.15, (top - bottom) * 0.2
+            inner = (left + dx, right - dx, bottom + dy, top - dy)
+            if any(
+                ((points[:, 0] > inner[0]) & (points[:, 0] < inner[1])
+                 & (points[:, 1] > inner[2]) & (points[:, 1] < inner[3])).any()
+                for points in strokes
+            ):  # fmt: skip
+                self._issue(context, beat, "layout.crossing", mobject.vnotes_key, waived)
         for index, (first, a) in enumerate(boxes):
             for second, b in boxes[index + 1 :]:
                 width = min(a[1], b[1]) - max(a[0], b[0])

@@ -62,3 +62,30 @@ def mark_relation(text: str) -> str:
         if not any(start <= match.start() < end for start, end in blocked):
             return text[: match.start()] + "{{ = : relation }}" + text[match.end() :]
     return text
+
+
+# Dirac notation written with bare bars and angle brackets ("| 0 ⟩", "⟨ + | psi ⟩") lets Typst
+# pair a "(" with a "⟩", which stretched one bracket to the height of the whole line and left
+# the real ")" small (seen by the user in a lab video). Each ket becomes one self-contained
+# lr() group; a bra or a bracket pair is written with escaped, non-pairing delimiters.
+_PIECE = r"\s*((?:[^|\u27e8\u27e9\\]|\\[^|\u27e8\u27e9])+?)\s*"
+_OPEN = r"(?<!\\)\u27e8"
+_BAR = r"(?<!\\)\|"
+_CLOSE = r"(?<!\\)\u27e9"
+_SANDWICH = re.compile(_OPEN + _PIECE + _BAR + _PIECE + _BAR + _PIECE + _CLOSE)
+_BRAKET = re.compile(_OPEN + _PIECE + _BAR + _PIECE + _CLOSE)
+_KET = re.compile(_BAR + _PIECE + _CLOSE)
+_BRA = re.compile(_OPEN + _PIECE + _BAR)
+# A one-token fraction inside a trigonometric argument reads inline: cos(θ/2), not a stacked
+# fraction that makes the brackets twice as tall as the line.
+_TRIG = re.compile(r"\b(sin|cos|tan)\(\s*([A-Za-z0-9]+)\s*/\s*([A-Za-z0-9]+)\s*\)")
+
+
+def dirac(text: str) -> str:
+    """Typst math with Dirac notation and simple trigonometric fractions made safe to set.
+    No spaces are emitted next to the delimiters: Typst spaces an escaped bar otherwise."""
+    text = _SANDWICH.sub(lambda m: f"\\\u27e8{m[1]}\\|{m[2]}\\|{m[3]}\\\u27e9", text)
+    text = _BRAKET.sub(lambda m: f"\\\u27e8{m[1]}\\|{m[2]}\\\u27e9", text)
+    text = _KET.sub(lambda m: f"lr(|{m[1]}\u27e9)", text)
+    text = _BRA.sub(lambda m: f"\\\u27e8{m[1]}\\|", text)
+    return _TRIG.sub(r"\1(\2\\/\3)", text)

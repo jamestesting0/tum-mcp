@@ -687,3 +687,32 @@ def test_a_copied_formula_is_traced_as_the_item_it_copies(installed: Path, tmp_p
     rules = {(issue["beat"], issue["rule"]) for issue in result["layout"]}
     assert ("b02", "symbols.introduced") in rules
     assert result["teaching"]["symbols_shown"] == 3
+
+
+def test_dirac_brackets_stay_line_height_and_crossed_labels_are_reported(
+    installed: Path, tmp_path: Path
+) -> None:
+    # A user saw "(" pair with a ket's "⟩": one bracket stretched over two lines and the real
+    # ")" left small. Kets now set as self-contained brackets and cos(θ/2) inline, so the
+    # whole formula keeps one line's height. A caption written across a drawing is reported.
+    scene = SCENE.replace(
+        '            label = self.label("start").move_to(node)\n',
+        '            label = self.label("start").move_to(node)\n'
+        '            ket = self.math("ket")\n'
+        '            plain = self.math("plain")\n'
+        "            assert ket.height < plain.height * 1.3, (ket.height, plain.height)\n"
+        "            self.add(Line(label.get_left() + LEFT, label.get_right() + RIGHT))\n",
+    )
+    root = course(tmp_path, scene)
+    path = root / f"videos/storyboards/{STEM}.json"
+    board = json.loads(path.read_bytes())
+    board["chapters"][0]["beats"][0]["on_screen"] += [
+        {"key": "ket", "kind": "math", "typst": "Z (cos(theta/2) | 0 ⟩ + sin(theta/2) | 1 ⟩)"},
+        {"key": "plain", "kind": "math", "typst": "Z (c s)"},
+    ]
+    board["chapters"][0]["beats"][0]["pause_s"] = 10  # time to read the extra formula line
+    path.write_text(json.dumps(board), encoding="utf-8")
+    project.timing(root, STEM, profile="tone", silent=False)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert not result.get("failures"), result.get("failures")
+    assert ("b01", "layout.crossing") in {(i["beat"], i["rule"]) for i in result["layout"]}
