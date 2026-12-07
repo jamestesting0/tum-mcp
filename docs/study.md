@@ -861,7 +861,10 @@ that says it, a worked line is not a board step, a new formula is not pointed at
 is replaced instead of carried, content fills under 30 % of the frame, a new formula is
 below 56 pt, or formula narration runs outside 125 to 165 words a minute (about 145 is the
 chosen pace). A layout waiver excuses layout only. The render result's `teaching` block
-summarises these. After publishing, `video-notes listen` transcribes the narration, checks each
+summarises these. Before publishing, `video-notes pause-packet` writes a frame as each
+sentence of a working beat ends, for a fresh reviewer to check that every operation the
+narration names is on screen; the teaching review records that pause test and a first-time
+viewer pass, and publish refuses a video without them. After publishing, `video-notes listen` transcribes the narration, checks each
 sentence and its timing against the cues and takes a frame while each sentence is
 spoken. Unchanged chapters are
 reused, interrupted runs resume, and a failed publication restores the previous

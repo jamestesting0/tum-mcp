@@ -285,6 +285,19 @@ def frames(
     _emit({"sheet": extract(_project(project), video, run, times)})
 
 
+@app.command("pause-packet")
+def pause_packet(
+    project: Path,
+    video: str,
+    run: Annotated[str, typer.Option(help="Run id.")],
+) -> None:
+    """Write a sheet per working beat with a frame as each sentence ends, and the sentences,
+    for a fresh reviewer to check every named operation is on screen."""
+    from tum_mcp.course.media.video_project import pause_packet as build
+
+    _emit(build(_project(project), video, run))
+
+
 @app.command()
 def check(project: Path, video: str, run: Annotated[str, typer.Option(help="Run id.")]) -> None:
     """Re-run media checks for a rendered run."""

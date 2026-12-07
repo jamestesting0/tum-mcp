@@ -1105,6 +1105,64 @@ def frames(root: Path, stem: str, run: str, times: list[float]) -> str:
     return _display(root, output)
 
 
+# The brief a fresh agent gets with a pause packet. Lab rounds found the same loss in most
+# videos: the narration names an operation (square the magnitudes, apply the adjoint) while the
+# screen never shows it; a reader who knows the material does not notice, a fresh one does.
+PAUSE_BRIEF = (
+    "You are a student new to this material. For each sheet in this folder, one frame was taken "
+    "as each sentence in items.md ends (labels S1, S2, ...). For every sentence: name the "
+    "operation it describes (expand, multiply, square, apply, cancel, substitute, compare, "
+    "update), then say whether its input, the change and its result are all visible in that "
+    "frame, or which of them you cannot see. Use only the frames and sentences, never your own "
+    "knowledge of the subject."
+)
+
+
+def pause_packet(root: Path, stem: str, run: str) -> dict:
+    """One sheet per working beat with a frame as each sentence ends, and the sentences, for a
+    fresh reviewer to check that every operation the narration names is on screen."""
+    from tum_mcp.course.media.video_runtime import call_worker
+    from tum_mcp.course.media.video_trace import FOCUS
+
+    folder = _run_folder(root, stem, run)
+    track = folder / "track.mp4"
+    if not track.is_file():
+        raise CampusError(Code.ACTION_REQUIRED, f"Run {run} has no assembled track.")
+    storyboard, _ = stored_storyboard(root, stem)
+    timing = Timing.model_validate_json((folder / "timing.json").read_bytes())
+    kinds = {beat.key: beat.kind for beat in storyboard.beats()}
+    packet = folder / "pause"
+    if packet.exists():
+        shutil.rmtree(packet)
+    packet.mkdir()
+    lines = ["# Pause packet", "", PAUSE_BRIEF, ""]
+    sheets = 0
+    for beat in timing.beats:
+        if kinds.get(beat.key) not in FOCUS or not beat.cues:
+            continue
+        cues = beat.cues[:24]
+        result = call_worker(
+            {
+                "action": "frames",
+                "file": str(track),
+                "times": [max(cue.start, cue.end - 0.1) for cue in cues],
+                "labels": [f"{beat.key} S{number}" for number in range(1, len(cues) + 1)],
+                "output": str(packet / f"{beat.key}.png"),
+            },
+            timeout=600,
+        )
+        if not result.get("ok"):
+            raise CampusError(
+                Code.INVALID_RESPONSE, f"Frame extraction failed: {result.get('error')}"
+            )
+        sheets += 1
+        lines += [f"## {beat.key} ({beat.key}.png)", ""]
+        lines += [f"- S{number}: {cue.text}" for number, cue in enumerate(cues, 1)]
+        lines.append("")
+    (packet / "items.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"packet": _display(root, packet), "sheets": sheets, "brief": PAUSE_BRIEF}
+
+
 def _current_inputs(root: Path, stem: str) -> dict[str, str]:
     _, story_bytes = stored_storyboard(root, stem)
     timings = load_timing(root, stem, story_bytes)
@@ -1159,6 +1217,13 @@ def publish(
     review = teaching_review.read_bytes()
     if not review.strip() or len(review) > 256 * 1024:
         raise CampusError(Code.INVALID_RESPONSE, "The teaching review must be 1 byte to 256 KiB.")
+    if storyboard.rules >= 2 and b"pause test" not in review.lower():
+        raise CampusError(
+            Code.ACTION_REQUIRED,
+            "Add a 'Pause test' section to the teaching review: run `video-notes pause-packet` "
+            "on this run, have a fresh reviewer check that every operation the narration names "
+            "is on screen as its sentence ends, fix what it finds and record the result.",
+        )
     if storyboard.rules >= 2 and b"first-time viewer" not in review.lower():
         # Lab authors reviewed fidelity to the source and never read their narration as a
         # newcomer; the words they never explained were where viewers lost the thread.

@@ -246,13 +246,28 @@ def test_real_render_mixes_checks_and_publishes(
     assert probe["video_duration"] == pytest.approx(round(timing["total"] * 30) / 30, abs=1e-3)
     review = tmp_path / "review.md"
     review.write_text("Synthetic narration; every beat traced.\n", encoding="utf-8")
-    # The current rules publish only with the first-time viewer pass in the review.
+    # The current rules publish only with a fresh pause test and first-time viewer pass.
+    with pytest.raises(CampusError, match="Pause test"):
+        project.publish(
+            root, STEM, final["run"], teaching_review=review, visual_review="not_performed"
+        )
+    packet = project.pause_packet(root, STEM, final["run"])
+    folder = root / packet["packet"]
+    assert packet["sheets"] == 2 and {p.name for p in folder.iterdir()} == {
+        "b02.png", "b03.png", "items.md"
+    }  # fmt: skip
+    assert "- S1: Every neighbour joins the frontier" in (folder / "items.md").read_text()
+    review.write_text(
+        "Synthetic narration; every beat traced.\n\n## Pause test\n\n"
+        "Both sheets show the rule and the code as their sentences end.\n",
+        encoding="utf-8",
+    )
     with pytest.raises(CampusError, match="First-time viewer"):
         project.publish(
             root, STEM, final["run"], teaching_review=review, visual_review="not_performed"
         )
     review.write_text(
-        "Synthetic narration; every beat traced.\n\n## First-time viewer\n\n"
+        review.read_text(encoding="utf-8") + "\n## First-time viewer\n\n"
         "d, u and v are named by the legend and the label before b02 uses them.\n",
         encoding="utf-8",
     )

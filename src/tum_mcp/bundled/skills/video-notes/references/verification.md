@@ -41,6 +41,18 @@ teaching review is not proof that students learn.
   -16 ± 1 LUFS, true peak at most -1.4 dBTP, ordered captions and chapters inside the
   video, a poster and no unwaived layout issue.
 
+## Pause test before publishing
+
+The most common loss in lab videos: a sentence names an operation (square the magnitudes,
+apply the adjoint, keep one component) while the screen shows only its input or its result.
+After the final render, run `video-notes pause-packet PROJECT STEM --run RUN`: it writes one
+sheet per working beat with a frame as each sentence ends, the sentences and a brief. Give the
+folder to a fresh agent with that brief when your host can start one (otherwise read it
+yourself, sentence by sentence, as that student). Show every operation it cannot see on
+screen while its sentence is spoken, render again, and record the result under a
+`## Pause test` heading in the teaching review; `publish` refuses a current-rules video
+without it.
+
 ## Perception and source review
 
 Follow [media review](../../review-course/references/media.md). Run `listen` for the
