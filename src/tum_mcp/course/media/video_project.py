@@ -19,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 from tum_mcp.course.app.build import read_content
 from tum_mcp.course.content.study import StudyContent, Unit
 from tum_mcp.course.media.video_content import (
+    TIMING_POLICY,
     ChapterBound,
     ExerciseChapterBound,
     ExerciseReceipt,
@@ -530,6 +531,10 @@ def load_timing(root: Path, stem: str, storyboard_bytes: bytes) -> Timing:
         raise CampusError(Code.ACTION_REQUIRED, "Run timing for this video first.")
     if value.storyboard_sha256 != sha256(storyboard_bytes):
         raise CampusError(Code.STALE_RESULT, "The storyboard changed; run timing again.")
+    if value.policy != TIMING_POLICY:
+        raise CampusError(
+            Code.STALE_RESULT, "This timing predates the current pacing rules; run timing again."
+        )
     if not value.silent:
         key = value.voice.split("@", 1)[0]
         profile = load_voice(root).profiles.get(key)
@@ -858,7 +863,10 @@ def _render_run(
     result = _check_run(folder, quality, timings, probe, layout)
     current = _pending(folder) or {}
     current.update(
-        stage="checked", ok=result.ok, bounds=[b.model_dump(mode="json") for b in bounds]
+        stage="checked",
+        ok=result.ok,
+        bounds=[b.model_dump(mode="json") for b in bounds],
+        taught=taught,  # recheck keeps the render's teaching findings
     )
     _save_pending(folder, current)
     seconds, _ = estimate_seconds(storyboard)
@@ -1015,6 +1023,7 @@ def recheck(root: Path, stem: str, run: str) -> CheckReport:
     if timings is None:
         raise CampusError(Code.WORKSPACE_CONFLICT, f"Run {run} lost its timing record.")
     layout = [issue for item in pending.get("chapters", {}).values() for issue in item["layout"]]
+    layout += pending.get("taught", [])
     return _check_run(folder, pending["inputs"]["quality"], timings, probe, layout)
 
 

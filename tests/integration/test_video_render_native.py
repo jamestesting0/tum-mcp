@@ -491,6 +491,42 @@ def test_named_symbols_and_a_board_pass_where_a_bare_formula_is_reported(
     rules = {(issue["beat"], issue["rule"]) for issue in result["layout"]}
     assert ("b02", "symbols.introduced") in rules
     assert not result["ok"]
+    # A standalone recheck rewrites the report publish reads; it keeps the teaching finding.
+    again = project.recheck(root, STEM, result["run"])
+    assert any("symbols.introduced" in failure for failure in again.failed)
+
+
+def test_a_latex_styled_board_renders_and_traces_its_symbols(
+    installed: Path, tmp_path: Path
+) -> None:
+    # Board steps always ask for "=" alignment, which only Typst formulas can select.
+    scene = SCENE.replace(
+        '            formula = self.math("rule").to_edge(UP, buff=1)\n',
+        '            board = self.board("right")\n'
+        '            formula = board.step("rule")\n'
+        '            board.step("chain")\n'
+        '            self.play(FadeIn(self.legend("d")), run_time=b.share(0.2))\n',
+    ).replace("Write(formula), ", "")
+    scene = scene.replace(
+        '            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))\n', ""
+    )
+    root = course(tmp_path, scene)
+    (root / "videos/style.json").write_text(json.dumps({"math": "latex"}), encoding="utf-8")
+    path = root / f"videos/storyboards/{STEM}.json"
+    board = json.loads(path.read_bytes())
+    beat = board["chapters"][0]["beats"][1]
+    beat["on_screen"] = [
+        {"key": "rule", "kind": "math", "typst": "d(v) = d(u) + 1",
+         "source_latex": "d(v) = d(u) + 1"},
+        {"key": "chain", "kind": "math", "typst": "= d(u) + 1 + 0",
+         "source_latex": "= d(u) + 1 + 0"},
+    ]  # fmt: skip
+    path.write_text(json.dumps(board), encoding="utf-8")
+    project.timing(root, STEM, profile="tone", silent=False)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert not result.get("failures"), result.get("failures")
+    assert result["teaching"]["symbols_shown"] == 1
+    assert result["teaching"]["symbols_named_first"] == 1
 
 
 def test_board_keeps_worked_lines_and_aligns_an_equality_chain(

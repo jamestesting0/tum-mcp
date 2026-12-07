@@ -25,6 +25,8 @@ MAX_FORMULA_WPM = 145
 
 
 def _issue(beat: dict, rule: str, detail: str, waived: bool) -> dict:
+    # A beat's layout waiver excuses layout only; a teaching finding is never waived.
+    waived = waived and rule.startswith("layout.")
     return {
         "chapter": beat["chapter"],
         "beat": beat["beat"],

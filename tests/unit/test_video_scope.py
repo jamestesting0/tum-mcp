@@ -348,6 +348,22 @@ def test_a_computation_in_a_reason_is_shown_when_its_step_is_presented() -> None
     assert not errors()
 
 
+def test_a_layout_waiver_excuses_layout_but_not_teaching_findings() -> None:
+    # A lab author waived six replaced-working findings in one video with layout waivers.
+    from tum_mcp.course.media.video_content import compose_timing
+
+    data = board([STAGES], symbols=[{"name": "d", "typst": "d", "meaning": "Depth"}])
+    data = data.model_dump(mode="json")
+    data["chapters"][0]["beats"][2]["layout_waiver"] = "The diagram fills the right half."
+    story = ExerciseStoryboard.model_validate(data)
+    timing = compose_timing(story, "a" * 64, "silent", {
+        f"{b.key}/1": (6.0, None) for b in story.beats()})  # fmt: skip
+    trace = [record("b03", shown=["d"], replaced=1, fill=0.1)]
+    rules = {issue["rule"] for issue in teaching_issues(story, timing, trace)[0]}
+    assert {"symbols.introduced", "visual.formula_static", "visual.replaced_working"} <= rules
+    assert "layout.fill.waived" in rules
+
+
 def test_a_diagram_on_screen_does_not_excuse_replaced_working() -> None:
     from tum_mcp.course.media.video_content import compose_timing
 

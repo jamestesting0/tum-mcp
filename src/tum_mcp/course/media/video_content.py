@@ -941,8 +941,14 @@ class BeatTiming(Frozen):
     cues: tuple[Cue, ...] = ()
 
 
+# The pacing rules timing was composed under; 2 adds the reading holds after new formulas.
+# A record without it (1) predates them and is composed again before the next render.
+TIMING_POLICY = 2
+
+
 class Timing(Frozen):
     schema_version: Literal[1] = 1
+    policy: int = Field(default=1, ge=1)
     video: Stem
     storyboard_sha256: Digest
     voice: Annotated[str, Field(pattern=r"^(silent|[a-z0-9][a-z0-9_.-]{0,99}@[a-f0-9]{16})$")]
@@ -994,6 +1000,7 @@ def compose_timing(
                 )
             )
     return Timing(
+        policy=TIMING_POLICY,
         video=storyboard.video,
         storyboard_sha256=storyboard_sha256,
         voice=voice,

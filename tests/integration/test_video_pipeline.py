@@ -460,6 +460,21 @@ def test_publication_refuses_stale_silent_or_failing_runs(
         )
 
 
+def test_timing_composed_before_the_reading_holds_is_composed_again(
+    course: Path, runtime: FakeRuntime, tmp_path: Path
+) -> None:
+    prepare(course, tmp_path)
+    project.timing(course, STEM, profile=None, silent=True)
+    stored = project.work(course, STEM, "timing.json")
+    record = json.loads(stored.read_text(encoding="utf-8"))
+    del record["policy"]  # as written before the reading holds existed
+    stored.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(CampusError, match="predates the current pacing rules"):
+        project.render(course, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    project.timing(course, STEM, profile=None, silent=True)
+    assert project.render(course, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+
+
 def test_interrupted_publication_rolls_back(
     course: Path, runtime: FakeRuntime, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

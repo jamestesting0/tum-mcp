@@ -468,8 +468,14 @@ class NotesScene(Scene):
         item = self._item(key, "math")
         size = self._size("math", size)
         found: list[str] = []
+        shown: list[str] = []
         if _context().style.get("math") == "latex" and item.get("source_latex"):
             mobject = MathTex(item["source_latex"], font_size=size, color=self._text_color(color))
+            # LaTeX glyphs carry no Typst labels: no parts or alignment, but the trace still
+            # learns which declared symbols the formula shows.
+            spellings = [(name, info["typst"]) for name, info in self.symbols.items()]
+            shown = parts.wrap(item["typst"], spellings)[1]
+            relation = False
         else:
             spellings = [(name, info["typst"]) for name, info in self.symbols.items()]
             marked, found = parts.wrap(item["typst"], spellings)
@@ -493,6 +499,7 @@ class NotesScene(Scene):
                 )
                 found = []
         mobject.vnotes_symbols = tuple(found)
+        mobject.vnotes_shown = tuple(found or shown)
         mobject.vnotes_relation = None
         if relation:
             try:
@@ -639,7 +646,7 @@ class NotesScene(Scene):
         ]
         for mobject in maths:
             record["math"] = True
-            record["shown"].update(getattr(mobject, "vnotes_symbols", ()))
+            record["shown"].update(getattr(mobject, "vnotes_shown", ()))
             record["formulas"].add(mobject.vnotes_key)
             effective = mobject.vnotes_font * mobject.height / mobject.vnotes_height
             record["math_size"] = max(record["math_size"], round(effective, 1))
