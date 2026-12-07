@@ -549,6 +549,13 @@ def series_errors(
     warnings: list[str] = []
     if storyboard.rules < 2 or unwritten(storyboard.model_dump(mode="json")):
         return errors, warnings  # Judged once the outline's placeholders are written.
+    # How to split, spelled out: a lab author that did not see the route made its own videos
+    # outside Video Notes instead.
+    split = (
+        f'; to split, add "parts": N to unit {storyboard.unit} in the selection file and run '
+        "`tum-mcp video-notes plan PROJECT --selection FILE`, then `video-notes outline` each "
+        "new stem; this video stays part 1"
+    )
     seconds, _ = estimate_seconds(storyboard)
     if seconds > MAX_LESSON_SECONDS:
         # A plan-only lab trial wrote a 46-beat, 17-minute lecture video; attention falls off
@@ -556,7 +563,7 @@ def series_errors(
         errors.append(
             f"series.length: about {seconds / 60:.0f} minutes; keep a video under "
             f"{MAX_LESSON_SECONDS // 60} minutes by making the unit a series (select it with "
-            '"parts": N and send later sections to `part` 2, 3, ...)'
+            '"parts": N and send later sections to `part` 2, 3, ...)' + split
         )
     new = [concept.term for concept in storyboard.concepts if concept.kind == "new"]
     if len(new) > MAX_NEW_CONCEPTS:
@@ -565,7 +572,7 @@ def series_errors(
         errors.append(
             f"series.load: teaches {len(new)} new concepts ({', '.join(new[:8])}); a video "
             f"teaches at most {MAX_NEW_CONCEPTS}. Make the unit a series and teach the rest in "
-            "the next part, where these are recalled"
+            "the next part, where these are recalled" + split
         )
     if storyboard.part > parts:
         errors.append(f"series.part: the plan makes this unit a series of {parts} video(s)")
@@ -609,7 +616,7 @@ def series_errors(
                     f"series.left {where}: teach it here or give `part`, the video of this "
                     "unit's series that teaches it (select the unit with more `parts` when "
                     f"one video cannot); page reasons that fit a {kind or item.locator.kind}: "
-                    f"{fits}"
+                    f"{fits}" + split
                 )
             continue
         if item.part == storyboard.part or item.part > parts:

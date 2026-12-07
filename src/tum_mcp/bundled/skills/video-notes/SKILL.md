@@ -129,6 +129,13 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
 
 ## Boundaries
 
+Every video is made through `tum-mcp video-notes`: outline, storyboard check, narration,
+timing, render, publish. Never make or export a video another way (your own render or
+slideshow script, ffmpeg over frames, a player outside Study): it skips every check this
+workflow exists for. A request for one lecture of a unit that holds several is a series:
+plan the unit with `"parts"`, and make the requested lecture's part. When a check blocks the
+request, follow the fix its message names, or stop and report the blocker.
+
 All course outputs stay inside `videos/`; shared runtimes and voice models live in
 host user storage. Installed videos play in Study, inside Exercise solutions and
 on Exam pattern pages, in the local app and on a published site. Storyboards, scene code,
