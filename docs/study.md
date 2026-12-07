@@ -790,7 +790,8 @@ whole lesson; a long lesson becomes a short series (`"parts": N` in the selectio
 the Study page plays its parts in order. Every concept the narration relies on is taught
 or briefly recalled with a picture before it is said, including what earlier lectures
 taught, and each video pauses at least once for the viewer to work out a step before it is
-shown. Concept videos develop that
+shown. Above the player, "Key ideas before you watch" lists those concepts with their
+meanings and links to the lessons that define them. Concept videos develop that
 mechanism with sustained visual reasoning, without a duration target. They adapt the prepared lesson: the problem first, the
 course's own example before the general rule, and consistent objects and symbols.
 They open with the learning question and section map, develop named knowledge

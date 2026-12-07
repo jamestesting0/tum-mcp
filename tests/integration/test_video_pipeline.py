@@ -504,6 +504,36 @@ def test_a_unit_series_is_planned_listed_and_played_in_order(
     assert entry["part"] == 1 and [part["part"] for part in entry["series"]] == [1, 2]
 
 
+def test_the_player_lists_the_key_ideas_to_know_before_watching(
+    course: Path, runtime: FakeRuntime, tmp_path: Path
+) -> None:
+    # Pre-training: a viewer reads the names and meanings of the video's concepts first,
+    # with a link to the lesson that defines a course term.
+    runtime.seconds = 2.1
+    prepare(course, tmp_path)
+    path = course / f"videos/storyboards/{STEM}.json"
+    board = json.loads(path.read_bytes())
+    board["concepts"] = [
+        {"term": "Tentative distance", "meaning": "The best distance found so far",
+         "kind": "recall", "beat": "b01"},
+        {"term": "queue", "meaning": "A line where the first in is the first out", "kind": "new",
+         "beat": "b01"},
+        {"term": "fraction", "meaning": "One number over another", "kind": "assumed"},
+    ]  # fmt: skip
+    path.write_text(json.dumps(board), encoding="utf-8")
+    narrate(course)
+    final = project.render(course, STEM, quality="final", jobs=1, max_minutes=None, run=None)
+    project.publish(
+        course, STEM, final["run"], teaching_review=review(tmp_path), visual_review="performed"
+    )
+    ideas = project.preview_index(course)["videos"]["bfs"]["concepts"]
+    assert ideas == [
+        {"term": "Tentative distance", "meaning": "The best distance found so far",
+         "kind": "recall", "unit": "weighted", "block": "tentative-distance"},
+        {"term": "queue", "meaning": "A line where the first in is the first out", "kind": "new"},
+    ]  # fmt: skip
+
+
 def test_timing_composed_under_another_pace_is_composed_again(
     course: Path, runtime: FakeRuntime, tmp_path: Path
 ) -> None:

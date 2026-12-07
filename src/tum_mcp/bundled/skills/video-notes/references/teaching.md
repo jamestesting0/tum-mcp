@@ -62,7 +62,10 @@ video numbers and never renumbers.
     times a vector). Anything a university course teaches is recalled, not assumed:
     `storyboard check` refuses assuming a term the course defines or common university
     mathematics (`concepts.assumed`).
-  A concept the video does not need is said in plain words instead. `storyboard check`
+  A concept the video does not need is said in plain words instead. The published video
+  lists its new and recalled concepts with their meanings above the player ("Key ideas
+  before you watch", linked to the Study definition of a course term), so a viewer can
+  learn the names first; write each `meaning` as that viewer's one-line answer. `storyboard check`
   refuses a course-defined term or common mathematical term the narration says but
   `concepts` does not list (`concepts.undeclared`), a concept said before its beat
   (`concepts.early`), a new concept given one sentence (`concepts.thin`), two new

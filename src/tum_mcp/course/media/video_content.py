@@ -1222,6 +1222,43 @@ def _ordered_bounds(chapters: tuple[ChapterBound, ...], duration: float) -> None
         raise ValueError("Published chapters must stay inside the video.")
 
 
+class KeyIdea(Frozen):
+    """A concept a published video relies on, listed beside the player so a viewer can learn
+    its name and meaning before watching (pre-training), with where Study teaches it."""
+
+    term: Short
+    meaning: Short
+    kind: Literal["new", "recall"]
+    unit: Key | None = None
+    block: Key | None = None
+
+
+def key_ideas(
+    storyboard: "Storyboard | ExerciseStoryboard | PatternStoryboard",
+    study: StudyContent | None,
+) -> tuple[KeyIdea, ...]:
+    """The storyboard's new and recalled concepts, each linked to the Study definition of the
+    same term when the course has one."""
+    defined = {
+        term.casefold(): info for term, info in (study.definitions() if study else {}).items()
+    }
+    ideas = []
+    for concept in storyboard.concepts:
+        if concept.kind == "assumed":
+            continue
+        info = defined.get(concept.term.casefold(), {})
+        ideas.append(
+            KeyIdea(
+                term=concept.term,
+                meaning=concept.meaning,
+                kind=concept.kind,
+                unit=info.get("unit"),
+                block=info.get("block"),
+            )
+        )
+    return tuple(ideas)
+
+
 class VideoReceipt(Frozen):
     stem: Stem
     title: Short
@@ -1247,6 +1284,7 @@ class VideoReceipt(Frozen):
     source_references: tuple[SourceVersion, ...] = ()
     visuals: tuple[str, ...] = Field(default=(), max_length=780)
     beats: tuple[BeatTiming, ...] = Field(default=(), max_length=480)
+    concepts: tuple[KeyIdea, ...] = Field(default=(), max_length=40)
     guidance_sha256: Digest | None = None
     teaching_review_sha256: Digest | None = None
 

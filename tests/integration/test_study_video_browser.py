@@ -176,6 +176,11 @@ def check_page(page, server: str) -> None:  # noqa: ANN001 - Playwright page
     entry = page.locator(".page-outline a", has_text="Video explainer")
     entry.wait_for(state="attached")
     assert entry.count() == 1
+    # Pre-training: the concepts to know are listed, open, before the video.
+    ideas = panel.locator(".video-ideas")
+    expect(ideas.locator("li")).to_have_count(1)
+    expect(ideas.locator("li strong")).to_have_text("mean")
+    assert ideas.evaluate("element => element.open")
     page.evaluate("document.querySelector('.video-note video').muted = true")
     # The seek bar is split at the chapters; Page Up jumps to the next one.
     seek = panel.get_by_role("slider", name="Seek")

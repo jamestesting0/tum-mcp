@@ -25,6 +25,7 @@ from tum_mcp.course.media.video_content import (
     ExerciseReceipt,
     ExerciseStoryboard,
     FileReceipt,
+    KeyIdea,
     Locator,
     Manifest,
     PatternReceipt,
@@ -45,6 +46,7 @@ from tum_mcp.course.media.video_content import (
     chunk_name,
     compose_timing,
     estimate_seconds,
+    key_ideas,
     locator_fingerprint,
     now,
     semantic_hash,
@@ -1245,6 +1247,7 @@ def publish(
             ),
             guidance_sha256=guidance_hash("video"),
             teaching_review_sha256=sha256(review),
+            concepts=key_ideas(storyboard, sources_.study),
         )
         match storyboard:
             case Storyboard():
@@ -1759,6 +1762,9 @@ def preview_index(root: Path) -> dict:
             "chapters": [
                 {"title": bound.title, "start": bound.start} for bound in receipt.chapters
             ],
+            "concepts": [
+                idea.model_dump(mode="json", exclude_none=True) for idea in receipt.concepts
+            ],
         }
         match receipt:
             case Receipt():
@@ -1839,6 +1845,13 @@ def install_demo(root: Path, example: Path) -> Receipt:
             visual_review="not_performed",
             run="r-00000000",
             published_at=now(),
+            concepts=(
+                KeyIdea(
+                    term="mean",
+                    meaning="The sum of the values divided by how many there are",
+                    kind="recall",
+                ),
+            ),
         )
         manifest = load_manifest(root) or Manifest(course_key=content.course_key)
         if manifest.course_key != content.course_key:
