@@ -514,6 +514,9 @@ def _coverage(unit: Unit, storyboard: Storyboard, objectives: set[str]) -> list[
     return errors
 
 
+# The longest lesson video, in planned seconds; a longer unit becomes a series.
+MAX_LESSON_SECONDS = 720
+
 # Why a part may stay on the page instead of in a video of the series, by what the part is:
 # a worked part that repeats one a video teaches, a proof to read at one's own pace, a table,
 # listing or formula to look up. Anything else a unit teaches belongs to a part of its
@@ -544,6 +547,15 @@ def series_errors(
     warnings: list[str] = []
     if storyboard.rules < 2 or unwritten(storyboard.model_dump(mode="json")):
         return errors, warnings  # Judged once the outline's placeholders are written.
+    seconds, _ = estimate_seconds(storyboard)
+    if seconds > MAX_LESSON_SECONDS:
+        # A plan-only lab trial wrote a 46-beat, 17-minute lecture video; attention falls off
+        # well before that. A long unit is a series of shorter videos, one mechanism each.
+        errors.append(
+            f"series.length: about {seconds / 60:.0f} minutes; keep a video under "
+            f"{MAX_LESSON_SECONDS // 60} minutes by making the unit a series (select it with "
+            '"parts": N and send later sections to `part` 2, 3, ...)'
+        )
     if storyboard.part > parts:
         errors.append(f"series.part: the plan makes this unit a series of {parts} video(s)")
     presented = {loc.ref for beat in storyboard.beats() for loc in beat.locators}

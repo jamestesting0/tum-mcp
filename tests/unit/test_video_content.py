@@ -375,3 +375,23 @@ def test_the_outline_links_a_recalled_concept_to_the_lesson_that_first_uses_it(
     assert seeds["posterior"]["kind"] == "recall" and seeds["posterior"]["unit"] == "probability"
     first = {seed["term"]: seed for seed in _concepts(probability, study, "probability")}
     assert first["posterior"]["kind"] == "new" and "unit" not in first["posterior"]
+
+
+def test_a_lesson_video_longer_than_twelve_minutes_becomes_a_series(
+    content: StudyContent,
+) -> None:
+    from tum_mcp.course.media.video_content import Storyboard, series_errors
+
+    board = storyboard(content, rules=2)
+    board["left_to_page"] = [item | {"part": 2} for item in board["left_to_page"]]
+    beats = board["chapters"][0]["beats"]
+    long_beat = {"key": "b02", "kind": "mechanism", "point": "Queue order",
+                 "narration": ["The queue holds the frontier in the order it was found."] * 12,
+                 "intent": "Trace the queue.", "locators": beats[0]["locators"]}  # fmt: skip
+    board["chapters"][0]["beats"] = (
+        [beats[0]]
+        + [long_beat | {"key": f"b{i:02d}", "intent": f"Trace step {i}."} for i in range(2, 22)]
+        + [beats[-1] | {"key": "b22"}]
+    )
+    errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: None})
+    assert any(e.startswith("series.length") for e in errors)
