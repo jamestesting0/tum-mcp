@@ -699,6 +699,15 @@ fresh-context reviews recorded before publishing (a first-time viewer pass and a
 - G8 counts move with length, vocabulary and the judge's persona (the FAI control's code
   reading); single runs per arm.
 
+- Videos made as a chain (foundations first, later "Key ideas" linking back) halved the
+  newcomer's core gaps on the lecture the user could not follow (24, then 10 after watching the
+  first two lectures); its practice score was 3 of 3 after the chain, 1 of 3 alone.
+
 ### Decision
 
-See the second gate review.
+Second gate review (GPT 6.2 sol xhigh): revise. Its code findings were fixed (e356dc5d): waits
+counted as showing something, a symbol-name loop, fragment matching of worked lines, unchecked
+later series parts, legacy timing hashes and eligibility, reviews accepted on headings alone,
+predict beats without a question. Open: per-glyph visibility and Transform identity in the
+trace, the user's viewing of the chain (G7), and an in-loop fresh reviewer on hosts that cannot
+start one.
