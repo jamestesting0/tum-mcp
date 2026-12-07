@@ -713,16 +713,16 @@ def test_a_video_asks_the_viewer_to_work_out_a_step_before_showing_it() -> None:
     data = board([STAGES]).model_dump(mode="json")
     assert rules(predict_errors(ExerciseStoryboard.model_validate(data))) == {"predict.missing"}
     beats = data["chapters"][0]["beats"]
-    beats[2].update(predict=True, pause_s=4)  # the first work beat asks; the next shows
+    beats[2].update(predict=True, pause_s=2)  # the first work beat asks; the next shows
     assert rules(predict_errors(ExerciseStoryboard.model_validate(data))) == {"predict.ask"}
     beats[2]["narration"] = [SENTENCE, "What is the next product?"]
     assert predict_errors(ExerciseStoryboard.model_validate(data)) == []
     beats[2]["predict"] = False
-    beats[3].update(predict=True, pause_s=4, narration=["Which entry comes next?"])
+    beats[3].update(predict=True, pause_s=2, narration=["Which entry comes next?"])
     # The beat after b04 presents another part, so nothing shows the asked step.
     beats[4]["locators"] = [{"kind": "statement", "ref": "statement[0]", "fingerprint": "c" * 64}]
     assert rules(predict_errors(ExerciseStoryboard.model_validate(data))) == {"predict.reveal"}
-    beats[3]["pause_s"] = 1
+    beats[3]["pause_s"] = 8  # a long silent hold: the viewer pauses the video instead
     with pytest.raises(ValueError, match="predict beat"):
         ExerciseStoryboard.model_validate(data)
 
@@ -779,7 +779,7 @@ def test_board_steps_follow_the_source_order_and_a_predict_pause_stays_still() -
     data = board([STAGES]).model_dump(mode="json")
     work = data["chapters"][0]["beats"][2]
     work["on_screen"].append({"key": "m3-1", "kind": "math", "typst": "c = d + e", "cue": 1})
-    work.update(predict=True, pause_s=4, narration=["Which line comes next?"])
+    work.update(predict=True, pause_s=2, narration=["Which line comes next?"])
     story = ExerciseStoryboard.model_validate(data)
     timing = timed(story)
     end = next(b for b in timing.beats if b.key == "b03").cues[0].end

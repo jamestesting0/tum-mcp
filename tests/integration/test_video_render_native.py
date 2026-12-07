@@ -586,7 +586,7 @@ def test_a_latex_styled_board_renders_and_traces_its_symbols(
         {"key": "chain", "kind": "math", "typst": "= d(u) + 1 + 0",
          "source_latex": "= d(u) + 1 + 0", "cue": 1},
     ]  # fmt: skip
-    beat["pause_s"] = 10  # two formula lines need about 20 s at the chosen pace
+    board["chapters"][0]["beats"][0]["pause_s"] = 10  # time to read two formula lines
     path.write_text(json.dumps(board), encoding="utf-8")
     project.timing(root, STEM, profile="tone", silent=False)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
@@ -620,7 +620,7 @@ def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
         "Adding zero to the right side changes nothing, so the chain still holds exactly.",
         "Which line do we get back when we drop that zero again?",
     ]
-    beat["pause_s"] = 10  # four formula lines need about 40 s at the chosen pace
+    board["chapters"][0]["beats"][0]["pause_s"] = 10  # time to read four formula lines
     beat["on_screen"] += [
         {"key": "chain", "kind": "math", "typst": "= d(u) + 1 + 0", "cue": 2},
         {"key": "because", "kind": "label", "text": "adding zero"},

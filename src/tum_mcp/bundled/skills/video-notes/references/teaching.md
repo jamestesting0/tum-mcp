@@ -113,9 +113,11 @@ video numbers and never renumbers.
   out first is what a viewer remembers (generation and retrieval effects; questions inside
   a video also keep attention). Every video asks the viewer to work out at least one step
   before showing it: after the video has shown how a step works, the beat whose last
-  sentence asks for the next one ("Before I write it: what does H do to one?") sets
-  `"predict": true` and `pause_s` 3 to 10 while the givens stay on screen, and the next
-  working beat, presenting the same part, shows the step. Ask for a step the video has
+  sentence asks for the next one and invites a pause ("Pause the video and try it: what does
+  H do to one?") sets `"predict": true` and `pause_s` 1 to 3, a short hold with the givens on
+  screen and a "Pause and try it" badge the renderer adds; the next working beat, presenting
+  the same part, shows the step. The viewer who wants to try pauses; a long silent hold only
+  slows everyone else. Ask for a step the video has
   just made doable (the analogous term, the other branch, the next line), never for a new
   idea. `storyboard check` refuses a video without one (`predict.missing`) and an ask that
   the next beat does not answer (`predict.reveal`). A `question` beat may also reuse an

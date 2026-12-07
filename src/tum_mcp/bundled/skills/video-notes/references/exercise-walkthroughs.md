@@ -47,7 +47,7 @@ the reason the page serves it better.
    where the prepared working itself skips a step, report the gap
    to prepare-exercises rather than inventing it. Work one decisive instance fully (one
    cofactor, one product entry), then ask the viewer for the analogous next one before
-   showing it: the asking work beat sets `"predict": true` with a 3-10 s pause, and the
+   showing it: the asking work beat sets `"predict": true` with a 1-3 s hold, and the
    next work beat shows it. Every walkthrough has at least one such moment
    (`predict.missing`); give each part with two or more work steps one.
 4. **Verify:** independently check domain, signs, units, substitution, residual,

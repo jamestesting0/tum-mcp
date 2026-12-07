@@ -130,8 +130,8 @@ def predict_errors(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -
         return [
             "predict.missing: ask the viewer to work out one step before you show it: the "
             'next line, the other branch or the term like the one just shown. Set "predict": '
-            "true on the beat whose last sentence asks, with pause_s 3-10 while the givens stay "
-            "on screen; the next beat shows the step"
+            "true on the beat whose last sentence asks (and invites the viewer to pause the "
+            "video), with pause_s 1-3 while the givens stay on screen; the next beat shows it"
         ]
     errors = []
     for index in asks:

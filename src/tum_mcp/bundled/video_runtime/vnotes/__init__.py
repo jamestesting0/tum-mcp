@@ -404,9 +404,20 @@ class NotesScene(Scene):
             raise VideoNotesError(
                 f"{key}: animations run {over:.2f}s past the narration; shorten run_time values."
             )
+        badge = None
+        if self.beat_specs[key].get("predict") and current < target:
+            # The short hold after a question carries a badge, as education videos do: a viewer
+            # who wants to try pauses the video; everyone else goes straight on to the answer.
+            # Calm, not loud: small muted text in a free corner, no box, colour or motion.
+            badge = self._typst(_typst_string("Pause and try"), 26, self.color("muted"))
+            self._mark(badge, f"predict:{key}", "label", 26)
+            self.place(badge, region="main")
+            self.add(badge)
         if current < target:
             # A frozen wait renders int(duration * fps) frames; +0.5 makes that exactly n.
             self.wait((target - current + 0.5) / config.frame_rate, frozen_frame=True)
+        if badge is not None:
+            self.remove(badge)
         self.done.append(key)
         self._probe(key)
         self._observe()

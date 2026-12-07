@@ -789,8 +789,8 @@ leaves text-first. A concept video teaches one mechanism fully rather than surve
 whole lesson; a long lesson becomes a short series (`"parts": N` in the selection), and
 the Study page plays its parts in order. Every concept the narration relies on is taught
 or briefly recalled with a picture before it is said, including what earlier lectures
-taught, and each video pauses at least once for the viewer to work out a step before it is
-shown. Above the player, "Key ideas before you watch" lists those concepts with their
+taught, and each video asks the viewer at least once to work out a step before it is shown, with
+a short "Pause and try it" hold so a viewer can pause the video and try. Above the player, "Key ideas before you watch" lists those concepts with their
 meanings and links to the lessons that define them. Concept videos develop that
 mechanism with sustained visual reasoning, without a duration target. They adapt the prepared lesson: the problem first, the
 course's own example before the general rule, and consistent objects and symbols.

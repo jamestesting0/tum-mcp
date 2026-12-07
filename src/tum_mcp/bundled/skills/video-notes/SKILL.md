@@ -60,7 +60,7 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    (new, recall, assumed) and the beat that teaches or recalls it with a picture before
    the narration says it. Each math item in a working beat names its `cue` sentence. At
    least one beat asks the viewer to work out a step the video has just made doable
-   (`"predict": true`, a 3-10 s pause) before the next beat shows it. The
+   (`"predict": true`, a 1-3 s hold: the viewer pauses the video to try) before the next beat shows it. The
    check refuses survey pacing, undeclared or doubled symbols, concepts said before they
    are taught, and parts left to the page that no part of the series teaches. For lessons, name sections and their
    knowledge points, then an overview, sustained explanation and closing synthesis.
