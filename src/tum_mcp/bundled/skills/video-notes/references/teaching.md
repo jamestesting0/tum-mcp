@@ -59,7 +59,9 @@ video numbers and never renumbers.
     refresher (a picture and one or two sentences) before first use. One recall beat may
     refresh several concepts.
   - `assumed`: school-level background the viewer certainly has (a fraction, a matrix
-    times a vector). Anything a university course teaches is recalled, not assumed.
+    times a vector). Anything a university course teaches is recalled, not assumed:
+    `storyboard check` refuses assuming a term the course defines or common university
+    mathematics (`concepts.assumed`).
   A concept the video does not need is said in plain words instead. `storyboard check`
   refuses a course-defined term or common mathematical term the narration says but
   `concepts` does not list (`concepts.undeclared`), a concept said before its beat

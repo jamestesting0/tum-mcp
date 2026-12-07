@@ -601,7 +601,7 @@ def test_a_term_the_narration_leans_on_is_declared_and_taught_first() -> None:
     eigen = {"term": "eigenvalue", "meaning": "How much a matrix stretches a direction it keeps",
              "kind": "new", "beat": "b03"}  # fmt: skip
     ortho = {"term": "orthonormal", "meaning": "At right angles and of length one",
-             "kind": "assumed"}  # fmt: skip
+             "kind": "recall", "beat": "b02"}  # fmt: skip
     taught = lesson([("overview", ["What does a measurement tell us?"]), ("mechanism", said),
                      ("bridge", ["The arrow stays on its line.", "That factor is an eigenvalue."]),
                      ("recap", ["So a measurement reads one eigenvalue."])],
@@ -611,7 +611,7 @@ def test_a_term_the_narration_leans_on_is_declared_and_taught_first() -> None:
     eigen["beat"] = "b02"
     rules = {error.split(" ", 1)[0] for error in concept_errors(lesson(
         [("overview", ["What does a measurement tell us?"]), ("mechanism", said[:1]),
-         ("recap", ["So a measurement reads one eigenvalue."])], [eigen, ortho]))}  # fmt: skip
+         ("recap", ["So a measurement reads one eigenvalue."])], [eigen]))}  # fmt: skip
     assert rules == {"concepts.thin"}  # one sentence for a new concept
 
 
@@ -689,3 +689,18 @@ def test_page_reasons_fit_the_kind_of_part_they_excuse() -> None:
     data = data.model_dump(mode="json") | {"left_to_page": left, "unit": "bfs"}
     errors, _ = series_errors(Storyboard.model_validate(data), 1, {}, unit)
     assert errors and "fit a text: 'list:'" in errors[0]
+
+
+def test_a_university_concept_cannot_be_assumed() -> None:
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    said = ["The inner product of the two arrows is one.", "So the measurement operators fit."]
+    concepts = [
+        {"term": "inner product", "meaning": "Sum of products of coordinates", "kind": "assumed"},
+        {"term": "measurement operators", "meaning": "One per outcome", "kind": "assumed"},
+        {"term": "fraction", "meaning": "One number over another", "kind": "assumed"},
+    ]
+    story = lesson([("overview", ["What is measured?"]), ("mechanism", said),
+                    ("recap", ["Measured."])], concepts)  # fmt: skip
+    errors = concept_errors(story, ["Measurement operators"])
+    assert [e.split(" ", 1)[0] for e in errors] == ["concepts.assumed"] * 2

@@ -33,7 +33,7 @@ LEXICON = (
     "standard-deviation random-variable probability-distribution conditional-probability "
     "joint-probability marginal likelihood posterior prior gradient partial-derivative "
     "Jacobian Hessian convex admissible heuristic branching-factor invariant isomorphism "
-    "homomorphism bijection injective surjective"
+    "homomorphism bijection injective surjective qubit ket bra"
 ).split()
 # Concepts one beat may make known, new and recalled together.
 MAX_CONCEPTS = 3
@@ -98,9 +98,19 @@ def concept_errors(
             "here with a picture), recall (a short visual refresher) or assumed (school "
             "background), or say it in plain words instead"
         )
+    taught = [pattern(term) for term in defined] + [
+        pattern(word.replace("-", " ")) for word in LEXICON
+    ]
     for concept, found in declared:
         mentioned = [beat for beat in beats if _said(beat, found)]
         if concept.kind == "assumed":
+            # A lab author assumed "inner product" and "measurement operators" (a course
+            # definition); a viewer who forgot them lost the calculation that used them.
+            if any(term.search(concept.term) for term in taught):
+                errors.append(
+                    f"concepts.assumed '{concept.term}': the course or university mathematics "
+                    "teaches it, so it is not school background; recall it with a picture"
+                )
             continue
         if concept.beat is None or concept.beat not in order:
             errors.append(
