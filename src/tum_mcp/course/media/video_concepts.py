@@ -115,6 +115,18 @@ def concept_errors(
                     "teaches it, so it is not school background; recall it with a picture"
                 )
             continue
+        if (
+            concept.kind == "recall"
+            and concept.unit is None
+            and not any(pattern(term).fullmatch(concept.term) for term in defined)
+        ):
+            # A lab video "recalled" eigenvalues, which no lesson of the course teaches; the
+            # viewer had nothing to recall. Such a concept is taught here, with a picture.
+            errors.append(
+                f"concepts.recall_from '{concept.term}': name the Study `unit` that teaches it; "
+                "if no lesson does, teach it here as new (a beat with a picture), and report "
+                "the gap to prepare-study"
+            )
         if concept.beat is None or concept.beat not in order:
             errors.append(
                 f"concepts.untaught '{concept.term}': give the beat that "

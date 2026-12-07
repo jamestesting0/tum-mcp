@@ -601,7 +601,7 @@ def test_a_term_the_narration_leans_on_is_declared_and_taught_first() -> None:
     eigen = {"term": "eigenvalue", "meaning": "How much a matrix stretches a direction it keeps",
              "kind": "new", "beat": "b03"}  # fmt: skip
     ortho = {"term": "orthonormal", "meaning": "At right angles and of length one",
-             "kind": "recall", "beat": "b02"}  # fmt: skip
+             "kind": "recall", "beat": "b02", "unit": "qubits"}  # fmt: skip
     taught = lesson([("overview", ["What does a measurement tell us?"]), ("mechanism", said),
                      ("bridge", ["The arrow stays on its line.", "That factor is an eigenvalue."]),
                      ("recap", ["So a measurement reads one eigenvalue."])],
@@ -836,3 +836,43 @@ def test_dirac_notation_is_set_in_self_contained_brackets(typst: str, set_as: st
     from tum_mcp.course.media.video_parts import _module
 
     assert _module.dirac(typst) == set_as
+
+
+def test_a_reason_beside_a_worked_line_is_not_taken_for_part_of_it() -> None:
+    from types import SimpleNamespace
+
+    from tum_mcp.course.media.video_density import worked_keys
+
+    lines = [SimpleNamespace(latex="x = 1 + 2"), SimpleNamespace(latex="= 3")]
+    step = SimpleNamespace(key="c1", blocks=(), check=None, explanation=(
+        SimpleNamespace(kind="derivation", groups=(SimpleNamespace(lines=lines),)),))  # fmt: skip
+    exercise = SimpleNamespace(steps=(step,), solution=SimpleNamespace(answers=()))
+    data = board([STAGES]).model_dump(mode="json")
+    work = data["chapters"][0]["beats"][2]
+    work["locators"].append({"kind": "step", "ref": "c1", "fingerprint": "c" * 64})
+    work["on_screen"] = [
+        {"key": "first", "kind": "math", "typst": "x = 1 + 2", "source_latex": "x = 1 + 2"},
+        {"key": "why", "kind": "math", "typst": "1 + 2 = 3", "source_latex": "1 + 2 = 3"},
+        {"key": "second", "kind": "math", "typst": "= 3", "source_latex": "= 3"},
+    ]
+    keys = worked_keys(ExerciseStoryboard.model_validate(data), exercise)  # type: ignore[arg-type]
+    assert keys == {"first", "second"}
+
+
+def test_a_concept_no_lesson_teaches_is_taught_not_recalled() -> None:
+    # A lab video "recalled" eigenvalues; the course never teaches them.
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    said = ["The arrow keeps its line.", "Its stretch factor is the eigenvalue."]
+    eigen = {"term": "eigenvalue", "meaning": "How much a direction is stretched",
+             "kind": "recall", "beat": "b02"}  # fmt: skip
+    story = lesson([("overview", ["What stretches?"]), ("mechanism", said),
+                    ("recap", ["Stretched."])], [eigen])  # fmt: skip
+    assert rules(concept_errors(story)) == {"concepts.recall_from"}
+    taught = lesson([("overview", ["What stretches?"]), ("mechanism", said),
+                     ("recap", ["Stretched."])], [eigen | {"kind": "new"}])  # fmt: skip
+    assert concept_errors(taught) == []
+    # A term the course defines is recalled from its definition without naming the unit.
+    defined = lesson([("overview", ["What stretches?"]), ("mechanism", said),
+                      ("recap", ["Stretched."])], [eigen])  # fmt: skip
+    assert concept_errors(defined, ["Eigenvalue"]) == []

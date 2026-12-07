@@ -302,11 +302,19 @@ def worked_keys(
                 continue
             items = [o for o in beat.on_screen if o.source_latex]
             shown = [_same(o.source_latex or "") for o in items]
-            # Every item of a window that carries a worked line is part of that line, so a
-            # line split across items is a board step for each piece.
-            for start, end, text in _windows(shown):
-                if any(_within(line, text) for line in wanted if line):
-                    keys.update(o.key for o in items[start:end])
+            # The smallest run of items that carries a worked line is that line: one item, or
+            # each piece of a line split across items. A reason beside it is not part of it.
+            windows = _windows(shown)
+            for line in wanted:
+                # Prefer the item that is exactly the line, then one that starts with it, so
+                # "= 3" is the continuation line, not the end of the reason "1 + 2 = 3".
+                candidates = sorted(
+                    (w for w in windows if line and _within(line, w[2])),
+                    key=lambda w: (w[1] - w[0], w[2] != line, not w[2].startswith(line)),
+                )
+                found = candidates[0] if candidates else None
+                if found is not None:
+                    keys.update(o.key for o in items[found[0] : found[1]])
     return keys
 
 

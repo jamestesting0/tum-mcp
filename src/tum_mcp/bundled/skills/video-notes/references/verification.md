@@ -13,7 +13,8 @@ teaching review is not proof that students learn.
   one is a `concepts` entry taught or recalled with a picture before that beat, or a
   plainer phrasing. A one-line definition with nothing shown does not make it known. The
   checks find course terms and common vocabulary only. You know the material, so you
-  cannot see these gaps yourself: when your host can start a fresh agent, give it only the
+  cannot see these gaps yourself: start a fresh agent (Claude Code: the Agent tool; Codex:
+  `spawn_agent`) and give it only the
   transcript (`videos/.build/STEM/transcript.txt`, written by `storyboard check`) and the storyboard's
   on-screen items, and this brief: "You are a first-year student who knows school
   mathematics only and has forgotten earlier lectures. Read the narration in order. For
@@ -47,8 +48,10 @@ The most common loss in lab videos: a sentence names an operation (square the ma
 apply the adjoint, keep one component) while the screen shows only its input or its result.
 After the final render, run `video-notes pause-packet PROJECT STEM --run RUN`: it writes one
 sheet per working beat with a frame as each sentence ends, the sentences and a brief. Give the
-folder to a fresh agent with that brief when your host can start one (otherwise read it
-yourself, sentence by sentence, as that student). Show every operation it cannot see on
+folder to a fresh agent with that brief: in Claude Code the Agent tool, in Codex
+`spawn_agent`, with nothing but the folder and the brief. You made the video, so you see the
+steps you meant to show; a review you write yourself does not count. A lab series reviewed by
+its own author lost four and five steps per video; one reviewed fresh lost one or two. Show every operation it cannot see on
 screen while its sentence is spoken, render again, and record the result under a
 `## Pause test` heading in the teaching review, saying what was checked and changed, and
 name the run id you reviewed; `publish` refuses a current-rules video whose review lacks

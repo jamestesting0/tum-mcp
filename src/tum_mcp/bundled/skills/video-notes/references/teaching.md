@@ -66,11 +66,14 @@ video numbers and never renumbers.
   lists its new and recalled concepts with their meanings above the player ("Key ideas
   before you watch", linked to the Study definition of a course term), so a viewer can
   learn the names first; write each `meaning` as that viewer's one-line answer, and give a
-  recalled concept the `unit` whose lesson (and video) teaches it.
-- **Foundations first.** A later lecture leans on what earlier ones taught. When you make
-  videos for a course, make the earlier units' videos first (or alongside), so each recalled
-  concept's "Key ideas" link leads to a video that teaches it, instead of reteaching it in
-  every lecture. When the course itself never teaches a concept the lectures rely on (an
+  recalled concept the `unit` whose lesson (and video) teaches it. A concept no lesson of the
+  course teaches (eigenvalues in a course that assumes linear algebra) cannot be recalled:
+  teach it here as `new`, and report the gap to prepare-study (`concepts.recall_from`).
+- **Foundations first, one video at a time.** A later lecture leans on what earlier ones
+  taught. When you make videos for a course, make the earlier units' videos first, so each
+  recalled concept's "Key ideas" link leads to a video that teaches it, instead of reteaching it
+  in every lecture. Finish each video (render, fresh pause test, fixes, publish) before you
+  write the next storyboard: a lab author that made three in one pass lost far more steps. When the course itself never teaches a concept the lectures rely on (an
   eigenvalue in a course that assumes linear algebra), report that gap to prepare-study. `storyboard check`
   refuses a course-defined term or common mathematical term the narration says but
   `concepts` does not list (`concepts.undeclared`), a concept said before its beat
