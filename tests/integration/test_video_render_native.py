@@ -99,7 +99,9 @@ def course(tmp_path: Path, scene: str) -> Path:
     content_file(root, "study").write_bytes((FIXTURES / "course_app/content.json").read_bytes())
     selection = tmp_path / "selection.json"
     selection.write_text(
-        json.dumps({"units": [{"unit": "bfs", "decision": "video", "reason": "Trace."}]}),
+        json.dumps(
+            {"units": [{"unit": "bfs", "decision": "video", "reason": "Trace.", "parts": 2}]}
+        ),
         encoding="utf-8",
     )
     project.plan(root, selection)
@@ -187,9 +189,10 @@ def course(tmp_path: Path, scene: str) -> Path:
 
     unit = next(item for item in read_content(root).units if item.key == "bfs")
     (root / "videos/storyboards").mkdir()
-    (root / f"videos/storyboards/{STEM}.json").write_text(
-        json.dumps(leave_rest_to_page(board, unit)), encoding="utf-8"
-    )
+    board = leave_rest_to_page(board, unit)
+    for item in board["left_to_page"]:
+        item["part"] = 2  # the second video of the unit's series teaches the rest
+    (root / f"videos/storyboards/{STEM}.json").write_text(json.dumps(board), encoding="utf-8")
     (root / f"videos/scenes/{STEM}").mkdir(parents=True)
     (root / f"videos/scenes/{STEM}/chapters.py").write_text(scene, encoding="utf-8")
     voice = json.loads((root / "videos/voice.json").read_text(encoding="utf-8"))

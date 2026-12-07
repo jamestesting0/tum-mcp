@@ -35,6 +35,8 @@ LEXICON = (
     "Jacobian Hessian convex admissible heuristic branching-factor invariant isomorphism "
     "homomorphism bijection injective surjective"
 ).split()
+# Concepts one beat may make known, new and recalled together.
+MAX_CONCEPTS = 3
 # Spoken words that only look like a lexicon term.
 EVERYDAY = {"prior": ("prior to",)}
 
@@ -126,13 +128,31 @@ def concept_errors(
                 "sentence; show a concrete case, say what it means, then state it"
             )
     homes: dict[str, list[str]] = {}
+    recalled: dict[str, list[str]] = {}
     for concept in board.concepts:
         if concept.kind == "new" and concept.beat:
             homes.setdefault(concept.beat, []).append(concept.term)
+        elif concept.kind == "recall" and concept.beat:
+            recalled.setdefault(concept.beat, []).append(concept.term)
     for beat, terms in homes.items():
         if len(terms) > 1:
             errors.append(
                 f"concepts.dense {beat}: teaches {len(terms)} new concepts "
                 f"({', '.join(terms[:4])}); give each its own beat and picture"
+            )
+    # A lab author recalled six concepts (eigenvalue to spectral decomposition) in one
+    # six-sentence beat; a refresher needs its own picture and sentence each.
+    for beat in sorted({*homes, *recalled}):
+        terms = homes.get(beat, []) + recalled.get(beat, [])
+        sentences = len(beats[order[beat]].narration) if beat in order else 0
+        needed = 2 * len(homes.get(beat, [])) + len(recalled.get(beat, []))
+        if len(homes.get(beat, [])) > 1 or len(terms) < 2:
+            continue  # reported as dense or thin
+        if len(terms) > MAX_CONCEPTS or sentences < needed:
+            errors.append(
+                f"concepts.crowded {beat}: makes {len(terms)} concepts known "
+                f"({', '.join(terms[:5])}) in {sentences} sentence(s); at most "
+                f"{MAX_CONCEPTS} per beat, two sentences for each new one and one for each "
+                "recalled one, each with its own picture"
             )
     return errors

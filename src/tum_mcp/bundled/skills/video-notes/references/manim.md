@@ -67,7 +67,9 @@ beginning because the whole beat mentions it eventually.
 | `self.asset(name)` | An SVG from `videos/assets/`. |
 
 Every render traces what each beat shows after every animation and times it against the
-sentences. It reports `symbols.introduced` (a declared symbol on screen and not named
+sentences. It reports `cue.static` (a sentence of a working beat during which nothing on
+screen changes or is pointed at: show each step, highlight or name while its sentence is
+spoken), `symbols.introduced` (a declared symbol on screen and not named
 by the end of the sentence that first shows it), `cue.late` and `cue.unshown` (an item
 with a `cue` not on screen by the end of that sentence), `working.board` (a worked line
 of the source not shown as a board step in its beat), `visual.formula_static` (a formula

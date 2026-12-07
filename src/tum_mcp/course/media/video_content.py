@@ -500,10 +500,22 @@ def _coverage(unit: Unit, storyboard: Storyboard, objectives: set[str]) -> list[
     return errors
 
 
-# Why a part may stay on the page instead of in a video of the series: it repeats an example
-# a video teaches, it is a proof or a table to read at one's own pace, or a list or reference
-# to look up. Anything else that a unit teaches belongs to a part of its series.
+# Why a part may stay on the page instead of in a video of the series, by what the part is:
+# a worked part that repeats one a video teaches, a proof to read at one's own pace, a table,
+# listing or formula to look up. Anything else a unit teaches belongs to a part of its
+# series. A lab author sent a whole lecture's blocks to the page as "reference:".
 PAGE_REASONS = ("repeat:", "proof:", "table:", "list:", "reference:")
+PAGE_KINDS = {
+    "derivation": ("proof:", "repeat:"),
+    "example": ("repeat:",),
+    "walkthrough": ("repeat:",),
+    "table": ("table:", "reference:"),
+    "grid": ("table:", "reference:"),
+    "code": ("reference:",),
+    "files": ("reference:",),
+    "formula": ("reference:",),
+    "text": ("list:",),
+}
 
 
 def series_errors(
@@ -546,14 +558,21 @@ def series_errors(
             )
             continue
         if item.part is None:
+            kind = (
+                unit.blocks[index].kind
+                if unit is not None and 0 <= index < len(unit.blocks)
+                else None
+            )
+            allowed = PAGE_KINDS.get(kind, ()) if unit is not None else PAGE_REASONS
             if item.locator.kind in {"block", "objective"} and not item.reason.lower().startswith(
-                PAGE_REASONS
+                allowed or ("\0",)
             ):
+                fits = ", ".join(f"'{reason}'" for reason in allowed) or "none"
                 errors.append(
-                    f"series.left {where}: teach it here, give `part`, the video of this "
+                    f"series.left {where}: teach it here or give `part`, the video of this "
                     "unit's series that teaches it (select the unit with more `parts` when "
-                    "one video cannot), or say why the page serves it better, starting "
-                    "'repeat:', 'proof:', 'table:', 'list:' or 'reference:'"
+                    f"one video cannot); page reasons that fit a {kind or item.locator.kind}: "
+                    f"{fits}"
                 )
             continue
         if item.part == storyboard.part or item.part > parts:

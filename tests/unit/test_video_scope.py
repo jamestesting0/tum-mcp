@@ -4,6 +4,8 @@ The 5 December 2026 course videos passed every check while showing a new formula
 7 s, naming no symbol and replacing each line with the next. These tests pin the checks
 that would have refused them."""
 
+from pathlib import Path
+
 import pytest
 
 from tum_mcp.course.media import outline
@@ -654,3 +656,36 @@ def test_mathematics_typed_as_label_text_must_be_a_math_item() -> None:
     assert len(errors) == 1 and "β₀₀" in errors[0] and "q₁" in errors[0]
     assert "Alice measures" not in errors[0]
     assert not [e for e in screen_errors(story.beats(), 1) if e.startswith("screen.notation")]
+
+
+def test_a_working_sentence_said_over_a_still_screen_is_reported() -> None:
+    data = board([STAGES]).model_dump(mode="json")
+    data["chapters"][0]["beats"][2]["narration"] = [SENTENCE, SENTENCE]
+    story = ExerciseStoryboard.model_validate(data)
+    timing = timed(story, sentences=2)
+    first = (during(timing, "b03", 1, 0.5), during(timing, "b03", 1, 1.5))
+    second = (during(timing, "b03", 2, 0.5), during(timing, "b03", 2, 1.5))
+
+    def static(plays: list) -> list[str]:
+        trace = [record("b03", plays=plays)]
+        return [i["detail"] for i in teaching_issues(story, timing, trace)[0]
+                if i["rule"] == "cue.static"]  # fmt: skip
+
+    assert static([first]) and "sentence(s) 2" in static([first])[0]
+    assert not static([first, second])
+
+
+def test_page_reasons_fit_the_kind_of_part_they_excuse() -> None:
+    from tum_mcp.course.content.study import StudyContent
+    from tum_mcp.course.media.video_content import Storyboard, series_errors
+
+    fixture = Path(__file__).parents[1] / "fixtures/course_app/content.json"
+    study = StudyContent.model_validate_json(fixture.read_bytes())
+    unit = next(item for item in study.units if item.key == "bfs")
+    text = next(i for i, b in enumerate(unit.blocks) if b.kind == "text")
+    left = [{"locator": {"kind": "block", "ref": f"blocks[{text}]", "fingerprint": "0" * 64},
+             "reason": "reference: the explanation is on the Study page"}]  # fmt: skip
+    data = lesson([("overview", ["Where next?"]), ("recap", ["Layers."])], [])
+    data = data.model_dump(mode="json") | {"left_to_page": left, "unit": "bfs"}
+    errors, _ = series_errors(Storyboard.model_validate(data), 1, {}, unit)
+    assert errors and "fit a text: 'list:'" in errors[0]

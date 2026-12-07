@@ -824,7 +824,8 @@ draft storyboard with one chapter per source section, one mechanism beat for eac
 section that holds a derivation, with that section's other parts already located in
 `left_to_page`, and a beat per block elsewhere. The author either moves a part on the
 page into a beat, names the part of the unit's series that teaches it, or keeps it on the
-page with a reason starting `repeat:`, `proof:`, `table:`, `list:` or `reference:`. It
+page with a reason that fits the part (`repeat:` or `proof:` for a derivation, `table:` for a
+table, `reference:` for code or a formula to look up, `list:` for a text list). It
 also seeds a `symbols` table from the source's symbol meanings and a `concepts` table:
 the unit's own definitions as new, and earlier definitions and common mathematical terms
 the source uses as recalled. The checks refuse text still marked `Write:`, survey pacing
@@ -833,7 +834,7 @@ line, an exercise part that spends less than half its time on working, the same 
 sentence in more than two beats), formulas without declared symbols, one spelling with
 two meanings in a chapter, a course or mathematical term said but not declared, a concept
 said before the beat that teaches or recalls it, a new concept given one sentence or
-sharing its beat with another, and a part left to the page that no part of the series
+sharing its beat with another, more than three concepts made known in one beat, and a part left to the page that no part of the series
 teaches. Storyboards written before these rules have no `rules` field; they keep the
 earlier checks, pace and 40 pt formulas so they rebuild unchanged. `schema --example` prints each
 beat kind with its rule. The tool rejects storyboards whose sources changed. It
@@ -850,7 +851,8 @@ storyboards reject arithmetic typed as plain labels; tables use the `self.grid`
 helper. The renderer colours every declared symbol; `self.name` writes a symbol's
 meaning beside it, `self.legend` keeps a list on screen and `self.board` keeps worked
 lines while the next one is added. The render traces the screen after every animation
-and times it against the sentences. It fails when a symbol is on screen and not named by
+and times it against the sentences. It fails when a sentence of a working beat is spoken
+over a screen where nothing changes or is pointed at, a symbol is on screen and not named by
 the end of the sentence that shows it, an item is not on screen by the end of the sentence
 that says it, a worked line is not a board step, a new formula is not pointed at, a line
 is replaced instead of carried, content fills under 30 % of the frame, a new formula is

@@ -135,6 +135,27 @@ def teaching_issues(
                 )
         if record["kind"] not in FOCUS:
             continue
+        # Temporal contiguity, sentence by sentence: a lab video said "the denominator squares
+        # to eight" over a finished formula. Each sentence of a working beat shows its step,
+        # or points at it, while it is spoken.
+        plays = record.get("plays")
+        if plays is not None and timing is not None and record["math"]:
+            still = [
+                str(number)
+                for number, cue in enumerate(timing.cues, 1)
+                if not any(a < cue.end - SLACK and b > cue.start + SLACK for a, b in plays)
+            ]
+            if still:
+                issues.append(
+                    _issue(
+                        record,
+                        "cue.static",
+                        f"nothing on screen changes or is pointed at during sentence(s) "
+                        f"{', '.join(still)}; show what each sentence says while it is said "
+                        "(self.cue with a step, a highlight or a name)",
+                        waived,
+                    )
+                )
         introduced = record.get("introduced", {})
         static = sorted(set(introduced) - set(record.get("acted", ())))
         if static:

@@ -83,7 +83,7 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    A screen of label text is a slide, not an explanation. `render PROJECT STEM
    --draft` lints, renders, mixes, checks and writes contact sheets.
 7. **Repair.** Fix every reported issue (`visual.text_only`, `visual.no_thread`,
-   `symbols.introduced`, `cue.late`, `cue.unshown`, `working.board`,
+   `symbols.introduced`, `cue.static`, `cue.late`, `cue.unshown`, `working.board`,
    `visual.formula_static`, `visual.replaced_working`, layout, pace) and what the entry/middle/exit sheets show, then render again. Repeat
    until the sheets pass the six visual criteria; a defect you can see is yours to
    fix in this request, not a note for the student.

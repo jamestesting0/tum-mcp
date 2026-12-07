@@ -33,9 +33,12 @@ video numbers and never renumbers.
   series of videos, one mechanism each, rather than one fast survey: select it with
   `"parts": N` and `plan` gives each part its own stem (part 1 keeps the unit's). A block
   or objective a part leaves to the page names the part that teaches it (`"part": 2`), or
-  says why the page serves it better, starting `repeat:` (an example a video already
-  teaches), `proof:`, `table:`, `list:` or `reference:`; `storyboard check` refuses any
-  other reason (`series.left`) and a part that does not present what another part sends it
+  says why the page serves it better with a reason that fits what it is: `repeat:` for a
+  derivation, example or walkthrough a video already teaches, `proof:` for a derivation
+  to read at one's own pace, `table:` or `reference:` for a table, `reference:` for code
+  or a formula to look up, `list:` for a text list. Explanations, definitions, diagrams,
+  figures and objectives go to a part of the series. `storyboard check` refuses any other
+  reason (`series.left`) and a part that does not present what another part sends it
   (`series.uncovered`). It also refuses survey pacing: a new formula line faster than one
   per 10 s in a chapter, a derivation given under 7 s per worked line, an exercise part
   whose working takes less than half its time, and the same intent sentence in more than
@@ -60,8 +63,10 @@ video numbers and never renumbers.
   A concept the video does not need is said in plain words instead. `storyboard check`
   refuses a course-defined term or common mathematical term the narration says but
   `concepts` does not list (`concepts.undeclared`), a concept said before its beat
-  (`concepts.early`), a new concept given one sentence (`concepts.thin`) and two new
-  concepts in one beat (`concepts.dense`). A diagram convention of the video's own (a
+  (`concepts.early`), a new concept given one sentence (`concepts.thin`), two new
+  concepts in one beat (`concepts.dense`), and a beat that makes more than three concepts
+  known or gives them fewer sentences than two per new one and one per recalled one
+  (`concepts.crowded`). A diagram convention of the video's own (a
   "branch", a "junction") is a concept too: show what it stands for before using it.
 - **R4 Temporal contiguity.** A visual change happens in the beat whose narration
   names it. The beat timing enforces this; keep each beat to one idea.

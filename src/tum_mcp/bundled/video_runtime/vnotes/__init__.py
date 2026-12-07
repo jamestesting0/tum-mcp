@@ -354,6 +354,8 @@ class NotesScene(Scene):
             "introduced": {},
             "acted": set(),
             "steps": [],
+            # When each animation ran, to tell which sentences show something.
+            "plays": [],
             "keys": None,
             "gone": [],
             "start": None,
@@ -649,9 +651,12 @@ class NotesScene(Scene):
         return round(self.time + self.chapter_start, 3)
 
     def play(self, *animations: Any, **kwargs: Any) -> None:
+        started = self._now()
         if self.record is not None:
             self._watch(animations)
         super().play(*animations, **kwargs)
+        if self.record is not None:
+            self.record["plays"].append([started, self._now()])
         # Observe after every animation, so the trace knows during which sentence each
         # formula, symbol and name appeared.
         self._observe()
