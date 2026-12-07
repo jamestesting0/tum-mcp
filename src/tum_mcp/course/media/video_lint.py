@@ -241,6 +241,24 @@ def lint(
                         errors.append(f"key {where(node)}: step(why=...) needs a label or math key")
                     else:
                         used.add(why)
+            # Text set at fixed coordinates lands on whatever is drawn there: a lab author put
+            # every legend at [4.25, -0.83, 0], on the Bloch sphere. self.place finds free space.
+            if (
+                name in {"move_to", "shift"}
+                and storyboard.rules >= 2
+                and isinstance(owner, ast.Call)
+                and isinstance(owner.func, ast.Attribute)
+                and isinstance(owner.func.value, ast.Name)
+                and owner.func.value.id == "self"
+                and owner.func.attr in {"legend", "label", "number"}
+                and node.args
+                and isinstance(node.args[0], ast.List | ast.Tuple)
+            ):
+                errors.append(
+                    f"layout {where(node)}: self.{owner.func.attr}(...).{name}([...]) sets text at "
+                    "fixed coordinates, where a drawing may be; use self.place(item, near=target) "
+                    "or self.place(item, region=...) to put it in free space"
+                )
             if is_self and name == "grid":
                 rows = node.args[0] if node.args else None
                 cells = (

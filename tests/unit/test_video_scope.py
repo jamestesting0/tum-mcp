@@ -876,3 +876,16 @@ def test_a_concept_no_lesson_teaches_is_taught_not_recalled() -> None:
     defined = lesson([("overview", ["What stretches?"]), ("mechanism", said),
                       ("recap", ["Stretched."])], [eigen])  # fmt: skip
     assert concept_errors(defined, ["Eigenvalue"]) == []
+
+
+def test_text_at_fixed_coordinates_is_refused_before_rendering() -> None:
+    # A lab author placed eight legends at [4.25, -0.83, 0], where the Bloch sphere was.
+    story = board([STAGES])
+    beats = "".join(
+        f"        with self.beat('{b.key}'):\n            pass\n" for b in story.beats()
+    )
+    head = "from vnotes import NotesScene\nclass C01(NotesScene):\n    def construct(self):\n"
+    fixed = head + beats + "        key = self.label('m3-0').move_to([4.25, -0.83, 0])\n"
+    assert any("fixed coordinates" in e for e in lint(fixed, story).errors)
+    placed = head + beats + "        key = self.place(self.label('m3-0'), region='left')\n"
+    assert not any("fixed coordinates" in e for e in lint(placed, story).errors)
