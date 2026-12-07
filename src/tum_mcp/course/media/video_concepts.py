@@ -34,7 +34,8 @@ LEXICON = (
     "joint-probability marginal likelihood posterior prior gradient partial-derivative "
     "Jacobian Hessian convex admissible heuristic branching-factor invariant isomorphism "
     "homomorphism bijection injective surjective qubit ket bra basis change-of-basis phase "
-    "operator linearity expected-value expectation"
+    "operator linearity expected-value expectation Taylor-series power-series series-expansion "
+    "matrix-exponential factorial"
 ).split()
 # Concepts one beat may make known, new and recalled together.
 MAX_CONCEPTS = 3
