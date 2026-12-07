@@ -889,3 +889,16 @@ def test_text_at_fixed_coordinates_is_refused_before_rendering() -> None:
     assert any("fixed coordinates" in e for e in lint(fixed, story).errors)
     placed = head + beats + "        key = self.place(self.label('m3-0'), region='left')\n"
     assert not any("fixed coordinates" in e for e in lint(placed, story).errors)
+
+
+def test_a_review_names_the_published_run_or_a_draft_with_the_same_content() -> None:
+    from tum_mcp.course.media.video_project import _check_review
+    from tum_mcp.errors import CampusError
+
+    body = "A fresh reviewer checked every sentence against its frame and found nothing missing."
+    review = f"## Pause test\n\n{body}\n\n## First-time viewer\n\n{body}\n\nReviewed r-0000draft."
+    _check_review(review, "r-00final", ("r-0000draft",))  # a draft run with the same content
+    with pytest.raises(CampusError, match="must name the run"):
+        _check_review(review, "r-00final", ())  # the draft was a different video
+    with pytest.raises(CampusError, match="Pause test"):
+        _check_review("## Pause test\n\nok\n\nr-00final", "r-00final")  # a heading alone

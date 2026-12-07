@@ -260,7 +260,8 @@ def test_real_render_mixes_checks_and_publishes(
     }  # fmt: skip
     assert "- S1: Which node joins the frontier next" in (folder / "items.md").read_text()
     review.write_text(
-        f"Synthetic narration; every beat traced. Run {final['run']}.\n\n## Pause test\n\n"
+        # The pause test ran on the draft run, whose content the final run renders again.
+        f"Synthetic narration; every beat traced. Run {draft['run']}.\n\n## Pause test\n\n"
         "A fresh reviewer read both sheets: the rule is written as its sentence ends and the "
         "code is on screen when the queue is named. Nothing needed changing.\n",
         encoding="utf-8",

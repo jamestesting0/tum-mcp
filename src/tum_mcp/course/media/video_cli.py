@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -236,7 +237,9 @@ def render(
     project: Path,
     video: str,
     final: Annotated[bool, typer.Option("--final/--draft", help="Render quality.")] = False,
-    jobs: Annotated[int, typer.Option(min=1, max=8, help="Parallel chapter renders.")] = 2,
+    jobs: Annotated[
+        int, typer.Option(min=1, max=8, help="Parallel chapter renders (default: cores, max 6).")
+    ] = min(6, max(2, (os.cpu_count() or 2) - 2)),
     max_minutes: Annotated[
         float | None, typer.Option(min=1, help="Stop at a chapter boundary after this time.")
     ] = None,

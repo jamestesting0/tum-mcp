@@ -587,7 +587,7 @@ REVIEW_SECTIONS = {
 }
 
 
-def _check_review(text: str, run: str) -> None:
+def _check_review(text: str, run: str, same: tuple[str, ...] = ()) -> None:
     """A current-rules teaching review records both fresh reviews with their findings, for
     the run being published. Headings alone, or a review of another run, do not count."""
     sections: dict[str, str] = {}
@@ -605,11 +605,27 @@ def _check_review(text: str, run: str) -> None:
                 Code.ACTION_REQUIRED,
                 f"Add a '{name.capitalize()}' section to the teaching review: {how}.",
             )
-    if run not in text:
+    if not any(name in text for name in (run, *same)):
         raise CampusError(
             Code.ACTION_REQUIRED,
-            f"The teaching review must name the run it reviewed ({run}); review this run.",
+            f"The teaching review must name the run it reviewed: {run}, or a draft run with the "
+            "same storyboard, scenes, timing and voice; review one of them.",
         )
+
+
+def _same_content_runs(root: Path, stem: str, run: str) -> tuple[str, ...]:
+    """Runs whose content matches `run` and differ only in quality: a pause test on such a
+    draft run reviewed the same video, so the author iterates at draft speed and renders final
+    once (a lab author rendered 18 final runs for three videos, 54 of its 80 minutes)."""
+    folder = _run_folder(root, stem, run)
+    target = (_pending(folder) or {}).get("inputs") or {}
+    wanted = {k: v for k, v in target.items() if k != "quality"}
+    matches = []
+    for other in work(root, stem, "runs").glob("r-*"):
+        inputs = (_pending(other) or {}).get("inputs") or {}
+        if other.name != run and {k: v for k, v in inputs.items() if k != "quality"} == wanted:
+            matches.append(other.name)
+    return tuple(matches)
 
 
 def timing_digest(timing: Timing) -> str:
@@ -1267,7 +1283,7 @@ def publish(
     if not review.strip() or len(review) > 256 * 1024:
         raise CampusError(Code.INVALID_RESPONSE, "The teaching review must be 1 byte to 256 KiB.")
     if storyboard.rules >= 2:
-        _check_review(review.decode("utf-8", "replace"), run)
+        _check_review(review.decode("utf-8", "replace"), run, _same_content_runs(root, stem, run))
     with locked(root):
         folder = _run_folder(root, stem, run)
         if folder.is_dir() and not _idle(folder):

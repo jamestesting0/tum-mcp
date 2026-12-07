@@ -46,7 +46,10 @@ teaching review is not proof that students learn.
 
 The most common loss in lab videos: a sentence names an operation (square the magnitudes,
 apply the adjoint, keep one component) while the screen shows only its input or its result.
-After the final render, run `video-notes pause-packet PROJECT STEM --run RUN`: it writes one
+Work at draft speed: render `--draft`, run `video-notes pause-packet PROJECT STEM --run RUN`
+on the draft run, fix, and repeat; render `--final` once, when the draft passes. A final run
+costs about five draft runs (a lab author rendered final 18 times for three videos, two thirds
+of its time). The pause packet writes one
 sheet per working beat with a frame as each sentence ends, the sentences and a brief. Give the
 folder to a fresh agent with that brief: in Claude Code the Agent tool, in Codex
 `spawn_agent`, with nothing but the folder and the brief. You made the video, so you see the
@@ -54,8 +57,9 @@ steps you meant to show; a review you write yourself does not count. A lab serie
 its own author lost four and five steps per video; one reviewed fresh lost one or two. Show every operation it cannot see on
 screen while its sentence is spoken, render again, and record the result under a
 `## Pause test` heading in the teaching review, saying what was checked and changed, and
-name the run id you reviewed; `publish` refuses a current-rules video whose review lacks
-either section's findings or the run being published.
+name the run id you reviewed: the final run, or the draft run with the same storyboard,
+scenes, timing and voice. `publish` refuses a current-rules video whose review lacks either
+section's findings or names neither.
 
 ## Perception and source review
 
