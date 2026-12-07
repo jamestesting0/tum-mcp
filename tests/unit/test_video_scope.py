@@ -704,3 +704,22 @@ def test_a_university_concept_cannot_be_assumed() -> None:
                     ("recap", ["Measured."])], concepts)  # fmt: skip
     errors = concept_errors(story, ["Measurement operators"])
     assert [e.split(" ", 1)[0] for e in errors] == ["concepts.assumed"] * 2
+
+
+def test_a_video_asks_the_viewer_to_work_out_a_step_before_showing_it() -> None:
+    # Across the vq6 and vq7 lab videos no beat ever asked the viewer anything.
+    from tum_mcp.course.media.video_teaching import predict_errors
+
+    data = board([STAGES]).model_dump(mode="json")
+    assert rules(predict_errors(ExerciseStoryboard.model_validate(data))) == {"predict.missing"}
+    beats = data["chapters"][0]["beats"]
+    beats[2].update(predict=True, pause_s=4)  # the first work beat asks; the next shows
+    assert predict_errors(ExerciseStoryboard.model_validate(data)) == []
+    beats[2]["predict"] = False
+    beats[3].update(predict=True, pause_s=4)
+    # The beat after b04 presents another part, so nothing shows the asked step.
+    beats[4]["locators"] = [{"kind": "statement", "ref": "statement[0]", "fingerprint": "c" * 64}]
+    assert rules(predict_errors(ExerciseStoryboard.model_validate(data))) == {"predict.reveal"}
+    beats[3]["pause_s"] = 1
+    with pytest.raises(ValueError, match="predict beat"):
+        ExerciseStoryboard.model_validate(data)

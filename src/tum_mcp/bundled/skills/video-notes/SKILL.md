@@ -58,7 +58,9 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    keep a beat per block), and seeds `symbols` and `concepts` from the
    source; write each symbol's meaning in plain words, and give each concept its kind
    (new, recall, assumed) and the beat that teaches or recalls it with a picture before
-   the narration says it. Each math item in a working beat names its `cue` sentence. The
+   the narration says it. Each math item in a working beat names its `cue` sentence. At
+   least one beat asks the viewer to work out a step the video has just made doable
+   (`"predict": true`, a 3-10 s pause) before the next beat shows it. The
    check refuses survey pacing, undeclared or doubled symbols, concepts said before they
    are taught, and parts left to the page that no part of the series teaches. For lessons, name sections and their
    knowledge points, then an overview, sustained explanation and closing synthesis.

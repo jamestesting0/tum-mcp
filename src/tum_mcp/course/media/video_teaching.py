@@ -116,6 +116,37 @@ def cue_errors(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -> li
     return errors
 
 
+def predict_errors(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -> list[str]:
+    """Under the current rules a video asks the viewer to work out at least one step before it
+    shows it (generation and retrieval: predicting, then seeing the answer, is remembered
+    better than watching), and the next beat shows that step."""
+    from tum_mcp.course.media.speech import unwritten
+
+    if board.rules < 2 or unwritten(board.model_dump(mode="json")):
+        return []  # Judged once the outline's placeholders are written.
+    beats = board.beats()
+    asks = [index for index, beat in enumerate(beats) if beat.predict]
+    if not asks:
+        return [
+            "predict.missing: ask the viewer to work out one step before you show it: the "
+            'next line, the other branch or the term like the one just shown. Set "predict": '
+            "true on the beat whose last sentence asks, with pause_s 3-10 while the givens stay "
+            "on screen; the next beat shows the step"
+        ]
+    errors = []
+    for index in asks:
+        ask, reveal = beats[index], beats[index + 1] if index + 1 < len(beats) else None
+        shared = reveal is not None and {(loc.kind, loc.ref) for loc in ask.locators} & {
+            (loc.kind, loc.ref) for loc in reveal.locators
+        }
+        if reveal is None or reveal.kind not in WORKING_KINDS or not shared:
+            errors.append(
+                f"predict.reveal {ask.key}: the next beat shows the asked step, so it is a "
+                "working beat presenting the same part"
+            )
+    return errors
+
+
 def symbol_errors(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -> list[str]:
     """A video whose formulas use symbols declares them, each spelling means one thing in a
     chapter, and every declared symbol actually appears in its chapters. The first rules had
@@ -205,7 +236,12 @@ def undeclared(
 
 def lesson_errors(board: Storyboard) -> list[str]:
     beats = board.beats()
-    errors = screen_errors(beats, board.rules) + symbol_errors(board) + cue_errors(board)
+    errors = (
+        screen_errors(beats, board.rules)
+        + symbol_errors(board)
+        + cue_errors(board)
+        + predict_errors(board)
+    )
     if beats[0].kind != "overview":
         errors.append("lesson.overview: open with the learning question and section map")
     if beats[-1].kind != "recap":
@@ -223,7 +259,12 @@ def lesson_errors(board: Storyboard) -> list[str]:
 
 def pattern_errors(board: PatternStoryboard, pattern: Pattern | None = None) -> list[str]:
     beats = board.beats()
-    errors = screen_errors(beats, board.rules) + symbol_errors(board) + cue_errors(board)
+    errors = (
+        screen_errors(beats, board.rules)
+        + symbol_errors(board)
+        + cue_errors(board)
+        + predict_errors(board)
+    )
     if beats[0].kind != "cue":
         errors.append("pattern.cue: open with when the pattern applies, from its cues")
     if beats[-1].kind != "recap":
@@ -271,7 +312,12 @@ def pattern_errors(board: PatternStoryboard, pattern: Pattern | None = None) -> 
 
 
 def exercise_errors(board: ExerciseStoryboard) -> list[str]:
-    errors = screen_errors(board.beats(), board.rules) + symbol_errors(board) + cue_errors(board)
+    errors = (
+        screen_errors(board.beats(), board.rules)
+        + symbol_errors(board)
+        + cue_errors(board)
+        + predict_errors(board)
+    )
     if board.beats()[0].kind != "setup":
         errors.append("exercise.setup: establish the actual problem before solving it")
     groups = groupby(board.chapters, key=lambda chapter: chapter.answer)

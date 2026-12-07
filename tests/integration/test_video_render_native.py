@@ -35,8 +35,8 @@ class C01(NotesScene):
             names = self.legend("u", "v").to_edge(RIGHT, buff=0.8)
             self.play(Write(formula), FadeIn(names),
                       node.animate.set_fill(self.color("active"), opacity=1),
-                      label.animate.set_color(self.color("active_ink")), run_time=b.share(0.4))
-            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))
+                      label.animate.set_color(self.color("active_ink")), run_time=b.share(0.25))
+            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.2))
 
 
 class C02(NotesScene):
@@ -47,6 +47,8 @@ class C02(NotesScene):
             assert code[1].get_center()[1] < code[0].get_center()[1]
             self.play(FadeIn(code), run_time=b.share(0.37))
             self.play(Indicate(code[3]), run_time=b.share(0.21))
+        with self.beat("b04"):
+            pass
 """
 
 pytestmark = pytest.mark.skipif(
@@ -152,6 +154,9 @@ def course(tmp_path: Path, scene: str) -> Path:
                         "narration": ["Every neighbour joins the frontier before we go deeper."],
                         "intent": "Show the rule.",
                         "locators": [locator(code_block)],
+                        # The viewer predicts which node the queue gives next; b03 shows it.
+                        "predict": True,
+                        "pause_s": 3,
                         "on_screen": [
                             {"key": "rule", "kind": "math", "typst": "d(v) = d(u) + 1", "cue": 1}
                         ],
@@ -164,9 +169,11 @@ def course(tmp_path: Path, scene: str) -> Path:
                 "beats": [
                     {
                         "key": "b03",
-                        "kind": "recap",
+                        "kind": "mechanism",
+                        "point": "The queue gives the oldest node",
                         "narration": ["The queue keeps the frontier in order."],
                         "intent": "Show code.",
+                        "layout_waiver": "Plumbing fixture: four short lines of code.",
                         "locators": [locator(code_block)],
                         "on_screen": [
                             {
@@ -179,7 +186,14 @@ def course(tmp_path: Path, scene: str) -> Path:
                                 ),
                             }
                         ],
-                    }
+                    },
+                    {
+                        "key": "b04",
+                        "kind": "recap",
+                        "narration": ["So the oldest node always comes out first."],
+                        "intent": "Close on the order rule.",
+                        "locators": [locator(code_block)],
+                    },
                 ],
             },
         ],
@@ -327,7 +341,7 @@ def test_labels_wrap_at_measured_width_without_shrinking_the_type(
     project.timing(root, STEM, profile="tone", silent=False)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert result["ok"], result
-    assert not result["layout"]
+    assert not [i for i in result["layout"] if not i["rule"].endswith(".waived")]
 
 
 SLIDES = """from manim import *
@@ -351,6 +365,8 @@ class C02(NotesScene):
     def construct(self):
         with self.beat("b04") as b:
             self.play(FadeIn(self.code("trace")), run_time=b.share(0.3))
+        with self.beat("b05"):
+            pass
 """
 
 
@@ -376,6 +392,7 @@ def slides(tmp_path: Path, body: str) -> Path:
         }
     )
     second["beats"][0]["key"] = "b04"
+    second["beats"][1]["key"] = "b05"
     path.write_text(json.dumps(board), encoding="utf-8")
     for item in project.narration(root, STEM, "tone"):
         target = root / item["file"]
@@ -422,7 +439,7 @@ def test_real_probe_reports_overlap_and_overrun(installed: Path, tmp_path: Path)
             '            self.add(self.math("rule").move_to(node))',
         )
         .replace('formula = self.math("rule").to_edge(UP, buff=1)', "formula = Dot()")
-        .replace('self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))', "pass")
+        .replace('self.name(formula, "d", direction=RIGHT, run_time=b.share(0.2))', "pass")
     )
     root = course(tmp_path, overlap)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
@@ -504,7 +521,7 @@ def test_named_symbols_and_a_board_pass_where_a_bare_formula_is_reported(
     assert result["teaching"]["symbols_named_first"] == 3
     assert result["teaching"]["formula_beats_pointed"] == 1
     shutil.rmtree(tmp_path / "course")
-    bare = SCENE.replace('self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))', "pass")
+    bare = SCENE.replace('self.name(formula, "d", direction=RIGHT, run_time=b.share(0.2))', "pass")
     bare = bare.replace(
         'node = Circle(radius=2.1, color=self.color("accent")).shift(DOWN * 0.9 + LEFT * 2.5)',
         'node = Square(side_length=4.2, color=self.color("accent")).shift(DOWN * 0.9)',
@@ -535,7 +552,7 @@ def test_a_latex_styled_board_renders_and_traces_its_symbols(
     legend = '            names = self.legend("u", "v").to_edge(RIGHT, buff=0.8)\n'
     scene = scene.replace(legend, "")
     scene = scene.replace(
-        '            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))\n', ""
+        '            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.2))\n', ""
     )
     root = course(tmp_path, scene)
     (root / "videos/style.json").write_text(json.dumps({"math": "latex"}), encoding="utf-8")
@@ -608,7 +625,7 @@ def test_a_storyboard_from_before_the_current_rules_rebuilds_unchanged(
     # A project made before named symbols and visible working: no `rules`, no symbols, a
     # bare formula at the old 40 pt default. It must still render, with no new findings.
     scene = SCENE.replace(
-        'self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))',
+        'self.name(formula, "d", direction=RIGHT, run_time=b.share(0.2))',
         "assert formula.vnotes_font == 40",
     )
     root = course(tmp_path, scene)
@@ -629,7 +646,7 @@ def test_a_storyboard_from_before_the_current_rules_rebuilds_unchanged(
 def test_a_copied_formula_is_traced_as_the_item_it_copies(installed: Path, tmp_path: Path) -> None:
     # Only the original's glyphs were registered, so a displayed copy escaped the checks.
     scene = SCENE.replace("Write(formula), ", "FadeIn(formula.copy()), ").replace(
-        'self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))', "pass"
+        'self.name(formula, "d", direction=RIGHT, run_time=b.share(0.2))', "pass"
     )
     root = course(tmp_path, scene)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)

@@ -280,11 +280,16 @@ class Beat(Frozen):
     question: Key | None = None
     intent: Prose
     layout_waiver: Annotated[str, Field(min_length=10, max_length=300)] | None = None
+    # The viewer works out this step before it is shown: the last sentence asks, the screen
+    # holds the givens for `pause_s` (3-10 s), and the next beat shows the step.
+    predict: bool = False
 
     @model_validator(mode="after")
     def timing(self) -> "Beat":
         if not self.narration and self.pause_s < 0.5:
             raise ValueError("A beat without narration needs an intentional pause of 0.5 s+.")
+        if self.predict and (not self.narration or self.pause_s < 3):
+            raise ValueError("A predict beat asks in its narration and pauses 3-10 s.")
         if self.kind == "question":
             if self.question is None or self.pause_s < 2:
                 raise ValueError("Question beats name an existing question and pause 2-10 s.")
@@ -708,11 +713,16 @@ class ExerciseBeat(Frozen):
     locators: tuple[ExerciseLocator, ...] = Field(min_length=1, max_length=20)
     intent: Prose
     layout_waiver: Annotated[str, Field(min_length=10, max_length=300)] | None = None
+    # The viewer works out this step before it is shown: the last sentence asks, the screen
+    # holds the givens for `pause_s` (3-10 s), and the next beat shows the step.
+    predict: bool = False
 
     @model_validator(mode="after")
     def timing(self) -> "ExerciseBeat":
         if not self.narration and self.pause_s < 0.5:
             raise ValueError("A beat without narration needs an intentional pause of 0.5 s+.")
+        if self.predict and (not self.narration or self.pause_s < 3):
+            raise ValueError("A predict beat asks in its narration and pauses 3-10 s.")
         return self
 
 
@@ -812,11 +822,16 @@ class PatternBeat(Frozen):
     locators: tuple[Locator, ...] = Field(min_length=1, max_length=20)
     intent: Prose
     layout_waiver: Annotated[str, Field(min_length=10, max_length=300)] | None = None
+    # The viewer works out this step before it is shown: the last sentence asks, the screen
+    # holds the givens for `pause_s` (3-10 s), and the next beat shows the step.
+    predict: bool = False
 
     @model_validator(mode="after")
     def timing(self) -> "PatternBeat":
         if not self.narration and self.pause_s < 0.5:
             raise ValueError("A beat without narration needs an intentional pause of 0.5 s+.")
+        if self.predict and (not self.narration or self.pause_s < 3):
+            raise ValueError("A predict beat asks in its narration and pauses 3-10 s.")
         return self
 
 

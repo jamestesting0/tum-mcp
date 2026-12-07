@@ -93,9 +93,17 @@ video numbers and never renumbers.
   title labels the player's seek bar and chapter list: name what the section does
   in a few words ("Bayes' rule on the test result", not "Part 2"), so a student
   can find it again.
-- **R9 Optional retrieval.** A `question` beat may reuse an existing practice question
-  when it helps this explanation. Show its givens and answer from prepared feedback.
-  No quota, invented question or mandatory prediction/pause.
+- **R9 Predict, then see.** Watching a correct step feels like understanding; working it
+  out first is what a viewer remembers (generation and retrieval effects; questions inside
+  a video also keep attention). Every video asks the viewer to work out at least one step
+  before showing it: after the video has shown how a step works, the beat whose last
+  sentence asks for the next one ("Before I write it: what does H do to one?") sets
+  `"predict": true` and `pause_s` 3 to 10 while the givens stay on screen, and the next
+  working beat, presenting the same part, shows the step. Ask for a step the video has
+  just made doable (the analogous term, the other branch, the next line), never for a new
+  idea. `storyboard check` refuses a video without one (`predict.missing`) and an ask that
+  the next beat does not answer (`predict.reveal`). A `question` beat may also reuse an
+  existing practice question; show its givens and answer from prepared feedback.
 - **R10 Rediscoverable steps.** Say why the next step helps and what makes it valid.
   Equation steps transform with matching parts; kept terms stay where they are.
 - **R11 Fidelity.** Edge and inequality directions, order, units, signs, monotonicity
