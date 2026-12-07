@@ -514,8 +514,10 @@ def _coverage(unit: Unit, storyboard: Storyboard, objectives: set[str]) -> list[
     return errors
 
 
-# The longest lesson video, in planned seconds; a longer unit becomes a series.
+# The longest lesson video, in planned seconds, and the most new concepts it teaches; a unit
+# with more becomes a series.
 MAX_LESSON_SECONDS = 720
+MAX_NEW_CONCEPTS = 6
 
 # Why a part may stay on the page instead of in a video of the series, by what the part is:
 # a worked part that repeats one a video teaches, a proof to read at one's own pace, a table,
@@ -555,6 +557,15 @@ def series_errors(
             f"series.length: about {seconds / 60:.0f} minutes; keep a video under "
             f"{MAX_LESSON_SECONDS // 60} minutes by making the unit a series (select it with "
             '"parts": N and send later sections to `part` 2, 3, ...)'
+        )
+    new = [concept.term for concept in storyboard.concepts if concept.kind == "new"]
+    if len(new) > MAX_NEW_CONCEPTS:
+        # Shortening the narration met a time limit and made the video harder (lab vq14); the
+        # number of new ideas is what overloads a first-time viewer, and it cannot be cut.
+        errors.append(
+            f"series.load: teaches {len(new)} new concepts ({', '.join(new[:8])}); a video "
+            f"teaches at most {MAX_NEW_CONCEPTS}. Make the unit a series and teach the rest in "
+            "the next part, where these are recalled"
         )
     if storyboard.part > parts:
         errors.append(f"series.part: the plan makes this unit a series of {parts} video(s)")

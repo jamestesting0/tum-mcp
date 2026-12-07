@@ -395,3 +395,21 @@ def test_a_lesson_video_longer_than_twelve_minutes_becomes_a_series(
     )
     errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: None})
     assert any(e.startswith("series.length") for e in errors)
+
+
+def test_a_video_with_more_than_six_new_concepts_becomes_a_series(
+    content: StudyContent,
+) -> None:
+    from tum_mcp.course.media.video_content import Storyboard, series_errors
+
+    board = storyboard(content, rules=2)
+    board["left_to_page"] = [item | {"part": 2} for item in board["left_to_page"]]
+    board["concepts"] = [
+        {"term": f"idea {i}", "meaning": "A new idea", "kind": "new", "beat": "b01"}
+        for i in range(7)
+    ]
+    errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: None})
+    assert any(e.startswith("series.load") for e in errors)
+    board["concepts"] = board["concepts"][:6]
+    errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: None})
+    assert not any(e.startswith("series.load") for e in errors)

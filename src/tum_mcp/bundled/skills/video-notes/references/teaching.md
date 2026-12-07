@@ -32,8 +32,10 @@ video numbers and never renumbers.
   Move a block into a beat only when the mechanism needs it. A long unit becomes a short
   series of videos, one mechanism each, rather than one fast survey: select it with
   `"parts": N` and `plan` gives each part its own stem (part 1 keeps the unit's). A lesson
-  video stays under 12 planned minutes (`series.length`); plan the parts before writing
-  storyboards, from the outline's sections and the concepts each needs. A block
+  video teaches at most six new concepts (`series.load`) and stays under 12 planned minutes
+  (`series.length`); shortening sentences meets the clock but not the load, and made a lab video
+  harder to follow. Plan the parts before writing storyboards: count the new concepts the
+  unit's sections need and split where they pass six. A block
   or objective a part leaves to the page names the part that teaches it (`"part": 2`), or
   says why the page serves it better with a reason that fits what it is: `repeat:` for a
   derivation, example or walkthrough a video already teaches, `proof:` for a derivation
