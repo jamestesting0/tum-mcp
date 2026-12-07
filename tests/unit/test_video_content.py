@@ -359,3 +359,19 @@ def test_a_derivation_in_a_presented_section_is_not_sent_to_the_page(
     assert [e.split(" ", 1)[0] for e in errors] == ["series.derivation"]
     board["chapters"][0]["beats"][0]["locators"].pop()
     assert series_errors(Storyboard.model_validate(board), 1, {}, unit) == ([], [])
+
+
+def test_the_outline_links_a_recalled_concept_to_the_lesson_that_first_uses_it(
+    content: StudyContent,
+) -> None:
+    # Lab authors left 50 recalled concepts without the lesson that teaches them; the outline
+    # now seeds it: a course definition's unit, else the earliest earlier lesson using the term.
+    from tum_mcp.course.media.outline import _concepts
+
+    probability = next(unit for unit in content.units if unit.key == "probability")
+    later = probability.model_copy(update={"key": "bayes-later"})
+    study = content.model_copy(update={"units": (*content.units, later)})
+    seeds = {seed["term"]: seed for seed in _concepts(later, study, "bayes-later")}
+    assert seeds["posterior"]["kind"] == "recall" and seeds["posterior"]["unit"] == "probability"
+    first = {seed["term"]: seed for seed in _concepts(probability, study, "probability")}
+    assert first["posterior"]["kind"] == "new" and "unit" not in first["posterior"]

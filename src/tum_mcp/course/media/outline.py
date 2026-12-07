@@ -179,26 +179,36 @@ def _concepts(item: Item, study: StudyContent | None, unit: str | None = None) -
         else:
             continue
         seen.add(term.casefold())
-        found.append(
-            {
-                "term": term[:150],
-                "kind": kind,
-                "meaning": f"{PLACEHOLDER} in plain words: {info['statement']}"[:150],
-            }
-        )
+        entry: Json = {
+            "term": term[:150],
+            "kind": kind,
+            "meaning": f"{PLACEHOLDER} in plain words: {info['statement']}"[:150],
+        }
+        if kind == "recall":
+            entry["unit"] = str(info["unit"])
+        found.append(entry)
+    # The earliest earlier lesson that uses a common term is the unit a recall links to, so the
+    # author does not look it up; a term no earlier lesson uses starts as new.
+    earlier = [
+        (u.key, json.dumps(u.model_dump(mode="json"), ensure_ascii=False))
+        for u in (study.units if study else ())
+        if u.key in before
+    ]
     for word in LEXICON:
         term = word.replace("-", " ")
-        if any(term.casefold() in s or s in term.casefold() for s in seen):
+        if any(pattern(term).search(s) or pattern(s).search(term) for s in seen):
             continue
         if pattern(term).search(text):
             seen.add(term.casefold())
-            found.append(
-                {
-                    "term": term,
-                    "kind": "recall",
-                    "meaning": f"{PLACEHOLDER} new, recall or assumed? in plain words",
-                }
-            )
+            first = next((key for key, body in earlier if pattern(term).search(body)), None)
+            entry = {
+                "term": term,
+                "kind": "recall" if first else "new",
+                "meaning": f"{PLACEHOLDER} {'recall' if first else 'new'}? in plain words",
+            }
+            if first:
+                entry["unit"] = first
+            found.append(entry)
     return found[:40]
 
 

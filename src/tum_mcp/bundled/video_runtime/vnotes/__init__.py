@@ -10,10 +10,14 @@ from typing import Any
 
 import numpy as np
 from manim import (
+    DL,
     DOWN,
+    DR,
     LEFT,
     RIGHT,
+    UL,
     UP,
+    UR,
     Animation,
     AnimationGroup,
     Create,
@@ -607,15 +611,18 @@ class NotesScene(Scene):
         target = self.part(formula, symbol)
         label = self._typst(_typst_string(info["meaning"]), 28, info["color"])
         self._mark(label, f"name:{symbol}:{len(_context().trace)}", "label", 28)
-        label.next_to(target[0], direction, buff=0.55)
-        left, right, bottom, top = style.safe_box()
-        label.shift(RIGHT * max(0.0, left + 0.05 - label.get_left()[0]))
-        label.shift(LEFT * max(0.0, label.get_right()[0] - right + 0.05))
-        label.shift(UP * max(0.0, bottom + 0.05 - label.get_bottom()[1]))
-        label.shift(DOWN * max(0.0, label.get_top()[1] - top + 0.05))
+        # The requested side first; another side when that one is drawn on or off screen.
+        self.place(label, near=target[0], prefer=direction, buff=0.55)
+        # Join the facing edges of the label and its symbol, wherever place() put the label.
+        offset = target[0].get_center() - label.get_center()
+        towards = (
+            RIGHT * np.sign(offset[0])
+            if abs(offset[0]) > abs(offset[1])
+            else UP * np.sign(offset[1])
+        )
         line = Line(
-            label.get_critical_point(-np.array(direction)),
-            target[0].get_critical_point(np.array(direction)),
+            label.get_critical_point(towards),
+            target[0].get_critical_point(-towards),
             buff=0.08,
             stroke_width=2.5,
             color=info["color"],
@@ -634,9 +641,12 @@ class NotesScene(Scene):
             self.record["named_at"].setdefault(symbol, self._now())
         return group
 
-    def legend(self, *symbols: str, size: float = 28) -> VGroup:
+    def legend(
+        self, *symbols: str, size: float = 28, near: Mobject | None = None, region: str = "main"
+    ) -> VGroup:
         """Declared symbols with their meanings, one per row, to keep beside the working.
-        While it is on screen it names those symbols."""
+        While it is on screen it names those symbols. It is placed where nothing is drawn,
+        beside `near` or in a free corner of `region` (see place)."""
         rows = []
         for symbol in symbols:
             info = self.symbols.get(symbol)
@@ -649,7 +659,100 @@ class NotesScene(Scene):
             rows.append(VGroup(mark, text).arrange(RIGHT, buff=0.3))
         group = VGroup(*rows).arrange(DOWN, aligned_edge=LEFT, buff=0.25)
         group.vnotes_legend = tuple(symbols)
-        return group
+        # Placed in free space by default: an unplaced legend sat at the centre of the frame,
+        # on top of the diagram there (seen by the user). Move it only to a free place.
+        return self.place(group, near=near, region=region)
+
+    def place(
+        self,
+        mobject: Mobject,
+        *,
+        near: Mobject | None = None,
+        region: str = "main",
+        prefer: Any = None,
+        buff: float = 0.3,
+    ) -> Mobject:
+        """Move a label, legend or note to where nothing is drawn: beside `near` (the `prefer`
+        side first, then the other sides and corners) or else into a free corner or edge of
+        `region`. Text, drawn lines and filled shapes already on screen are avoided; when no
+        place is fully free, the least covered one is used. Returns the mobject."""
+        if region not in style.REGIONS:
+            raise VideoNotesError(f"Unknown region '{region}'.")
+        texts, points, fills = self._obstacles(mobject)
+        safe = style.safe_box()
+        width, height = mobject.width, mobject.height
+        candidates: list[np.ndarray] = []
+        if near is not None:
+            sides = [RIGHT, LEFT, UP, DOWN, UR, UL, DR, DL]
+            if prefer is not None:
+                sides.insert(0, np.array(prefer, dtype=float))
+            for side in sides:
+                probe = mobject.copy().next_to(near, side, buff=buff)
+                candidates.append(probe.get_center())
+        left, right, bottom, top = style.REGIONS[region]
+        left, right = max(left, safe[0]), min(right, safe[1])
+        bottom, top = max(bottom, safe[2]), min(top, safe[3])
+        xs = (right - width / 2 - 0.1, left + width / 2 + 0.1, (left + right) / 2)
+        ys = (top - height / 2 - 0.1, bottom + height / 2 + 0.1, (top + bottom) / 2)
+        candidates += [np.array([x, y, 0.0]) for y in ys for x in xs]
+
+        def cost(centre: np.ndarray) -> float:
+            box = (centre[0] - width / 2 - 0.1, centre[0] + width / 2 + 0.1,
+                   centre[1] - height / 2 - 0.1, centre[1] + height / 2 + 0.1)  # fmt: skip
+            if box[0] < safe[0] or box[1] > safe[1] or box[2] < safe[2] or box[3] > safe[3]:
+                return float("inf")
+            hits = sum(
+                1 for a, b, c, d in [*texts, *fills]
+                if min(box[1], b) > max(box[0], a) and min(box[3], d) > max(box[2], c)
+            )  # fmt: skip
+            inside = (
+                ((points[:, 0] > box[0]) & (points[:, 0] < box[1])
+                 & (points[:, 1] > box[2]) & (points[:, 1] < box[3])).sum()
+                if len(points) else 0
+            )  # fmt: skip
+            return hits * 100 + float(inside)
+
+        best = min(candidates, key=cost) if candidates else mobject.get_center()
+        free = next((c for c in candidates if cost(c) == 0), best)
+        mobject.move_to(free)
+        return mobject
+
+    def _obstacles(
+        self, exclude: Mobject
+    ) -> tuple[list[tuple[float, float, float, float]], np.ndarray, list]:
+        """What a new label must not cover: visible text boxes, points along drawn lines and
+        the bounds of filled shapes, leaving out `exclude` itself."""
+        mine = {id(x) for x in exclude.get_family()}
+        texts = [
+            (t.get_left()[0], t.get_right()[0], t.get_bottom()[1], t.get_top()[1])
+            for t in self._texts()
+            if id(t) not in mine
+        ]
+        glyphs = {id(x) for item in self.marked for x in item.get_family()}
+        lines, fills = [], []
+        for mobject in self.mobjects:
+            for leaf in mobject.get_family():
+                if (
+                    leaf.submobjects
+                    or not leaf.has_points()
+                    or id(leaf) in mine
+                    or id(leaf) in glyphs
+                    or not self._visible(leaf)
+                ):
+                    continue
+                if _stroked(leaf):
+                    lines.append(_along(leaf.points))
+                try:
+                    filled = leaf.get_fill_opacity() > 0.3
+                except (AttributeError, ValueError, IndexError):
+                    filled = False
+                if filled:
+                    fills.append(
+                        (leaf.get_left()[0], leaf.get_right()[0],
+                         leaf.get_bottom()[1], leaf.get_top()[1])
+                    )  # fmt: skip
+        points = np.concatenate(lines) if lines else np.zeros((0, 3))
+        return texts, points, fills
 
     def board(self, region: str = "main") -> Board:
         """Worked lines that stay on screen; see Board.step."""

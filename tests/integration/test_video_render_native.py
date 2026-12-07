@@ -722,3 +722,24 @@ def test_dirac_brackets_stay_line_height_and_crossed_labels_are_reported(
     project.timing(root, STEM, profile="tone", silent=False)
     again = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert ("b01", "layout.crossing") in {(i["beat"], i["rule"]) for i in again["layout"]}
+
+
+def test_a_legend_and_a_name_find_free_space_by_themselves(installed: Path, tmp_path: Path) -> None:
+    # An unplaced legend once sat at the frame's centre, across the diagram drawn there.
+    # place() puts it, and each symbol's name, where nothing is drawn.
+    scene = SCENE.replace(
+        '            names = self.legend("u", "v").to_edge(RIGHT, buff=0.8)\n',
+        "            sphere = Circle(radius=2.4, color=self.color('line'))\n"
+        "            self.add(sphere)\n"
+        '            names = self.legend("u", "v")\n'
+        "            box = (names.get_left()[0], names.get_right()[0],\n"
+        "                   names.get_bottom()[1], names.get_top()[1])\n"
+        "            ring = sphere.get_all_points()\n"
+        "            assert not any(box[0] < x < box[1] and box[2] < y < box[3]\n"
+        "                           for x, y, _ in ring), box\n",
+    )
+    root = course(tmp_path, scene)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert not result.get("failures"), result.get("failures")
+    crossed = [i for i in result["layout"] if i["rule"] == "layout.crossing"]
+    assert not crossed, crossed

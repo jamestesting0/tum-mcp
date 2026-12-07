@@ -56,7 +56,8 @@ beginning because the whole beat mentions it eventually.
 | `self.math(key, size=None, color=None)` | Typst math (LaTeX only if the course style opts in), 56 pt by default (40 under the first rules). Every declared symbol in it is a coloured part. |
 | `self.part(formula, "name")` (Typst math only; under the LaTeX style name symbols with `self.legend`) | The occurrences of a declared symbol in a formula, to highlight or move. |
 | `self.name(formula, "name", direction=DOWN)` | Flashes the symbol and writes its meaning beside it with a short line; returns the meaning to fade out later. |
-| `self.legend("a", "b")` | A column of declared symbols with their meanings; while it is on screen it names them. |
+| `self.legend("a", "b", near=None, region="main")` | A column of declared symbols with their meanings, placed in free space (beside `near`, else a free corner of `region`); while it is on screen it names them. |
+| `self.place(mobject, near=None, region="main", prefer=None)` | Moves a label, note or legend to where no text, line or filled shape is: beside `near` (the `prefer` side first) or a free corner or edge of `region`. Use it instead of coordinates for anything placed beside a drawing; `self.name` uses it too. |
 | `self.board(region="main")` | Worked lines: `board.step("math-key", why="label-or-math-key")` adds a line under the last, aligns its "=" under the previous line's, dims earlier lines, carries matching terms and shows the reason; a math `why` shows the reason's own computation as a small formula. Old lines scroll away when the region fills. Render lint requires a board step for every worked line of a derivation the beat presents. |
 | `self.number(key, size=32, color=None)` | Formatted storyboard number with its unit. |
 | `self.value(key)` | The number as a float, for geometry or `tracker.set_value(self.value("k"))`. |
