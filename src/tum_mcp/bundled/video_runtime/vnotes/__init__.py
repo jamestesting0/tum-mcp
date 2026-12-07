@@ -685,8 +685,15 @@ class NotesScene(Scene):
                         self._record("acted", formula.vnotes_key)
 
     def _shown_items(self) -> list[Mobject]:
-        """Storyboard items with a visible glyph in the scene, however they were added."""
+        """Storyboard items with a visible glyph in the scene, however they were added. A
+        copy (formula.copy()) carries its original's marks, so it is found as itself."""
         present = {id(x): x for m in self.mobjects for x in m.get_family() if x.has_points()}
+        known = {id(item) for item in self.marked}
+        for mobject in self.mobjects:
+            for member in mobject.get_family():
+                if getattr(member, "vnotes_key", None) is not None and id(member) not in known:
+                    self.marked.append(member)
+                    known.add(id(member))
         shown = []
         for item in self.marked:
             leaves = [x for x in item.get_family() if x.has_points()]

@@ -610,3 +610,15 @@ def test_a_storyboard_from_before_the_current_rules_rebuilds_unchanged(
     assert result["ok"], result.get("check") or result.get("failures")
     assert result["teaching"]["rules"] == 1
     assert not [i for i in result["layout"] if not i["rule"].startswith("layout.")]
+
+
+def test_a_copied_formula_is_traced_as_the_item_it_copies(installed: Path, tmp_path: Path) -> None:
+    # Only the original's glyphs were registered, so a displayed copy escaped the checks.
+    scene = SCENE.replace("Write(formula), ", "FadeIn(formula.copy()), ").replace(
+        'self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))', "pass"
+    )
+    root = course(tmp_path, scene)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    rules = {(issue["beat"], issue["rule"]) for issue in result["layout"]}
+    assert ("b02", "symbols.introduced") in rules
+    assert result["teaching"]["symbols_shown"] == 3
