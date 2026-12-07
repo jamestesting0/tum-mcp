@@ -1228,6 +1228,60 @@ def pause_packet(root: Path, stem: str, run: str) -> dict:
     return {"packet": _display(root, packet), "sheets": sheets, "brief": PAUSE_BRIEF}
 
 
+# A fresh reviewer run by the harness in its own read-only session, so the review is fresh on
+# every host: lab authors that "reviewed fresh" in their own session added notation the
+# reviewer would have flagged, and the rendered video drifted from a well-judged plan.
+FRESH_PROMPT = (
+    "You are a first-year student who knows school mathematics only and has forgotten earlier "
+    "lectures. You did not make this video. Read {packet}/items.md and open every sheet it "
+    "lists: one frame as each sentence of a working beat ends, with the sentences. Use only "
+    "what the frames and sentences show, never your own knowledge of the subject.\n"
+    "1. Pause test: for every sentence, name the operation it describes and say whether its "
+    "input, the change and its result are visible in that frame.\n"
+    "2. First-time viewer: list every word, symbol or formula you could not explain in your "
+    "own words when it is used, and whether nothing explained it, it got a one-line definition "
+    "with nothing shown, or it came too early (more at once than you could take in).\n"
+    '{tools}Do not edit anything. Return only JSON: {{"pause": [{{"beat": "b05", '
+    '"sentence": 2, "missing": "..."}}], "viewer": [{{"beat": "b07", "term": '
+    '"...", "kind": "unexplained|stated|crowded"}}], "summary": "..."}}'
+)
+
+
+def fresh_review(
+    root: Path, stem: str, run: str, host: str = "claude", command: str | None = None
+) -> dict:
+    """Have a fresh session check a rendered run sentence by sentence and as a newcomer, and
+    record its findings with the run; publish requires them under the current rules."""
+    from tum_mcp.course.review.runner import TOOLS, _ask
+
+    packet = pause_packet(root, stem, run)
+    prompt = FRESH_PROMPT.format(packet=packet["packet"], tools=TOOLS.get(host, ""))
+    answers = _ask(root, prompt, host, command)
+    pause = [item for item in answers.get("pause", []) if isinstance(item, dict)]
+    viewer = [item for item in answers.get("viewer", []) if isinstance(item, dict)]
+    record = {
+        "run": run,
+        "host": host if command is None else "command",
+        "recorded_at": now().isoformat(),
+        "pause": pause,
+        "viewer": viewer,
+        "summary": str(answers.get("summary", ""))[:2000],
+    }
+    with locked(root):
+        private_write(
+            _run_folder(root, stem, run) / "fresh-review.json",
+            json.dumps(record, indent=2, ensure_ascii=False).encode(),
+        )
+    return {
+        "run": run,
+        "sentences_not_shown": len(pause),
+        "newcomer_gaps": len(viewer),
+        "review": _display(root, _run_folder(root, stem, run) / "fresh-review.json"),
+        "next": "fix what it lists, render --draft and run fresh-review again; when it lists "
+        "nothing that matters, render --final and publish",
+    }
+
+
 def _current_inputs(root: Path, stem: str) -> dict[str, str]:
     _, story_bytes = stored_storyboard(root, stem)
     timings = load_timing(root, stem, story_bytes)
@@ -1283,7 +1337,17 @@ def publish(
     if not review.strip() or len(review) > 256 * 1024:
         raise CampusError(Code.INVALID_RESPONSE, "The teaching review must be 1 byte to 256 KiB.")
     if storyboard.rules >= 2:
-        _check_review(review.decode("utf-8", "replace"), run, _same_content_runs(root, stem, run))
+        same = _same_content_runs(root, stem, run)
+        _check_review(review.decode("utf-8", "replace"), run, same)
+        if not any(
+            (_run_folder(root, stem, name) / "fresh-review.json").is_file() for name in (run, *same)
+        ):
+            raise CampusError(
+                Code.ACTION_REQUIRED,
+                f"Run `tum-mcp video-notes fresh-review PROJECT {stem} --run RUN` on this run or "
+                "its draft with the same content, and fix what it finds: a fresh session checks "
+                "every sentence against its frame and reads the video as a newcomer.",
+            )
     with locked(root):
         folder = _run_folder(root, stem, run)
         if folder.is_dir() and not _idle(folder):

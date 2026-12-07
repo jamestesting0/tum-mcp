@@ -6,22 +6,10 @@ teaching review is not proof that students learn.
 ## Before audio
 
 - `storyboard check` has no errors; its warnings are deliberate.
-- First-time viewer pass, written under a `## First-time viewer` heading in the teaching
-  review (`publish` refuses a review without it): read the narration as a student who
-  knows only school maths and has forgotten earlier lectures, beat by beat. List every
-  word, symbol or picture that viewer could not explain at the moment it is said; each
-  one is a `concepts` entry taught or recalled with a picture before that beat, or a
-  plainer phrasing. A one-line definition with nothing shown does not make it known. The
-  checks find course terms and common vocabulary only. You know the material, so you
-  cannot see these gaps yourself: start a fresh agent (Claude Code: the Agent tool; Codex:
-  `spawn_agent`) and give it only the
-  transcript (`videos/.build/STEM/transcript.txt`, written by `storyboard check`) and the storyboard's
-  on-screen items, and this brief: "You are a first-year student who knows school
-  mathematics only and has forgotten earlier lectures. Read the narration in order. For
-  every word, symbol or picture you could not explain in your own words when it is used,
-  say where, and whether nothing explained it, it got a one-line definition with nothing
-  shown, or it was explained only later." Fix what it finds and record its findings under
-  the heading.
+- Before narrating, read your own storyboard once as a student who knows only school maths
+  and has forgotten earlier lectures: every word, symbol or picture is a `concepts` entry
+  taught or recalled with a picture before it is said, or plainer phrasing. The rendered
+  video gets the fresh check below; this pass only saves a render.
 - Teaching review, written to a file you will pass to `publish`: every beat traced to
   its locators; R1 to R12 from [teaching](teaching.md) applied to a concept video, or
   the checks in [exercise walkthroughs](exercise-walkthroughs.md) to a solution video; every formula's
@@ -42,24 +30,22 @@ teaching review is not proof that students learn.
   -16 ± 1 LUFS, true peak at most -1.4 dBTP, ordered captions and chapters inside the
   video, a poster and no unwaived layout issue.
 
-## Pause test before publishing
+## Fresh review before publishing
 
-The most common loss in lab videos: a sentence names an operation (square the magnitudes,
-apply the adjoint, keep one component) while the screen shows only its input or its result.
-Work at draft speed: render `--draft`, run `video-notes pause-packet PROJECT STEM --run RUN`
-on the draft run, fix, and repeat; render `--final` once, when the draft passes. A final run
-costs about five draft runs (a lab author rendered final 18 times for three videos, two thirds
-of its time). The pause packet writes one
-sheet per working beat with a frame as each sentence ends, the sentences and a brief. Give the
-folder to a fresh agent with that brief: in Claude Code the Agent tool, in Codex
-`spawn_agent`, with nothing but the folder and the brief. You made the video, so you see the
-steps you meant to show; a review you write yourself does not count. A lab series reviewed by
-its own author lost four and five steps per video; one reviewed fresh lost one or two. Show every operation it cannot see on
-screen while its sentence is spoken, render again, and record the result under a
-`## Pause test` heading in the teaching review, saying what was checked and changed, and
-name the run id you reviewed: the final run, or the draft run with the same storyboard,
-scenes, timing and voice. `publish` refuses a current-rules video whose review lacks either
-section's findings or names neither.
+The loss left in most lab videos is a sentence naming an operation the screen never shows, or
+notation added while writing scenes that the plan never had. You made the video, so you see
+what you meant to show; a review you write yourself does not count, and lab authors that
+reviewed "fresh" in their own session added the very notation that lost the viewer.
+
+Work at draft speed: `render --draft`, then `video-notes fresh-review PROJECT STEM --run RUN
+--host claude` (or `codex`). It starts a separate read-only session that sees only one frame as
+each sentence ends and the sentences, checks every sentence's operation against its frame and
+reads the video as a newcomer, and records its findings with the run. Fix what it lists by
+showing the step or by removing notation, never by adding more to a crowded frame; render
+`--draft` and run it again. When it lists nothing that matters, render `--final` once and
+publish: `publish` requires a recorded fresh review of the final run or of its draft with the
+same storyboard, scenes, timing and voice. Summarize it under `## Pause test` and
+`## First-time viewer` in the teaching review, naming the run.
 
 ## Perception and source review
 

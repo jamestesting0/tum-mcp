@@ -5,7 +5,7 @@ import math
 import os
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 from pydantic import BaseModel
@@ -286,6 +286,23 @@ def frames(
     if not times or len(times) > 24 or any(not math.isfinite(t) or t < 0 for t in times):
         raise CampusError(Code.INVALID_RESPONSE, "Give 1 to 24 non-negative times.")
     _emit({"sheet": extract(_project(project), video, run, times)})
+
+
+@app.command("fresh-review")
+def fresh_review(
+    project: Path,
+    video: str,
+    run: Annotated[str, typer.Option(help="Run id, usually a draft run.")],
+    host: Annotated[Literal["claude", "codex"], typer.Option()] = "claude",
+    command: Annotated[
+        str | None, typer.Option(help="A checker command template; {prompt} is replaced.")
+    ] = None,
+) -> None:
+    """Check a run in a separate read-only session: every sentence against its frame, and the
+    whole video as a newcomer. Publishing a current-rules video requires it."""
+    from tum_mcp.course.media.video_project import fresh_review as check
+
+    _emit(check(_project(project), video, run, host, command))
 
 
 @app.command("pause-packet")

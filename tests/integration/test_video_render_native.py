@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import shlex
 import shutil
 import struct
 import wave
@@ -270,6 +271,13 @@ def test_real_render_mixes_checks_and_publishes(
         project.publish(
             root, STEM, final["run"], teaching_review=review, visual_review="not_performed"
         )
+    # The fresh review is run and recorded by the harness, on the draft with the same content;
+    # a stand-in checker command answers here instead of a model.
+    answer = json.dumps({"pause": [], "viewer": [], "summary": "Every step is on screen."})
+    checked = project.fresh_review(
+        root, STEM, draft["run"], command=f"python3 -c {shlex.quote(f'print({answer!r})')}"
+    )
+    assert checked["sentences_not_shown"] == 0 and checked["review"].endswith("fresh-review.json")
     review.write_text(
         review.read_text(encoding="utf-8") + "\n## First-time viewer\n\n"
         "d, u and v are named by the legend and the label before b02 uses them; the queue is "

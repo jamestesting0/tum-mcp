@@ -92,9 +92,10 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    fix in this request, not a note for the student.
 8. **Final and publish.** A requested video with narration ends published. One that
    must stay a silent draft, because its language has no voice, is reported as pending.
-   Iterate at draft quality: run the pause test on the draft run (`pause-packet`, a fresh
-   reviewer, see [verification](references/verification.md)) and fix what it finds; render
-   `--final` once the draft passes, then
+   Iterate at draft quality: run `video-notes fresh-review` on the draft run (a separate
+   session checks every sentence and reads it as a newcomer, see
+   [verification](references/verification.md)) and fix what it finds; render `--final` once
+   the draft passes, then
    `publish` with the teaching review, which records the pause test and the first-time
    viewer pass, and the visual review state. Then
    `listen PROJECT STEM`: it transcribes the narration, checks every sentence and its
