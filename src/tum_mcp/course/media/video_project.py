@@ -304,7 +304,7 @@ def plan(root: Path, selection_file: Path) -> VideoPlan:
 
 def check(root: Path, stem: str) -> StoryboardReport:
     identity = _planned(root, stem)
-    storyboard, _ = stored_storyboard(root, stem)
+    storyboard, story_bytes = stored_storyboard(root, stem)
     sources = read_sources(root)
     source = sources.get(identity)
     plan_ = load_plan(root)
@@ -343,7 +343,7 @@ def check(root: Path, stem: str) -> StoryboardReport:
         case PatternStoryboard():
             report = check_pattern(storyboard, source)
     errors = list(report.errors)
-    if storyboard.rules < CURRENT_RULES and not _made_before(root, stem):
+    if storyboard.rules < CURRENT_RULES and not _made_before(root, stem, story_bytes):
         # A lab author wrote a storyboard without `rules` and so skipped every current check;
         # the first rules are kept only for a video made before them.
         errors.insert(
@@ -364,17 +364,20 @@ def check(root: Path, stem: str) -> StoryboardReport:
     return report
 
 
-def _made_before(root: Path, stem: str) -> bool:
-    """Whether a video existed before the current rules: it was published, or its timing was
-    composed under the first pace."""
+def _made_before(root: Path, stem: str, story_bytes: bytes) -> bool:
+    """Whether this storyboard revision existed before the current rules: it was published, or
+    timed under the first pace. A rewritten storyboard on an old stem is new."""
+    digest = sha256(story_bytes)
     manifest = load_manifest(root)
-    if manifest is not None and stem in manifest.videos:
+    receipt = manifest.videos.get(stem) if manifest is not None else None
+    if receipt is not None and receipt.inputs.get("storyboard") == digest:
         return True
     path = work(root, stem, "timing.json")
     try:
-        return path.is_file() and Timing.model_validate_json(path.read_bytes()).policy == 1
+        timing = Timing.model_validate_json(path.read_bytes()) if path.is_file() else None
     except ValidationError:
         return False
+    return timing is not None and timing.policy == 1 and timing.storyboard_sha256 == digest
 
 
 def unit_locators(root: Path, unit_key: str) -> dict:
@@ -575,6 +578,47 @@ def timing(
     return result_timing
 
 
+REVIEW_SECTIONS = {
+    "pause test": "run `video-notes pause-packet` on this run, have a fresh reviewer check that "
+    "every operation the narration names is on screen as its sentence ends, fix what it finds "
+    "and record what was checked and changed",
+    "first-time viewer": "read the narration as a student who knows only school mathematics and "
+    "record, for every term, symbol and picture, the beat that teaches or recalls it before use",
+}
+
+
+def _check_review(text: str, run: str) -> None:
+    """A current-rules teaching review records both fresh reviews with their findings, for
+    the run being published. Headings alone, or a review of another run, do not count."""
+    sections: dict[str, str] = {}
+    heading = None
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            heading = line.lstrip("# ").strip().casefold()
+            sections.setdefault(heading, "")
+        elif heading is not None:
+            sections[heading] += line.strip() + " "
+    for name, how in REVIEW_SECTIONS.items():
+        body = next((value for key, value in sections.items() if key.startswith(name)), "")
+        if len(body.strip()) < 80:
+            raise CampusError(
+                Code.ACTION_REQUIRED,
+                f"Add a '{name.capitalize()}' section to the teaching review: {how}.",
+            )
+    if run not in text:
+        raise CampusError(
+            Code.ACTION_REQUIRED,
+            f"The teaching review must name the run it reviewed ({run}); review this run.",
+        )
+
+
+def timing_digest(timing: Timing) -> str:
+    """The timing input a run records. Timing from the first pace hashes as it did before the
+    policy field existed, so a run checked before the upgrade still publishes."""
+    exclude = {"policy"} if timing.policy == 1 else None
+    return sha256(timing.model_dump_json(exclude=exclude).encode())
+
+
 def load_timing(root: Path, stem: str, storyboard_bytes: bytes) -> Timing:
     value = _read(work(root, stem, "timing.json"), Timing)
     if value is None:
@@ -665,7 +709,11 @@ def render(
     # Hash the bytes publish and inspect hash; read_text would normalize CRLF (Windows).
     scene_bytes = scene_path.read_bytes()
     source = scene_bytes.decode("utf-8")
-    item = sources.items.get(_planned(root, stem)) if sources is not None else None
+    try:
+        # A later part of a series ("study/unit#2") resolves to its unit like part 1.
+        item = sources.get(_planned(root, stem)) if sources is not None else None
+    except CampusError:
+        item = None
     worked = frozenset(worked_keys(storyboard, item.data if item is not None else None))
     report = lint(source, storyboard, worked)
     if not report.ok:
@@ -682,7 +730,7 @@ def render(
         "storyboard": sha256(story_bytes),
         "scene": sha256(scene_bytes),
         "style": sha256(style_bytes),
-        "timing": sha256(timings.model_dump_json().encode()),
+        "timing": timing_digest(timings),
         "voice": sha256(timings.voice.encode()),
         "assets": _asset_digest(root, source),
         "profile": runtime_profile,
@@ -1128,7 +1176,8 @@ def pause_packet(root: Path, stem: str, run: str) -> dict:
     track = folder / "track.mp4"
     if not track.is_file():
         raise CampusError(Code.ACTION_REQUIRED, f"Run {run} has no assembled track.")
-    storyboard, _ = stored_storyboard(root, stem)
+    # Everything from the run's staged inputs, so the packet matches the track it reviews.
+    storyboard = StoryboardFile.model_validate_json((folder / "storyboard.json").read_bytes()).root
     timing = Timing.model_validate_json((folder / "timing.json").read_bytes())
     kinds = {beat.key: beat.kind for beat in storyboard.beats()}
     packet = folder / "pause"
@@ -1171,7 +1220,7 @@ def _current_inputs(root: Path, stem: str) -> dict[str, str]:
         "storyboard": sha256(story_bytes),
         "scene": sha256(scene),
         "style": sha256(staged_bytes(load_style(root))),
-        "timing": sha256(timings.model_dump_json().encode()),
+        "timing": timing_digest(timings),
         "voice": sha256(timings.voice.encode()),
         "assets": _asset_digest(root, scene.decode("utf-8")),
     }
@@ -1217,22 +1266,8 @@ def publish(
     review = teaching_review.read_bytes()
     if not review.strip() or len(review) > 256 * 1024:
         raise CampusError(Code.INVALID_RESPONSE, "The teaching review must be 1 byte to 256 KiB.")
-    if storyboard.rules >= 2 and b"pause test" not in review.lower():
-        raise CampusError(
-            Code.ACTION_REQUIRED,
-            "Add a 'Pause test' section to the teaching review: run `video-notes pause-packet` "
-            "on this run, have a fresh reviewer check that every operation the narration names "
-            "is on screen as its sentence ends, fix what it finds and record the result.",
-        )
-    if storyboard.rules >= 2 and b"first-time viewer" not in review.lower():
-        # Lab authors reviewed fidelity to the source and never read their narration as a
-        # newcomer; the words they never explained were where viewers lost the thread.
-        raise CampusError(
-            Code.ACTION_REQUIRED,
-            "Add a 'First-time viewer' section to the teaching review: read the narration as a "
-            "student who knows only school mathematics and list, for every term, symbol and "
-            "picture, the beat that teaches or recalls it before it is used.",
-        )
+    if storyboard.rules >= 2:
+        _check_review(review.decode("utf-8", "replace"), run)
     with locked(root):
         folder = _run_folder(root, stem, run)
         if folder.is_dir() and not _idle(folder):

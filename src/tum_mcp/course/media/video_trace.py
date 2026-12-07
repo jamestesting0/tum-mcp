@@ -133,6 +133,34 @@ def teaching_issues(
                         waived,
                     )
                 )
+        # A predict beat holds the screen still after asking, so the viewer can work it out.
+        if spec.predict and timing is not None and timing.cues:
+            asked = timing.cues[-1].end + SLACK
+            if any(b > asked for a, b in record.get("plays", ())):
+                issues.append(
+                    _issue(
+                        record,
+                        "predict.hold",
+                        "something moves during the pause after the question; keep the givens "
+                        "still and show the step in the next beat",
+                        waived,
+                    )
+                )
+        # The board shows the worked lines in the order the source works them.
+        expected = [
+            item.key for item in spec.on_screen if item.key in worked and owner.get(item.key)
+        ]
+        stepped = [key for key in record.get("steps", ()) if key in expected]
+        if stepped != [key for key in expected if key in stepped]:
+            issues.append(
+                _issue(
+                    record,
+                    "working.order",
+                    f"board steps ran {', '.join(stepped)}; show the worked lines in the "
+                    f"source's order ({', '.join(expected)})",
+                    waived,
+                )
+            )
         if record["kind"] not in FOCUS:
             continue
         # Temporal contiguity, sentence by sentence: a lab video said "the denominator squares

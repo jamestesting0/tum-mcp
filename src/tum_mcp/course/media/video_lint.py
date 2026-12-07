@@ -223,7 +223,7 @@ def lint(
                         errors.append(
                             f"symbol {where(node)}: '{symbol}' is not in the storyboard's symbols"
                         )
-            if not is_self and name == "step":
+            if not is_self and name == "step" and storyboard.rules >= 2:
                 key = _literal(node.args[0]) if node.args else None
                 why = next((_literal(k.value) for k in node.keywords if k.arg == "why"), None)
                 if key is None:

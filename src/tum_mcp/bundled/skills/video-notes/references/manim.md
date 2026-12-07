@@ -54,7 +54,7 @@ beginning because the whole beat mentions it eventually.
 | --- | --- |
 | `self.label(key, size=32, color=None, width=None)` | Plain-text label in the house font; an explicit scene width wraps without shrinking. |
 | `self.math(key, size=None, color=None)` | Typst math (LaTeX only if the course style opts in), 56 pt by default (40 under the first rules). Every declared symbol in it is a coloured part. |
-| `self.part(formula, "name")` | The occurrences of a declared symbol in a formula, to highlight or move. |
+| `self.part(formula, "name")` (Typst math only; under the LaTeX style name symbols with `self.legend`) | The occurrences of a declared symbol in a formula, to highlight or move. |
 | `self.name(formula, "name", direction=DOWN)` | Flashes the symbol and writes its meaning beside it with a short line; returns the meaning to fade out later. |
 | `self.legend("a", "b")` | A column of declared symbols with their meanings; while it is on screen it names them. |
 | `self.board(region="main")` | Worked lines: `board.step("math-key", why="label-or-math-key")` adds a line under the last, aligns its "=" under the previous line's, dims earlier lines, carries matching terms and shows the reason; a math `why` shows the reason's own computation as a small formula. Old lines scroll away when the region fills. Render lint requires a board step for every worked line of a derivation the beat presents. |

@@ -655,7 +655,9 @@ class NotesScene(Scene):
         if self.record is not None:
             self._watch(animations)
         super().play(*animations, **kwargs)
-        if self.record is not None:
+        # Scene.wait plays a Wait; a frozen pause shows nothing new and is not a sentence's step.
+        shown = [a for a in animations if type(a).__name__ != "Wait"]
+        if self.record is not None and shown:
             self.record["plays"].append([started, self._now()])
         # Observe after every animation, so the trace knows during which sentence each
         # formula, symbol and name appeared.

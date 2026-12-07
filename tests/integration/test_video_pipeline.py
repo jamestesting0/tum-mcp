@@ -359,6 +359,7 @@ def test_full_flow_publishes_a_checked_final_video(
     board = json.loads(board_path.read_text(encoding="utf-8"))
     board["title"] = "Breadth-first search, revised"
     board_path.write_text(json.dumps(board), encoding="utf-8")
+    made_before(course, STEM)  # an edited fixture is still a project made before
     assert project.check(course, STEM).errors == ()
     row = project.inspect(course, stem=STEM, verify=True)["units"][0]
     assert row["published"] == "current" and row["edited_since_publication"]
@@ -469,6 +470,7 @@ def test_publication_refuses_stale_silent_or_failing_runs(
     board = json.loads(board_path.read_text(encoding="utf-8"))
     board["chapters"][0]["beats"][0]["layout_waiver"] = "The label deliberately sits on its node."
     board_path.write_text(json.dumps(board), encoding="utf-8")
+    made_before(course, STEM)  # an edited fixture is still a project made before
     project.timing(course, STEM, profile="narrator", silent=False)
     waived = project.render(course, STEM, quality="final", jobs=1, max_minutes=None, run=None)
     assert waived["ok"]
@@ -543,6 +545,7 @@ def test_the_player_lists_the_key_ideas_to_know_before_watching(
          "unit": "graphs"},
     ]  # fmt: skip
     path.write_text(json.dumps(board), encoding="utf-8")
+    made_before(course, STEM)  # an edited fixture is still a project made before
     narrate(course)
     final = project.render(course, STEM, quality="final", jobs=1, max_minutes=None, run=None)
     project.publish(
@@ -566,6 +569,68 @@ def test_a_new_storyboard_without_rules_does_not_skip_the_current_checks(
     project.work(course, STEM, "timing.json").unlink()  # never timed or published
     errors = project.check(course, STEM).errors
     assert errors and errors[0].startswith("rules.missing")
+
+
+def test_a_run_checked_before_the_upgrade_still_publishes(
+    course: Path, runtime: FakeRuntime, tmp_path: Path
+) -> None:
+    # Before timing had a policy field, a run recorded the hash of the timing without it.
+    from tum_mcp.course.media.video_content import sha256
+
+    runtime.seconds = 2.1
+    prepare(course, tmp_path)
+    narrate(course)
+    final = project.render(course, STEM, quality="final", jobs=1, max_minutes=None, run=None)
+    stored = json.loads(project.work(course, STEM, "timing.json").read_bytes())
+    stored.pop("policy")
+    before = sha256(json.dumps(stored, separators=(",", ":"), ensure_ascii=False).encode())
+    folder = project.work(course, STEM, f"runs/{final['run']}")
+    pending = json.loads((folder / "pending.json").read_bytes())
+    assert pending["inputs"]["timing"] == before
+    project.publish(
+        course, STEM, final["run"], teaching_review=review(tmp_path), visual_review="performed"
+    )
+
+
+def test_a_rewritten_storyboard_on_an_old_stem_takes_the_current_rules(
+    course: Path, runtime: FakeRuntime, tmp_path: Path
+) -> None:
+    runtime.seconds = 2.1
+    prepare(course, tmp_path)
+    narrate(course)
+    final = project.render(course, STEM, quality="final", jobs=1, max_minutes=None, run=None)
+    project.publish(
+        course, STEM, final["run"], teaching_review=review(tmp_path), visual_review="performed"
+    )
+    assert project.check(course, STEM).errors == ()  # the published revision keeps its rules
+    path = course / f"videos/storyboards/{STEM}.json"
+    board = json.loads(path.read_bytes())
+    board["chapters"][0]["beats"][0]["narration"] = ["Where does the search go next?"]
+    path.write_text(json.dumps(board), encoding="utf-8")
+    assert project.check(course, STEM).errors[0].startswith("rules.missing")
+
+
+def test_the_outline_of_a_later_part_is_that_part_of_the_series(
+    course: Path, tmp_path: Path
+) -> None:
+    from tum_mcp.course.media import outline
+
+    selection = tmp_path / "series.json"
+    selection.write_text(
+        json.dumps(
+            {
+                "units": [
+                    {"unit": "bfs", "decision": "video", "reason": "Two mechanisms.", "parts": 2}
+                ]
+            }
+        ),  # fmt: skip
+        encoding="utf-8",
+    )
+    plan = project.plan(course, selection)
+    second = next(item.stem for item in plan.videos if item.part == 2)
+    outline.video(course, second)
+    board = json.loads((course / f"videos/storyboards/{second}.json").read_bytes())
+    assert board["part"] == 2 and board["rules"] == 2
 
 
 def test_first_rules_timing_is_kept_and_a_stripped_rules_field_is_refused(
@@ -1009,6 +1074,7 @@ def test_walkthrough_used_prerequisite_and_removed_target_are_not_silently_rebou
     prerequisite = next(item for item in info["locators"] if item["kind"] == "prerequisite")
     board["chapters"][0]["beats"][0]["locators"].append(prerequisite)
     board_path.write_text(json.dumps(board), encoding="utf-8")
+    made_before(exercise_project, stem)  # an edited fixture is still a project made before
     project.timing(exercise_project, stem, profile="narrator", silent=False)
     final = project.render(
         exercise_project, stem, quality="final", jobs=1, max_minutes=None, run=None

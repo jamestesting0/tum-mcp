@@ -139,9 +139,11 @@ def _symbols(data: object) -> list[Json]:
             continue
         seen.add(latex)
         typst = _typst(latex)
-        name = _name(typst or latex)
-        while name in names:
-            name = f"{name[:27]}_{len(names)}"
+        base = name = _name(typst or latex)
+        suffix = 2
+        while name in names:  # a counter, so a taken suffix (a_2) is never generated again
+            name = f"{base[:27]}_{suffix}"
+            suffix += 1
         names.add(name)
         plain = _plain(meaning)
         symbols.append(
@@ -424,11 +426,14 @@ def video(root: Path, stem: str, language: str = "en") -> dict[str, JsonValue]:
             f"videos/storyboards/{stem}.json exists; an outline is only a new draft.",
         )
     sources = read_sources(root)
-    source = sources.get(_planned(root, stem))
+    identity = _planned(root, stem)
+    source = sources.get(identity)
     beat = _Beats()
     match source.data:
         case Unit() as unit:
             body = _unit(unit, beat)
+            # A later part of the unit's series ("study/unit#2") is that part of the series.
+            body["part"] = int(identity.partition("#")[2] or 1)
             concepts = _concepts(unit, sources.study, unit.key)
         case Exercise() as exercise:
             body = _exercise(exercise, source.exercise.set if source.exercise else "", beat)

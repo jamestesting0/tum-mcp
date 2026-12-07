@@ -151,7 +151,9 @@ def course(tmp_path: Path, scene: str) -> Path:
                         "key": "b02",
                         "kind": "mechanism",
                         "point": "Discovery order",
-                        "narration": ["Every neighbour joins the frontier before we go deeper."],
+                        "narration": [
+                            "Which node joins the frontier next, before we go any deeper?"
+                        ],
                         "intent": "Show the rule.",
                         "locators": [locator(code_block)],
                         # The viewer predicts which node the queue gives next; b03 shows it.
@@ -256,10 +258,11 @@ def test_real_render_mixes_checks_and_publishes(
     assert packet["sheets"] == 2 and {p.name for p in folder.iterdir()} == {
         "b02.png", "b03.png", "items.md"
     }  # fmt: skip
-    assert "- S1: Every neighbour joins the frontier" in (folder / "items.md").read_text()
+    assert "- S1: Which node joins the frontier next" in (folder / "items.md").read_text()
     review.write_text(
-        "Synthetic narration; every beat traced.\n\n## Pause test\n\n"
-        "Both sheets show the rule and the code as their sentences end.\n",
+        f"Synthetic narration; every beat traced. Run {final['run']}.\n\n## Pause test\n\n"
+        "A fresh reviewer read both sheets: the rule is written as its sentence ends and the "
+        "code is on screen when the queue is named. Nothing needed changing.\n",
         encoding="utf-8",
     )
     with pytest.raises(CampusError, match="First-time viewer"):
@@ -268,7 +271,8 @@ def test_real_render_mixes_checks_and_publishes(
         )
     review.write_text(
         review.read_text(encoding="utf-8") + "\n## First-time viewer\n\n"
-        "d, u and v are named by the legend and the label before b02 uses them.\n",
+        "d, u and v are named by the legend and the label before b02 uses them; the queue is "
+        "shown as code before the recap says it.\n",
         encoding="utf-8",
     )
     receipt = project.publish(
@@ -491,7 +495,7 @@ def test_exercise_source_uses_the_same_native_worker_without_study(
     exercise_project: Path,
     tmp_path: Path,
 ) -> None:
-    from test_video_pipeline import prepare_walkthrough
+    from test_video_pipeline import made_before, prepare_walkthrough
 
     content_file(exercise_project, "study").unlink()
     stem = prepare_walkthrough(exercise_project, tmp_path, parts=2, timed=False)
@@ -501,6 +505,7 @@ def test_exercise_source_uses_the_same_native_worker_without_study(
         for beat in chapter["beats"]:
             beat["layout_waiver"] = "Plumbing fixture: its beats deliberately draw nothing."
     path.write_text(json.dumps(board), encoding="utf-8")
+    made_before(exercise_project, stem)  # the edited revision is still a project made before
     for item in project.narration(exercise_project, stem, "narrator"):
         speech_like(exercise_project / item["file"], 2.0)
     project.timing(exercise_project, stem, profile="narrator", silent=False)
@@ -612,7 +617,7 @@ def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
         "Every neighbour joins the frontier before we go deeper, one layer at a time.",
         "So the depth of a node is one more than the depth of the node that found it.",
         "Adding zero to the right side changes nothing, so the chain still holds exactly.",
-        "Dropping the zero leaves the rule we started from, now read as one line.",
+        "Which line do we get back when we drop that zero again?",
     ]
     beat["pause_s"] = 10  # four formula lines need about 40 s at the chosen pace
     beat["on_screen"] += [
@@ -632,6 +637,10 @@ def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert not result.get("failures"), result.get("failures")
     assert result["teaching"]["formula_beats_pointed"] == 1
+    # Sentences 3 and 4 are spoken while nothing moves: the runtime's own waits for their
+    # cues must not count as showing something.
+    issues = [i for i in result["layout"] if i["rule"] == "cue.static"]
+    assert issues and "sentence(s) 4" in issues[0]["detail"]
 
 
 def test_a_storyboard_from_before_the_current_rules_rebuilds_unchanged(
@@ -651,7 +660,14 @@ def test_a_storyboard_from_before_the_current_rules_rebuilds_unchanged(
     path.write_text(json.dumps(board), encoding="utf-8")
     # Such a project has timing composed under the first pace on disk.
     stored = root / f"videos/.build/{STEM}/timing.json"
-    stored.write_text(json.dumps(json.loads(stored.read_bytes()) | {"policy": 1}))
+    from tum_mcp.course.media.video_content import sha256
+
+    stored.write_text(
+        json.dumps(
+            json.loads(stored.read_bytes())
+            | {"policy": 1, "storyboard_sha256": sha256(path.read_bytes())}
+        )
+    )
     project.timing(root, STEM, profile="tone", silent=False)
     timing = json.loads((root / f"videos/.build/{STEM}/timing.json").read_bytes())
     assert timing["policy"] == 1

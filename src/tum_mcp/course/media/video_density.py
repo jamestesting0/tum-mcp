@@ -222,32 +222,45 @@ def _same(latex: str) -> str:
     return re.sub(r"\\[,;!: ]|\s+|\\left|\\right|\\big|\\Big|\\tfrac|\\dfrac|\\frac", "", latex)
 
 
-# A match may not continue a term: "x=1" is not in "2x=1" or "x=10".
-_TERM_BEFORE = re.compile(r"[A-Za-z0-9.]$")
-_TERM_AFTER = re.compile(r"^[A-Za-z0-9.^_{'\u2032]")
+# A worked line matches only as whole sides of a relation: "x = 1" is in "y = x = 1" but not
+# in "2x = 1", "x = 10" or "x = 1 + 2". Between sides stands a relation or a separator.
+_SIDE_BREAK = (
+    r"(?:=|<|>|,|;|\\(?:le|ge|leq|geq|neq|approx|equiv|to|Rightarrow|iff|mapsto|quad|qquad)"
+    r"(?![A-Za-z]))"
+)
+_BEFORE_SIDE = re.compile(_SIDE_BREAK + r"$")
+_AFTER_SIDE = re.compile(r"^" + _SIDE_BREAK)
 
 
 def _within(line: str, text: str) -> bool:
+    # A continuation line ("= c") brings its own relation at that end.
+    opens, closes = bool(_AFTER_SIDE.search(line)), bool(_BEFORE_SIDE.search(line))
     start = text.find(line)
     while start != -1:
         before, after = text[:start], text[start + len(line) :]
-        if not _TERM_BEFORE.search(before) and not _TERM_AFTER.search(after):
+        if (opens or not before or _BEFORE_SIDE.search(before)) and (
+            closes or not after or _AFTER_SIDE.search(after)
+        ):
             return True
         start = text.find(line, start + 1)
     return False
 
 
+def _windows(shown: list[str]) -> list[tuple[int, int, str]]:
+    """Each run of one to three consecutive items, as (start, end, joined text): a long line
+    may be split across items (a = b, then = c)."""
+    return [
+        (start, start + size, "".join(shown[start : start + size]))
+        for size in (1, 2, 3)
+        for start in range(len(shown) - size + 1)
+    ]
+
+
 def _covered(line: str, shown: list[str]) -> bool:
     """A worked line is on screen when one math item carries the whole of it, alone or within
-    a longer chain, or a line split across up to three consecutive items (a = b, then = c)
-    carries it. A fragment of the line is not the line."""
-    if not line:
-        return False
-    return any(
-        _within(line, "".join(shown[start : start + size]))
-        for size in (1, 2, 3)
-        for start in range(len(shown))
-    )
+    a longer chain, or a line split across up to three consecutive items carries it. A
+    fragment of the line is not the line."""
+    return bool(line) and any(_within(line, text) for _, _, text in _windows(shown))
 
 
 def _working_shown(
@@ -279,7 +292,7 @@ def worked_keys(
 ) -> set[str]:
     """The math items that carry a worked line of a derivation their beat presents; the scene
     shows them as board steps so the working stays in order on screen."""
-    if not isinstance(item, (Unit, Exercise, Pattern)) or board.rules < 2:
+    if item is None or board.rules < 2:
         return set()
     keys: set[str] = set()
     for part, lines in _derivation_lines(item).items():
@@ -287,11 +300,13 @@ def worked_keys(
         for beat in board.beats():
             if not any((loc.kind, loc.ref) == part for loc in beat.locators):
                 continue
-            for screen in beat.on_screen:
-                if screen.source_latex and any(
-                    _covered(line, [_same(screen.source_latex)]) for line in wanted
-                ):
-                    keys.add(screen.key)
+            items = [o for o in beat.on_screen if o.source_latex]
+            shown = [_same(o.source_latex or "") for o in items]
+            # Every item of a window that carries a worked line is part of that line, so a
+            # line split across items is a board step for each piece.
+            for start, end, text in _windows(shown):
+                if any(_within(line, text) for line in wanted if line):
+                    keys.update(o.key for o in items[start:end])
     return keys
 
 

@@ -139,6 +139,11 @@ def predict_errors(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -
         shared = reveal is not None and {(loc.kind, loc.ref) for loc in ask.locators} & {
             (loc.kind, loc.ref) for loc in reveal.locators
         }
+        if not ask.narration[-1].rstrip().endswith("?"):
+            errors.append(
+                f"predict.ask {ask.key}: the last sentence asks the viewer for the step, as a "
+                "question"
+            )
         if reveal is None or reveal.kind not in WORKING_KINDS or not shared:
             errors.append(
                 f"predict.reveal {ask.key}: the next beat shows the asked step, so it is a "

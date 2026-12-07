@@ -83,7 +83,9 @@ def concept_errors(
         first = next((beat for beat in beats if _said(beat, found)), None)
         if first is None:
             continue
-        if any(term.casefold() in name or name in term.casefold() for name in names):
+        # A declared name covers a found term only as whole words: "value" does not cover
+        # "eigenvalue", "inner product" covers "inner product".
+        if any(pattern(name).search(term) or found.search(name) for name in names):
             continue
         everyday = EVERYDAY.get(term.casefold(), ())
         if everyday and all(

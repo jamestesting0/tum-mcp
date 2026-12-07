@@ -714,12 +714,107 @@ def test_a_video_asks_the_viewer_to_work_out_a_step_before_showing_it() -> None:
     assert rules(predict_errors(ExerciseStoryboard.model_validate(data))) == {"predict.missing"}
     beats = data["chapters"][0]["beats"]
     beats[2].update(predict=True, pause_s=4)  # the first work beat asks; the next shows
+    assert rules(predict_errors(ExerciseStoryboard.model_validate(data))) == {"predict.ask"}
+    beats[2]["narration"] = [SENTENCE, "What is the next product?"]
     assert predict_errors(ExerciseStoryboard.model_validate(data)) == []
     beats[2]["predict"] = False
-    beats[3].update(predict=True, pause_s=4)
+    beats[3].update(predict=True, pause_s=4, narration=["Which entry comes next?"])
     # The beat after b04 presents another part, so nothing shows the asked step.
     beats[4]["locators"] = [{"kind": "statement", "ref": "statement[0]", "fingerprint": "c" * 64}]
     assert rules(predict_errors(ExerciseStoryboard.model_validate(data))) == {"predict.reveal"}
     beats[3]["pause_s"] = 1
     with pytest.raises(ValueError, match="predict beat"):
         ExerciseStoryboard.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    ("line", "shown", "covered"),
+    [
+        ("x = 1", ["x = 1 + 2"], False),  # a prefix of a longer side is not the line
+        ("x = 1", ["2x = 1"], False),
+        ("x = 1 + 2 = 3", ["y = x = 1 + 2 = 3"], True),
+        ("= C", ["A = B = C"], True),  # a continuation line inside the chain
+        ("= C", ["A = B + C"], False),
+        ("a \\le b", ["c = a \\le b"], True),
+    ],
+)
+def test_worked_lines_match_whole_sides_of_a_relation(
+    line: str, shown: list[str], covered: bool
+) -> None:
+    from tum_mcp.course.media.video_density import _covered, _same
+
+    assert _covered(_same(line), [_same(item) for item in shown]) is covered
+
+
+def test_each_piece_of_a_split_worked_line_must_be_a_board_step() -> None:
+    from types import SimpleNamespace
+
+    from tum_mcp.course.media.video_density import worked_keys
+
+    lines = [SimpleNamespace(latex="x = 1 + 2 = 3")]
+    step = SimpleNamespace(key="c1", blocks=(), check=None, explanation=(
+        SimpleNamespace(kind="derivation", groups=(SimpleNamespace(lines=lines),)),))  # fmt: skip
+    exercise = SimpleNamespace(steps=(step,), solution=SimpleNamespace(answers=()))
+    data = board([STAGES]).model_dump(mode="json")
+    work = data["chapters"][0]["beats"][2]
+    work["locators"].append({"kind": "step", "ref": "c1", "fingerprint": "c" * 64})
+    work["on_screen"] = [
+        {"key": "head", "kind": "math", "typst": "x = 1 + 2", "source_latex": "x = 1 + 2"},
+        {"key": "tail", "kind": "math", "typst": "= 3", "source_latex": "= 3"},
+    ]
+    keys = worked_keys(ExerciseStoryboard.model_validate(data), exercise)  # type: ignore[arg-type]
+    assert keys == {"head", "tail"}
+
+
+def test_symbol_names_never_collide_whatever_the_source_spells() -> None:
+    # "a", "a_2" and "{a}" once made the name allocator loop forever.
+    symbols = outline._symbols({"symbols": [
+        {"symbol": "a", "meaning": "x"}, {"symbol": "a_2", "meaning": "y"},
+        {"symbol": "{a}", "meaning": "z"}]})  # fmt: skip
+    names = [item["name"] for item in symbols]
+    assert len(names) == len(set(names)) == 3
+
+
+def test_board_steps_follow_the_source_order_and_a_predict_pause_stays_still() -> None:
+    data = board([STAGES]).model_dump(mode="json")
+    work = data["chapters"][0]["beats"][2]
+    work["on_screen"].append({"key": "m3-1", "kind": "math", "typst": "c = d + e", "cue": 1})
+    work.update(predict=True, pause_s=4, narration=["Which line comes next?"])
+    story = ExerciseStoryboard.model_validate(data)
+    timing = timed(story)
+    end = next(b for b in timing.beats if b.key == "b03").cues[0].end
+    worked = frozenset({"m3-0", "m3-1"})
+
+    def found(**fields: object) -> set[str]:
+        return {i["rule"] for i in teaching_issues(story, timing, [record("b03", **fields)],
+                                                    worked)[0]}  # fmt: skip
+
+    assert "working.order" in found(steps=["m3-1", "m3-0"])
+    assert "working.order" not in found(steps=["m3-0", "m3-1"])
+    assert "predict.hold" in found(steps=["m3-0", "m3-1"], plays=[[end + 1, end + 2]])
+    assert "predict.hold" not in found(steps=["m3-0", "m3-1"], plays=[[end - 2, end - 1]])
+
+
+def test_a_short_declared_word_does_not_cover_a_longer_term() -> None:
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    said = ["The eigenvalue is two.", "So the value doubles."]
+    story = lesson([("overview", ["What doubles?"]), ("mechanism", said),
+                    ("recap", ["Doubled."])],
+                   [{"term": "value", "meaning": "A number", "kind": "assumed"}])  # fmt: skip
+    errors = concept_errors(story)
+    assert errors and "'eigenvalue'" in errors[0]
+
+
+def test_a_legacy_scene_may_call_its_own_step_helpers() -> None:
+    legacy = board([STAGES], rules=1)
+    beats = "".join(
+        f"        with self.beat('{b.key}'):\n            pass\n" for b in legacy.beats()
+    )
+    scene = (
+        "from vnotes import NotesScene\nclass C01(NotesScene):\n    def construct(self):\n"
+        + beats
+        + "        tracker.step(0.5)\n"
+    )
+    assert not [e for e in lint(scene, legacy).errors if "step" in e]
+    assert [e for e in lint(scene, board([STAGES])).errors if "step" in e]

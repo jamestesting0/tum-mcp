@@ -50,8 +50,9 @@ sheet per working beat with a frame as each sentence ends, the sentences and a b
 folder to a fresh agent with that brief when your host can start one (otherwise read it
 yourself, sentence by sentence, as that student). Show every operation it cannot see on
 screen while its sentence is spoken, render again, and record the result under a
-`## Pause test` heading in the teaching review; `publish` refuses a current-rules video
-without it.
+`## Pause test` heading in the teaching review, saying what was checked and changed, and
+name the run id you reviewed; `publish` refuses a current-rules video whose review lacks
+either section's findings or the run being published.
 
 ## Perception and source review
 
