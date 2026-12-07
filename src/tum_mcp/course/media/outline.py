@@ -177,16 +177,31 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
             {},
         )
     ]
-    # One mechanism beat per section, not one beat per block: a beat per block makes a survey
-    # that names everything and teaches nothing. Every other block starts on the page; move a
-    # block into a beat only when this video's mechanism needs it.
+    # A section with a derivation gets one mechanism beat, not one beat per block: a beat per
+    # formula block made a survey that names every formula and teaches none. Its other blocks
+    # start on the page; move one into a beat only when the mechanism needs it. A section
+    # without a derivation keeps a beat per block: merged, a beat said more than its picture
+    # showed (lab round vq4, FAI control: 3 lost steps against 0 with a beat per block).
     left: list[Json] = []
     for section in sections:
         first = unit.blocks[section[0]]
         title = getattr(first, "title", None) or f"{PLACEHOLDER} chapter title"
+        if not any(unit.blocks[i].kind == "derivation" for i in section):
+            beats = [
+                beat(
+                    "instance"
+                    if unit.blocks[i].kind in {"example", "walkthrough"}
+                    else "mechanism",
+                    [_locator(unit, "block", f"blocks[{i}]")],
+                    f"what blocks[{i}] teaches",
+                    point=point,
+                )
+                for i in section
+            ]
+            groups.append((str(title)[:150], beats, {}))
+            continue
         lead = next(
-            (i for i in section if unit.blocks[i].kind in {"derivation", "example", "walkthrough"}),
-            section[0],
+            i for i in section if unit.blocks[i].kind in {"derivation", "example", "walkthrough"}
         )
         beats = [
             beat(

@@ -52,8 +52,9 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    `left_to_page` with the reason the page serves it better. `unit`, `exercise` or
    `pattern` prints the source itself. `schema --example unit-beat` prints a beat with its
    rule; `exercise-beat`, `pattern-beat`, `on-screen` and `left-to-page` work the same way. Then
-   run `storyboard check PROJECT STEM`. The outline starts each section with one
-   mechanism beat and every other block on the page, and seeds `symbols` from the
+   run `storyboard check PROJECT STEM`. The outline starts a section that holds a
+   derivation with one mechanism beat and its other blocks on the page (other sections
+   keep a beat per block), and seeds `symbols` from the
    source; write each symbol's meaning in plain words. The check refuses survey pacing
    and undeclared or doubled symbols. For lessons, name sections and their
    knowledge points, then an overview, sustained explanation and closing synthesis.

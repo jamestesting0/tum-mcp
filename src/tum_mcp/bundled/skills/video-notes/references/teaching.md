@@ -26,7 +26,9 @@ video numbers and never renumbers.
 - **One mechanism, taught fully.** A video teaches one central mechanism (a loop, a
   memory trace, a rotation, an expected-value choice) so that a viewer can name every
   symbol, trace every line and do the next step alone. A unit is not a checklist: the
-  outline gives each section one mechanism beat and starts every other block on the page.
+  outline gives a section with a derivation one mechanism beat and starts its other blocks
+  on the page; a section without one keeps a beat per block, and each beat shows what it
+  says (the listed criteria, the events of a sequence), not only their category names.
   Move a block into a beat only when the mechanism needs it; leave the rest with
   `reason: "scope: ..."` naming where the page teaches it. A long unit becomes a short
   series of videos, one mechanism each, rather than one fast survey. `storyboard check`

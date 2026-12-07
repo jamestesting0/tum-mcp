@@ -817,9 +817,10 @@ A video request registers each planned video with `tum-mcp study task start PROJ
 stage command names the next one, so the agent carries the video through to publication.
 
 Behind the skill, `tum-mcp video-notes` does the checkable work. `outline` writes a
-draft storyboard with one chapter per source section, one mechanism beat per section
-and every other part already located in `left_to_page`, where the author either moves
-it into a beat or keeps it on the page with a reason such as `scope: ...`. It also
+draft storyboard with one chapter per source section, one mechanism beat for each
+section that holds a derivation, with that section's other parts already located in
+`left_to_page`, and a beat per block elsewhere. The author either moves a part on the
+page into a beat or keeps it there with a reason such as `scope: ...`. It also
 seeds a `symbols` table from the source's symbol meanings. The checks refuse text still
 marked `Write:`, survey pacing (a new formula faster than one per 12 s in a chapter, a
 derivation under 8 s per worked line, an exercise part that spends less than half its

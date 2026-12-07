@@ -165,6 +165,36 @@ def test_outline_meanings_become_plain_words() -> None:
     assert seeded[0]["meaning"] == "Pauli matrix X for j = 1"
 
 
+def test_outline_merges_only_sections_with_a_derivation_into_one_beat() -> None:
+    from pathlib import Path
+
+    from tum_mcp.course.content.study import DerivationBlock, StudyContent
+
+    fixture = Path(__file__).parents[1] / "fixtures/course_app/content.json"
+    unit = next(u for u in StudyContent.model_validate_json(fixture.read_bytes()).units
+                if u.key == "weighted")  # fmt: skip
+    # Its first section is a text block and an untitled definition, with no derivation.
+    assert unit.blocks[0].title and not getattr(unit.blocks[1], "title", None)
+
+    def first_section(item: object) -> tuple[list[list[str]], list[str]]:
+        body = outline._unit(item, outline._Beats())  # type: ignore[arg-type]
+        beats = body["chapters"][1]["beats"]
+        refs = [[loc["ref"] for loc in beat["locators"]] for beat in beats]
+        return refs, [entry["locator"]["ref"] for entry in body["left_to_page"]]
+
+    # Without a derivation every block keeps its beat: merging them made beats say more than
+    # their pictures showed.
+    refs, left = first_section(unit)
+    assert refs == [["blocks[0]"], ["blocks[1]"]] and "blocks[0]" not in left
+    working = DerivationBlock.model_validate(
+        {"kind": "derivation", "sources": ["sheet"],
+         "groups": [{"lines": [{"latex": "d(v) = d(u) + w"}, {"latex": "= 3"}]}]}
+    )  # fmt: skip
+    blocks = (unit.blocks[0], working, *unit.blocks[2:])
+    refs, left = first_section(unit.model_copy(update={"blocks": blocks}))
+    assert refs == [["blocks[1]"]] and "blocks[0]" in left
+
+
 def record(beat: str, kind: str = "work", **fields: object) -> dict:
     base = {"chapter": "c01", "beat": beat, "kind": kind, "shown": [], "named": [], "math": True,
             "drawing": False, "part_action": False, "board": False, "replaced": 0, "fill": 0.5,
