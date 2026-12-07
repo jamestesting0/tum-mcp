@@ -1134,6 +1134,15 @@ def publish(
     review = teaching_review.read_bytes()
     if not review.strip() or len(review) > 256 * 1024:
         raise CampusError(Code.INVALID_RESPONSE, "The teaching review must be 1 byte to 256 KiB.")
+    if storyboard.rules >= 2 and b"first-time viewer" not in review.lower():
+        # Lab authors reviewed fidelity to the source and never read their narration as a
+        # newcomer; the words they never explained were where viewers lost the thread.
+        raise CampusError(
+            Code.ACTION_REQUIRED,
+            "Add a 'First-time viewer' section to the teaching review: read the narration as a "
+            "student who knows only school mathematics and list, for every term, symbol and "
+            "picture, the beat that teaches or recalls it before it is used.",
+        )
     with locked(root):
         folder = _run_folder(root, stem, run)
         if folder.is_dir() and not _idle(folder):

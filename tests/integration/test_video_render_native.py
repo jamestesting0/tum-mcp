@@ -11,6 +11,7 @@ from documents import content_file
 
 from tum_mcp.course.media import video_project as project
 from tum_mcp.course.media import video_runtime
+from tum_mcp.errors import CampusError
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 STEM = "01_follow-the-frontier"
@@ -231,6 +232,16 @@ def test_real_render_mixes_checks_and_publishes(
     assert probe["video_duration"] == pytest.approx(round(timing["total"] * 30) / 30, abs=1e-3)
     review = tmp_path / "review.md"
     review.write_text("Synthetic narration; every beat traced.\n", encoding="utf-8")
+    # The current rules publish only with the first-time viewer pass in the review.
+    with pytest.raises(CampusError, match="First-time viewer"):
+        project.publish(
+            root, STEM, final["run"], teaching_review=review, visual_review="not_performed"
+        )
+    review.write_text(
+        "Synthetic narration; every beat traced.\n\n## First-time viewer\n\n"
+        "d, u and v are named by the legend and the label before b02 uses them.\n",
+        encoding="utf-8",
+    )
     receipt = project.publish(
         root, STEM, final["run"], teaching_review=review, visual_review="not_performed"
     )
