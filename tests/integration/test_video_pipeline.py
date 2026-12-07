@@ -160,6 +160,25 @@ def leave_rest_to_page(board: dict, item: object) -> dict:
     return board
 
 
+def made_before(root: Path, stem: str) -> None:
+    """These fixtures are projects made before the current rules (no `rules` field). Such a
+    project has timing composed under the first pace on disk, which keeps its first rules."""
+    from tum_mcp.course.media.video_content import StoryboardFile, compose_timing, sha256
+
+    data = (root / f"videos/storyboards/{stem}.json").read_bytes()
+    board = StoryboardFile.model_validate_json(data).root
+    durations = {
+        f"{beat.key}/{index}": (1.0, None)
+        for beat in board.beats()
+        for index in range(1, len(beat.narration) + 1)
+    }
+    timing = compose_timing(board, sha256(data), "silent", durations)
+    assert timing.policy == 1
+    target = root / f"videos/.build/{stem}/timing.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(timing.model_dump_json(), encoding="utf-8")
+
+
 def prepare(root: Path, tmp_path: Path) -> None:
     selection = tmp_path / "selection.json"
     selection.write_text(
@@ -237,6 +256,7 @@ def prepare(root: Path, tmp_path: Path) -> None:
     (root / f"videos/storyboards/{STEM}.json").write_text(
         json.dumps(leave_rest_to_page(board, unit)), encoding="utf-8"
     )
+    made_before(root, STEM)
     (root / f"videos/scenes/{STEM}").mkdir(parents=True)
     (root / f"videos/scenes/{STEM}/chapters.py").write_text(SCENE, encoding="utf-8")
     voice = json.loads((root / "videos/voice.json").read_text(encoding="utf-8"))
@@ -534,7 +554,18 @@ def test_the_player_lists_the_key_ideas_to_know_before_watching(
     ]  # fmt: skip
 
 
-def test_timing_composed_under_another_pace_is_composed_again(
+def test_a_new_storyboard_without_rules_does_not_skip_the_current_checks(
+    course: Path, tmp_path: Path
+) -> None:
+    # A lab author wrote a storyboard from scratch without `rules` and so passed under the
+    # first rules: no concepts, no named symbols, no series coverage.
+    prepare(course, tmp_path)
+    project.work(course, STEM, "timing.json").unlink()  # never timed or published
+    errors = project.check(course, STEM).errors
+    assert errors and errors[0].startswith("rules.missing")
+
+
+def test_first_rules_timing_is_kept_and_a_stripped_rules_field_is_refused(
     course: Path, runtime: FakeRuntime, tmp_path: Path
 ) -> None:
     # The fixture storyboard has no `rules`, so it keeps the first pace (policy 1): a timing
@@ -547,10 +578,14 @@ def test_timing_composed_under_another_pace_is_composed_again(
     del record["policy"]
     stored.write_text(json.dumps(record), encoding="utf-8")
     assert project.render(course, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    # Timing under the current pace cannot belong to a storyboard without `rules`: one whose
+    # `rules` was removed after timing is refused as a new storyboard, not let off the checks.
     record["policy"] = 3
     stored.write_text(json.dumps(record), encoding="utf-8")
-    with pytest.raises(CampusError, match="composed under other pacing rules"):
+    with pytest.raises(CampusError, match="rules.missing"):
         project.render(course, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    record["policy"] = 1
+    stored.write_text(json.dumps(record), encoding="utf-8")
     project.timing(course, STEM, profile=None, silent=True)
     assert project.render(course, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
 
@@ -789,6 +824,7 @@ def prepare_walkthrough(root: Path, tmp_path: Path, parts: int = 1, *, timed: bo
     (root / f"videos/storyboards/{stem}.json").write_text(
         json.dumps(leave_rest_to_page(board, item)), encoding="utf-8"
     )
+    made_before(root, stem)
     folder = root / f"videos/scenes/{stem}"
     folder.mkdir(parents=True)
     (folder / "chapters.py").write_text("\n".join(scenes), encoding="utf-8")

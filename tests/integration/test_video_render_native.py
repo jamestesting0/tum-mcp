@@ -634,6 +634,9 @@ def test_a_storyboard_from_before_the_current_rules_rebuilds_unchanged(
     board.pop("rules")
     board["chapters"][0]["beats"][1]["on_screen"][0].pop("cue")
     path.write_text(json.dumps(board), encoding="utf-8")
+    # Such a project has timing composed under the first pace on disk.
+    stored = root / f"videos/.build/{STEM}/timing.json"
+    stored.write_text(json.dumps(json.loads(stored.read_bytes()) | {"policy": 1}))
     project.timing(root, STEM, profile="tone", silent=False)
     timing = json.loads((root / f"videos/.build/{STEM}/timing.json").read_bytes())
     assert timing["policy"] == 1

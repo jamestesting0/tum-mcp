@@ -837,8 +837,9 @@ sentence in more than two beats), formulas without declared symbols, one spellin
 two meanings in a chapter, a course or mathematical term said but not declared, a concept
 said before the beat that teaches or recalls it, a new concept given one sentence or
 sharing its beat with another, more than three concepts made known in one beat, and a part left to the page that no part of the series
-teaches. Storyboards written before these rules have no `rules` field; they keep the
-earlier checks, pace and 40 pt formulas so they rebuild unchanged. `schema --example` prints each
+teaches. Videos published or timed before these rules have no `rules` field; they keep the
+earlier checks, pace and 40 pt formulas so they rebuild unchanged. A new storyboard without
+the field is refused. `schema --example` prints each
 beat kind with its rule. The tool rejects storyboards whose sources changed. It
 measures one narration file per sentence and renders the scenes with a pinned Manim
 and Typst runtime (no LaTeX needed). It enforces that animations fit their narration

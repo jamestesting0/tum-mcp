@@ -135,9 +135,9 @@ length alone is no reason; a later part of the unit's series is named with `part
 `intent` as what the picture shows and what changes in it during the beat, different for
 every beat. Each math item in a working beat names its `cue`, the sentence that says it;
 the render checks it is on screen by the end of that sentence. The outline writes
-`"rules": 2`, the current checks and pace; a storyboard without `rules` keeps the first
-rules so older projects rebuild unchanged (`rules.legacy` warns), and is revised by setting
-`rules` to 2. `storyboard check` fails on stale units, changed
+`"rules": 2`, the current checks and pace. Only a video published or timed before them keeps
+the first rules without `rules`, so it rebuilds unchanged (`rules.legacy` warns); revise it by
+setting `rules` to 2. A new storyboard without `rules` is refused (`rules.missing`). `storyboard check` fails on stale units, changed
 locators, parts neither presented nor left to the page, unknown questions, missing
 overview/recap and unnamed knowledge points.
 A beat with no narration needs a pause of at

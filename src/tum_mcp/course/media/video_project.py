@@ -19,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 from tum_mcp.course.app.build import read_content
 from tum_mcp.course.content.study import StudyContent, Unit
 from tum_mcp.course.media.video_content import (
+    CURRENT_RULES,
     PACE,
     ChapterBound,
     ExerciseChapterBound,
@@ -342,6 +343,15 @@ def check(root: Path, stem: str) -> StoryboardReport:
         case PatternStoryboard():
             report = check_pattern(storyboard, source)
     errors = list(report.errors)
+    if storyboard.rules < CURRENT_RULES and not _made_before(root, stem):
+        # A lab author wrote a storyboard without `rules` and so skipped every current check;
+        # the first rules are kept only for a video made before them.
+        errors.insert(
+            0,
+            f'rules.missing: a new storyboard uses the current rules; set "rules": '
+            f"{CURRENT_RULES} (video-notes outline writes it). The first rules are kept only for "
+            "videos published or timed before them",
+        )
     if source_key(storyboard) != identity:
         errors.insert(0, f"plan.source: the plan assigns '{stem}' to '{identity}'")
     report = report.model_copy(update={"errors": tuple(errors)})
@@ -352,6 +362,19 @@ def check(root: Path, stem: str) -> StoryboardReport:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             private_write(path, transcript(storyboard).encode())
     return report
+
+
+def _made_before(root: Path, stem: str) -> bool:
+    """Whether a video existed before the current rules: it was published, or its timing was
+    composed under the first pace."""
+    manifest = load_manifest(root)
+    if manifest is not None and stem in manifest.videos:
+        return True
+    path = work(root, stem, "timing.json")
+    try:
+        return path.is_file() and Timing.model_validate_json(path.read_bytes()).policy == 1
+    except ValidationError:
+        return False
 
 
 def unit_locators(root: Path, unit_key: str) -> dict:
