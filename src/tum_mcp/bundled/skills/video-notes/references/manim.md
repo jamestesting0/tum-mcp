@@ -53,7 +53,7 @@ beginning because the whole beat mentions it eventually.
 | Call | Returns |
 | --- | --- |
 | `self.label(key, size=32, color=None, width=None)` | Plain-text label in the house font; an explicit scene width wraps without shrinking. |
-| `self.math(key, size=56, color=None)` | Typst math (LaTeX only if the course style opts in). Every declared symbol in it is a coloured part. |
+| `self.math(key, size=None, color=None)` | Typst math (LaTeX only if the course style opts in), 56 pt by default (40 under the first rules). Every declared symbol in it is a coloured part. |
 | `self.part(formula, "name")` | The occurrences of a declared symbol in a formula, to highlight or move. |
 | `self.name(formula, "name", direction=DOWN)` | Flashes the symbol and writes its meaning beside it with a short line; returns the meaning to fade out later. |
 | `self.legend("a", "b")` | A column of declared symbols with their meanings; while it is on screen it names them. |
@@ -66,13 +66,21 @@ beginning because the whole beat mentions it eventually.
 | `self.anchor(row, column)`, `self.region(name)` | Layout positions. |
 | `self.asset(name)` | An SVG from `videos/assets/`. |
 
-Every render also traces each beat and reports `symbols.introduced` (a declared symbol
-used before it is named), `visual.formula_static` (a working beat shows whole formulas
-and points at nothing), `visual.replaced_working` (a formula replaced without carrying
-its terms), `layout.fill` (content under 30 % of the frame), `layout.viewing_size`
-(largest formula under 56 pt) and `pace.formula` (formula narration above 145 words a
-minute). Like layout issues they block the final check; a beat's `layout_waiver` with a
-real reason keeps one. The render result's `teaching` block summarises them.
+Every render traces what each beat shows after every animation and times it against the
+sentences. It reports `symbols.introduced` (a declared symbol on screen and not named
+by the end of the sentence that first shows it), `cue.late` and `cue.unshown` (an item
+with a `cue` not on screen by the end of that sentence), `working.board` (a worked line
+of the source not shown as a board step in its beat), `visual.formula_static` (a formula
+a working beat introduces that nothing points at: name a symbol in it, move a part,
+make it a board step, transform the line before into it, or draw an arrow or box beside
+it), `visual.replaced_working` (working removed and a new line added, even sentences
+later, without carrying its terms), `layout.fill` (content under 30 % of the frame),
+`layout.viewing_size` (a new formula under 56 pt) and `pace.formula` (formula narration
+outside 125 to 165 words a minute). They block the final check. A beat's `layout_waiver`
+with a real reason keeps a layout issue only; it never excuses a teaching finding or a
+missing board step. Show each item inside `self.cue(n)` for the sentence that says it.
+The render result's `teaching` block summarises them. A storyboard under the first
+rules (no `rules`) gets none of these, as before.
 
 Every render reports `visual.text_only` for a teaching beat (bridge, instance,
 mechanism, generalize, pitfall, work, verify) that ends with only label text and

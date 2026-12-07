@@ -4,8 +4,10 @@ its picture shows. They catch a video that touches everything briefly instead of
 
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from itertools import groupby
 
+from tum_mcp.course.content.exam import Pattern
 from tum_mcp.course.content.exercises import Exercise, GuidanceStep
 from tum_mcp.course.content.study import Unit
 from tum_mcp.course.media.speech import unwritten
@@ -14,6 +16,7 @@ from tum_mcp.course.media.video_content import (
     Beat,
     ExerciseBeat,
     ExerciseStoryboard,
+    OnScreen,
     PatternBeat,
     PatternStoryboard,
     Storyboard,
@@ -21,9 +24,10 @@ from tum_mcp.course.media.video_content import (
 )
 
 # Measured on the 5 December 2026 course videos: chapters a viewer could not follow showed a
-# new formula every 5 to 12 s; the one followable worked chapter took 16 s per formula.
-SECONDS_PER_FORMULA = 12.0
-SECONDS_PER_WORKED_LINE = 8.0
+# new formula every 5 to 12 s; the one followable worked chapter took 16 s per formula. The
+# limits scale with the pace: 1.15 times faster narration (rules 2) gets 1/1.15 of the time.
+SECONDS_PER_FORMULA = 12.0 / 1.15
+SECONDS_PER_WORKED_LINE = 8.0 / 1.15
 WORK_SHARE = 0.5
 # A formula line relates or combines terms; a lone symbol or label is not one.
 RELATION = re.compile(r"=|->|<=|>=|!=|\+|-|\bdot\b|\btimes\b|/|\^")
@@ -31,14 +35,16 @@ RELATION = re.compile(r"=|->|<=|>=|!=|\+|-|\bdot\b|\btimes\b|/|\^")
 AnyBeat = Beat | ExerciseBeat | PatternBeat
 
 
-def formula_lines(beat: AnyBeat) -> int:
+def formula_lines(beat: AnyBeat, keep: Callable[[OnScreen], bool] = lambda _: True) -> int:
+    """Math items that relate or combine terms (x + y = z), however short."""
     return sum(
         1
         for item in beat.on_screen
         if item.kind == "math"
         and item.typst
-        and len(item.typst) > 12
+        and len(re.sub(r"\s+", "", item.typst)) >= 5
         and RELATION.search(item.typst)
+        and keep(item)
     )
 
 
@@ -46,46 +52,32 @@ def _formula_rate(board: Storyboard | ExerciseStoryboard | PatternStoryboard) ->
     errors = []
     for chapter in board.chapters:
         lines = sum(formula_lines(beat) for beat in chapter.beats)
-        seconds = sum(beat_seconds(beat) for beat in chapter.beats)
-        if lines >= 3 and seconds / lines < SECONDS_PER_FORMULA:
+        seconds = sum(beat_seconds(beat, board.rules) for beat in chapter.beats)
+        if lines >= 2 and seconds / lines < SECONDS_PER_FORMULA:
             errors.append(
                 f"density.formula_rate {chapter.key}: {lines} formula lines in about "
                 f"{seconds:.0f} s, one every {seconds / lines:.0f} s; a viewer needs about "
                 f"{SECONDS_PER_FORMULA:.0f} s to read a line, see which terms it uses and where "
                 "it came from. Teach fewer lines in this chapter, give each its explanation, and "
-                "leave the rest to the page with reason 'scope: ...'"
+                "teach the rest in another part of the unit's series"
             )
     return errors
 
 
-def _worked_lines(item: Unit | Exercise) -> dict[tuple[str, str], int]:
-    """How many worked lines each located part holds: Study derivations, exercise steps."""
-    found: dict[tuple[str, str], int] = {}
-    if isinstance(item, Unit):
-        for index, block in enumerate(item.blocks):
-            if block.kind == "derivation":
-                found[("block", f"blocks[{index}]")] = sum(len(g.lines) for g in block.groups)
-    else:
-        for step in item.steps:
-            blocks = step.explanation if isinstance(step.explanation, tuple) else ()
-            lines = sum(
-                len(group.lines)
-                for block in (*step.blocks, *blocks)
-                if block.kind == "derivation"
-                for group in block.groups
-            )
-            if lines:
-                found[("step", step.key)] = lines
-    return found
+def _worked_lines(item: Unit | Exercise | Pattern) -> dict[tuple[str, str], int]:
+    """How many worked lines each located part holds."""
+    return {part: len(lines) for part, lines in _derivation_lines(item).items()}
 
 
-def _worked_time(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise) -> list[str]:
+def _worked_time(
+    board: Storyboard | ExerciseStoryboard | PatternStoryboard, item: Unit | Exercise | Pattern
+) -> list[str]:
     lines = _worked_lines(item)
     seconds: dict[tuple[str, str], float] = defaultdict(float)
     for beat in board.beats():
         located = [(loc.kind, loc.ref) for loc in beat.locators if (loc.kind, loc.ref) in lines]
         for part in located:
-            seconds[part] += beat_seconds(beat) / len(located)
+            seconds[part] += beat_seconds(beat, board.rules) / len(located)
     return [
         f"density.worked_time {kind} {ref}: {lines[(kind, ref)]} worked lines in about "
         f"{spent:.0f} s; give each line at least {SECONDS_PER_WORKED_LINE:.0f} s with its "
@@ -96,25 +88,40 @@ def _worked_time(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise) 
     ]
 
 
-def _derivation_lines(item: Unit | Exercise) -> dict[tuple[str, str], list[str]]:
-    """The worked lines (LaTeX) of each source part that holds a derivation."""
-    found: dict[tuple[str, str], list[str]] = {}
+def _working(item: Unit | Exercise | Pattern) -> dict[tuple[str, str], list]:
+    """The blocks that work each locatable part: a Study derivation, walkthrough or example;
+    an exercise step with its explanation and model answer; a pattern example's step answers."""
+    parts: dict[tuple[str, str], list] = {}
     if isinstance(item, Unit):
         for index, block in enumerate(item.blocks):
-            if block.kind == "derivation":
-                lines = [line.latex for group in block.groups for line in group.lines]
-                found[("block", f"blocks[{index}]")] = lines
-    else:
+            if block.kind in {"derivation", "walkthrough", "example"}:
+                parts[("block", f"blocks[{index}]")] = [block]
+    elif not isinstance(item, Pattern):
         for step in item.steps:
-            lines = [
-                line.latex
-                for block in _step_blocks(step)
-                if block.kind == "derivation"
-                for group in block.groups
-                for line in group.lines
+            parts[("step", step.key)] = list(_step_blocks(step))
+    else:
+        for index, example in enumerate(item.examples):
+            answers = example.solution.answers if example.solution else ()
+            parts[("example", f"examples[{index}]")] = [
+                *(block for step in example.steps for block in step.answer),
+                *(block for answer in answers for block in answer.blocks),
             ]
-            if lines:
-                found[("step", step.key)] = lines
+    return parts
+
+
+def _derivation_lines(item: Unit | Exercise | Pattern) -> dict[tuple[str, str], list[str]]:
+    """The worked lines (LaTeX) of each source part that holds a derivation."""
+    found: dict[tuple[str, str], list[str]] = {}
+    for part, blocks in _working(item).items():
+        lines = [
+            line.latex
+            for block in blocks
+            if block.kind == "derivation"
+            for group in block.groups
+            for line in group.lines
+        ]
+        if lines:
+            found[part] = lines
     return found
 
 
@@ -143,33 +150,49 @@ def _prose(value: object, field: str = "") -> list[str]:
     return []
 
 
-def _inline_lines(item: Unit | Exercise) -> dict[tuple[str, str], list[str]]:
+def _inline_lines(item: Unit | Exercise | Pattern) -> dict[tuple[str, str], list[str]]:
     """Equations a worked part states inside the prose of its steps, such as a reason's side
     computation or a walkthrough's addition: working the narrator will say aloud."""
-    parts: dict[tuple[str, str], list] = {}
-    if isinstance(item, Unit):
-        for index, block in enumerate(item.blocks):
-            if block.kind in {"derivation", "walkthrough", "example"}:
-                parts[("block", f"blocks[{index}]")] = [block]
-    else:
+    parts = _working(item)
+    stated: dict[tuple[str, str], list[str]] = defaultdict(list)
+    if not isinstance(item, (Unit, Pattern)):
+        # What a step concludes: the correct choice of its check (V^2 = U) and the relations
+        # its formula blocks state. An answer's formulas are the result the video reaches.
         for step in item.steps:
-            parts[("step", step.key)] = list(_step_blocks(step))
+            check = step.check
+            if check is not None and check.kind == "choice":
+                chosen = next(o for o in check.options if o.key == check.correct)
+                stated[("step", step.key)] += INLINE.findall(chosen.text)
+            stated[("step", step.key)] += _formulas(_step_blocks(step))
+        for index, answer in enumerate(item.solution.answers):
+            stated[("answer", f"answers[{index}]")] += _formulas(answer.blocks)
+    elif isinstance(item, Pattern):
+        for part, blocks in parts.items():
+            stated[part] += _formulas(tuple(blocks))
     found = {}
-    for part, values in parts.items():
-        dumped = [v.model_dump(mode="json") for v in values if v is not None]
+    for part in dict.fromkeys([*parts, *stated]):
+        dumped = [v.model_dump(mode="json") for v in parts.get(part, ()) if v is not None]
         display = {_same(line) for line in _derivation_lines(item).get(part, [])}
         equations = []
-        for text in _prose(dumped):
-            for span in INLINE.findall(text):
-                if INLINE_RELATION.search(span) and _same(span) not in display:
-                    if span not in equations:
-                        equations.append(span)
+        for span in [
+            *stated.get(part, ()),
+            *(s for t in _prose(dumped) for s in INLINE.findall(t)),
+        ]:
+            if INLINE_RELATION.search(span) and _same(span) not in display:
+                if span not in equations:
+                    equations.append(span)
         if equations:
             found[part] = equations
     return found
 
 
-def _inline_shown(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise) -> list[str]:
+def _formulas(blocks: tuple) -> list[str]:
+    return [block.latex for block in blocks if block.kind == "formula"]
+
+
+def _inline_shown(
+    board: Storyboard | ExerciseStoryboard | PatternStoryboard, item: Unit | Exercise | Pattern
+) -> list[str]:
     """A working beat that presents a part shows the equations its prose states, so a step
     the narrator says aloud (140 + 253 = 393) is also on screen."""
     errors = []
@@ -177,7 +200,8 @@ def _inline_shown(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise)
         beats = [
             b
             for b in board.beats()
-            if b.kind in WORKING_KINDS and any((loc.kind, loc.ref) == part for loc in b.locators)
+            if (b.kind in WORKING_KINDS or part[0] == "answer")
+            and any((loc.kind, loc.ref) == part for loc in b.locators)
         ]
         if not beats:
             continue
@@ -198,13 +222,37 @@ def _same(latex: str) -> str:
     return re.sub(r"\\[,;!: ]|\s+|\\left|\\right|\\big|\\Big|\\tfrac|\\dfrac|\\frac", "", latex)
 
 
+# A match may not continue a term: "x=1" is not in "2x=1" or "x=10".
+_TERM_BEFORE = re.compile(r"[A-Za-z0-9.]$")
+_TERM_AFTER = re.compile(r"^[A-Za-z0-9.^_{'\u2032]")
+
+
+def _within(line: str, text: str) -> bool:
+    start = text.find(line)
+    while start != -1:
+        before, after = text[:start], text[start + len(line) :]
+        if not _TERM_BEFORE.search(before) and not _TERM_AFTER.search(after):
+            return True
+        start = text.find(line, start + 1)
+    return False
+
+
 def _covered(line: str, shown: list[str]) -> bool:
-    """A worked line is on screen when a math item carries it, alone or within a longer
-    line, or carries a substantial part of it."""
-    return any(line and (line in item or (len(item) > 8 and item in line)) for item in shown)
+    """A worked line is on screen when one math item carries the whole of it, alone or within
+    a longer chain, or a line split across up to three consecutive items (a = b, then = c)
+    carries it. A fragment of the line is not the line."""
+    if not line:
+        return False
+    return any(
+        _within(line, "".join(shown[start : start + size]))
+        for size in (1, 2, 3)
+        for start in range(len(shown))
+    )
 
 
-def _working_shown(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise) -> list[str]:
+def _working_shown(
+    board: Storyboard | ExerciseStoryboard | PatternStoryboard, item: Unit | Exercise | Pattern
+) -> list[str]:
     """A beat that presents a derivation shows each of its worked lines: the course's own
     intermediate steps, not only the first and last."""
     derivations = _derivation_lines(item)
@@ -225,10 +273,13 @@ def _working_shown(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise
     return errors
 
 
-def worked_keys(board: Storyboard | ExerciseStoryboard, item: Unit | Exercise | None) -> set[str]:
+def worked_keys(
+    board: Storyboard | ExerciseStoryboard | PatternStoryboard,
+    item: Unit | Exercise | Pattern | None,
+) -> set[str]:
     """The math items that carry a worked line of a derivation their beat presents; the scene
     shows them as board steps so the working stays in order on screen."""
-    if not isinstance(item, (Unit, Exercise)):
+    if not isinstance(item, (Unit, Exercise, Pattern)) or board.rules < 2:
         return set()
     keys: set[str] = set()
     for part, lines in _derivation_lines(item).items():
@@ -250,8 +301,8 @@ def _work_share(board: ExerciseStoryboard) -> list[str]:
         if answer is None:
             continue
         beats = [beat for chapter in chapters for beat in chapter.beats]
-        total = sum(beat_seconds(beat) for beat in beats)
-        work = sum(beat_seconds(beat) for beat in beats if beat.kind == "work")
+        total = sum(beat_seconds(beat, board.rules) for beat in beats)
+        work = sum(beat_seconds(beat, board.rules) for beat in beats if beat.kind == "work")
         if total and work / total < WORK_SHARE:
             errors.append(
                 f"density.work_share {answer.ref}: the working takes {work / total:.0%} of "
@@ -280,12 +331,17 @@ def _intents(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -> list
 
 
 def density_errors(
-    board: Storyboard | ExerciseStoryboard | PatternStoryboard, item: Unit | Exercise | None
+    board: Storyboard | ExerciseStoryboard | PatternStoryboard,
+    item: Unit | Exercise | Pattern | None,
 ) -> list[str]:
+    from tum_mcp.course.media.video_teaching import undeclared
+
+    if board.rules < 2:
+        return []  # The first rules had no scope checks; such projects rebuild unchanged.
     if unwritten(board.model_dump(mode="json")):
         return []  # Pacing is judged once the outline's placeholders are written.
-    errors = _formula_rate(board) + _intents(board)
-    if isinstance(board, (Storyboard, ExerciseStoryboard)) and isinstance(item, (Unit, Exercise)):
+    errors = _formula_rate(board) + _intents(board) + undeclared(board, item)
+    if item is not None:
         errors += _worked_time(board, item) + _working_shown(board, item)
         errors += _inline_shown(board, item)
     if isinstance(board, ExerciseStoryboard):

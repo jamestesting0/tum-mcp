@@ -19,7 +19,7 @@ from pydantic import BaseModel, ValidationError
 from tum_mcp.course.app.build import read_content
 from tum_mcp.course.content.study import StudyContent, Unit
 from tum_mcp.course.media.video_content import (
-    TIMING_POLICY,
+    PACE,
     ChapterBound,
     ExerciseChapterBound,
     ExerciseReceipt,
@@ -29,6 +29,7 @@ from tum_mcp.course.media.video_content import (
     Manifest,
     PatternReceipt,
     PatternStoryboard,
+    PlannedVideo,
     Receipt,
     SelectionFile,
     Storyboard,
@@ -47,6 +48,7 @@ from tum_mcp.course.media.video_content import (
     locator_fingerprint,
     now,
     semantic_hash,
+    series_errors,
     sha256,
     source_key,
     transcript,
@@ -310,6 +312,28 @@ def check(root: Path, stem: str) -> StoryboardReport:
             if sources.study is None:
                 raise CampusError(Code.ACTION_REQUIRED, "Prepare the selected Study unit first.")
             report = check_storyboard(storyboard, sources.study)
+            series = [
+                item
+                for item in (plan_.videos if plan_ else ())
+                if isinstance(item, PlannedVideo)
+                and item.unit == storyboard.unit
+                and item.decision == "video"
+            ]
+            siblings: dict[int, Storyboard | None] = {}
+            for item in series:
+                if item.stem and item.part != storyboard.part:
+                    try:
+                        other = stored_storyboard(root, item.stem)[0]
+                    except CampusError:
+                        other = None
+                    siblings[item.part] = other if isinstance(other, Storyboard) else None
+            found, notes = series_errors(storyboard, len(series), siblings)
+            report = report.model_copy(
+                update={
+                    "errors": report.errors + tuple(found),
+                    "warnings": report.warnings + tuple(notes),
+                }
+            )
         case ExerciseStoryboard():
             report = check_exercise(storyboard, source)
         case PatternStoryboard():
@@ -531,9 +555,11 @@ def load_timing(root: Path, stem: str, storyboard_bytes: bytes) -> Timing:
         raise CampusError(Code.ACTION_REQUIRED, "Run timing for this video first.")
     if value.storyboard_sha256 != sha256(storyboard_bytes):
         raise CampusError(Code.STALE_RESULT, "The storyboard changed; run timing again.")
-    if value.policy != TIMING_POLICY:
+    rules = StoryboardFile.model_validate_json(storyboard_bytes).root.rules
+    if value.policy != PACE[rules].policy:
         raise CampusError(
-            Code.STALE_RESULT, "This timing predates the current pacing rules; run timing again."
+            Code.STALE_RESULT,
+            "This timing was composed under other pacing rules; run timing again.",
         )
     if not value.silent:
         key = value.voice.split("@", 1)[0]
@@ -671,6 +697,7 @@ def render(
             jobs,
             max_minutes,
             runtime_profile,
+            worked,
         )
 
 
@@ -688,6 +715,7 @@ def _render_run(
     jobs: int,
     max_minutes: float | None,
     runtime_profile: str,
+    worked: frozenset[str] = frozenset(),
 ) -> dict:
     from tum_mcp.course.media.video_runtime import call_worker, python_path
 
@@ -801,7 +829,7 @@ def _render_run(
     frame_counts = [done[key]["frames"] for key in order]
     layout = [issue for key in order for issue in done[key]["layout"]]
     trace = [record for key in order for record in done[key].get("trace", [])]
-    taught, teaching = teaching_issues(storyboard, timings, trace)
+    taught, teaching = teaching_issues(storyboard, timings, trace, worked)
     layout += taught
     bounds, clock = [], 0
     for chapter, frames in zip(storyboard.chapters, frame_counts, strict=True):
@@ -1213,6 +1241,7 @@ def publish(
                 receipt = Receipt(
                     **fields,
                     unit=storyboard.unit,
+                    part=storyboard.part,
                     unit_hash=source_.teaching_hash,
                     chapters=bounds,
                     objectives=storyboard.objectives,
@@ -1363,7 +1392,21 @@ def inspect(root: Path, *, stem: str | None = None, verify: bool = False) -> dic
     exercise_rows = []
     entries = {source_key(item): item for item in plan_.videos} if plan_ else {}
     by_source = {source_key(receipt): receipt for receipt in receipts.values()}
-    for identity, source in sources.items.items():
+    # A unit's series lists each later part after the unit itself.
+    parts = {
+        identity: sources.get(identity)
+        for identity in sorted({*entries, *by_source})
+        if "#" in identity and identity.partition("#")[0] in sources.items
+    }
+    listed = {
+        key: value
+        for identity, source in sources.items.items()
+        for key, value in [
+            (identity, source),
+            *((k, v) for k, v in parts.items() if k.partition("#")[0] == identity),
+        ]
+    }
+    for identity, source in listed.items():
         entry = entries.get(identity)
         receipt = by_source.get(identity)
         name = entry.stem if entry else receipt.stem if receipt else None
@@ -1377,6 +1420,7 @@ def inspect(root: Path, *, stem: str | None = None, verify: bool = False) -> dic
             ),
             "source": identity,
             "title": source.data.title,
+            **({"part": int(identity.partition("#")[2])} if "#" in identity else {}),
             "decision": entry.decision if entry else "unplanned",
             "stem": name,
         }
@@ -1385,7 +1429,7 @@ def inspect(root: Path, *, stem: str | None = None, verify: bool = False) -> dic
         if name:
             row.update(_video_state(root, name, source, receipts.get(name), verify))
         (exercise_rows if source.exercise else rows).append(row)
-    known = set(sources.items)
+    known = set(listed)
     orphans = sorted(
         {
             source_key(item)
@@ -1676,7 +1720,7 @@ def preview_index(root: Path) -> dict:
             raise CampusError(Code.SCOPE_DENIED, "Video manifest belongs to another course.")
     except (CampusError, OSError):
         return {"videos": {}, "exercises": {}, "patterns": {}}
-    entries: dict[str, dict] = {}
+    entries: dict[str, dict[int, dict]] = {}
     exercise_entries: dict[str, dict] = {}
     pattern_entries: dict[str, dict] = {}
     for receipt in manifest.videos.values() if manifest else ():
@@ -1708,7 +1752,7 @@ def preview_index(root: Path) -> dict:
         }
         match receipt:
             case Receipt():
-                entries[receipt.unit] = entry
+                entries.setdefault(receipt.unit, {})[receipt.part] = entry
             case ExerciseReceipt():
                 source = inventory.items.get(source_key(receipt))
                 entry["sourceStale"] = (
@@ -1728,7 +1772,12 @@ def preview_index(root: Path) -> dict:
                     or source.source_references != receipt.source_references
                 )
                 pattern_entries[receipt.pattern] = entry
-    return {"videos": entries, "exercises": exercise_entries, "patterns": pattern_entries}
+    # A unit's entry is its first published part; a series also lists every part in order.
+    units: dict[str, dict] = {}
+    for unit, by_part in entries.items():
+        ordered = [by_part[part] | {"part": part} for part in sorted(by_part)]
+        units[unit] = ordered[0] | ({"series": ordered} if len(ordered) > 1 else {})
+    return {"videos": units, "exercises": exercise_entries, "patterns": pattern_entries}
 
 
 def install_demo(root: Path, example: Path) -> Receipt:

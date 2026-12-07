@@ -1,11 +1,15 @@
-"""Teaching checks on what a render actually did, from the runtime's per-beat trace: whether
-each symbol was named before it was used, whether a beat that works with formulas pointed at
-anything, whether working was replaced instead of carried forward, how much of the frame the
-content uses, how large the mathematics is and how fast formula beats are narrated."""
+"""Teaching checks on what a render actually did, from the runtime's per-beat trace, timed
+against the sentences: whether each symbol was named by the end of the sentence that first
+shows it, whether each item was on screen by the end of the sentence that says it, whether
+each formula a beat introduces was pointed at, whether working was replaced instead of carried
+forward, whether each worked line was a board step, how much of the frame the content uses,
+how large each new formula is and how fast formula beats are narrated. A storyboard under the
+first rules (`rules` 1) is not checked here, so earlier projects rebuild as they were."""
 
 from statistics import median
 
 from tum_mcp.course.media.video_content import (
+    BeatTiming,
     ExerciseStoryboard,
     PatternStoryboard,
     Storyboard,
@@ -17,11 +21,15 @@ from tum_mcp.course.media.video_content import (
 FOCUS = frozenset({"mechanism", "instance", "work", "verify", "step", "case", "example"})
 # Content box share of the frame; the followable reference scenes used 40-65 %.
 MIN_FILL = 0.3
-# Effective Typst size of the largest formula: 56 keeps a digit about 11 px tall in a
-# 390 px wide phone player.
+# Effective Typst size of each new formula: 56 keeps a digit about 11 px tall in a 390 px
+# wide phone player.
 MIN_MATH_SIZE = 56
-# Formula narration needs time to read; the published videos ran at 160-170 words a minute.
-MAX_FORMULA_WPM = 145
+# Formula narration at the chosen pace: 1.15 times the 127 words a minute of the first lab
+# videos is about 146; above 165 a viewer cannot read the line, below 125 it drags.
+MAX_FORMULA_WPM = 165
+MIN_FORMULA_WPM = 125
+# Rendered times are whole frames; an appearance this close to a sentence's end is in time.
+SLACK = 0.1
 
 
 def _issue(beat: dict, rule: str, detail: str, waived: bool) -> dict:
@@ -36,50 +44,112 @@ def _issue(beat: dict, rule: str, detail: str, waived: bool) -> dict:
     }
 
 
+def _deadline(timing: BeatTiming | None, moment: float) -> float:
+    """The end of the sentence a viewer hears while something appears at `moment`: the
+    sentence playing then, or the next one when it appears in a pause; the beat's end after
+    the last sentence."""
+    if timing is None:
+        return float("inf")
+    for cue in timing.cues:
+        if moment <= cue.end + SLACK:
+            return cue.end
+    return timing.start + timing.duration
+
+
 def teaching_issues(
     storyboard: Storyboard | ExerciseStoryboard | PatternStoryboard,
     timings: Timing,
     trace: list[dict],
+    worked: frozenset[str] = frozenset(),
 ) -> tuple[list[dict], dict]:
     beats = {beat.key: beat for beat in storyboard.beats()}
+    timed = {beat.key: beat for beat in timings.beats}
     meanings = {symbol.name: symbol.meaning for symbol in storyboard.symbols}
+    owner = {item.key: beat.key for beat in storyboard.beats() for item in beat.on_screen}
+    current = storyboard.rules >= 2
     issues: list[dict] = []
-    named: set[str] = set()
+    named: dict[str, float] = {}
     late: set[str] = set()
-    for record in trace:
+    for record in trace if current else ():
         spec = beats.get(record["beat"])
         if spec is None:
             continue
+        timing = timed.get(record["beat"])
         waived = spec.layout_waiver is not None
-        unnamed = sorted(set(record["shown"]) - named - set(record["named"]))
-        late |= set(unnamed)
-        for symbol in unnamed:
+        named_at = record.get("named_at", {})
+        for symbol in sorted(set(record["shown"]) - set(named)):
+            shown_at = record.get("shown_at", {}).get(symbol)
+            when = named_at.get(symbol)
+            deadline = _deadline(timing, shown_at) if shown_at is not None else float("inf")
+            if when is not None and when <= deadline + SLACK:
+                continue
+            late.add(symbol)
             issues.append(
                 _issue(
                     record,
                     "symbols.introduced",
-                    f"'{symbol}' ({meanings.get(symbol, '?')}) is used before it is named; "
-                    "call self.name(formula, symbol) or show a self.legend the first time",
+                    f"'{symbol}' ({meanings.get(symbol, '?')}) is on screen "
+                    + (
+                        "and named only after the sentence that shows it ends"
+                        if when
+                        else "and never named"
+                    )
+                    + "; call self.name(formula, symbol) or show a self.legend during that "
+                    "sentence",
                     waived,
                 )
             )
-        named |= set(record["shown"]) | set(record["named"])
+        for symbol in set(record["shown"]) | set(named_at):
+            named.setdefault(symbol, named_at.get(symbol, 0.0))
+        appear = record.get("appear", {})
+        for item in spec.on_screen:
+            if item.cue is None or timing is None or item.cue > len(timing.cues):
+                continue
+            end = timing.cues[item.cue - 1].end
+            seen = appear.get(item.key)
+            if seen is None or seen > end + SLACK:
+                issues.append(
+                    _issue(
+                        record,
+                        "cue.unshown" if seen is None else "cue.late",
+                        f"'{item.key}' is said in sentence {item.cue} but "
+                        + (
+                            "never shown in this beat"
+                            if seen is None
+                            else f"appears {seen - end:.1f} s after that sentence ends"
+                        )
+                        + "; show it while the sentence is spoken (self.cue)",
+                        waived,
+                    )
+                )
+        for key in sorted(k for k in worked if owner.get(k) == record["beat"]):
+            if key not in record.get("steps", ()):
+                issues.append(
+                    _issue(
+                        record,
+                        "working.board",
+                        f"'{key}' is a worked line of the source but was not shown as a board "
+                        "step in this beat; show it with board.step",
+                        waived,
+                    )
+                )
         if record["kind"] not in FOCUS:
             continue
-        pointed = record["part_action"] or record["named"] or record["drawing"]
-        if record["math"] and not pointed:
+        introduced = record.get("introduced", {})
+        static = sorted(set(introduced) - set(record.get("acted", ())))
+        if static:
             issues.append(
                 _issue(
                     record,
                     "visual.formula_static",
-                    "the beat shows whole formulas and nothing in them is pointed at; mark the "
-                    "terms the narration uses (self.name, self.part with a highlight, or a "
-                    "board step that carries them)",
+                    f"{', '.join(static[:4])}{' ...' if len(static) > 4 else ''}: shown whole "
+                    "and nothing in it is pointed at; mark the terms the narration uses "
+                    "(self.name, self.part with a highlight, a board step, a transform from the "
+                    "line before, or an arrow or box beside it)",
                     waived,
                 )
             )
-        # A diagram on screen does not carry a formula's terms into the next line.
-        if record["replaced"] and not record["board"]:
+        if record["replaced"]:
             issues.append(
                 _issue(
                     record,
@@ -100,13 +170,16 @@ def teaching_issues(
                     waived,
                 )
             )
-        if record["math"] and record["math_size"] < MIN_MATH_SIZE:
+        small = sorted(key for key, size in introduced.items() if size < MIN_MATH_SIZE)
+        if small or (record["math"] and not introduced and record["math_size"] < MIN_MATH_SIZE):
+            sizes = ", ".join(f"{key} {introduced[key]:.0f} pt" for key in small[:4])
             issues.append(
                 _issue(
                     record,
                     "layout.viewing_size",
-                    f"the largest formula is {record['math_size']:.0f} pt; use at least "
-                    f"{MIN_MATH_SIZE} so it stays readable on a phone, and split long lines",
+                    (sizes or f"the largest formula is {record['math_size']:.0f} pt")
+                    + f"; use at least {MIN_MATH_SIZE} so it stays readable on a phone, and "
+                    "split long lines",
                     waived,
                 )
             )
@@ -121,23 +194,29 @@ def teaching_issues(
             continue
         rate = words / seconds * 60
         pace.append(rate)
-        if rate > MAX_FORMULA_WPM and not timings.silent:
+        if (
+            current
+            and not timings.silent
+            and words >= 12
+            and not (MIN_FORMULA_WPM <= rate <= MAX_FORMULA_WPM)
+        ):
             record = {"chapter": beat_timing.chapter, "beat": beat_timing.key}
             issues.append(
                 _issue(
                     record,
                     "pace.formula",
-                    f"narration over formulas runs at {rate:.0f} words a minute; slow the "
-                    f"voice (profile speed) to at most {MAX_FORMULA_WPM}",
-                    spec.layout_waiver is not None,
+                    f"narration over formulas runs at {rate:.0f} words a minute; set the voice "
+                    f"profile's speed so it runs at {MIN_FORMULA_WPM} to {MAX_FORMULA_WPM}",
+                    False,
                 )
             )
     focus = [r for r in trace if r["kind"] in FOCUS and r["math"]]
     shown = {s for r in trace for s in r["shown"]}
     summary = {
+        "rules": storyboard.rules,
         "formula_beats": len(focus),
         "formula_beats_pointed": sum(
-            1 for r in focus if r["part_action"] or r["named"] or r["drawing"]
+            1 for r in focus if not set(r.get("introduced", {})) - set(r.get("acted", ()))
         ),
         "symbols_shown": len(shown),
         "symbols_named_first": len(shown - late),

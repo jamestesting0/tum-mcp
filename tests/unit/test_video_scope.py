@@ -8,7 +8,7 @@ import pytest
 
 from tum_mcp.course.media import outline
 from tum_mcp.course.media.video_content import (
-    READING_HOLD,
+    PACE,
     ExerciseStoryboard,
     beat_seconds,
 )
@@ -58,6 +58,7 @@ def board(beats_per_part: list[list[tuple[str, int]]], **extra: object) -> Exerc
             "language": "en",
             "answers": answers,
             "chapters": chapters,
+            "rules": 2,
             **extra,
         }
     )
@@ -96,7 +97,8 @@ def test_a_boilerplate_intent_repeated_across_beats_is_refused() -> None:
 def test_math_beats_hold_the_screen_after_each_sentence() -> None:
     working = board([STAGES]).beats()[2]
     talking = board([STAGES]).beats()[0]
-    assert beat_seconds(working) - beat_seconds(talking) == pytest.approx(READING_HOLD - 0.2)
+    pace = PACE[2]
+    assert beat_seconds(working) - beat_seconds(talking) == pytest.approx(pace.hold - pace.tail)
 
 
 def test_formulas_need_declared_symbols_each_with_one_meaning() -> None:
@@ -198,48 +200,129 @@ def test_outline_merges_only_sections_with_a_derivation_into_one_beat() -> None:
 def record(beat: str, kind: str = "work", **fields: object) -> dict:
     base = {"chapter": "c01", "beat": beat, "kind": kind, "shown": [], "named": [], "math": True,
             "drawing": False, "part_action": False, "board": False, "replaced": 0, "fill": 0.5,
-            "math_size": 60, "formulas": []}  # fmt: skip
+            "math_size": 60, "formulas": [], "shown_at": {}, "named_at": {}, "appear": {},
+            "introduced": {}, "acted": [], "steps": []}  # fmt: skip
     return base | fields
 
 
-def test_render_trace_finds_unnamed_symbols_static_formulas_and_replaced_working() -> None:
+def timed(story: ExerciseStoryboard, seconds: float = 6.0, sentences: int = 1):
     from tum_mcp.course.media.video_content import compose_timing
 
+    return compose_timing(story, "a" * 64, "silent", {
+        f"{b.key}/{i}": (seconds, None) for b in story.beats()
+        for i in range(1, sentences + 1)})  # fmt: skip
+
+
+def during(timing, beat: str, cue: int = 1, into: float = 1.0) -> float:
+    """An absolute time `into` seconds after sentence `cue` of a beat starts."""
+    return next(b for b in timing.beats if b.key == beat).cues[cue - 1].start + into
+
+
+def test_render_trace_finds_unnamed_symbols_static_formulas_and_replaced_working() -> None:
     symbols = [{"name": "theta", "typst": "theta", "meaning": "Rotation angle"}]
     story = board([STAGES], symbols=symbols)
-    timing = compose_timing(story, "a" * 64, "silent", {
-        f"{b.key}/1": (6.0, None) for b in story.beats()})  # fmt: skip
+    timing = timed(story)
     trace = [
         record("b01", "setup", math=False),
-        record("b03", shown=["theta"]),  # used before it is named
-        record("b04", shown=["theta"], replaced=2, fill=0.12, math_size=45),
-    ]
+        # theta appears in the first sentence of b03 and is never named
+        record("b03", shown=["theta"], shown_at={"theta": during(timing, "b03")},
+               introduced={"m3-0": 60}),
+        record("b04", shown=["theta"], shown_at={"theta": during(timing, "b04")}, replaced=2,
+               fill=0.12, introduced={"m4-0": 45}, acted=["m4-0"]),
+    ]  # fmt: skip
     issues, summary = teaching_issues(story, timing, trace)
     found = {(issue["rule"], issue["beat"]) for issue in issues}
     assert ("symbols.introduced", "b03") in found
     assert ("symbols.introduced", "b04") not in found
     assert ("visual.formula_static", "b03") in found
+    assert ("visual.formula_static", "b04") not in found
     assert ("visual.replaced_working", "b04") in found
     assert ("layout.fill", "b04") in found and ("layout.viewing_size", "b04") in found
     assert summary["symbols_named_first"] == 0
 
     good = [
-        record("b03", shown=["theta"], named=["theta"], part_action=True),
-        record("b04", shown=["theta"], board=True, replaced=1, part_action=True),
-    ]
+        record("b03", shown=["theta"], shown_at={"theta": during(timing, "b03")},
+               named_at={"theta": during(timing, "b03", into=2.0)},
+               introduced={"m3-0": 60}, acted=["m3-0"]),
+        record("b04", shown=["theta"], introduced={"m4-0": 56}, acted=["m4-0"]),
+    ]  # fmt: skip
     assert teaching_issues(story, timing, good)[0] == []
+
+
+def test_a_symbol_named_after_its_sentence_ends_is_late() -> None:
+    # Whole-beat sets accepted a name in the last sentence for a symbol used in the first.
+    data = board([STAGES], symbols=[{"name": "u", "typst": "U", "meaning": "Target gate"}])
+    data = data.model_dump(mode="json")
+    data["chapters"][0]["beats"][2]["narration"] = [SENTENCE, SENTENCE]
+    story = ExerciseStoryboard.model_validate(data)
+    timing = timed(story, sentences=2)
+    shown = {"U": during(timing, "b03", 1)}
+
+    def found(named: float) -> set[str]:
+        trace = [record("b03", shown=["U"], shown_at=shown, named_at={"U": named})]
+        return {issue["rule"] for issue in teaching_issues(story, timing, trace)[0]}
+
+    assert "symbols.introduced" in found(during(timing, "b03", 2))
+    assert "symbols.introduced" not in found(during(timing, "b03", 1, into=3.0))
+
+
+def test_an_item_is_on_screen_by_the_end_of_the_sentence_that_says_it() -> None:
+    # A held-out exercise said the absolute value in one beat and showed it a beat later.
+    data = board([STAGES]).model_dump(mode="json")
+    work = data["chapters"][0]["beats"][2]
+    work["narration"] = [SENTENCE, SENTENCE]
+    work["on_screen"][0]["cue"] = 1
+    story = ExerciseStoryboard.model_validate(data)
+    timing = timed(story, sentences=2)
+
+    def rules(appear: dict) -> set[str]:
+        trace = [record("b03", appear=appear)]
+        return {issue["rule"] for issue in teaching_issues(story, timing, trace)[0]}
+
+    assert "cue.unshown" in rules({})
+    assert "cue.late" in rules({"m3-0": during(timing, "b03", 2)})
+    assert not {"cue.late", "cue.unshown"} & rules({"m3-0": during(timing, "b03", 1)})
+
+
+def test_a_worked_line_must_be_a_board_step_in_the_render() -> None:
+    story = board([STAGES])
+    timing = timed(story)
+    trace = [record("b03")]
+    issues = teaching_issues(story, timing, trace, frozenset({"m3-0"}))[0]
+    assert any(i["rule"] == "working.board" for i in issues)
+    trace = [record("b03", steps=["m3-0"])]
+    issues = teaching_issues(story, timing, trace, frozenset({"m3-0"}))[0]
+    assert not any(i["rule"] == "working.board" for i in issues)
+
+
+def test_a_storyboard_under_the_first_rules_keeps_its_checks_and_pace() -> None:
+    # Projects made before named symbols and visible working must still rebuild.
+    from tum_mcp.course.media.video_content import compose_timing
+
+    legacy = board([STAGES, STAGES], rules=1)
+    assert legacy.rules == 1
+    assert symbol_errors(legacy) == [] and density_errors(legacy, None) == []
+    timing = compose_timing(legacy, "a" * 64, "silent", {
+        f"{b.key}/1": (6.0, None) for b in legacy.beats()})  # fmt: skip
+    assert timing.policy == PACE[1].policy
+    # The first pace: 0.25 s lead-in, 6 s sentence, 0.2 s tail, whatever the beat shows.
+    assert all(b.duration == pytest.approx(6.45) for b in timing.beats)
+    trace = [record("b03", shown=["theta"], replaced=3, fill=0.05)]
+    assert teaching_issues(legacy, timing, trace)[0] == []
 
 
 def test_formula_narration_faster_than_reading_speed_is_reported() -> None:
     from tum_mcp.course.media.video_content import compose_timing
 
     story = board([STAGES])
-    fast = compose_timing(story, "a" * 64, "kokoro@" + "0" * 16, {
-        f"{b.key}/1": (4.0, None) for b in story.beats()})  # fmt: skip
-    slow = compose_timing(story, "a" * 64, "kokoro@" + "0" * 16, {
-        f"{b.key}/1": (7.0, None) for b in story.beats()})  # fmt: skip
-    assert any(i["rule"] == "pace.formula" for i in teaching_issues(story, fast, [])[0])
-    assert not any(i["rule"] == "pace.formula" for i in teaching_issues(story, slow, [])[0])
+
+    def paced(seconds: float) -> bool:
+        timing = compose_timing(story, "a" * 64, "kokoro@" + "0" * 16, {
+            f"{b.key}/1": (seconds, None) for b in story.beats()})  # fmt: skip
+        return any(i["rule"] == "pace.formula" for i in teaching_issues(story, timing, [])[0])
+
+    # 14 words: 4 s is 210 words a minute, 5.8 s about 145 (the chosen pace), 7 s 120.
+    assert paced(4.0) and not paced(5.8) and paced(7.0)
 
 
 def test_scene_helpers_take_declared_symbols_and_storyboard_keys() -> None:
@@ -278,7 +361,7 @@ def test_a_presented_derivation_shows_each_of_its_worked_lines() -> None:
         explanation=(SimpleNamespace(kind="derivation", groups=(SimpleNamespace(lines=lines),)),),
         check=None,
     )
-    exercise = SimpleNamespace(steps=(step,))
+    exercise = SimpleNamespace(steps=(step,), solution=SimpleNamespace(answers=()))
     data = board([STAGES]).model_dump(mode="json")
     work = data["chapters"][0]["beats"][2]
     work["locators"].append({"kind": "step", "ref": "c1", "fingerprint": "c" * 64})
@@ -324,7 +407,7 @@ def test_a_computation_in_a_reason_is_shown_when_its_step_is_presented() -> None
         }
     )  # fmt: skip
     step = SimpleNamespace(key="c3", blocks=(), explanation=(working,), check=None)
-    exercise = SimpleNamespace(steps=(step,))
+    exercise = SimpleNamespace(steps=(step,), solution=SimpleNamespace(answers=()))
     data = board([STAGES]).model_dump(mode="json")
     work = data["chapters"][0]["beats"][2]
     work["locators"].append({"kind": "step", "ref": "c3", "fingerprint": "c" * 64})
@@ -358,7 +441,7 @@ def test_a_layout_waiver_excuses_layout_but_not_teaching_findings() -> None:
     story = ExerciseStoryboard.model_validate(data)
     timing = compose_timing(story, "a" * 64, "silent", {
         f"{b.key}/1": (6.0, None) for b in story.beats()})  # fmt: skip
-    trace = [record("b03", shown=["d"], replaced=1, fill=0.1)]
+    trace = [record("b03", shown=["d"], replaced=1, fill=0.1, introduced={"m3-0": 60})]
     rules = {issue["rule"] for issue in teaching_issues(story, timing, trace)[0]}
     assert {"symbols.introduced", "visual.formula_static", "visual.replaced_working"} <= rules
     assert "layout.fill.waived" in rules
@@ -384,10 +467,15 @@ def test_worked_source_lines_must_be_board_steps() -> None:
     loose = head + beats + "        self.math('m3-0')\n"
     errors = lint(loose, story, frozenset({"m3-0"})).errors
     assert any(error.startswith("working.board: 'm3-0'") for error in errors)
-    stepped = head + beats + "        self.board().step('m3-0')\n"
+    # A step outside the beat that lists the line, or never reached, does not count.
+    outside = head + beats + "        self.board().step('m3-0')\n"
+    assert any("working.board" in e for e in lint(outside, story, frozenset({"m3-0"})).errors)
+    inside = "with self.beat('b03'):\n            pass\n"
+    stepped = head + beats.replace(inside, inside.replace(
+        "pass", "self.board().step('m3-0')"))  # fmt: skip
     assert not lint(stepped, story, frozenset({"m3-0"})).errors
     # A reason may be a formula (the computation that justifies the line) or a label.
-    reasoned = head + beats + "        self.board().step('m3-0', why='m4-0')\n"
+    reasoned = stepped.replace("step('m3-0')", "step('m3-0', why='m4-0')")
     assert not lint(reasoned, story, frozenset({"m3-0"})).errors
 
 
@@ -404,3 +492,147 @@ def test_the_first_relation_sign_is_marked_for_alignment(typst: str, marked: str
     from tum_mcp.course.media.video_parts import _module
 
     assert _module.mark_relation(typst) == marked
+
+
+def test_a_fragment_of_a_worked_line_does_not_stand_in_for_it() -> None:
+    from tum_mcp.course.media.video_density import _covered, _same
+
+    line = _same("x = 1 + 2 = 3")
+    assert not _covered(line, [_same("x = 1 + 2")])  # half of it
+    assert not _covered(_same("x = 1"), [_same("2x = 10")])  # inside other terms
+    assert _covered(line, [_same("y = x = 1 + 2 = 3")])  # within a longer chain
+    assert _covered(line, [_same("x = 1 + 2"), _same("= 3")])  # split across two lines
+
+
+def test_the_answer_a_step_reaches_is_working_to_show() -> None:
+    # Exercise 5.2: the condition V^2 = U was the correct choice of a step's check, and the
+    # video never showed it.
+    from types import SimpleNamespace
+
+    from tum_mcp.course.media.video_density import _inline_lines
+
+    check = SimpleNamespace(kind="choice", correct="a", options=(
+        SimpleNamespace(key="a", text="\\(V^2 = U\\)"),
+        SimpleNamespace(key="b", text="\\(V\\) Hermitian")))  # fmt: skip
+    step = SimpleNamespace(key="a2", blocks=(), explanation="", check=check)
+    answer = SimpleNamespace(blocks=(SimpleNamespace(kind="formula", latex="V^2 = U"),))
+    exercise = SimpleNamespace(steps=(step,), solution=SimpleNamespace(answers=(answer,)))
+    found = _inline_lines(exercise)  # type: ignore[arg-type]
+    assert found[("step", "a2")] == ["V^2 = U"]
+    assert found[("answer", "answers[0]")] == ["V^2 = U"]
+
+
+def test_symbol_checks_skip_numbers_and_respect_chapter_scope() -> None:
+    from tum_mcp.course.media.video_teaching import symbolic
+
+    assert not symbolic("sqrt(3) + 1 = 2.73") and not symbolic('"cost" = 4 dot 2')
+    assert symbolic("V^2 = U") and symbolic("alpha + 1")
+    data = board([STAGES, STAGES]).model_dump(mode="json")
+    for beat in data["chapters"][0]["beats"] + data["chapters"][1]["beats"]:
+        for item in beat["on_screen"]:
+            item["typst"] = "140 + 253 = 393"
+    numeric = ExerciseStoryboard.model_validate(data)
+    assert "symbols.none" not in rules(symbol_errors(numeric))
+    # 'c' appears only in c02's formulas, so a symbol limited to c01 is unused there.
+    data["chapters"][1]["beats"][2]["on_screen"][0]["typst"] = "c = 1"
+    data["symbols"] = [{"name": "c", "typst": "c", "meaning": "Cost", "chapters": ["c01"]}]
+    assert "symbols.unused" in rules(symbol_errors(ExerciseStoryboard.model_validate(data)))
+    data["symbols"][0]["chapters"] = ["c02"]
+    assert "symbols.unused" not in rules(symbol_errors(ExerciseStoryboard.model_validate(data)))
+
+
+def test_a_symbol_the_source_explains_is_declared_when_a_formula_shows_it() -> None:
+    from tum_mcp.course.media.video_teaching import undeclared
+
+    source = {"blocks": [{"kind": "formula", "latex": "V^2 = U", "symbols": [
+        {"symbol": "V", "meaning": "Gate of the construction"},
+        {"symbol": "U", "meaning": "Target gate"}]}]}  # fmt: skip
+    data = board([STAGES]).model_dump(mode="json")
+    data["chapters"][0]["beats"][2]["on_screen"][0]["typst"] = "V^2 = U"
+    data["symbols"] = [{"name": "v", "typst": "V", "meaning": "Gate of the construction"}]
+    errors = undeclared(ExerciseStoryboard.model_validate(data), source)
+    assert len(errors) == 1 and "U (Target gate)" in errors[0] and "V (" not in errors[0]
+
+
+def test_working_formulas_say_which_sentence_speaks_them() -> None:
+    from tum_mcp.course.media.video_teaching import cue_errors
+
+    story = board([STAGES])
+    assert "cue.missing" in rules(cue_errors(story))
+    data = story.model_dump(mode="json")
+    for beat in data["chapters"][0]["beats"]:
+        for item in beat["on_screen"]:
+            item["cue"] = 1
+    assert cue_errors(ExerciseStoryboard.model_validate(data)) == []
+    data["chapters"][0]["beats"][2]["on_screen"][0]["cue"] = 2
+    assert "cue.range" in rules(cue_errors(ExerciseStoryboard.model_validate(data)))
+
+
+def lesson(beats: list[tuple[str, list[str]]], concepts: list[dict]):
+    """A lesson storyboard from (kind, narration) beats with declared concepts."""
+    from tum_mcp.course.media.video_content import Storyboard
+
+    loc = {"kind": "summary", "ref": "summary", "fingerprint": "a" * 64}
+    rows = [
+        {"key": f"b{i:02d}", "kind": kind, "narration": said, "point": "Measuring",
+         "intent": f"Picture {i}.", "locators": [loc]}
+        for i, (kind, said) in enumerate(beats, 1)
+    ]  # fmt: skip
+    return Storyboard.model_validate(
+        {"video": "01_measure", "rules": 2, "unit": "measurements", "unit_hash": "b" * 64,
+         "title": "Measuring", "language": "en", "objectives": ["o1"], "concepts": concepts,
+         "chapters": [{"key": "c01", "title": "Measure", "beats": rows}]}
+    )  # fmt: skip
+
+
+def test_a_term_the_narration_leans_on_is_declared_and_taught_first() -> None:
+    # A viewer lost track at "orthonormal" and "eigenvalue", each said once, never explained.
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    said = ["Each term pairs an eigenvalue with its outcome.", "The basis is orthonormal."]
+    story = lesson([("overview", ["What does a measurement tell us?"]), ("mechanism", said),
+                    ("recap", ["So a measurement reads one eigenvalue."])], [])  # fmt: skip
+    errors = concept_errors(story, ["Projective measurement"])
+    assert len(errors) == 1 and errors[0].startswith("concepts.undeclared")
+    assert "'eigenvalue' (b02)" in errors[0] and "'orthonormal' (b02)" in errors[0]
+
+    eigen = {"term": "eigenvalue", "meaning": "How much a matrix stretches a direction it keeps",
+             "kind": "new", "beat": "b03"}  # fmt: skip
+    ortho = {"term": "orthonormal", "meaning": "At right angles and of length one",
+             "kind": "assumed"}  # fmt: skip
+    taught = lesson([("overview", ["What does a measurement tell us?"]), ("mechanism", said),
+                     ("bridge", ["The arrow stays on its line.", "That factor is an eigenvalue."]),
+                     ("recap", ["So a measurement reads one eigenvalue."])],
+                    [eigen, ortho])  # fmt: skip
+    rules = {error.split(" ", 1)[0] for error in concept_errors(taught)}
+    assert rules == {"concepts.early"}  # b02 says it before b03 teaches it
+    eigen["beat"] = "b02"
+    rules = {error.split(" ", 1)[0] for error in concept_errors(lesson(
+        [("overview", ["What does a measurement tell us?"]), ("mechanism", said[:1]),
+         ("recap", ["So a measurement reads one eigenvalue."])], [eigen, ortho]))}  # fmt: skip
+    assert rules == {"concepts.thin"}  # one sentence for a new concept
+
+
+def test_two_new_concepts_in_one_beat_are_refused() -> None:
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    said = ["The arrow keeps its line, so it is an eigenvector.", "Its stretch is the eigenvalue."]
+    concepts = [
+        {"term": "eigenvector", "meaning": "A direction the matrix keeps", "kind": "new",
+         "beat": "b02"},
+        {"term": "eigenvalue", "meaning": "The stretch along that direction", "kind": "new",
+         "beat": "b02"},
+    ]  # fmt: skip
+    story = lesson([("overview", ["Which directions survive?"]), ("mechanism", said),
+                    ("recap", ["Directions and stretches."])], concepts)  # fmt: skip
+    assert {e.split(" ", 1)[0] for e in concept_errors(story)} == {"concepts.dense"}
+
+
+def test_concept_terms_match_plurals_and_hyphens_but_not_other_words() -> None:
+    from tum_mcp.course.media.video_concepts import pattern
+
+    assert pattern("eigenvalue").search("two Eigenvalues remain")
+    assert pattern("inner product").search("the inner-product of the two")
+    assert pattern("Measurement operators").search("one measurement operator per outcome")
+    assert not pattern("trace").search("retrace the path")
+    assert not pattern("norm").search("the normal vector")

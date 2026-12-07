@@ -5,6 +5,7 @@ import json
 import math
 import re
 import unicodedata
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -36,13 +37,33 @@ Prose = Annotated[str, Field(min_length=1, max_length=600)]
 Seconds = Annotated[float, Field(ge=0, le=36000, allow_inf_nan=False)]
 Color = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
 
-WORDS_PER_SECOND = 2.33
-BEAT_LEAD_IN = 0.25
-SENTENCE_GAP = 0.3
-BEAT_TAIL = 0.2
-# After a sentence in a beat that works with mathematics, the screen holds still long enough
-# to read the line just shown before the next sentence starts.
-READING_HOLD = 1.0
+# The teaching rules a storyboard is checked, timed and rendered under. 1: the rules before
+# named symbols and visible working; a storyboard without `rules` keeps them, so projects made
+# earlier rebuild unchanged. 2: the current rules, which `video-notes outline` writes.
+CURRENT_RULES = 2
+Rules = Literal[1, 2]
+
+
+@dataclass(frozen=True, slots=True)
+class Pace:
+    """Planning speech rate and the pauses timing puts around each sentence. `hold` is the
+    still screen after each sentence of a beat that works with mathematics, long enough to
+    read the line just shown; `policy` marks timing composed under these pauses."""
+
+    words_per_second: float
+    lead_in: float
+    gap: float
+    tail: float
+    hold: float | None
+    policy: int
+
+
+# Rules 2 runs 1.15 times faster than the first lab videos (formula narration about 146 words
+# a minute, every pause 0.87 times as long): the pace the user chose from sped-up copies.
+PACE: dict[int, Pace] = {
+    1: Pace(words_per_second=2.33, lead_in=0.25, gap=0.3, tail=0.2, hold=None, policy=1),
+    2: Pace(words_per_second=2.45, lead_in=0.22, gap=0.26, tail=0.17, hold=0.87, policy=3),
+}
 WORKING_KINDS = frozenset(
     {"bridge", "instance", "mechanism", "generalize", "pitfall", "work", "verify", "step", "case"}
     | {"example"}
@@ -161,10 +182,13 @@ TypstMath = Annotated[str, Field(min_length=1, max_length=600)]
 class OnScreen(Frozen):
     """One thing on screen, with its own kind: a short `label`, `math` written in Typst (keep
     the Study block's LaTeX in `source_latex`), a `number` that can count, or `code`.
-    Mathematics is never a label."""
+    Mathematics is never a label. `cue` is the narration sentence (1 for the first) of the
+    beat listing the item that says it: the render checks the item is on screen by the end of
+    that sentence, so nothing is said before it can be seen."""
 
     key: Key
     kind: Literal["label", "math", "number", "code"]
+    cue: int | None = Field(default=None, ge=1, le=12)
     text: Short | None = None
     typst: TypstMath | None = None
     source_latex: Annotated[str, Field(min_length=1, max_length=5000)] | None = None
@@ -209,6 +233,24 @@ class SymbolMeaning(Frozen):
     typst: Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[^#\r\n]+$")]
     meaning: Short
     chapters: tuple[ChapterKey, ...] = Field(default=(), max_length=12)
+
+
+class Concept(Frozen):
+    """A term the narration relies on and how the video makes it known before it is said: a
+    `new` concept is taught in `beat` (a picture that builds it, then the plain meaning, then
+    the formal statement); a `recall` concept, taught in an earlier lecture or course, gets a
+    short visual refresher in `beat`; an `assumed` one is school-level background the viewer
+    certainly has (a fraction, a matrix times a vector). `said` lists other spoken forms."""
+
+    term: Short
+    meaning: Short
+    kind: Literal["new", "recall", "assumed"]
+    beat: BeatKey | None = None
+    said: tuple[Short, ...] = Field(default=(), max_length=6)
+
+
+# A long unit becomes a series of short videos, one mechanism each: part 1, 2, ...
+SeriesPart = Annotated[int, Field(ge=1, le=6)]
 
 
 class Beat(Frozen):
@@ -262,10 +304,12 @@ class Chapter(Frozen):
 
 class PageLeft(Frozen):
     """A required part the video does not present, with why the page serves it better: a long
-    table, a proof to read at one's own pace, a list to look up. Length alone is no reason."""
+    table, a proof to read at one's own pace, a list to look up. Length alone is no reason.
+    `part` names the video of this unit's series that teaches it instead."""
 
     locator: Locator
     reason: Annotated[str, Field(min_length=10, max_length=300)]
+    part: SeriesPart | None = None
 
 
 class Storyboard(Frozen):
@@ -273,13 +317,16 @@ class Storyboard(Frozen):
     `left_to_page`; `video-notes outline` writes a draft that holds this by construction."""
 
     schema_version: Literal[1] = 1
+    rules: Rules = 1
     video: Stem
     unit: Key
+    part: SeriesPart = 1
     unit_hash: Digest
     title: Short
     language: Language
     objectives: tuple[Key, ...] = Field(min_length=1, max_length=12)
     symbols: tuple[SymbolMeaning, ...] = Field(default=(), max_length=40)
+    concepts: tuple[Concept, ...] = Field(default=(), max_length=40)
     chapters: tuple[Chapter, ...] = Field(min_length=1, max_length=12)
     left_to_page: tuple[PageLeft, ...] = Field(default=(), max_length=60)
 
@@ -350,36 +397,40 @@ def reads_math(beat: "Beat | ExerciseBeat | PatternBeat") -> bool:
     return beat.kind in WORKING_KINDS and any(item.kind == "math" for item in beat.on_screen)
 
 
-def gaps(beat: "Beat | ExerciseBeat | PatternBeat") -> tuple[float, float]:
+def gaps(beat: "Beat | ExerciseBeat | PatternBeat", rules: int) -> tuple[float, float]:
     """The pause between sentences and after the last one."""
-    if reads_math(beat):
-        return READING_HOLD, READING_HOLD
-    return SENTENCE_GAP, BEAT_TAIL
+    pace = PACE[rules]
+    if pace.hold is not None and reads_math(beat):
+        return pace.hold, pace.hold
+    return pace.gap, pace.tail
 
 
-def beat_seconds(beat: "Beat | ExerciseBeat | PatternBeat") -> float:
+def beat_seconds(beat: "Beat | ExerciseBeat | PatternBeat", rules: int = CURRENT_RULES) -> float:
     """A beat's planned length before audio exists, at the planning speech rate."""
-    between, tail = gaps(beat)
-    spoken = sum(len(s.split()) for s in beat.narration) / WORDS_PER_SECOND
+    pace = PACE[rules]
+    between, tail = gaps(beat, rules)
+    spoken = sum(len(s.split()) for s in beat.narration) / pace.words_per_second
     pauses = between * max(0, len(beat.narration) - 1)
-    return (BEAT_LEAD_IN + tail if beat.narration else 0) + spoken + pauses + beat.pause_s
+    return (pace.lead_in + tail if beat.narration else 0) + spoken + pauses + beat.pause_s
 
 
 def estimate_seconds(
     storyboard: "Storyboard | ExerciseStoryboard | PatternStoryboard",
 ) -> tuple[float, int]:
     words = sum(len(s.split()) for beat in storyboard.beats() for s in beat.narration)
-    return round(sum(beat_seconds(beat) for beat in storyboard.beats()), 1), words
+    seconds = sum(beat_seconds(beat, storyboard.rules) for beat in storyboard.beats())
+    return round(seconds, 1), words
 
 
 def check_storyboard(storyboard: Storyboard, content: StudyContent) -> StoryboardReport:
+    from tum_mcp.course.media.video_concepts import concept_errors
     from tum_mcp.course.media.video_density import density_errors
-    from tum_mcp.course.media.video_teaching import lesson_errors
+    from tum_mcp.course.media.video_teaching import legacy, lesson_errors
 
     errors = lesson_errors(storyboard) + unwritten(storyboard.model_dump(mode="json"))
-    warnings: list[str] = []
+    warnings: list[str] = legacy(storyboard)
     unit = next((item for item in content.units if item.key == storyboard.unit), None)
-    errors += density_errors(storyboard, unit)
+    errors += density_errors(storyboard, unit) + concept_errors(storyboard, content.definitions())
     if unit is None:
         errors.append(f"unit.missing: prepared content has no unit '{storyboard.unit}'")
     else:
@@ -449,6 +500,54 @@ def _coverage(unit: Unit, storyboard: Storyboard, objectives: set[str]) -> list[
     return errors
 
 
+# Why a part may stay on the page instead of in a video of the series: it repeats an example
+# a video teaches, it is a proof or a table to read at one's own pace, or a list or reference
+# to look up. Anything else that a unit teaches belongs to a part of its series.
+PAGE_REASONS = ("repeat:", "proof:", "table:", "list:", "reference:")
+
+
+def series_errors(
+    storyboard: Storyboard, parts: int, siblings: dict[int, "Storyboard | None"]
+) -> tuple[list[str], list[str]]:
+    """A long unit is a series of videos, one mechanism each: every block or objective a part
+    leaves to the page names the part that teaches it, or why the page serves it better."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    if storyboard.rules < 2 or unwritten(storyboard.model_dump(mode="json")):
+        return errors, warnings  # Judged once the outline's placeholders are written.
+    if storyboard.part > parts:
+        errors.append(f"series.part: the plan makes this unit a series of {parts} video(s)")
+    for item in storyboard.left_to_page:
+        where = f"{item.locator.kind} {item.locator.ref}"
+        if item.part is None:
+            if item.locator.kind in {"block", "objective"} and not item.reason.lower().startswith(
+                PAGE_REASONS
+            ):
+                errors.append(
+                    f"series.left {where}: teach it here, give `part`, the video of this "
+                    "unit's series that teaches it (select the unit with more `parts` when "
+                    "one video cannot), or say why the page serves it better, starting "
+                    "'repeat:', 'proof:', 'table:', 'list:' or 'reference:'"
+                )
+            continue
+        if item.part == storyboard.part or item.part > parts:
+            errors.append(
+                f"series.part {where}: part {item.part} is not another video of this unit's "
+                f"series of {parts}"
+            )
+            continue
+        other = siblings.get(item.part)
+        if other is None:
+            warnings.append(f"series.pending {where}: part {item.part} has no storyboard yet")
+        elif not any(
+            (loc.kind, loc.ref) == (item.locator.kind, item.locator.ref)
+            for beat in other.beats()
+            for loc in beat.locators
+        ):
+            errors.append(f"series.uncovered {where}: part {item.part} does not present it")
+    return errors, warnings
+
+
 def transcript(storyboard: "Storyboard | ExerciseStoryboard") -> str:
     lines = [storyboard.title, ""]
     for chapter in storyboard.chapters:
@@ -467,6 +566,7 @@ def slug(title: str, fallback: str) -> str:
 
 class PlannedVideo(Frozen):
     unit: Key
+    part: SeriesPart = 1
     decision: Literal["video", "text-first"]
     reason: Prose
     stem: Stem | None = None
@@ -595,6 +695,7 @@ class ExerciseStoryboard(Frozen):
     `left_to_page`."""
 
     schema_version: Literal[1] = 1
+    rules: Rules = 1
     video: Stem
     exercise: ExerciseRef
     exercise_hash: Digest
@@ -602,6 +703,7 @@ class ExerciseStoryboard(Frozen):
     language: Language
     answers: tuple[ExerciseLocator, ...] = Field(min_length=1, max_length=50)
     symbols: tuple[SymbolMeaning, ...] = Field(default=(), max_length=40)
+    concepts: tuple[Concept, ...] = Field(default=(), max_length=40)
     chapters: tuple[ExerciseChapter, ...] = Field(min_length=1, max_length=99)
     left_to_page: tuple[ExercisePageLeft, ...] = Field(default=(), max_length=60)
 
@@ -689,12 +791,14 @@ class PatternStoryboard(Frozen):
     example that shows no new case goes to the page as "repeats case N"."""
 
     schema_version: Literal[1] = 1
+    rules: Rules = 1
     video: Stem
     pattern: Key
     pattern_hash: Digest
     title: Short
     language: Language
     symbols: tuple[SymbolMeaning, ...] = Field(default=(), max_length=40)
+    concepts: tuple[Concept, ...] = Field(default=(), max_length=40)
     chapters: tuple[PatternChapter, ...] = Field(min_length=1, max_length=40)
     left_to_page: tuple[PageLeft, ...] = Field(default=(), max_length=60)
 
@@ -785,11 +889,13 @@ class VideoPlan(Frozen):
 
 class Selection(Frozen):
     """A Study unit with `video` or `text-first` and why: a diagram with frames, a plot, a
-    derivation or a code trace earns a video; a definition list stays text-first."""
+    derivation or a code trace earns a video; a definition list stays text-first. `parts`
+    makes a long unit a series of that many short videos, one mechanism each."""
 
     unit: Key
     decision: Literal["video", "text-first"]
     reason: Prose
+    parts: SeriesPart = 1
 
 
 class SelectionFile(Frozen):
@@ -838,6 +944,18 @@ def allocate(
         targets.update((f"exam/patterns/{pattern.key}", pattern) for pattern in exam.patterns)
     old = {source_key(item): item for item in previous.videos} if previous else {}
     chosen = {source_key(item): item for item in selections}
+    # A series' later parts follow their unit, so they take the next numbers.
+    targets = {
+        key: value
+        for identity, target in targets.items()
+        for key, value in [
+            (identity, target),
+            *(
+                (f"{identity}#{part}", target)
+                for part in range(2, getattr(chosen.get(identity), "parts", 1) + 1)
+            ),
+        ]
+    }
     if len(chosen) != len(selections):
         raise ValueError("Each source may be selected once.")
     missing = sorted(set(chosen) - set(targets))
@@ -847,7 +965,8 @@ def allocate(
     numbers = {int(stem.split("_", 1)[0]) for stem in used}
     result: dict[str, PlannedVideo | PlannedExerciseVideo | PlannedPatternVideo] = dict(old)
     for identity, target in targets.items():
-        selection = chosen.get(identity)
+        base, _, part = identity.partition("#")
+        selection = chosen.get(base)
         if selection is None:
             continue
         stem = old[identity].stem if identity in old else None
@@ -856,9 +975,10 @@ def allocate(
         if selection.decision == "video" and stem is None:
             number = next(n for n in range(1, 1000) if n not in numbers)
             numbers.add(number)
-            candidate = f"{number:02d}_{slug(target.title, target.key)}"
+            title = f"{target.title} part {part}" if part else target.title
+            candidate = f"{number:02d}_{slug(title, target.key)}"
             if any(s.split("_", 1)[1] == candidate.split("_", 1)[1] for s in used):
-                candidate = f"{number:02d}_{slug(target.title + ' ' + target.key, target.key)}"
+                candidate = f"{number:02d}_{slug(title + ' ' + target.key, target.key)}"
             stem = candidate
             used.add(stem)
         fields = dict(
@@ -868,11 +988,16 @@ def allocate(
         )
         match selection:
             case Selection():
-                result[identity] = PlannedVideo(unit=selection.unit, **fields)
+                result[identity] = PlannedVideo(unit=selection.unit, part=int(part or 1), **fields)
             case ExerciseSelection():
                 result[identity] = PlannedExerciseVideo(exercise=selection.exercise, **fields)
             case PatternSelection():
                 result[identity] = PlannedPatternVideo(pattern=selection.pattern, **fields)
+    # A series shrunk to fewer parts drops its later parts from the plan.
+    for identity in [key for key in result if "#" in key]:
+        base = identity.partition("#")[0]
+        if base in chosen and identity not in targets:
+            del result[identity]
     order = {identity: index for index, identity in enumerate(targets)}
     return tuple(sorted(result.values(), key=lambda item: order.get(source_key(item), math.inf)))
 
@@ -941,9 +1066,9 @@ class BeatTiming(Frozen):
     cues: tuple[Cue, ...] = ()
 
 
-# The pacing rules timing was composed under; 2 adds the reading holds after new formulas.
-# A record without it (1) predates them and is composed again before the next render.
-TIMING_POLICY = 2
+# The pauses timing was composed under (`Pace.policy`): 1 the first pauses, 2 the one-second
+# reading holds, 3 the rules-2 pace. A record whose policy differs from its storyboard's pace is
+# composed again before the next render.
 
 
 class Timing(Frozen):
@@ -961,7 +1086,7 @@ class Timing(Frozen):
 
 
 def compose_timing(
-    storyboard: Storyboard | ExerciseStoryboard,
+    storyboard: Storyboard | ExerciseStoryboard | PatternStoryboard,
     storyboard_sha256: str,
     voice: str,
     durations: dict[str, tuple[float, str | None]],
@@ -972,9 +1097,9 @@ def compose_timing(
         for beat in chapter.beats:
             start = clock
             cues: list[Cue] = []
-            between, tail = gaps(beat)
+            between, tail = gaps(beat, storyboard.rules)
             if beat.narration:
-                clock += BEAT_LEAD_IN
+                clock += PACE[storyboard.rules].lead_in
                 for index, sentence in enumerate(beat.narration, 1):
                     if index > 1:
                         clock += between
@@ -1000,7 +1125,7 @@ def compose_timing(
                 )
             )
     return Timing(
-        policy=TIMING_POLICY,
+        policy=PACE[storyboard.rules].policy,
         video=storyboard.video,
         storyboard_sha256=storyboard_sha256,
         voice=voice,
@@ -1084,6 +1209,7 @@ class VideoReceipt(Frozen):
 
 class Receipt(VideoReceipt):
     unit: Key
+    part: SeriesPart = 1
     unit_hash: Digest
     chapters: tuple[ChapterBound, ...] = Field(min_length=1, max_length=12)
     objectives: tuple[Key, ...]
@@ -1151,7 +1277,10 @@ def source_key(
     | PatternReceipt,
 ) -> str:
     match item:
-        case Storyboard() | Selection() | PlannedVideo() | Receipt():
+        case Storyboard() | PlannedVideo() | Receipt():
+            # Part 1 keeps the unit's identity, so a video made before series stays its own.
+            return f"study/{item.unit}" + (f"#{item.part}" if item.part > 1 else "")
+        case Selection():
             return f"study/{item.unit}"
         case ExerciseStoryboard() | ExerciseSelection() | ExerciseReceipt():
             return f"exercises/{item.exercise.key}"

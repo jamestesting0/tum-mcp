@@ -153,7 +153,7 @@ def leave_rest_to_page(board: dict, item: object) -> dict:
         for loc in b["locators"]
     }
     board["left_to_page"] = [
-        {"locator": part, "reason": "The fixture keeps this part on the page."}
+        {"locator": part, "reason": "reference: the fixture keeps this part on the page."}
         for part in parts(item)
         if (part["kind"], part["ref"]) not in shown
     ]
@@ -460,16 +460,66 @@ def test_publication_refuses_stale_silent_or_failing_runs(
         )
 
 
-def test_timing_composed_before_the_reading_holds_is_composed_again(
+def test_a_unit_series_is_planned_listed_and_played_in_order(
     course: Path, runtime: FakeRuntime, tmp_path: Path
 ) -> None:
+    from tum_mcp.course.media.video_content import Manifest
+
+    runtime.seconds = 2.1
+    prepare(course, tmp_path)
+    selection = tmp_path / "series.json"
+    selection.write_text(
+        json.dumps(
+            {
+                "units": [
+                    {"unit": "bfs", "decision": "video", "reason": "Two mechanisms.", "parts": 2}
+                ]
+            }
+        ),  # fmt: skip
+        encoding="utf-8",
+    )
+    plan = project.plan(course, selection)
+    stems = [item.stem for item in plan.videos if item.unit == "bfs"]
+    assert stems[0] == STEM and len(stems) == 2 and stems[1]
+    rows = [row for row in project.inspect(course)["units"] if row.get("unit") == "bfs"]
+    assert [(row["stem"], row.get("part")) for row in rows] == [(STEM, None), (stems[1], 2)]
+    narrate(course)
+    final = project.render(course, STEM, quality="final", jobs=1, max_minutes=None, run=None)
+    project.publish(
+        course, STEM, final["run"], teaching_review=review(tmp_path), visual_review="performed"
+    )
+    # The second part as published: its own stem, part and copies of the first's files.
+    path = course / "videos/manifest.json"
+    manifest = Manifest.model_validate_json(path.read_bytes())
+    first = manifest.videos[STEM]
+    files = {}
+    for name, item in first.files.items():
+        copy = item.path.replace(STEM, stems[1])
+        shutil.copyfile(course / "videos" / item.path, course / "videos" / copy)
+        files[name] = item.model_copy(update={"path": copy})
+    second = first.model_copy(update={"stem": stems[1], "part": 2, "files": files})
+    manifest = manifest.model_copy(update={"videos": {**manifest.videos, stems[1]: second}})
+    path.write_text(manifest.model_dump_json(), encoding="utf-8")
+    entry = project.preview_index(course)["videos"]["bfs"]
+    assert entry["part"] == 1 and [part["part"] for part in entry["series"]] == [1, 2]
+
+
+def test_timing_composed_under_another_pace_is_composed_again(
+    course: Path, runtime: FakeRuntime, tmp_path: Path
+) -> None:
+    # The fixture storyboard has no `rules`, so it keeps the first pace (policy 1): a timing
+    # record from before policies existed is still its own, one under another pace is not.
     prepare(course, tmp_path)
     project.timing(course, STEM, profile=None, silent=True)
     stored = project.work(course, STEM, "timing.json")
     record = json.loads(stored.read_text(encoding="utf-8"))
-    del record["policy"]  # as written before the reading holds existed
+    assert record["policy"] == 1
+    del record["policy"]
     stored.write_text(json.dumps(record), encoding="utf-8")
-    with pytest.raises(CampusError, match="predates the current pacing rules"):
+    assert project.render(course, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    record["policy"] = 3
+    stored.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(CampusError, match="composed under other pacing rules"):
         project.render(course, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     project.timing(course, STEM, profile=None, silent=True)
     assert project.render(course, STEM, quality="draft", jobs=1, max_minutes=None, run=None)

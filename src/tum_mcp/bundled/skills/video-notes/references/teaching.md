@@ -29,18 +29,40 @@ video numbers and never renumbers.
   outline gives a section with a derivation one mechanism beat and starts its other blocks
   on the page; a section without one keeps a beat per block, and each beat shows what it
   says (the listed criteria, the events of a sequence), not only their category names.
-  Move a block into a beat only when the mechanism needs it; leave the rest with
-  `reason: "scope: ..."` naming where the page teaches it. A long unit becomes a short
-  series of videos, one mechanism each, rather than one fast survey. `storyboard check`
-  refuses survey pacing: a new formula line faster than one per 12 s in a chapter, a
-  derivation given under 8 s per worked line, an exercise part whose working takes less
-  than half its time, and the same intent sentence in more than two beats.
+  Move a block into a beat only when the mechanism needs it. A long unit becomes a short
+  series of videos, one mechanism each, rather than one fast survey: select it with
+  `"parts": N` and `plan` gives each part its own stem (part 1 keeps the unit's). A block
+  or objective a part leaves to the page names the part that teaches it (`"part": 2`), or
+  says why the page serves it better, starting `repeat:` (an example a video already
+  teaches), `proof:`, `table:`, `list:` or `reference:`; `storyboard check` refuses any
+  other reason (`series.left`) and a part that does not present what another part sends it
+  (`series.uncovered`). It also refuses survey pacing: a new formula line faster than one
+  per 10 s in a chapter, a derivation given under 7 s per worked line, an exercise part
+  whose working takes less than half its time, and the same intent sentence in more than
+  two beats.
 - **R2 Concrete before abstract.** Show the course's own worked example, diagram
   frames, plot data or practice givens before the general rule. If the unit has no
   concrete instance, report the gap to prepare-study instead of inventing one.
-- **R3 Pre-training.** Introduce prerequisite notation before the mechanism needs it.
-  Use a bridge beat when the prepared explanation needs that reminder; do not assume
-  a separately named bridge section exists.
+- **R3 Pre-training: every concept is known before it is said.** A viewer who meets an
+  unexplained word ("orthonormal", "adjoint", "eigenspace") loses the thread, even when
+  an earlier lecture taught it. List each concept the narration relies on in `concepts`
+  (the outline seeds the unit's own definitions as `new`, and earlier definitions and
+  common mathematical vocabulary the source uses as `recall`):
+  - `new`: taught in its `beat` before the narration leans on it, concrete first: a
+    picture or a small case that shows it, then its meaning in plain words, then the
+    formal statement ([explanation design](explanation-design.md) has patterns). One new
+    concept per beat, at least two sentences.
+  - `recall`: taught in an earlier lecture or course; its `beat` gives a short visual
+    refresher (a picture and one or two sentences) before first use. One recall beat may
+    refresh several concepts.
+  - `assumed`: school-level background the viewer certainly has (a fraction, a matrix
+    times a vector). Anything a university course teaches is recalled, not assumed.
+  A concept the video does not need is said in plain words instead. `storyboard check`
+  refuses a course-defined term or common mathematical term the narration says but
+  `concepts` does not list (`concepts.undeclared`), a concept said before its beat
+  (`concepts.early`), a new concept given one sentence (`concepts.thin`) and two new
+  concepts in one beat (`concepts.dense`). A diagram convention of the video's own (a
+  "branch", a "junction") is a concept too: show what it stands for before using it.
 - **R4 Temporal contiguity.** A visual change happens in the beat whose narration
   names it. The beat timing enforces this; keep each beat to one idea.
 - **R5 Redundancy and modality.** Narration explains; the screen shows objects, short
@@ -90,9 +112,14 @@ fingerprint and the unit hash; never compute them. Each section starts with one
 mechanism beat; every other block starts in `left_to_page` with a reason to write. Each
 beat lists the locators it teaches from. A block or objective the video does not present
 stays in `left_to_page` with the reason the page serves it better (a long table, a proof
-to read at one's own pace, `scope: ...` for a part outside this video's mechanism);
-length alone is no reason. Write `intent` as what the picture shows and what changes in
-it during the beat, different for every beat. `storyboard check` fails on stale units, changed
+to read at one's own pace, a list to look up);
+length alone is no reason; a later part of the unit's series is named with `part`. Write
+`intent` as what the picture shows and what changes in it during the beat, different for
+every beat. Each math item in a working beat names its `cue`, the sentence that says it;
+the render checks it is on screen by the end of that sentence. The outline writes
+`"rules": 2`, the current checks and pace; a storyboard without `rules` keeps the first
+rules so older projects rebuild unchanged (`rules.legacy` warns), and is revised by setting
+`rules` to 2. `storyboard check` fails on stale units, changed
 locators, parts neither presented nor left to the page, unknown questions, missing
 overview/recap and unnamed knowledge points.
 A beat with no narration needs a pause of at

@@ -1,0 +1,138 @@
+"""Concepts a video relies on, made known before they are said.
+
+A learner watching the first lab videos lost track at terms the narration used without
+explaining them: "orthonormal", "adjoint", "eigenspace", "spectral decomposition". Mayer's
+pre-training principle (know the names and characteristics of the main concepts before the
+lesson) and concreteness fading (build an abstract idea from a concrete picture first) both
+say the same thing: a concept is taught or recalled with a picture before the narration leans
+on it. These checks hold a storyboard to that. They cannot know every term a viewer lacks, so
+they look for the course's own defined terms and a list of common mathematical vocabulary; the
+author declares the rest, and the review's first-time-viewer pass catches what both miss."""
+
+import re
+from collections.abc import Iterable
+
+from tum_mcp.course.media.video_content import (
+    Beat,
+    ExerciseBeat,
+    ExerciseStoryboard,
+    PatternBeat,
+    PatternStoryboard,
+    Storyboard,
+)
+
+# Mathematical vocabulary a viewer may not have yet. A hit must be declared as a concept.
+LEXICON = (
+    "eigenvalue eigenvector eigenspace eigenbasis eigenstate eigendecomposition "
+    "orthonormal orthogonal adjoint conjugate-transpose complex-conjugate Hermitian unitary "
+    "projector subspace span linear-combination linearly-independent inner-product "
+    "outer-product tensor-product Kronecker-product spectral-decomposition diagonalize "
+    "determinant null-space normalize normalized normalization norm "
+    "observable amplitude superposition entangled entanglement density-matrix partial-trace "
+    "commutator anticommutator completeness-relation POVM expectation-value variance "
+    "standard-deviation random-variable probability-distribution conditional-probability "
+    "joint-probability marginal likelihood posterior prior gradient partial-derivative "
+    "Jacobian Hessian convex admissible heuristic branching-factor invariant isomorphism "
+    "homomorphism bijection injective surjective"
+).split()
+# Spoken words that only look like a lexicon term.
+EVERYDAY = {"prior": ("prior to",)}
+
+
+def pattern(term: str, said: Iterable[str] = ()) -> re.Pattern[str]:
+    """Word-bounded, case-insensitive spoken forms of a term, singular or plural."""
+    forms = []
+    for form in (term, *said):
+        words = re.split(r"[\s-]+", form.strip())
+        if not words or not words[-1]:
+            continue
+        last = re.escape(words[-1].removesuffix("s") if len(words[-1]) > 3 else words[-1])
+        body = r"[\s-]+".join([*map(re.escape, words[:-1]), last + r"(?:s|es)?"])
+        forms.append(body)
+    return re.compile(r"(?<![\w-])(?:" + "|".join(forms) + r")(?![\w-])", re.IGNORECASE)
+
+
+def _said(beat: Beat | ExerciseBeat | PatternBeat, term: re.Pattern[str]) -> bool:
+    return any(term.search(sentence) for sentence in beat.narration)
+
+
+def concept_errors(
+    board: Storyboard | ExerciseStoryboard | PatternStoryboard,
+    defined: Iterable[str] = (),
+) -> list[str]:
+    """`defined` holds the terms the course's Study lessons define."""
+    from tum_mcp.course.media.speech import unwritten
+
+    if board.rules < 2 or unwritten(board.model_dump(mode="json")):
+        return []  # Judged once the outline's placeholders are written.
+    beats = board.beats()
+    order = {beat.key: index for index, beat in enumerate(beats)}
+    errors: list[str] = []
+    declared = [(concept, pattern(concept.term, concept.said)) for concept in board.concepts]
+    names = [c.term.casefold() for c, _ in declared] + [
+        form.casefold() for c, _ in declared for form in c.said
+    ]
+    seen: dict[str, str] = {}
+    for term in (*defined, *(word.replace("-", " ") for word in LEXICON)):
+        if term.casefold() in seen:
+            continue
+        found = pattern(term)
+        first = next((beat for beat in beats if _said(beat, found)), None)
+        if first is None:
+            continue
+        if any(term.casefold() in name or name in term.casefold() for name in names):
+            continue
+        everyday = EVERYDAY.get(term.casefold(), ())
+        if everyday and all(
+            any(e in s.casefold() for e in everyday) for s in first.narration if found.search(s)
+        ):
+            continue
+        seen[term.casefold()] = first.key
+    if seen:
+        listed = ", ".join(f"'{term}' ({beat})" for term, beat in list(seen.items())[:6])
+        errors.append(
+            f"concepts.undeclared: the narration says {listed}"
+            f"{' ...' if len(seen) > 6 else ''}; declare each in `concepts` as new (taught "
+            "here with a picture), recall (a short visual refresher) or assumed (school "
+            "background), or say it in plain words instead"
+        )
+    for concept, found in declared:
+        mentioned = [beat for beat in beats if _said(beat, found)]
+        if concept.kind == "assumed":
+            continue
+        if concept.beat is None or concept.beat not in order:
+            errors.append(
+                f"concepts.untaught '{concept.term}': give the beat that "
+                + ("teaches" if concept.kind == "new" else "recalls")
+                + " it in `beat`"
+            )
+            continue
+        home = beats[order[concept.beat]]
+        early = [beat.key for beat in mentioned if order[beat.key] < order[concept.beat]]
+        if early:
+            errors.append(
+                f"concepts.early '{concept.term}': said in {', '.join(early[:3])} before "
+                f"{concept.beat} {'teaches' if concept.kind == 'new' else 'recalls'} it; "
+                "teach it first or say it in plain words there"
+            )
+        if not _said(home, found):
+            errors.append(
+                f"concepts.unsaid '{concept.term}': {concept.beat} should name it while it "
+                "shows it, so the viewer links the word to the picture"
+            )
+        if concept.kind == "new" and len(home.narration) < 2:
+            errors.append(
+                f"concepts.thin '{concept.term}': {concept.beat} gives a new concept one "
+                "sentence; show a concrete case, say what it means, then state it"
+            )
+    homes: dict[str, list[str]] = {}
+    for concept in board.concepts:
+        if concept.kind == "new" and concept.beat:
+            homes.setdefault(concept.beat, []).append(concept.term)
+    for beat, terms in homes.items():
+        if len(terms) > 1:
+            errors.append(
+                f"concepts.dense {beat}: teaches {len(terms)} new concepts "
+                f"({', '.join(terms[:4])}); give each its own beat and picture"
+            )
+    return errors

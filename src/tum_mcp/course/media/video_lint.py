@@ -3,7 +3,7 @@
 import ast
 from dataclasses import dataclass
 
-from tum_mcp.course.media.video_content import ExerciseStoryboard, Storyboard
+from tum_mcp.course.media.video_content import ExerciseStoryboard, PatternStoryboard, Storyboard
 
 ALLOWED_IMPORTS = {"manim", "numpy", "math", "vnotes"}
 FORBIDDEN_NAMES = {
@@ -110,7 +110,9 @@ def _literal(node: ast.AST) -> str | None:
 
 
 def lint(
-    source: str, storyboard: Storyboard | ExerciseStoryboard, worked: frozenset[str] = frozenset()
+    source: str,
+    storyboard: Storyboard | ExerciseStoryboard | PatternStoryboard,
+    worked: frozenset[str] = frozenset(),
 ) -> LintReport:
     errors: list[str] = []
     warnings: list[str] = []
@@ -127,6 +129,25 @@ def lint(
 
     def where(node: ast.AST) -> str:
         return f"line {getattr(node, 'lineno', '?')}"
+
+    def enclosing(node: ast.AST) -> str | None:
+        """The beat key of the `with self.beat(...)` block around a call."""
+        parent = parents.get(node)
+        while parent is not None:
+            if isinstance(parent, ast.With):
+                for item in parent.items:
+                    call = item.context_expr
+                    if (
+                        isinstance(call, ast.Call)
+                        and isinstance(call.func, ast.Attribute)
+                        and isinstance(call.func.value, ast.Name)
+                        and call.func.value.id == "self"
+                        and call.func.attr == "beat"
+                        and call.args
+                    ):
+                        return _literal(call.args[0])
+            parent = parents.get(parent)
+        return None
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -170,31 +191,8 @@ def lint(
                     if node.args and isinstance(node.args[0], ast.Constant)
                     else None
                 )
-                parent = parents.get(node)
-                beat = None
-                while parent is not None:
-                    if isinstance(parent, ast.With):
-                        for item in parent.items:
-                            call = item.context_expr
-                            if (
-                                isinstance(call, ast.Call)
-                                and isinstance(call.func, ast.Attribute)
-                                and isinstance(call.func.value, ast.Name)
-                                and call.func.value.id == "self"
-                                and call.func.attr == "beat"
-                                and call.args
-                            ):
-                                beat = next(
-                                    (
-                                        b
-                                        for b in storyboard.beats()
-                                        if b.key == _literal(call.args[0])
-                                    ),
-                                    None,
-                                )
-                        if beat is not None:
-                            break
-                    parent = parents.get(parent)
+                inside = enclosing(node)
+                beat = next((b for b in storyboard.beats() if b.key == inside), None)
                 if beat is None:
                     errors.append(f"cue {where(node)}: self.cue() needs an enclosing beat")
                 elif type(index) is not int or not 1 <= index <= len(beat.narration):
@@ -313,22 +311,24 @@ def lint(
     extra = sorted(set(classes) - {key.upper() for key in beats_by_chapter})
     if extra:
         errors.append("classes without a storyboard chapter: " + ", ".join(extra))
+    # A worked line is a board step inside the beat that lists it; a layout waiver excuses
+    # layout, never missing working.
     stepped = {
-        _literal(call.args[0])
+        (_literal(call.args[0]), enclosing(call))
         for call in ast.walk(tree)
         if isinstance(call, ast.Call)
         and isinstance(call.func, ast.Attribute)
         and call.func.attr == "step"
         and call.args
     }
-    waived = {
-        item.key for beat in storyboard.beats() if beat.layout_waiver for item in beat.on_screen
-    }
-    for key in sorted(worked - stepped - waived):
-        errors.append(
-            f"working.board: '{key}' is a worked line of the source; show it with "
-            "board.step('" + key + "') so the derivation stays in order on screen"
-        )
+    owner = {item.key: beat.key for beat in storyboard.beats() for item in beat.on_screen}
+    for key in sorted(worked):
+        if (key, owner.get(key)) not in stepped:
+            errors.append(
+                f"working.board: '{key}' is a worked line of the source; show it with "
+                f"board.step('{key}') inside self.beat('{owner.get(key)}') so the derivation "
+                "stays in order on screen"
+            )
     unused = sorted(set(screen) - used)
     if unused:
         warnings.append("on-screen items never shown: " + ", ".join(unused))

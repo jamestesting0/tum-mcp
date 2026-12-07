@@ -95,6 +95,16 @@ def _typst_string(text: str) -> str:
 
 # Beat kinds that should show what they explain, not only words.
 TEACHING = {"bridge", "instance", "mechanism", "generalize", "pitfall", "work", "verify"}
+# Animations that point at a whole formula rather than write or move it.
+POINTING = {
+    "Indicate",
+    "Circumscribe",
+    "Flash",
+    "Wiggle",
+    "FocusOn",
+    "ApplyWave",
+    "ShowPassingFlash",
+}
 
 
 class Grid(VGroup):
@@ -174,6 +184,8 @@ class Board:
                 note = scene.math(why, size=40, color="muted")
             else:
                 note = scene.label(why, size=26, color="muted")
+            # A reason beside its line is read with the line, not as a line of its own.
+            note.vnotes_note = True
             if line.get_right()[0] + 0.5 + note.width <= self.right:
                 note.next_to(line, RIGHT, buff=0.5)
             else:
@@ -196,9 +208,11 @@ class Board:
             from manim import TransformMatchingShapes
 
             animations.append(TransformMatchingShapes(previous.copy(), line))
-            scene._link(previous, line)
         else:
             animations.append(FadeIn(line, shift=0.1 * DOWN))
+        if previous is not None:
+            # The board carries the working on, even when the previous line scrolls away.
+            scene._link(previous, line)
         if note is not None:
             animations.append(FadeIn(note))
         scene.play(*animations, run_time=run_time)
@@ -208,6 +222,11 @@ class Board:
         self.notes = [n for n in self.notes if n not in gone] + ([note] if note else [])
         scene._record("board", True)
         scene._record("part_action", True)
+        scene._record("acted", key)
+        if why is not None:
+            scene._record("acted", why)
+        if scene.record is not None:
+            scene.record["steps"].append(key)
         return line
 
 
@@ -325,7 +344,19 @@ class NotesScene(Scene):
             "fill": 0.0,
             "math_size": 0.0,
             "formulas": set(),
+            # Absolute times: when each declared symbol was first visible and first named,
+            # and when each storyboard item was first visible during this beat.
+            "shown_at": {},
+            "named_at": {},
+            "appear": {},
+            # Formulas this beat introduces (largest effective size when first seen), the
+            # formulas something pointed at, and the board steps in order.
+            "introduced": {},
+            "acted": set(),
+            "steps": [],
             "keys": None,
+            "gone": [],
+            "start": None,
         }
         self._observe()
         try:
@@ -351,7 +382,8 @@ class NotesScene(Scene):
         self._observe()
         self._visual(key)
         record = self.record or {}
-        record.pop("keys", None)
+        for internal in ("keys", "gone", "start"):
+            record.pop(internal, None)
         _context().trace.append(
             {
                 name: sorted(value) if isinstance(value, set) else value
@@ -461,11 +493,19 @@ class NotesScene(Scene):
         return self._mark(mobject, key, "label", size)
 
     def math(
-        self, key: str, *, size: float = 56, color: str | None = None, relation: bool = False
+        self,
+        key: str,
+        *,
+        size: float | None = None,
+        color: str | None = None,
+        relation: bool = False,
     ) -> Mobject:
         """A storyboard math item. Every declared symbol it contains is a coloured part:
-        `self.part(formula, name)` selects it and `self.name(formula, name)` explains it."""
+        `self.part(formula, name)` selects it and `self.name(formula, name)` explains it.
+        The default size is 56 (40 for a storyboard under the first rules)."""
         item = self._item(key, "math")
+        if size is None:
+            size = 56 if _context().storyboard.get("rules", 1) >= 2 else 40
         size = self._size("math", size)
         found: list[str] = []
         shown: list[str] = []
@@ -563,6 +603,9 @@ class NotesScene(Scene):
             run_time=run_time,
         )
         self._record("named", symbol)
+        self._record("acted", formula.vnotes_key)
+        if self.record is not None:
+            self.record["named_at"].setdefault(symbol, self._now())
         return group
 
     def legend(self, *symbols: str, size: float = 28) -> VGroup:
@@ -598,11 +641,20 @@ class NotesScene(Scene):
 
     def _link(self, source: Mobject, target: Mobject) -> None:
         self.links.add((id(source), id(target)))
+        for mobject in (source, target):
+            if getattr(mobject, "vnotes_kind", None) == "math":
+                self._record("acted", mobject.vnotes_key)
+
+    def _now(self) -> float:
+        return round(self.time + self.chapter_start, 3)
 
     def play(self, *animations: Any, **kwargs: Any) -> None:
         if self.record is not None:
             self._watch(animations)
         super().play(*animations, **kwargs)
+        # Observe after every animation, so the trace knows during which sentence each
+        # formula, symbol and name appeared.
+        self._observe()
 
     def _watch(self, animations: Any) -> None:
         maths = [m for m in self._shown_items() if m.vnotes_kind == "math"]
@@ -619,12 +671,18 @@ class NotesScene(Scene):
             if isinstance(animation, AnimationGroup):
                 self._watch(animation.animations)
                 continue
+            if type(animation).__name__ in POINTING and getattr(mobject, "vnotes_kind", "") == (
+                "math"
+            ):
+                self._record("acted", mobject.vnotes_key)
             for candidate in (mobject, target):
                 if candidate is None or getattr(candidate, "vnotes_key", None):
                     continue
                 family = {id(x) for x in candidate.get_family() if x.has_points()}
-                if family and any(family < whole for whole in leaves.values()):
-                    self._record("part_action", True)
+                for formula in maths:
+                    if family and family < leaves[id(formula)]:
+                        self._record("part_action", True)
+                        self._record("acted", formula.vnotes_key)
 
     def _shown_items(self) -> list[Mobject]:
         """Storyboard items with a visible glyph in the scene, however they were added."""
@@ -640,26 +698,56 @@ class NotesScene(Scene):
         record = self.record
         if record is None:
             return
+        now = self._now()
         texts = self._shown_items()
+        for item in texts:
+            record["appear"].setdefault(item.vnotes_key, now)
         maths = [
-            m for m in texts if m.vnotes_kind == "math" and not m.vnotes_key.startswith("legend:")
+            m
+            for m in texts
+            if m.vnotes_kind == "math"
+            and not m.vnotes_key.startswith("legend:")
+            and not getattr(m, "vnotes_note", False)
         ]
-        for mobject in maths:
-            record["math"] = True
-            record["shown"].update(getattr(mobject, "vnotes_shown", ()))
-            record["formulas"].add(mobject.vnotes_key)
-            effective = mobject.vnotes_font * mobject.height / mobject.vnotes_height
-            record["math_size"] = max(record["math_size"], round(effective, 1))
+        if record["start"] is None:
+            record["start"] = {m.vnotes_key for m in maths}
+        legend: set[str] = set()
         for mobject in self.mobjects:
             for member in mobject.get_family():
                 if getattr(member, "vnotes_legend", None) and self._visible(member):
-                    record["named"].update(member.vnotes_legend)
+                    legend.update(member.vnotes_legend)
+        record["named"].update(legend)
+        for symbol in legend:
+            record["named_at"].setdefault(symbol, now)
         boxes = [
             (t.get_left()[0], t.get_right()[0], t.get_bottom()[1], t.get_top()[1]) for t in texts
         ]
         glyphs = {id(x) for item in self.marked for x in item.get_family()}
-        if any(self._drawing(mobject, boxes, glyphs) for mobject in self.mobjects):
+        drawn: list[tuple[float, float, float, float]] = []
+        for mobject in self.mobjects:
+            self._drawn(mobject, boxes, glyphs, drawn)
+        if drawn:
             record["drawing"] = True
+        for mobject in maths:
+            key = mobject.vnotes_key
+            record["math"] = True
+            shown = getattr(mobject, "vnotes_shown", ())
+            record["shown"].update(shown)
+            for symbol in shown:
+                record["shown_at"].setdefault(symbol, now)
+            record["formulas"].add(key)
+            effective = round(mobject.vnotes_font * mobject.height / mobject.vnotes_height, 1)
+            record["math_size"] = max(record["math_size"], effective)
+            if key not in record["start"] and not getattr(mobject, "vnotes_cell", False):
+                record["introduced"][key] = max(record["introduced"].get(key, 0.0), effective)
+            # A drawing beside a formula (an arrow to it, a box round a term) points at it;
+            # so does a legend that names every symbol it shows.
+            left, right = mobject.get_left()[0] - 0.3, mobject.get_right()[0] + 0.3
+            bottom, top = mobject.get_bottom()[1] - 0.3, mobject.get_top()[1] + 0.3
+            if any(a < right and b > left and c < top and d > bottom for a, b, c, d in drawn) or (
+                shown and set(shown) <= legend
+            ):
+                record["acted"].add(key)
         content = [
             m
             for m in self.mobjects
@@ -676,12 +764,40 @@ class NotesScene(Scene):
         keys = {id(m): m for m in maths}
         previous = record["keys"]
         if previous is not None:
-            removed = [m for i, m in previous.items() if i not in keys]
+            record["gone"] += [m for i, m in previous.items() if i not in keys]
             added = [m for i, m in keys.items() if i not in previous]
-            linked = any((id(r), id(a)) in self.links for r in removed for a in added)
-            if removed and added and not linked:
-                record["replaced"] += 1
+            if added and record["gone"]:
+                # Working removed earlier in the beat, even sentences before, and a new line
+                # that does not carry it on: the viewer lost the line it came from.
+                linked = any((id(r), id(a)) in self.links for r in record["gone"] for a in added)
+                if not linked:
+                    record["replaced"] += 1
+                record["gone"] = []
         record["keys"] = keys
+
+    def _drawn(
+        self,
+        mobject: Mobject,
+        boxes: list[tuple[float, float, float, float]],
+        glyphs: set[int],
+        out: list[tuple[float, float, float, float]],
+    ) -> None:
+        """Collect the bounds of each visible drawing leaf (see _drawing)."""
+        if getattr(mobject, "vnotes_key", None) is not None or id(mobject) in glyphs:
+            return
+        if mobject.submobjects:
+            for child in mobject.submobjects:
+                self._drawn(child, boxes, glyphs, out)
+            return
+        if self._drawing(mobject, boxes, glyphs):
+            out.append(
+                (
+                    mobject.get_left()[0],
+                    mobject.get_right()[0],
+                    mobject.get_bottom()[1],
+                    mobject.get_top()[1],
+                )
+            )
 
     def number(self, key: str, *, size: float = 32, color: str | None = None) -> Mobject:
         item = self._item(key, "number")
@@ -757,9 +873,10 @@ class NotesScene(Scene):
                     raise VideoNotesError(
                         f"Grid cell '{key}' must be a label, math or number item."
                     )
-                built.append(
-                    builders[kind](key) if size is None else builders[kind](key, size=size)
-                )
+                cell = builders[kind](key) if size is None else builders[kind](key, size=size)
+                # A table is read as a whole: its cells are not lines of working.
+                cell.vnotes_cell = True
+                built.append(cell)
             cells.append(built)
         widths = [
             max((row[c].width for row in cells if row[c] is not None), default=0.0)

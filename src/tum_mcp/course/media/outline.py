@@ -11,7 +11,7 @@ from pydantic import JsonValue
 
 from tum_mcp.course.content.exam import Pattern
 from tum_mcp.course.content.exercises import Exercise
-from tum_mcp.course.content.study import Unit
+from tum_mcp.course.content.study import StudyContent, Unit
 from tum_mcp.course.media.sources import Item, find, part_fingerprint, required_parts, teaching_hash
 from tum_mcp.course.media.speech import PLACEHOLDER, unwritten
 from tum_mcp.errors import CampusError, Code
@@ -156,6 +156,50 @@ def _symbols(data: object) -> list[Json]:
     return symbols
 
 
+def _concepts(item: Item, study: StudyContent | None, unit: str | None = None) -> list[Json]:
+    """Seed the concepts the source relies on: terms this unit defines start as new; terms
+    earlier lessons define and common mathematical vocabulary the source uses start as
+    recall. The author writes each meaning, keeps or changes its kind, gives its beat and
+    removes the ones the narration will not say."""
+    from tum_mcp.course.media.video_concepts import LEXICON, pattern
+
+    text = json.dumps(item.model_dump(mode="json"), ensure_ascii=False)
+    units = [u.key for u in study.units] if study else []
+    before = set(units[: units.index(unit)]) if unit in units else set(units)
+    found: list[Json] = []
+    seen: set[str] = set()
+    definitions = study.definitions() if study else {}
+    for term, info in definitions.items():
+        if info["unit"] == unit:
+            kind = "new"
+        elif info["unit"] in before and pattern(term).search(text):
+            kind = "recall"
+        else:
+            continue
+        seen.add(term.casefold())
+        found.append(
+            {
+                "term": term[:150],
+                "kind": kind,
+                "meaning": f"{PLACEHOLDER} in plain words: {info['statement']}"[:150],
+            }
+        )
+    for word in LEXICON:
+        term = word.replace("-", " ")
+        if any(term.casefold() in s or s in term.casefold() for s in seen):
+            continue
+        if pattern(term).search(text):
+            seen.add(term.casefold())
+            found.append(
+                {
+                    "term": term,
+                    "kind": "recall",
+                    "meaning": f"{PLACEHOLDER} new, recall or assumed? in plain words",
+                }
+            )
+    return found[:40]
+
+
 def _unit(unit: Unit, beat: _Beats) -> Json:
     sections: list[list[int]] = []
     for index, block in enumerate(unit.blocks):
@@ -221,7 +265,7 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
                 {
                     "locator": _locator(unit, "block", f"blocks[{i}]"),
                     "reason": f"{PLACEHOLDER} {block.kind} '{str(name)[:60]}': teach it in a beat "
-                    "or write 'scope: ...' with where the page teaches it",
+                    "or give the `part` of the series that teaches it",
                 }
             )
     groups.append(
@@ -363,7 +407,7 @@ def _pattern(pattern: Pattern, beat: _Beats) -> Json:
 
 
 def video(root: Path, stem: str, language: str = "en") -> dict[str, JsonValue]:
-    from tum_mcp.course.media.video_content import StoryboardFile
+    from tum_mcp.course.media.video_content import CURRENT_RULES, StoryboardFile
     from tum_mcp.course.media.video_project import _planned, videos
     from tum_mcp.course.media.video_sources import read_sources
 
@@ -373,16 +417,27 @@ def video(root: Path, stem: str, language: str = "en") -> dict[str, JsonValue]:
             Code.ACTION_REQUIRED,
             f"videos/storyboards/{stem}.json exists; an outline is only a new draft.",
         )
-    source = read_sources(root).get(_planned(root, stem))
+    sources = read_sources(root)
+    source = sources.get(_planned(root, stem))
     beat = _Beats()
     match source.data:
         case Unit() as unit:
             body = _unit(unit, beat)
+            concepts = _concepts(unit, sources.study, unit.key)
         case Exercise() as exercise:
             body = _exercise(exercise, source.exercise.set if source.exercise else "", beat)
+            concepts = _concepts(exercise, sources.study)
         case Pattern() as pattern:
             body = _pattern(pattern, beat)
-    board = {"video": stem, "title": str(source.data.title)[:150], "language": language, **body}
+            concepts = _concepts(pattern, sources.study)
+    board = {
+        "video": stem,
+        "rules": CURRENT_RULES,
+        "title": str(source.data.title)[:150],
+        "language": language,
+        **body,
+        "concepts": concepts,
+    }
     StoryboardFile.model_validate(board)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.write_text(json.dumps(board, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

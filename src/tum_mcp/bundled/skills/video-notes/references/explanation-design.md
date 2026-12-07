@@ -50,6 +50,27 @@ line the screen holds still long enough to read it. The render reports
 `symbols.introduced`, `visual.formula_static` and `visual.replaced_working` when these
 are missing.
 
+## Concepts a viewer can build
+
+A concept stated in one line ("each term pairs an eigenvalue with the projector onto its
+eigenspace") is a word the viewer must already own. Teach a `new` concept concrete
+first, then fade to the abstract (concreteness fading): show a case that makes the idea
+visible, say what it means in plain words, then give the formal statement and connect
+each symbol to the picture. Recall an earlier concept the same way, shorter. Patterns:
+
+| Concept | Picture that builds it |
+| --- | --- |
+| Eigenvector, eigenvalue | Apply a 2x2 matrix to a fan of arrows: most turn, one stays on its line and only stretches; the stretch factor is the eigenvalue, shown as a length ratio. |
+| Eigenspace, spectral decomposition | Colour each eigenvector's line; split an input arrow into its parts along those lines; the matrix scales each part by its eigenvalue; the sum of scaled parts is the output. Then the formula, term by term. |
+| Orthonormal basis | Two arrows at a right angle, each of length one on a grid; reading a state's coordinates as its shadows on them. |
+| Change of basis, adjoint | The same arrow with two coordinate grids; the basis matrix's columns are the new arrows; its adjoint undoes it and maps them back to zero and one. |
+| Inner product, projection | The shadow of one arrow on another: its length is the inner product with a unit arrow; a projector keeps the shadow and drops the rest, and applying it twice changes nothing. |
+| Hermitian observable, measurement | The observable's eigen-lines are the possible outcomes; measuring snaps the state onto one line with probability its squared shadow length. |
+| Heuristic, admissible | Estimated cost to the goal drawn beside each node next to the true remaining cost; admissible means the estimate never exceeds the truth. |
+
+A picture the video invents (a wire that splits into branches, a junction) needs the same
+care: show what each part stands for before the narration uses its name.
+
 ## Scene and sentence plan
 
 1. Establish the question and the concrete object, with needed notation introduced

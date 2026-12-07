@@ -19,6 +19,7 @@ from tum_mcp.course.media.video_content import (
     compose_timing,
     locator_fingerprint,
     semantic_hash,
+    source_key,
     voice_tag,
 )
 
@@ -284,3 +285,49 @@ def test_lesson_cannot_skip_orientation_knowledge_points_and_closure(
     board = Storyboard.model_validate(value)
     rules = {error.split()[0].rstrip(":") for error in check_storyboard(board, content).errors}
     assert {"lesson.overview", "lesson.point", "lesson.closure"} <= rules
+
+
+def test_a_long_unit_becomes_a_numbered_series_that_keeps_its_stems(
+    content: StudyContent,
+) -> None:
+    # A lab video covered 3 minutes of a lecture and left the rest to the page; a series
+    # gives the rest its own short videos, numbered right after the first part.
+    selections = (
+        Selection(unit="bfs", decision="video", reason="Two mechanisms.", parts=3),
+        Selection(unit="graphs", decision="video", reason="Structure."),
+    )
+    first = allocate(None, selections, content, frozenset())
+    series = [item for item in first if item.unit == "bfs"]
+    assert [item.part for item in series] == [1, 2, 3]
+    assert [source_key(item) for item in series] == ["study/bfs", "study/bfs#2", "study/bfs#3"]
+    assert len({item.stem for item in first}) == len(first)
+    assert series[1].stem and "part-2" in series[1].stem
+    plan = VideoPlan(course_key=content.course_key, content_sha256="0" * 64, videos=first)
+    shorter = allocate(
+        plan, (Selection(unit="bfs", decision="video", reason="One less.", parts=2),), content
+    )
+    kept = {source_key(item): item.stem for item in shorter if item.unit == "bfs"}
+    assert kept == {source_key(i): i.stem for i in series[:2]}
+
+
+def test_a_part_left_out_of_one_video_is_taught_by_another_part(content: StudyContent) -> None:
+    from tum_mcp.course.media.video_content import Storyboard, series_errors
+
+    board = storyboard(content, rules=2)
+    board["left_to_page"] = [
+        item | {"reason": "table: read on the page"} for item in board["left_to_page"]
+    ]
+    left = next(i for i in board["left_to_page"] if i["locator"]["kind"] == "block")
+    left["reason"] = "scope: belongs to another mechanism of this lecture"
+    errors, _ = series_errors(Storyboard.model_validate(board), 1, {})
+    assert errors and errors[0].startswith("series.left")
+    left["reason"] = "table: the comparison is read row by row"
+    assert series_errors(Storyboard.model_validate(board), 1, {}) == ([], [])
+    left["part"] = 2
+    errors, notes = series_errors(Storyboard.model_validate(board), 2, {2: None})
+    assert not errors and notes[0].startswith("series.pending")
+    second = Storyboard.model_validate(board | {"part": 2})  # presents none of it
+    errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: second})
+    assert errors[0].startswith("series.uncovered")
+    errors, _ = series_errors(Storyboard.model_validate(board), 1, {})
+    assert errors[0].startswith("series.part")  # no part 2 in a one-video plan

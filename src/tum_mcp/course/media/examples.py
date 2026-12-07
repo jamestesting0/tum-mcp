@@ -12,6 +12,7 @@ def _models() -> dict[str, dict[str, type[BaseModel]]]:
     from tum_mcp.course.media.audio_project import LeftToPage, ScriptChapter, SourceRef
     from tum_mcp.course.media.video_content import (
         Beat,
+        Concept,
         ExerciseBeat,
         OnScreen,
         PageLeft,
@@ -26,6 +27,8 @@ def _models() -> dict[str, dict[str, type[BaseModel]]]:
             "pattern-beat": PatternBeat,
             "on-screen": OnScreen,
             "left-to-page": PageLeft,
+            "left-to-series": PageLeft,
+            "concept": Concept,
             "selection": SelectionFile,
         },
         "audio": {"chapter": ScriptChapter, "left-to-page": LeftToPage, "source": SourceRef},

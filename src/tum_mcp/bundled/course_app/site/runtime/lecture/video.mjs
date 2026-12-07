@@ -33,7 +33,14 @@ export function videoPanel(unit) {
 function panel(unit) {
   const entry = videos.videos[unit.key];
   if (!entry) return null;
-  return player(entry, unit, 'Video explainer');
+  if (!entry.series) return player(entry, unit, 'Video explainer');
+  // A long unit is a series of short videos, one mechanism each, played in order.
+  const series = node('div', 'video-series');
+  const total = entry.series.length;
+  for (const part of entry.series) {
+    series.append(player(part, { ...unit, key: `${unit.key}-part-${part.part}` }, `Video explainer, part ${part.part} of ${total}`));
+  }
+  return series;
 }
 
 // An Exam pattern's walkthrough; a changed pattern is reported by the index as sourceStale.

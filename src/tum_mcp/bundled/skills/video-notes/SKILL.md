@@ -38,7 +38,8 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
 2. **Select.** Use [teaching](references/teaching.md) for concepts and
    [exercise walkthroughs](references/exercise-walkthroughs.md) for solutions and
    Exam patterns. The selection file lists `units`, `exercises` and `patterns`
-   (`schema --example selection`). Run `tum-mcp video-notes plan PROJECT --selection
+   (`schema --example selection`); a long unit becomes a series of short videos with
+   `"parts": N`, one mechanism each. Run `tum-mcp video-notes plan PROJECT --selection
    FILE`. Explicit Exercise requests are not filtered out for being text-heavy. For a
    course, finish one demanding target end to end before batching. Register each planned
    video with `tum-mcp study task start PROJECT --media video/STEM --owner OWNER` (the
@@ -54,9 +55,12 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    rule; `exercise-beat`, `pattern-beat`, `on-screen` and `left-to-page` work the same way. Then
    run `storyboard check PROJECT STEM`. The outline starts a section that holds a
    derivation with one mechanism beat and its other blocks on the page (other sections
-   keep a beat per block), and seeds `symbols` from the
-   source; write each symbol's meaning in plain words. The check refuses survey pacing
-   and undeclared or doubled symbols. For lessons, name sections and their
+   keep a beat per block), and seeds `symbols` and `concepts` from the
+   source; write each symbol's meaning in plain words, and give each concept its kind
+   (new, recall, assumed) and the beat that teaches or recalls it with a picture before
+   the narration says it. Each math item in a working beat names its `cue` sentence. The
+   check refuses survey pacing, undeclared or doubled symbols, concepts said before they
+   are taught, and parts left to the page that no part of the series teaches. For lessons, name sections and their
    knowledge points, then an overview, sustained explanation and closing synthesis.
    For Exercises, establish the problem and work through every part to an emphasized
    checked answer. For an Exam pattern, teach the method a student reuses: its cues,
@@ -64,7 +68,9 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    [explanation design](references/explanation-design.md); no duration target.
 4. **Teaching gate.** Review the storyboard against its locators before any audio:
    coverage (including each `left_to_page` reason), fidelity, reasoning, referents,
-   orientation/ending and visual correspondences. Passing role checks does not establish good teaching. Questions
+   orientation/ending, visual correspondences and the first-time viewer pass in
+   [verification](references/verification.md): every word and picture is known before it
+   is said. Passing role checks does not establish good teaching. Questions
    are optional, source-backed and never a quota. Record the review. A gap it finds is
    yours to fix now: revise the storyboard, review again and continue; the gate never
    ends the request with a storyboard or outline.
@@ -77,8 +83,8 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    A screen of label text is a slide, not an explanation. `render PROJECT STEM
    --draft` lints, renders, mixes, checks and writes contact sheets.
 7. **Repair.** Fix every reported issue (`visual.text_only`, `visual.no_thread`,
-   `symbols.introduced`, `visual.formula_static`, `visual.replaced_working`, layout,
-   pace) and what the entry/middle/exit sheets show, then render again. Repeat
+   `symbols.introduced`, `cue.late`, `cue.unshown`, `working.board`,
+   `visual.formula_static`, `visual.replaced_working`, layout, pace) and what the entry/middle/exit sheets show, then render again. Repeat
    until the sheets pass the six visual criteria; a defect you can see is yours to
    fix in this request, not a note for the student.
 8. **Final and publish.** A requested video with narration ends published. One that

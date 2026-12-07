@@ -31,7 +31,9 @@ class C01(NotesScene):
                 self.play(Indicate(node), run_time=cue.share(0.5))
         with self.beat("b02") as b:
             formula = self.math("rule").to_edge(UP, buff=1)
-            self.play(Write(formula), node.animate.set_fill(self.color("active"), opacity=1),
+            names = self.legend("u", "v").to_edge(RIGHT, buff=0.8)
+            self.play(Write(formula), FadeIn(names),
+                      node.animate.set_fill(self.color("active"), opacity=1),
                       label.animate.set_color(self.color("active_ink")), run_time=b.share(0.4))
             self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))
 
@@ -113,7 +115,12 @@ def course(tmp_path: Path, scene: str) -> Path:
     ][0]
     board = {
         "video": STEM,
-        "symbols": [{"name": "d", "typst": "d", "meaning": "Depth of a node"}],
+        "rules": 2,
+        "symbols": [
+            {"name": "d", "typst": "d", "meaning": "Depth of a node"},
+            {"name": "u", "typst": "u", "meaning": "The node being expanded"},
+            {"name": "v", "typst": "v", "meaning": "A neighbour seen for the first time"},
+        ],
         "unit": "bfs",
         "unit_hash": info["unit_hash"],
         "title": "Follow the frontier",
@@ -142,7 +149,9 @@ def course(tmp_path: Path, scene: str) -> Path:
                         "narration": ["Every neighbour joins the frontier before we go deeper."],
                         "intent": "Show the rule.",
                         "locators": [locator(code_block)],
-                        "on_screen": [{"key": "rule", "kind": "math", "typst": "d(v) = d(u) + 1"}],
+                        "on_screen": [
+                            {"key": "rule", "kind": "math", "typst": "d(v) = d(u) + 1", "cue": 1}
+                        ],
                     },
                 ],
             },
@@ -478,7 +487,7 @@ def test_named_symbols_and_a_board_pass_where_a_bare_formula_is_reported(
     root = course(tmp_path, SCENE)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert result["ok"], result.get("check")
-    assert result["teaching"]["symbols_named_first"] == 1
+    assert result["teaching"]["symbols_named_first"] == 3
     assert result["teaching"]["formula_beats_pointed"] == 1
     shutil.rmtree(tmp_path / "course")
     bare = SCENE.replace('self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))', "pass")
@@ -500,13 +509,17 @@ def test_a_latex_styled_board_renders_and_traces_its_symbols(
     installed: Path, tmp_path: Path
 ) -> None:
     # Board steps always ask for "=" alignment, which only Typst formulas can select.
+    # The legend names d, u and v before the first line shows them, during its sentence.
     scene = SCENE.replace(
         '            formula = self.math("rule").to_edge(UP, buff=1)\n',
+        '            key = self.legend("d", "u", "v").move_to(LEFT * 4.3 + UP * 2.1)\n'
+        "            self.play(FadeIn(key), run_time=b.share(0.1))\n"
         '            board = self.board("right")\n'
         '            formula = board.step("rule")\n'
-        '            board.step("chain")\n'
-        '            self.play(FadeIn(self.legend("d")), run_time=b.share(0.2))\n',
-    ).replace("Write(formula), ", "")
+        '            board.step("chain")\n',
+    ).replace("Write(formula), FadeIn(names),\n                      ", "")
+    legend = '            names = self.legend("u", "v").to_edge(RIGHT, buff=0.8)\n'
+    scene = scene.replace(legend, "")
     scene = scene.replace(
         '            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))\n', ""
     )
@@ -517,16 +530,17 @@ def test_a_latex_styled_board_renders_and_traces_its_symbols(
     beat = board["chapters"][0]["beats"][1]
     beat["on_screen"] = [
         {"key": "rule", "kind": "math", "typst": "d(v) = d(u) + 1",
-         "source_latex": "d(v) = d(u) + 1"},
+         "source_latex": "d(v) = d(u) + 1", "cue": 1},
         {"key": "chain", "kind": "math", "typst": "= d(u) + 1 + 0",
-         "source_latex": "= d(u) + 1 + 0"},
+         "source_latex": "= d(u) + 1 + 0", "cue": 1},
     ]  # fmt: skip
+    beat["pause_s"] = 10  # two formula lines need about 20 s at the chosen pace
     path.write_text(json.dumps(board), encoding="utf-8")
     project.timing(root, STEM, profile="tone", silent=False)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert not result.get("failures"), result.get("failures")
-    assert result["teaching"]["symbols_shown"] == 1
-    assert result["teaching"]["symbols_named_first"] == 1
+    assert result["teaching"]["symbols_shown"] == 3
+    assert result["teaching"]["symbols_named_first"] == 3
 
 
 def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
@@ -551,13 +565,16 @@ def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
     beat["narration"] = [
         "Every neighbour joins the frontier before we go deeper, one layer at a time.",
         "So the depth of a node is one more than the depth of the node that found it.",
+        "Adding zero to the right side changes nothing, so the chain still holds exactly.",
+        "Dropping the zero leaves the rule we started from, now read as one line.",
     ]
+    beat["pause_s"] = 10  # four formula lines need about 40 s at the chosen pace
     beat["on_screen"] += [
-        {"key": "chain", "kind": "math", "typst": "= d(u) + 1 + 0"},
+        {"key": "chain", "kind": "math", "typst": "= d(u) + 1 + 0", "cue": 2},
         {"key": "because", "kind": "label", "text": "adding zero"},
         # A reason that computes is a small formula beside its line.
-        {"key": "closed", "kind": "math", "typst": "= d(u) + 1"},
-        {"key": "zero", "kind": "math", "typst": "1 + 0 = 1"},
+        {"key": "closed", "kind": "math", "typst": "= d(u) + 1", "cue": 2},
+        {"key": "zero", "kind": "math", "typst": "1 + 0 = 1", "cue": 2},
     ]
     path.write_text(json.dumps(board), encoding="utf-8")
     for item in project.narration(root, STEM, "tone"):
@@ -569,3 +586,27 @@ def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert not result.get("failures"), result.get("failures")
     assert result["teaching"]["formula_beats_pointed"] == 1
+
+
+def test_a_storyboard_from_before_the_current_rules_rebuilds_unchanged(
+    installed: Path, tmp_path: Path
+) -> None:
+    # A project made before named symbols and visible working: no `rules`, no symbols, a
+    # bare formula at the old 40 pt default. It must still render, with no new findings.
+    scene = SCENE.replace(
+        'self.name(formula, "d", direction=RIGHT, run_time=b.share(0.3))',
+        "assert formula.vnotes_font == 40",
+    )
+    root = course(tmp_path, scene)
+    path = root / f"videos/storyboards/{STEM}.json"
+    board = json.loads(path.read_bytes())
+    board.pop("rules")
+    board["chapters"][0]["beats"][1]["on_screen"][0].pop("cue")
+    path.write_text(json.dumps(board), encoding="utf-8")
+    project.timing(root, STEM, profile="tone", silent=False)
+    timing = json.loads((root / f"videos/.build/{STEM}/timing.json").read_bytes())
+    assert timing["policy"] == 1
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert result["ok"], result.get("check") or result.get("failures")
+    assert result["teaching"]["rules"] == 1
+    assert not [i for i in result["layout"] if not i["rule"].startswith("layout.")]
