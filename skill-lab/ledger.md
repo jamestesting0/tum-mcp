@@ -826,3 +826,18 @@ start one.
 - Independent Opus review: θ and φ arcs, segments and poles unlabelled (6), labels away from
   what they name (8), skipped steps (4). An angle mark with no name within 1 unit of its middle
   is now reported (`layout.unlabelled_angle`); tag(label, at=arc) sets it there.
+
+### Loop round 3 (vq23): one qubits video on 97c63720 (36 minutes)
+
+- G5 3 (skipped lines at b03 and b06; the θ arc left behind when the arrow turns at b11),
+  G8 17, G9 5 of 5; silence 12 s; one final render; no layout issue reported. Concepts now
+  declared one by one (complex number, imaginary unit, complex exponential, bra); 36 tag()
+  calls, 2 place() calls.
+- Independent Opus review: no overlaps, crowding in 4 places, silence fine. Left: a formula
+  error (α = cos(θ/2) where |α| is meant), labels away from what they name (8, as in rounds 1
+  and 2: legends at the screen edge, a tag anchored at the wrong corner), five sentences the
+  screen does not show, e^{iγ} recalled in one line, a recap that adds a new idea.
+- Across rounds 1-3 the harness classes closed (overlaps, long holds, untaught notation by
+  alias, unlabelled arcs) while G5 (1, 1, 3) and G8 (19, 20, 17) stayed within judge noise.
+  What remains is the author's judgement inside the rules: where a label is anchored, which
+  step is written out, how deep a recall goes. Not yet the standard for the three-video run.
