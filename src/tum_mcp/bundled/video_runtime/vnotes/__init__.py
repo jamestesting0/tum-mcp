@@ -114,6 +114,12 @@ def _stroked(mobject: Mobject) -> bool:
         return False
 
 
+def _run_time(animations: tuple[Any, ...], kwargs: dict[str, Any]) -> float:
+    if "run_time" in kwargs:
+        return float(kwargs["run_time"])
+    return max(float(getattr(a, "run_time", 1.0)) for a in animations)
+
+
 def _typst_string(text: str) -> str:
     escaped = text.replace("\\", "\\\\").replace('"', '\\"')
     return f'#"{escaped}"'
@@ -289,6 +295,8 @@ class NotesScene(Scene):
         self.active_beat: str | None = None
         self.active_cue = False
         self.last_cue = 0
+        # Fades that end a beat, played at the end of its hold instead of before it.
+        self.closing: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
         self.tokens = context.style["tokens"]
         self.screen = {
             item["key"]: item
@@ -397,15 +405,12 @@ class NotesScene(Scene):
             self.chapter_start
         )
         current = self._frames(self.time)
-        # One frame over is absorbed by the next beat's absolute target, never by the last.
-        allowed = target if position == len(self.beat_order) - 1 else target + 1
-        if current > allowed:
-            over = (current - target) / config.frame_rate
-            raise VideoNotesError(
-                f"{key}: animations run {over:.2f}s past the narration; shorten run_time values."
-            )
+        # A beat that ends by fading out its working kept a blank screen through the hold
+        # meant for reading it (17 of 43 holds in one lab series): the fades run at its end.
+        closing, self.closing = self.closing, []
+        need = sum(self._frames(_run_time(animations, kwargs)) for animations, kwargs in closing)
         badge = None
-        if self.beat_specs[key].get("predict") and current < target:
+        if self.beat_specs[key].get("predict") and current + need < target:
             # The short hold after a question carries a badge, as education videos do: a viewer
             # who wants to try pauses the video; everyone else goes straight on to the answer.
             # Calm, not loud: small muted text in a free corner, no box, colour or motion.
@@ -413,6 +418,20 @@ class NotesScene(Scene):
             self._mark(badge, f"predict:{key}", "label", 26)
             self.place(badge, region="main")
             self.add(badge)
+        if closing:
+            if current + need + 1 < target:
+                hold = target - need - 1 - current
+                self.wait((hold + 0.5) / config.frame_rate, frozen_frame=True)
+            for animations, kwargs in closing:
+                self._play_now(*animations, **kwargs)
+            current = self._frames(self.time)
+        # One frame over is absorbed by the next beat's absolute target, never by the last.
+        allowed = target if position == len(self.beat_order) - 1 else target + 1
+        if current > allowed:
+            over = (current - target) / config.frame_rate
+            raise VideoNotesError(
+                f"{key}: animations run {over:.2f}s past the narration; shorten run_time values."
+            )
         if current < target:
             # A frozen wait renders int(duration * fps) frames; +0.5 makes that exactly n.
             self.wait((target - current + 0.5) / config.frame_rate, frozen_frame=True)
@@ -789,6 +808,25 @@ class NotesScene(Scene):
         return round(self.time + self.chapter_start, 3)
 
     def play(self, *animations: Any, **kwargs: Any) -> None:
+        key = self.active_beat
+        if (
+            key is not None
+            and not self.active_cue
+            and self.beat_timing[key]["cues"]
+            and self.last_cue == len(self.beat_timing[key]["cues"])
+            and animations
+            and all(getattr(a, "remover", False) for a in animations)
+        ):
+            # After the last sentence, a fade that removes things waits for the end of the
+            # beat; anything played after it brings it forward again, so nothing overlaps.
+            self.closing.append((animations, kwargs))
+            return
+        closing, self.closing = self.closing, []
+        for earlier, options in closing:
+            self._play_now(*earlier, **options)
+        self._play_now(*animations, **kwargs)
+
+    def _play_now(self, *animations: Any, **kwargs: Any) -> None:
         started = self._now()
         if self.record is not None:
             self._watch(animations)

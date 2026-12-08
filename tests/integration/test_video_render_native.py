@@ -813,3 +813,34 @@ def test_a_contact_sheet_shows_the_frame_on_screen_at_each_time(
     tile = image.height - 28
     greys = [image.getpixel((480 * i + 240, 28 + tile // 2)) for i in range(len(times))]
     assert greys == pytest.approx([5 * i for i in shown], abs=2)
+
+
+def test_a_beat_that_ends_by_clearing_keeps_its_working_through_the_hold(
+    installed: Path, tmp_path: Path
+) -> None:
+    # A lab series cleared the working right after the last sentence in 17 of 43 beats with a
+    # hold, so the seconds meant for reading it showed an empty screen. The closing fade now
+    # runs at the end of the hold; a fade followed by new drawing still runs at once.
+    old = SCENE[SCENE.index('        with self.beat("b02") as b:') : SCENE.index("\n\nclass C02")]
+    new = """        with self.beat("b02") as b:
+            formula = self.math("rule").to_edge(UP, buff=1)
+            names = self.legend("u", "v").to_edge(RIGHT, buff=0.8)
+            with self.cue(1) as cue:
+                self.play(Write(formula), FadeIn(names), run_time=cue.share(0.4))
+                self.name(formula, "d", direction=RIGHT, run_time=cue.share(0.3))
+            self.play(FadeOut(node), run_time=0.1)
+            self.play(FadeIn(Dot(DOWN * 2, color=self.color("accent"))), run_time=0.1)
+            assert node not in self.mobjects
+            shown = {id(m) for m in self.mobjects for m in m.get_family()}
+            self.play(FadeOut(formula), FadeOut(names), run_time=0.2)
+            assert {id(m) for m in self.mobjects for m in m.get_family()} == shown
+            hold_start = self.time
+        after = {id(m) for m in self.mobjects for m in m.get_family()}
+        assert names not in self.mobjects and len(after) < len(shown)
+        end = self.beat_timing["b02"]["start"] + self.beat_timing["b02"]["duration"]
+        assert abs(self.time - (end - self.chapter_start)) <= 1 / 15
+        assert self.time - hold_start >= 2.5"""
+    root = course(tmp_path, SCENE.replace(old, new))
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert not result.get("lint") and not result.get("failures"), result
+    assert result["chapters"]["c01"]["frames"] > 0

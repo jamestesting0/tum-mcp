@@ -758,3 +758,18 @@ start one.
   (qubit, ket, basis, adjoint, unitary) are plan decisions the render loop cannot fix.
 - Next: rank the review to the few blocking items, and send newcomer terms back to the plan
   (`concepts`), where the narration-only check (L2) can judge them before any render.
+
+### vq20: the three-lecture series on 1b55bb7e (L3, 63 minutes), then two runtime fixes
+
+- Series, scored in order: qubits G5 3, G8 21, G9 5 of 5; gates G5 3, G8 31, G9 4 of 4;
+  measurements G5 3, G8 20, G9 3 of 3 (vq17: 4/31/4 of 5, 5/28/4 of 4, 0/22/3 of 3, 80 min).
+  Same teaching outcome within judge noise, 21% faster; every fresh review read its packet.
+- Looking at the frames found what no judge named: a beat that ended by fading its working
+  played its hold (the time left for reading) on an emptied screen, in 17 of 43 holds (125 of
+  311 s). The runtime now runs closing fades at the end of the hold; re-rendering the same
+  scenes: 0 of 43. Formulas also lost their shape: `| alpha |^(2)` set 40% wider than
+  `abs(alpha)^(2)`, kets written with `angle.r` escaped the Dirac normalizer, `T|1⟩` became the
+  unknown variable `Tlr`, and a bracket could span "=". Replayed over 1858 lab formulas: 131
+  set differently, 58 that failed to compile now compile, none newly fails.
+- Left: the gates video's matrix exponential (two sentences for an infinite series; the course
+  has no lesson on series) and a stray φ label in the qubits video.

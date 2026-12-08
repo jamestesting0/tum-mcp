@@ -831,6 +831,16 @@ def test_a_legacy_scene_may_call_its_own_step_helpers() -> None:
         ("⟨psi | M | psi⟩", "\\⟨psi\\|M\\|psi\\⟩"),
         ("| 1 ⟩ ⟨ 0 | = A", "lr(|1⟩) \\⟨0\\| = A"),
         ("abs(alpha)^2 + |beta|^2 = 1", "abs(alpha)^2 + |beta|^2 = 1"),  # not Dirac notation
+        # Spaced bars were set as two loose bars, 40% wider than an absolute value.
+        ("p(0) = | alpha |^(2)", "p(0) = abs(alpha)^(2)"),
+        ("| e^(i gamma) alpha |^(2) + | 0 ⟩", "abs(e^(i gamma) alpha)^(2) + lr(|0⟩)"),
+        ("P(A | B) = P(B | A)", "P(A | B) = P(B | A)"),  # a single bar stays
+        ("{x | x > 0}", "{x | x > 0}"),
+        ("|alpha|^2 + |beta|^2 = 1", "|alpha|^2 + |beta|^2 = 1"),  # tight pairs stay paired
+        ("angle.l psi | psi angle.r = | alpha |^(2)", "\\⟨psi\\|psi\\⟩ = abs(alpha)^(2)"),
+        ("\\⟨ psi | M_m | psi \\⟩", "\\⟨ psi | M_m | psi \\⟩"),  # escaped by the author
+        ("T|1⟩ = i X|x⟩", "T lr(|1⟩) = i X lr(|x⟩)"),  # "Tlr(" was an unknown variable
+        ("| 0 ⟩ ⟨ 0 | = A , M = | 1 ⟩", "lr(|0⟩) \\⟨0\\| = A , M = lr(|1⟩)"),  # not one bracket
     ],
 )  # fmt: skip
 def test_dirac_notation_is_set_in_self_contained_brackets(typst: str, set_as: str) -> None:

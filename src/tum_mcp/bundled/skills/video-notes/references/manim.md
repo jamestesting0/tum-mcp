@@ -36,9 +36,11 @@ block; time outside beats is not allowed.
 
 A beat's duration comes from measured narration. `b.duration` is that budget,
 `b.share(f)` a fraction of it (0 < f ≤ 1) and `b.remaining` what is left. When the
-block ends the scene waits out the rest exactly, frame for frame. Running more than
-one frame past the budget fails with "animations run Ns past the narration": shorten
-`run_time` values or split the beat. Leave a little slack; Manim rounds each
+block ends the scene waits out the rest exactly, frame for frame. Fades that clear
+the screen after a beat's last cue run at the end of that wait, so the working stays
+up while the viewer reads it; anything played after such a fade brings it forward.
+Running more than one frame past the budget fails with "animations run Ns past the
+narration": shorten `run_time` values or split the beat. Leave a little slack; Manim rounds each
 animation up to whole frames.
 
 Use `with self.cue(1) as cue:` inside a beat to start at its first measured

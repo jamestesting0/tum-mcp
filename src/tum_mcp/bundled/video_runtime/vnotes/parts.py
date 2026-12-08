@@ -68,7 +68,8 @@ def mark_relation(text: str) -> str:
 # pair a "(" with a "⟩", which stretched one bracket to the height of the whole line and left
 # the real ")" small (seen by the user in a lab video). Each ket becomes one self-contained
 # lr() group; a bra or a bracket pair is written with escaped, non-pairing delimiters.
-_PIECE = r"\s*((?:[^|\u27e8\u27e9\\]|\\[^|\u27e8\u27e9])+?)\s*"
+# A bracket's contents never span "=": "⟨0| = mat(...) , M_1 = |1⟩" is a bra and a ket.
+_PIECE = r"\s*((?:[^|\u27e8\u27e9\\=]|\\[^|\u27e8\u27e9])+?)\s*"
 _OPEN = r"(?<!\\)\u27e8"
 _BAR = r"(?<!\\)\|"
 _CLOSE = r"(?<!\\)\u27e9"
@@ -81,11 +82,57 @@ _BRA = re.compile(_OPEN + _PIECE + _BAR)
 _TRIG = re.compile(r"\b(sin|cos|tan)\(\s*([A-Za-z0-9]+)\s*/\s*([A-Za-z0-9]+)\s*\)")
 
 
+# A bar pair written with spaces ("| alpha |^(2)", as LaTeX conversion writes it) is set as two
+# loose bars, 40% wider than abs(alpha)^(2) (seen in a lab video). A pair without a relation,
+# separator or unbalanced bracket inside becomes abs(); a single bar, as in P(A | B), stays.
+_LOOSE_BAR = re.compile(r"(?<![\\(|])\|(?!\|)")  # not a norm's double bar
+# Lab authors also spell the brackets out: "| psi angle.r", "angle.l 0 |".
+_SPELLED = re.compile(r"\b(?:angle|chevron)\.([lr])\b")
+_NOT_INSIDE = re.compile(r"[=<>,;\u27e8\u27e9]")
+
+
+def _balanced(text: str) -> bool:
+    depth = 0
+    for char in text:
+        depth += char in "([{"
+        depth -= char in ")]}"
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _absolute(text: str) -> str:
+    bars = [match.start() for match in _LOOSE_BAR.finditer(text)]
+    pieces, last, index = [], 0, 0
+    while index < len(bars) - 1:
+        start, end = bars[index], bars[index + 1]
+        inner = text[start + 1 : end]
+        before, after = text[:start].rstrip()[-1:], text[end + 1 :].lstrip()[:1]
+        # "psi | M | psi" is the middle of a bracket whose ends were already escaped.
+        between = before.isalnum() and after.isalnum()
+        if not inner.strip() or between or not _balanced(inner) or _NOT_INSIDE.search(inner):
+            index += 1
+            continue
+        if inner[:1].isspace() or inner[-1:].isspace():
+            pieces += [text[last:start], _glued(text[:start], f"abs({inner.strip()})")]
+            last = end + 1
+        index += 2  # a pair, rewritten or already tight: its closing bar opens nothing
+    return "".join([*pieces, text[last:]])
+
+
+def _glued(before: str, call: str) -> str:
+    """A call written straight after a name would join it: "T" + "lr(" reads as "Tlr(", an
+    unknown variable Typst refuses (five lab formulas such as T|1⟩ failed to compile)."""
+    return " " + call if before[-1:].isalnum() or before[-1:] == "_" else call
+
+
 def dirac(text: str) -> str:
-    """Typst math with Dirac notation and simple trigonometric fractions made safe to set.
-    No spaces are emitted next to the delimiters: Typst spaces an escaped bar otherwise."""
+    """Typst math with Dirac notation, absolute values and simple trigonometric fractions made
+    safe to set. No spaces are emitted next to the delimiters: Typst spaces an escaped bar
+    otherwise."""
+    text = _SPELLED.sub(lambda m: "\u27e8" if m[1] == "l" else "\u27e9", text)
     text = _SANDWICH.sub(lambda m: f"\\\u27e8{m[1]}\\|{m[2]}\\|{m[3]}\\\u27e9", text)
     text = _BRAKET.sub(lambda m: f"\\\u27e8{m[1]}\\|{m[2]}\\\u27e9", text)
-    text = _KET.sub(lambda m: f"lr(|{m[1]}\u27e9)", text)
+    text = _KET.sub(lambda m: _glued(m.string[: m.start()], f"lr(|{m[1]}\u27e9)"), text)
     text = _BRA.sub(lambda m: f"\\\u27e8{m[1]}\\|", text)
-    return _TRIG.sub(r"\1(\2\\/\3)", text)
+    return _absolute(_TRIG.sub(r"\1(\2\\/\3)", text))
