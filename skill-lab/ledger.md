@@ -852,3 +852,18 @@ start one.
 - Not built: comparing each formula with its source. The round-3 error (α = cos(θ/2)) copies
   the source's formula but drops its condition ("real amplitudes"); a text comparison would
   pass it, so it stays with the teaching review.
+
+### Loop round 4 (vq24): one qubits video on 1d73c106 (40 minutes)
+
+- G5 3, G8 23, G9 5 of 5; 11 minutes (rounds 1-3: about 9); silence 14 s; one final render.
+  Answering unshown sentences changed the author's work: fresh reviews went 39, 27, 19 not
+  shown, and the board showed 35 steps (round 3: 13).
+- Independent Opus review, verdict "no, one focused revision pass": the same dropped
+  condition as round 3 (α = cos(θ/2) for the lengths), e^{iγ} in one sentence and ≃ never
+  named, labels away from what they name (10), overlaps (5, round 3 had none), sentences not
+  shown (7). Good: one worked example carried through, correct arithmetic, a useful recap.
+- Four rounds: every class the harness could rule out closed and stayed closed, while the
+  judges stayed flat (G5 1, 1, 3, 3; G8 19, 20, 17, 23) and each review found the same kinds
+  of author judgement left. More rules of this kind move the author's effort around rather than
+  converge. Next levers to test: one revision pass driven by a ranked independent review, and
+  a stronger author model or effort on the same scenario.
