@@ -97,7 +97,9 @@ video numbers and never renumbers.
   meaning in plain words (the outline seeds them from the source). The renderer colours
   each occurrence; name it on screen where it is first used (`self.name`, or a
   `self.legend` kept beside the working). One letter means one thing in a chapter: limit
-  a reused letter with `chapters` and say on screen when its meaning changes. The same
+  a reused letter with `chapters` and say on screen when its meaning changes. Across the
+  course's videos, which a viewer watches in order, a letter keeps the meaning an earlier
+  video gave it (`symbols.series`); use a new letter for a new quantity. The same
   symbol keeps its color across the course (`videos/style.json` `symbol_colors`).
 - **R7 Coherence.** No decorative motion, music, sound effects or filler. Every
   animation shows a relationship or a state change.
@@ -117,7 +119,9 @@ video numbers and never renumbers.
   H do to one?") sets `"predict": true` and `pause_s` 1 to 3, a short hold with the givens on
   screen and a "Pause and try it" badge the renderer adds; the next working beat, presenting
   the same part, shows the step. The viewer who wants to try pauses; a long silent hold only
-  slows everyone else. Ask for a step the video has
+  slows everyone else. Any other narrated beat holds at most 2 s after its last sentence
+  (`pace.hold`): a line that needs more time to read needs more explanation, not silence.
+  Ask for a step the video has
   just made doable (the analogous term, the other branch, the next line), never for a new
   idea. `storyboard check` refuses a video without one (`predict.missing`) and an ask that
   the next beat does not answer (`predict.reveal`). A `question` beat may also reuse an

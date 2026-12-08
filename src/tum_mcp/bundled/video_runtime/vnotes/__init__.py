@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ from manim import (
     Animation,
     AnimationGroup,
     Create,
+    Dot,
     FadeIn,
     FadeOut,
     Indicate,
@@ -93,17 +95,19 @@ def _rows(glyphs: list[Mobject]) -> list[VGroup]:
 
 
 def _along(points: np.ndarray) -> np.ndarray:
-    """Points along a path of cubic Bezier segments: its anchors and three points inside each
-    segment, so a straight line through a label is found between its ends."""
+    """Points along a path of cubic Bezier segments, about every 0.04 units, so a line through
+    even a small label is found: five points a segment missed a ½ set on a 1.5-unit arrow."""
     count = len(points) // 4 * 4
     if not count:
         return points
-    p0, p1, p2, p3 = (points[:count].reshape(-1, 4, 3)[:, i] for i in range(4))
-    samples = [p0, p3]
-    for t in (0.25, 0.5, 0.75):
+    segments = points[:count].reshape(-1, 4, 3)
+    length = np.linalg.norm(np.diff(segments, axis=1), axis=2).sum(axis=1)
+    found = []
+    for (p0, p1, p2, p3), size in zip(segments, length, strict=True):
+        t = np.linspace(0, 1, int(min(200, max(4, math.ceil(size / 0.04)))) + 1)[:, None]
         u = 1 - t
-        samples.append(u**3 * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t**3 * p3)
-    return np.concatenate(samples)
+        found.append(u**3 * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t**3 * p3)
+    return np.concatenate(found)
 
 
 def _stroked(mobject: Mobject) -> bool:
@@ -701,11 +705,13 @@ class NotesScene(Scene):
         region: str = "main",
         prefer: Any = None,
         buff: float = 0.3,
+        beside: bool = False,
     ) -> Mobject:
         """Move a label, legend or note to where nothing is drawn: beside `near` (the `prefer`
         side first, then the other sides and corners) or else into a free corner or edge of
         `region`. Text, drawn lines and filled shapes already on screen are avoided; when no
-        place is fully free, the least covered one is used. Returns the mobject."""
+        place is fully free, the least covered one is used. With `beside`, only places next
+        to `near` are tried, a little further out each time. Returns the mobject."""
         if region not in style.REGIONS:
             raise VideoNotesError(f"Unknown region '{region}'.")
         texts, points, fills = self._obstacles(mobject)
@@ -716,9 +722,14 @@ class NotesScene(Scene):
             sides = [RIGHT, LEFT, UP, DOWN, UR, UL, DR, DL]
             if prefer is not None:
                 sides.insert(0, np.array(prefer, dtype=float))
-            for side in sides:
-                probe = mobject.copy().next_to(near, side, buff=buff)
-                candidates.append(probe.get_center())
+            for gap in (buff, buff + 0.2, buff + 0.45) if beside else (buff,):
+                for side in sides:
+                    probe = mobject.copy().next_to(near, side, buff=gap)
+                    candidates.append(probe.get_center())
+        if beside and candidates:
+            best = min(candidates, key=lambda c: self._cover(c, mobject, texts, points, fills))
+            mobject.move_to(best)
+            return mobject
         left, right, bottom, top = style.REGIONS[region]
         left, right = max(left, safe[0]), min(right, safe[1])
         bottom, top = max(bottom, safe[2]), min(top, safe[3])
@@ -727,25 +738,76 @@ class NotesScene(Scene):
         candidates += [np.array([x, y, 0.0]) for y in ys for x in xs]
 
         def cost(centre: np.ndarray) -> float:
-            box = (centre[0] - width / 2 - 0.1, centre[0] + width / 2 + 0.1,
-                   centre[1] - height / 2 - 0.1, centre[1] + height / 2 + 0.1)  # fmt: skip
-            if box[0] < safe[0] or box[1] > safe[1] or box[2] < safe[2] or box[3] > safe[3]:
-                return float("inf")
-            hits = sum(
-                1 for a, b, c, d in [*texts, *fills]
-                if min(box[1], b) > max(box[0], a) and min(box[3], d) > max(box[2], c)
-            )  # fmt: skip
-            inside = (
-                ((points[:, 0] > box[0]) & (points[:, 0] < box[1])
-                 & (points[:, 1] > box[2]) & (points[:, 1] < box[3])).sum()
-                if len(points) else 0
-            )  # fmt: skip
-            return hits * 100 + float(inside)
+            return self._cover(centre, mobject, texts, points, fills)
 
         best = min(candidates, key=cost) if candidates else mobject.get_center()
         free = next((c for c in candidates if cost(c) == 0), best)
         mobject.move_to(free)
         return mobject
+
+    def _cover(
+        self,
+        centre: np.ndarray,
+        mobject: Mobject,
+        texts: list[tuple[float, float, float, float]],
+        points: np.ndarray,
+        fills: list,
+    ) -> float:
+        """How much a mobject centred here would cover: text and fills weigh 100, each point
+        of a drawn line 1; outside the safe frame is impossible."""
+        safe = style.safe_box()
+        width, height = mobject.width, mobject.height
+        box = (centre[0] - width / 2 - 0.1, centre[0] + width / 2 + 0.1,
+               centre[1] - height / 2 - 0.1, centre[1] + height / 2 + 0.1)  # fmt: skip
+        if box[0] < safe[0] or box[1] > safe[1] or box[2] < safe[2] or box[3] > safe[3]:
+            return float("inf")
+        hits = sum(
+            1 for a, b, c, d in [*texts, *fills]
+            if min(box[1], b) > max(box[0], a) and min(box[3], d) > max(box[2], c)
+        )  # fmt: skip
+        inside = (
+            ((points[:, 0] > box[0]) & (points[:, 0] < box[1])
+             & (points[:, 1] > box[2]) & (points[:, 1] < box[3])).sum()
+            if len(points) else 0
+        )  # fmt: skip
+        return hits * 100 + float(inside)
+
+    def tag(self, mobject: Mobject, at: Any, *, prefer: Any = None, buff: float = 0.15) -> Mobject:
+        """Attach a diagram label (θ at an angle, |0⟩ at a pole, x at an axis) to a point or a
+        mobject. It is placed beside it where no line, text or fill is, when it is first played,
+        so lines drawn in that same play are avoided too. Returns the mobject."""
+        anchor = at if isinstance(at, Mobject) else Dot(np.array(at, dtype=float), radius=0.01)
+        mobject.vnotes_anchor = (anchor, prefer, buff)
+        return self.place(mobject, near=anchor, prefer=prefer, buff=buff, beside=True)
+
+    def _place_tags(self, animations: tuple[Any, ...]) -> None:
+        """Place the tags an animation is about to show, with the rest of it already drawn."""
+        shown: list[Mobject] = []
+        for animation in animations:
+            for name in ("mobject", "target_mobject"):
+                if isinstance(getattr(animation, name, None), Mobject):
+                    shown.append(getattr(animation, name))
+            if isinstance(animation, AnimationGroup):
+                shown += [a.mobject for a in animation.animations if isinstance(a.mobject, Mobject)]
+        tags = [
+            leaf
+            for mobject in shown
+            for leaf in mobject.get_family()
+            if getattr(leaf, "vnotes_anchor", None) is not None
+        ]
+        if not tags:
+            return
+        family = {id(leaf) for tag in tags for leaf in tag.get_family()}
+        extra = [m for m in shown if id(m) not in family and m not in self.mobjects]
+        self.mobjects.extend(extra)  # seen as obstacles only; nothing is rendered meanwhile
+        try:
+            for tag in tags:
+                anchor, prefer, buff = tag.vnotes_anchor
+                self.place(tag, near=anchor, prefer=prefer, buff=buff, beside=True)
+                tag.vnotes_anchor = None
+        finally:
+            for mobject in extra:
+                self.mobjects.remove(mobject)
 
     def _obstacles(
         self, exclude: Mobject
@@ -762,9 +824,10 @@ class NotesScene(Scene):
         lines, fills = [], []
         for mobject in self.mobjects:
             for leaf in mobject.get_family():
+                # Not only leaves: an Arrow is its line with the tip as a child, and the line
+                # was skipped, so labels were placed and passed across arrows.
                 if (
-                    leaf.submobjects
-                    or not leaf.has_points()
+                    not leaf.has_points()
                     or id(leaf) in mine
                     or id(leaf) in glyphs
                     or not self._visible(leaf)
@@ -773,7 +836,7 @@ class NotesScene(Scene):
                 if _stroked(leaf):
                     lines.append(_along(leaf.points))
                 try:
-                    filled = leaf.get_fill_opacity() > 0.3
+                    filled = not leaf.submobjects and leaf.get_fill_opacity() > 0.3
                 except (AttributeError, ValueError, IndexError):
                     filled = False
                 if filled:
@@ -827,6 +890,7 @@ class NotesScene(Scene):
         self._play_now(*animations, **kwargs)
 
     def _play_now(self, *animations: Any, **kwargs: Any) -> None:
+        self._place_tags(animations)
         started = self._now()
         if self.record is not None:
             self._watch(animations)
@@ -1223,21 +1287,20 @@ class NotesScene(Scene):
                 self._issue(
                     context, beat, "layout.small_text", f"{name} at {effective:.0f}pt", waived
                 )
-        # A label crossed by a drawing's lines (a caption written across a sphere) is
-        # unreadable; math is left out, since crossing out wrong working is deliberate.
+        # A label crossed by a drawing's lines (a caption written across a sphere, ½θ across
+        # its arrow) is unreadable. Formulas are left out: crossing out working is deliberate.
         glyphs = {id(x) for item in self.marked for x in item.get_family()}
         strokes = [
             _along(leaf.points)
             for mobject in self.mobjects
             for leaf in mobject.get_family()
-            if not leaf.submobjects
-            and leaf.has_points()
+            if leaf.has_points()
             and id(leaf) not in glyphs
             and getattr(leaf, "vnotes_key", None) is None
             and _stroked(leaf)
         ]
         for mobject, (left, right, bottom, top) in boxes:
-            if mobject.vnotes_kind != "label":
+            if mobject.vnotes_kind != "label" and not self._symbol_label(mobject):
                 continue
             dx, dy = (right - left) * 0.15, (top - bottom) * 0.2
             inner = (left + dx, right - dx, bottom + dy, top - dy)
@@ -1259,6 +1322,14 @@ class NotesScene(Scene):
                 if width * height > max(0.0025, 0.01 * smaller):
                     pair = f"{first.vnotes_key} x {second.vnotes_key}"
                     self._issue(context, beat, "layout.overlap", pair, waived)
+
+    def _symbol_label(self, mobject: Mobject) -> bool:
+        """Math with no relation in it, such as θ, |0⟩ or ½θ, names a part of a drawing; a
+        line through it is never deliberate (a lab video set ½θ across its own arrow)."""
+        item = self.screen.get(getattr(mobject, "vnotes_key", ""), {})
+        typst = item.get("typst") or ""
+        short = len(re.sub(r"\s+", "", typst)) <= 12  # as video_lint._symbol_label
+        return item.get("kind") == "math" and short and not re.search(r"=|<|>|\u2264|\u2265", typst)
 
     def _issue(self, context: Context, beat: str, rule: str, detail: str, waived: Any) -> None:
         context.issues.append(

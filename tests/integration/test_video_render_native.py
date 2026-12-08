@@ -6,6 +6,7 @@ import shutil
 import struct
 import subprocess
 import wave
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -98,7 +99,7 @@ def installed_data(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
         monkeypatch.setenv("TUM_MCP_DATA_DIR", str(request.getfixturevalue("installed")))
 
 
-def course(tmp_path: Path, scene: str) -> Path:
+def course(tmp_path: Path, scene: str, edit: Callable[[dict], None] | None = None) -> Path:
     root = tmp_path / "course"
     (root / "app").mkdir(parents=True)
     content_file(root, "study").write_bytes((FIXTURES / "course_app/content.json").read_bytes())
@@ -211,6 +212,8 @@ def course(tmp_path: Path, scene: str) -> Path:
     board = leave_rest_to_page(board, unit)
     for item in board["left_to_page"]:
         item["part"] = 2  # the second video of the unit's series teaches the rest
+    if edit is not None:
+        edit(board)
     (root / f"videos/storyboards/{STEM}.json").write_text(json.dumps(board), encoding="utf-8")
     (root / f"videos/scenes/{STEM}").mkdir(parents=True)
     (root / f"videos/scenes/{STEM}/chapters.py").write_text(scene, encoding="utf-8")
@@ -219,12 +222,25 @@ def course(tmp_path: Path, scene: str) -> Path:
         "tone": {"provider": "synthetic", "route": "test", "voice": "tone", "language": "en"}
     }
     (root / "videos/voice.json").write_text(json.dumps(voice), encoding="utf-8")
-    for item in project.narration(root, STEM, "tone"):
-        target = root / item["file"]
-        target.parent.mkdir(parents=True, exist_ok=True)
-        speech_like(target, len(item["text"].split()) / 2.2)
+    speak(root)
     project.timing(root, STEM, profile="tone", silent=False)
     return root
+
+
+# Reading time is earned with explanation, not silence (pace.hold allows 2 s after a beat).
+EXPLAINED = [
+    "Each round of the search looks exactly one layer further out from the start.",
+    "So a node that sits closer to the start is always reached before a farther one.",
+]
+
+
+def speak(root: Path) -> None:
+    """Synthetic speech for every narration sentence that has none yet."""
+    for item in project.narration(root, STEM, "tone"):
+        target = root / item["file"]
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            speech_like(target, len(item["text"].split()) / 2.2)
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -379,6 +395,7 @@ def test_labels_wrap_at_measured_width_without_shrinking_the_type(
         "Wrap the explanation onto readable lines without making its letters smaller."
     )
     path.write_text(json.dumps(board), encoding="utf-8")
+    speak(root)
     project.timing(root, STEM, profile="tone", silent=False)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert result["ok"], result
@@ -585,7 +602,7 @@ def test_a_latex_styled_board_renders_and_traces_its_symbols(
     # The legend names d, u and v before the first line shows them, during its sentence.
     scene = SCENE.replace(
         '            formula = self.math("rule").to_edge(UP, buff=1)\n',
-        '            key = self.legend("d", "u", "v").move_to(LEFT * 4.3 + UP * 2.1)\n'
+        '            key = self.place(self.legend("d", "u", "v"), region="main")\n'
         "            self.play(FadeIn(key), run_time=b.share(0.1))\n"
         '            board = self.board("right")\n'
         '            formula = board.step("rule")\n'
@@ -607,11 +624,12 @@ def test_a_latex_styled_board_renders_and_traces_its_symbols(
         {"key": "chain", "kind": "math", "typst": "= d(u) + 1 + 0",
          "source_latex": "= d(u) + 1 + 0", "cue": 1},
     ]  # fmt: skip
-    board["chapters"][0]["beats"][0]["pause_s"] = 10  # time to read two formula lines
+    board["chapters"][0]["beats"][0]["narration"] += EXPLAINED  # time to read two formula lines
     path.write_text(json.dumps(board), encoding="utf-8")
+    speak(root)
     project.timing(root, STEM, profile="tone", silent=False)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
-    assert not result.get("failures"), result.get("failures")
+    assert not result.get("lint") and not result.get("failures"), result
     assert result["teaching"]["symbols_shown"] == 3
     assert result["teaching"]["symbols_named_first"] == 3
 
@@ -641,7 +659,7 @@ def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
         "Adding zero to the right side changes nothing, so the chain still holds exactly.",
         "Which line do we get back when we drop that zero again?",
     ]
-    board["chapters"][0]["beats"][0]["pause_s"] = 10  # time to read four formula lines
+    board["chapters"][0]["beats"][0]["narration"] += EXPLAINED  # time to read four formula lines
     beat["on_screen"] += [
         {"key": "chain", "kind": "math", "typst": "= d(u) + 1 + 0", "cue": 2},
         {"key": "because", "kind": "label", "text": "adding zero"},
@@ -657,7 +675,7 @@ def test_board_keeps_worked_lines_and_aligns_an_equality_chain(
             speech_like(target, len(item["text"].split()) / 2.2)
     project.timing(root, STEM, profile="tone", silent=False)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
-    assert not result.get("failures"), result.get("failures")
+    assert not result.get("lint") and not result.get("failures"), result
     assert result["teaching"]["formula_beats_pointed"] == 1
     # Sentences 3 and 4 are spoken while nothing moves: the runtime's own waits for their
     # cues must not count as showing something.
@@ -732,15 +750,17 @@ def test_dirac_brackets_stay_line_height_and_crossed_labels_are_reported(
         {"key": "ket", "kind": "math", "typst": "Z (cos(theta/2) | 0 ⟩ + sin(theta/2) | 1 ⟩)"},
         {"key": "plain", "kind": "math", "typst": "Z (c s)"},
     ]
-    board["chapters"][0]["beats"][0]["pause_s"] = 10  # time to read the extra formula line
+    board["chapters"][0]["beats"][0]["narration"] += EXPLAINED  # time for the extra line
     path.write_text(json.dumps(board), encoding="utf-8")
+    speak(root)
     project.timing(root, STEM, profile="tone", silent=False)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
-    assert not result.get("failures"), result.get("failures")
+    assert not result.get("lint") and not result.get("failures"), result
     assert ("b01", "layout.crossing") in {(i["beat"], i["rule"]) for i in result["layout"]}
     # A layout waiver cannot excuse text that lines run through.
     board["chapters"][0]["beats"][0]["layout_waiver"] = "The label sits on its node on purpose."
     path.write_text(json.dumps(board), encoding="utf-8")
+    speak(root)
     project.timing(root, STEM, profile="tone", silent=False)
     again = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert ("b01", "layout.crossing") in {(i["beat"], i["rule"]) for i in again["layout"]}
@@ -762,7 +782,7 @@ def test_a_legend_and_a_name_find_free_space_by_themselves(installed: Path, tmp_
     )
     root = course(tmp_path, scene)
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
-    assert not result.get("failures"), result.get("failures")
+    assert not result.get("lint") and not result.get("failures"), result
     crossed = [i for i in result["layout"] if i["rule"] == "layout.crossing"]
     assert not crossed, crossed
 
@@ -844,3 +864,34 @@ def test_a_beat_that_ends_by_clearing_keeps_its_working_through_the_hold(
     result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
     assert not result.get("lint") and not result.get("failures"), result
     assert result["chapters"]["c01"]["frames"] > 0
+
+
+@pytest.mark.parametrize(("placing", "crossed"), [("tag", False), ("by hand", True)])
+def test_a_tagged_label_avoids_lines_drawn_with_it_and_a_crossed_one_is_reported(
+    installed: Path, tmp_path: Path, placing: str, crossed: bool
+) -> None:
+    # A lab video set ½θ, α and β at chosen points across its own triangle; the user could not
+    # read them. tag() places a label beside its point when it is played, avoiding lines drawn
+    # in the same play; math labels crossed by lines are now reported like text labels.
+    def edit(board: dict) -> None:
+        beat = board["chapters"][0]["beats"][1]
+        beat["on_screen"].append({"key": "tilt", "kind": "math", "typst": "1/2", "cue": 1})
+
+    corner = "LEFT * 4 + DOWN * 1.5"
+    label = (
+        f"self.tag(self.math('tilt'), at={corner} + RIGHT * 0.45 + UP * 0.2)"
+        if placing == "tag"
+        else "self.math('tilt').move_to(arm)"
+    )
+    extra = (
+        f"            arm = Arrow({corner}, {corner} + RIGHT * 1.2 + UP * 0.9, buff=0)\n"
+        f"            tilt = {label}\n"
+        "            self.play(Create(arm), FadeIn(tilt), run_time=b.share(0.1))\n"
+    )
+    marker = '            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.2))\n'
+    root = course(tmp_path, SCENE.replace(marker, marker + extra), edit)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert not result.get("lint") and not result.get("failures"), result
+    crossings = [i for i in result["layout"] if i["rule"] == "layout.crossing"]
+    found = [i for i in crossings if i["detail"] == "tilt"]
+    assert bool(found) == crossed, [(i["beat"], i["rule"], i["detail"]) for i in result["layout"]]

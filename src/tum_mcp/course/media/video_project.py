@@ -55,6 +55,7 @@ from tum_mcp.course.media.video_content import (
     series_errors,
     sha256,
     source_key,
+    symbol_drift,
     transcript,
     unit_revision,
     voice_tag,
@@ -303,6 +304,23 @@ def plan(root: Path, selection_file: Path) -> VideoPlan:
         return result
 
 
+def _earlier_lessons(root: Path, plan_: VideoPlan | None, stem: str) -> list:
+    """Concept videos the plan lists before this one, as they are stored now."""
+    earlier = []
+    for item in plan_.videos if plan_ else ():
+        if not isinstance(item, PlannedVideo) or not item.stem or item.decision != "video":
+            continue
+        if item.stem == stem:
+            break
+        try:
+            other = stored_storyboard(root, item.stem)[0]
+        except CampusError:
+            continue
+        if isinstance(other, Storyboard):
+            earlier.append((item.stem, other))
+    return earlier
+
+
 def check(root: Path, stem: str) -> StoryboardReport:
     identity = _planned(root, stem)
     storyboard, story_bytes = stored_storyboard(root, stem)
@@ -333,6 +351,7 @@ def check(root: Path, stem: str) -> StoryboardReport:
                     siblings[item.part] = other if isinstance(other, Storyboard) else None
             unit = next((u for u in sources.study.units if u.key == storyboard.unit), None)
             found, notes = series_errors(storyboard, len(series), siblings, unit)
+            found += symbol_drift(storyboard, _earlier_lessons(root, plan_, stem))
             report = report.model_copy(
                 update={
                     "errors": report.errors + tuple(found),

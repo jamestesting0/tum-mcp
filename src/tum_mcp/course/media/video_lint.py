@@ -1,6 +1,7 @@
 """Static checks for agent-written chapter scenes. A guard against mistakes, not a sandbox."""
 
 import ast
+import re
 from dataclasses import dataclass
 
 from tum_mcp.course.media.video_content import ExerciseStoryboard, PatternStoryboard, Storyboard
@@ -105,6 +106,22 @@ class LintReport:
         return not self.errors
 
 
+DIRECTIONS = {"UP", "DOWN", "LEFT", "RIGHT", "ORIGIN", "UL", "UR", "DL", "DR", "IN", "OUT"}
+
+
+def _symbol_label(typst: str) -> bool:
+    """Short math with no relation, such as θ, |0⟩, ½θ or 4/6, names part of a drawing. The
+    runtime's crossing check uses the same rule (vnotes NotesScene._symbol_label)."""
+    return len(re.sub(r"\s+", "", typst)) <= 12 and not re.search(r"=|<|>|\u2264|\u2265", typst)
+
+
+def _a_point(node: ast.AST) -> bool:
+    """A coordinate rather than a mobject: [x, y, 0], RIGHT * 3, origin + UP * 0.5."""
+    if isinstance(node, ast.List | ast.Tuple | ast.BinOp | ast.UnaryOp):
+        return True
+    return isinstance(node, ast.Name) and node.id in DIRECTIONS
+
+
 def _literal(node: ast.AST) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
@@ -126,6 +143,22 @@ def lint(
     beats_by_chapter = {c.key: [b.key for b in c.beats] for c in storyboard.chapters}
     classes: dict[str, list[str]] = {}
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    # Names bound to text helpers, so `legend = self.legend(...)` then `legend.move_to(...)` is
+    # read like the chained call (the lab author who set ½θ on its arrow wrote both forms).
+    made: dict[str, tuple[str, str | None]] = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+            and isinstance(node.value.func.value, ast.Name)
+            and node.value.func.value.id == "self"
+            and node.value.func.attr in {"legend", "label", "number", "math"}
+        ):
+            key = _literal(node.value.args[0]) if node.value.args else None
+            made[node.targets[0].id] = (node.value.func.attr, key)
 
     def where(node: ast.AST) -> str:
         return f"line {getattr(node, 'lineno', '?')}"
@@ -241,23 +274,44 @@ def lint(
                         errors.append(f"key {where(node)}: step(why=...) needs a label or math key")
                     else:
                         used.add(why)
-            # Text set at fixed coordinates lands on whatever is drawn there: a lab author put
-            # every legend at [4.25, -0.83, 0], on the Bloch sphere. self.place finds free space.
+            # Text set at a chosen point lands on whatever is drawn there: a lab author put every
+            # legend at [4.25, -0.83, 0], on the Bloch sphere, and another set ½θ, α and β at
+            # computed points across their own triangle. place and tag find free space.
+            maker, made_key = None, None
             if (
-                name in {"move_to", "shift"}
-                and storyboard.rules >= 2
-                and isinstance(owner, ast.Call)
+                isinstance(owner, ast.Call)
                 and isinstance(owner.func, ast.Attribute)
                 and isinstance(owner.func.value, ast.Name)
                 and owner.func.value.id == "self"
-                and owner.func.attr in {"legend", "label", "number"}
-                and node.args
-                and isinstance(node.args[0], ast.List | ast.Tuple)
             ):
+                maker = owner.func.attr
+                made_key = _literal(owner.args[0]) if owner.args else None
+            elif isinstance(owner, ast.Name) and owner.id in made:
+                maker, made_key = made[owner.id]
+            label_math = (
+                maker == "math"
+                and made_key in screen
+                and screen[made_key].kind == "math"
+                and _symbol_label(screen[made_key].typst or "")
+            )
+            if (
+                name in {"move_to", "shift"}
+                and storyboard.rules >= 2
+                and (maker in {"legend", "label", "number"} or label_math)
+                and node.args
+                and _a_point(node.args[0])
+            ):
+                fix = (
+                    "self.tag(item, at=point_or_mobject) to set it beside what it names"
+                    if label_math
+                    else "self.tag(item, at=...) beside what it names, or "
+                    "self.place(item, region=...) for a caption"
+                    if maker == "label"
+                    else "self.place(item, near=target) or self.place(item, region=...)"
+                )
                 errors.append(
-                    f"layout {where(node)}: self.{owner.func.attr}(...).{name}([...]) sets text at "
-                    "fixed coordinates, where a drawing may be; use self.place(item, near=target) "
-                    "or self.place(item, region=...) to put it in free space"
+                    f"layout {where(node)}: self.{maker}(...).{name}(...) sets text at a chosen "
+                    f"point, where a drawing's lines may run; use {fix}, which find free space"
                 )
             if is_self and name == "grid":
                 rows = node.args[0] if node.args else None

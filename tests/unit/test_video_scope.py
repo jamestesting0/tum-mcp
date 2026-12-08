@@ -841,6 +841,8 @@ def test_a_legacy_scene_may_call_its_own_step_helpers() -> None:
         ("\\⟨ psi | M_m | psi \\⟩", "\\⟨ psi | M_m | psi \\⟩"),  # escaped by the author
         ("T|1⟩ = i X|x⟩", "T lr(|1⟩) = i X lr(|x⟩)"),  # "Tlr(" was an unknown variable
         ("| 0 ⟩ ⟨ 0 | = A , M = | 1 ⟩", "lr(|0⟩) \\⟨0\\| = A , M = lr(|1⟩)"),  # not one bracket
+        ("p = || M_m | psi ⟩ ||^(2)", "p = norm(M_m lr(|psi⟩))^(2)"),  # spaced norm bars
+        ("||x||^2", "||x||^2"),
     ],
 )  # fmt: skip
 def test_dirac_notation_is_set_in_self_contained_brackets(typst: str, set_as: str) -> None:
@@ -889,17 +891,36 @@ def test_a_concept_no_lesson_teaches_is_taught_not_recalled() -> None:
     assert concept_errors(defined, ["Eigenvalue"]) == []
 
 
-def test_text_at_fixed_coordinates_is_refused_before_rendering() -> None:
-    # A lab author placed eight legends at [4.25, -0.83, 0], where the Bloch sphere was.
-    story = board([STAGES])
+@pytest.mark.parametrize(
+    ("line", "refused"),
+    [
+        # A lab author placed eight legends at [4.25, -0.83, 0], where the Bloch sphere was.
+        ("self.label('m3-0').move_to([4.25, -0.83, 0])", True),
+        # Another set ½θ, α and β at computed points across their own triangle.
+        ("self.legend('d').move_to(RIGHT * 3.9 + DOWN * 1.65)", True),
+        ("self.math('tilt').move_to(origin + RIGHT * 0.5)", True),
+        ("self.math('tilt').shift(UP)", True),
+        ("self.legend('d')\n        key.move_to(RIGHT * 3.9)", True),  # named, then moved
+        ("self.math('m1-0').move_to(LEFT * 3)", False),  # a formula, not a symbol label
+        ("self.label('m3-0').move_to(node)", False),  # a label set on its own node
+        ("self.place(self.label('m3-0'), region='left')", False),
+        ("self.tag(self.math('tilt'), at=origin)", False),
+    ],
+)
+def test_text_set_at_a_chosen_point_is_refused_before_rendering(line: str, refused: bool) -> None:
+    from tum_mcp.course.media.video_content import ExerciseStoryboard
+
+    data = board([STAGES]).model_dump(mode="json")
+    data["chapters"][0]["beats"][0]["on_screen"].append(
+        {"key": "tilt", "kind": "math", "typst": "1/2 theta"}
+    )
+    story = ExerciseStoryboard.model_validate(data)
     beats = "".join(
         f"        with self.beat('{b.key}'):\n            pass\n" for b in story.beats()
     )
     head = "from vnotes import NotesScene\nclass C01(NotesScene):\n    def construct(self):\n"
-    fixed = head + beats + "        key = self.label('m3-0').move_to([4.25, -0.83, 0])\n"
-    assert any("fixed coordinates" in e for e in lint(fixed, story).errors)
-    placed = head + beats + "        key = self.place(self.label('m3-0'), region='left')\n"
-    assert not any("fixed coordinates" in e for e in lint(placed, story).errors)
+    errors = lint(head + beats + f"        key = {line}\n", story).errors
+    assert any("chosen point" in e for e in errors) == refused, errors
 
 
 def test_a_review_names_the_published_run_or_a_draft_with_the_same_content() -> None:
@@ -968,3 +989,41 @@ def test_a_fresh_review_briefs_the_tools_of_the_session_that_runs(
     with pytest.raises(CampusError, match="judged 1 of 3 working sentences .*b02 S2"):
         video_project.fresh_review(tmp_path, "s", "r-00000000", host=host, command=command)
     assert brief in asked[0]
+
+
+def test_silence_after_a_narrated_beat_is_short_and_a_question_holds_a_little_longer() -> None:
+    # A lab series held 10 s after most formula beats, meeting the reading time with silence;
+    # the viewer found every pause after a concept too long and can pause the video instead.
+    from tum_mcp.course.media.video_content import Storyboard
+    from tum_mcp.course.media.video_density import _holds
+
+    story = lesson([("overview", ["What does a measurement tell us?"]),
+                    ("mechanism", ["Apply the matrix.", "Which entry survives?"]),
+                    ("mechanism", ["The first one."]), ("mechanism", ["Watch."])], [])  # fmt: skip
+    data = story.model_dump(mode="json")
+    beats = data["chapters"][0]["beats"]
+    beats[0]["pause_s"] = 2  # at the limit
+    beats[1].update(predict=True, pause_s=3)  # a question holds up to 3 s
+    beats[2]["pause_s"] = 10
+    beats[3].update(narration=[], pause_s=6)  # a silent animation needs its time
+    errors = _holds(Storyboard.model_validate(data))
+    assert len(errors) == 1 and errors[0].startswith("pace.hold b03: 10 s")
+
+
+def test_a_letter_keeps_its_meaning_across_the_videos_watched_before() -> None:
+    # A review of a lab series found α a weight in the first video and a phase in the second.
+    from tum_mcp.course.media.video_content import Storyboard, symbol_drift
+
+    def with_symbols(*pairs: tuple[str, str]) -> Storyboard:
+        data = lesson([("overview", ["What is a qubit?"])], []).model_dump(mode="json")
+        data["symbols"] = [{"name": n, "typst": n, "meaning": m} for n, m in pairs]
+        return Storyboard.model_validate(data)
+
+    first = with_symbols(("alpha", "Weight of zero"), ("theta", "Tilt from the north pole"))
+    later = with_symbols(
+        ("alpha", "Weight of zero in the input"),  # a refinement keeps the meaning
+        ("theta", "Rotation angle"),
+        ("lambda", "Eigenvalue"),  # new letters are free
+    )
+    errors = symbol_drift(later, [("01_qubits", first)])
+    assert len(errors) == 1 and errors[0].startswith("symbols.series 'theta'")

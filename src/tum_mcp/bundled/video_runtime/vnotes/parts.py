@@ -126,6 +126,20 @@ def _glued(before: str, call: str) -> str:
     return " " + call if before[-1:].isalnum() or before[-1:] == "_" else call
 
 
+# A norm written with spaced double bars ("|| M lr(|psi⟩) ||^(2)") is set as four loose bars.
+_NORM = re.compile(r"(?<![\\|])\|\|(\s*(?:(?!\|\|).)+?\s*)\|\|(?!\|)")
+
+
+def _norms(text: str) -> str:
+    def one(match: re.Match[str]) -> str:
+        inner = match[1]
+        if "=" in inner or not _balanced(inner) or inner == inner.strip():
+            return match[0]
+        return _glued(match.string[: match.start()], f"norm({inner.strip()})")
+
+    return _NORM.sub(one, text)
+
+
 def dirac(text: str) -> str:
     """Typst math with Dirac notation, absolute values and simple trigonometric fractions made
     safe to set. No spaces are emitted next to the delimiters: Typst spaces an escaped bar
@@ -135,4 +149,4 @@ def dirac(text: str) -> str:
     text = _BRAKET.sub(lambda m: f"\\\u27e8{m[1]}\\|{m[2]}\\\u27e9", text)
     text = _KET.sub(lambda m: _glued(m.string[: m.start()], f"lr(|{m[1]}\u27e9)"), text)
     text = _BRA.sub(lambda m: f"\\\u27e8{m[1]}\\|", text)
-    return _absolute(_TRIG.sub(r"\1(\2\\/\3)", text))
+    return _absolute(_norms(_TRIG.sub(r"\1(\2\\/\3)", text)))

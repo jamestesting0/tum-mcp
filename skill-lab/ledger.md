@@ -773,3 +773,25 @@ start one.
   set differently, 58 that failed to compile now compile, none newly fails.
 - Left: the gates video's matrix exponential (two sentences for an infinite series; the course
   has no lesson on series) and a stray φ label in the qubits video.
+
+### User viewing of vq20 and an independent Opus 5.5 review (8 December 2026)
+
+- The user found the pause after each concept too long and labels laid over their diagram (½θ
+  on its arrow, |0⟩ and |1⟩ on the sphere). A separate Opus 5.5 reviewer, given only the three
+  videos, measured 340 s of end-of-beat silence (15-25% of each video; 34 of 65 holds 5 s or
+  more, fixed steps up to 10.9 s), found letters that changed meaning between videos (α a
+  weight, then a phase), unlabelled diagram parts, steps past school mathematics and spaced
+  norm bars.
+- Causes and fixes: authors met the reading-time rule with `pause_s` up to 10, so a narrated
+  beat now holds at most 2 s (`pace.hold`, 3 s for a question). Labels were set at computed
+  points, which the lint missed (it caught literal lists only), and the crossing check skipped
+  math labels and an arrow's own line (only its tip was a leaf). Now `self.tag(item, at=...)`
+  places a label beside its point when played, avoiding lines drawn in the same play; the lint
+  refuses legends, labels and short math set at a chosen point, also through a variable; the
+  crossing check covers short math labels and samples lines every 0.04 units. A letter keeps
+  its meaning across a course's earlier concept videos (`symbols.series`). Spaced norm bars
+  become norm().
+- Re-rendering the vq20 qubits scene rewritten with tag: ½θ, α and β clear of the triangle;
+  |0⟩ and |1⟩ on the sphere now reported. Replay: 67 holds and 88 placements in vq17-vq20
+  would now be refused before rendering. Left to content: series depth in the gates video and
+  diagrams without axis or box labels.

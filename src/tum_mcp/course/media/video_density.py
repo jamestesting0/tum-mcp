@@ -29,6 +29,12 @@ from tum_mcp.course.media.video_content import (
 SECONDS_PER_FORMULA = 12.0 / 1.15
 SECONDS_PER_WORKED_LINE = 8.0 / 1.15
 WORK_SHARE = 0.5
+# Silence after a narrated beat. A lab series held 10 s after most formula beats (about one
+# second in five of the gates video), which met the reading time above with silence instead of
+# explanation; the user found every pause after a concept too long. A viewer who wants longer
+# pauses the video. A question (predict or practice) holds up to 3 s.
+MAX_HOLD = 2.0
+MAX_QUESTION_HOLD = 3.0
 # A formula line relates or combines terms; a lone symbol or label is not one.
 RELATION = re.compile(r"=|->|<=|>=|!=|\+|-|\bdot\b|\btimes\b|/|\^")
 
@@ -46,6 +52,22 @@ def formula_lines(beat: AnyBeat, keep: Callable[[OnScreen], bool] = lambda _: Tr
         and RELATION.search(item.typst)
         and keep(item)
     )
+
+
+def _holds(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -> list[str]:
+    errors = []
+    for beat in board.beats():
+        if not beat.narration:
+            continue  # a silent beat is an animation that needs its time
+        asks = beat.predict or beat.kind == "question"
+        limit = MAX_QUESTION_HOLD if asks else MAX_HOLD
+        if beat.pause_s > limit:
+            errors.append(
+                f"pace.hold {beat.key}: {beat.pause_s:g} s of silence after the narration; hold "
+                f"at most {limit:g} s. A viewer who wants longer pauses the video; a line that "
+                "needs more time needs more explanation, not silence"
+            )
+    return errors
 
 
 def _formula_rate(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -> list[str]:
@@ -363,7 +385,7 @@ def density_errors(
         return []  # The first rules had no scope checks; such projects rebuild unchanged.
     if unwritten(board.model_dump(mode="json")):
         return []  # Pacing is judged once the outline's placeholders are written.
-    errors = _formula_rate(board) + _intents(board) + undeclared(board, item)
+    errors = _holds(board) + _formula_rate(board) + _intents(board) + undeclared(board, item)
     if item is not None:
         errors += _worked_time(board, item) + _working_shown(board, item)
         errors += _inline_shown(board, item)

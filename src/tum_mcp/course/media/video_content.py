@@ -541,6 +541,37 @@ PAGE_KINDS = {
 }
 
 
+def symbol_drift(storyboard: "Storyboard", earlier: list[tuple[str, "Storyboard"]]) -> list[str]:
+    """A letter keeps its meaning across a course's concept videos, which are watched in order.
+    An independent review of a lab series found α a weight in the first video and a phase in
+    the second's legend, θ a tilt and then a rotation angle: the newcomer kept the first."""
+    if storyboard.rules < 2:
+        return []
+
+    def glyph(symbol: SymbolMeaning) -> str:
+        return re.sub(r"\s+", "", symbol.typst)
+
+    def same(text: str) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", text.casefold()).strip()
+
+    errors = []
+    for symbol in storyboard.symbols:
+        seen = [(stem, s.meaning) for stem, other in earlier for s in other.symbols
+                if glyph(s) == glyph(symbol)]  # fmt: skip
+        here = same(symbol.meaning)
+        # A refinement keeps the meaning: "weight of zero in the input" for "weight of zero".
+        if seen and not any(
+            f" {same(m)} " in f" {here} " or f" {here} " in f" {same(m)} " for _, m in seen
+        ):
+            stem, meaning = seen[0]
+            errors.append(
+                f"symbols.series '{symbol.typst}' means '{meaning}' in {stem}, watched before "
+                f"this video; here '{symbol.meaning}'. Keep that meaning (same words) or use "
+                "another letter"
+            )
+    return errors
+
+
 def series_errors(
     storyboard: Storyboard,
     parts: int,
