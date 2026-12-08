@@ -47,10 +47,7 @@ showing the step or by removing notation, never by adding more to a crowded fram
 `--draft` and run it again. When it lists nothing that matters, render `--final` once and
 publish: `publish` requires a recorded fresh review of the final run or of its draft with the
 same storyboard, scenes, timing and voice. Summarize it under `## Pause test` and
-`## First-time viewer` in the teaching review, naming the run. Under `## Pause test`, answer
-every sentence the latest fresh review found not shown by its id (`b05 S2: the product is now
-written out`, or why it stays); `publish` lists any left unanswered. Showing the step and
-running the review again is usually shorter than answering a long list.
+`## First-time viewer` in the teaching review, naming the run.
 
 ## Perception and source review
 

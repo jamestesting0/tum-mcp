@@ -1086,16 +1086,3 @@ def test_spoken_forms_of_a_concept_are_spellings_of_its_term(
                    [concept])  # fmt: skip
     aliases = [e for e in concept_errors(story) if e.startswith("concepts.alias")]
     assert bool(aliases) == refused, aliases
-
-
-def test_each_sentence_the_fresh_review_found_unshown_is_answered_before_publishing() -> None:
-    # Lab authors published with five sentences a video whose step the screen skipped.
-    from tum_mcp.course.media.video_project import _check_answers
-
-    unseen = [{"beat": "b05", "sentence": 2, "shown": False},
-              {"beat": "b07", "sentence": 1, "shown": False}]  # fmt: skip
-    answered = "## Pause test\n\nb05 S2: the product is now written out.\nb07 S1: kept, recap.\n"
-    _check_answers(answered, unseen)
-    with pytest.raises(CampusError, match="Not answered: b07 S1"):
-        _check_answers("## Pause test\n\nb05 S2: written out.\n\n## Other\n\nb07 S1\n", unseen)
-    _check_answers("## Pause test\n\nNothing to answer.\n", [])

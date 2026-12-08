@@ -867,3 +867,10 @@ start one.
   of author judgement left. More rules of this kind move the author's effort around rather than
   converge. Next levers to test: one revision pass driven by a ranked independent review, and
   a stronger author model or effort on the same scenario.
+
+### Decision (8 December 2026)
+
+Rounds 2-4 did not beat round 1 (vq21) on any measure. The checks that close loopholes the
+reviews found stay (`concepts.alias`, unlabelled angles, legends beside their symbols). The
+round-4 rule that `publish` needs an answer for every unshown sentence is removed: it made
+the video two minutes longer with no gain a viewer would see. The loop stops here.
