@@ -443,6 +443,7 @@ class NotesScene(Scene):
             self.remove(badge)
         self.done.append(key)
         self._probe(key)
+        self._drawings(key)
         self._observe()
         self._visual(key)
         record = self.record or {}
@@ -1322,6 +1323,58 @@ class NotesScene(Scene):
                 if width * height > max(0.0025, 0.01 * smaller):
                     pair = f"{first.vnotes_key} x {second.vnotes_key}"
                     self._issue(context, beat, "layout.overlap", pair, waived)
+
+    def _drawings(self, beat: str) -> None:
+        """Parts of a drawing the viewer cannot name. An independent review of a lab series
+        found gate boxes with nothing in them (15 beats) and Bloch spheres with no axis or pole
+        named (20 beats), while the narration said "about the x axis" and "A then B"."""
+        context = _context()
+        waived = self.beat_specs[beat].get("layout_waiver")
+        texts = [
+            (t.get_left()[0], t.get_right()[0], t.get_bottom()[1], t.get_top()[1])
+            for t in self._texts()
+        ]
+        glyphs = {id(x) for item in self.marked for x in item.get_family()}
+        drawn = [
+            leaf
+            for mobject in self.mobjects
+            for leaf in mobject.get_family()
+            if leaf.has_points() and id(leaf) not in glyphs and self._visible(leaf)
+        ]
+
+        def inside(box: tuple[float, float, float, float], x: float, y: float) -> bool:
+            return box[0] < x < box[1] and box[2] < y < box[3]
+
+        for leaf in drawn:
+            if type(leaf).__name__ not in {"Rectangle", "Square", "RoundedRectangle"}:
+                continue
+            if leaf.width < 0.35 or leaf.height < 0.3 or not _stroked(leaf):
+                continue
+            box = (leaf.get_left()[0], leaf.get_right()[0], leaf.get_bottom()[1], leaf.get_top()[1])
+            held = any(inside(box, (a + b) / 2, (c + d) / 2) for a, b, c, d in texts) or any(
+                other is not leaf
+                and other.width < leaf.width
+                and inside(box, *other.get_center()[:2])
+                for other in drawn
+            )
+            if not held:
+                where = f"box at ({leaf.get_center()[0]:.1f}, {leaf.get_center()[1]:.1f})"
+                self._issue(context, beat, "layout.empty_box", where, waived)
+        for mobject in self.mobjects:
+            if getattr(mobject, "vnotes_key", None) is not None or id(mobject) in glyphs:
+                continue
+            if mobject.width < 1.2 or mobject.height < 1.2 or not self._visible(mobject):
+                continue
+            if not any(_stroked(leaf) for leaf in mobject.get_family() if leaf.has_points()):
+                continue
+            left, right = mobject.get_left()[0] - 0.6, mobject.get_right()[0] + 0.6
+            bottom, top = mobject.get_bottom()[1] - 0.6, mobject.get_top()[1] + 0.6
+            if not any(
+                min(right, b) > max(left, a) and min(top, d) > max(bottom, c)
+                for a, b, c, d in texts
+            ):
+                where = f"drawing at ({mobject.get_center()[0]:.1f}, {mobject.get_center()[1]:.1f})"
+                self._issue(context, beat, "layout.unlabelled_drawing", where, waived)
 
     def _symbol_label(self, mobject: Mobject) -> bool:
         """Math with no relation in it, such as θ, |0⟩ or ½θ, names a part of a drawing; a

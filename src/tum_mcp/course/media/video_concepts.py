@@ -39,10 +39,29 @@ LEXICON = (
 ).split()
 # Concepts one beat may make known, new and recalled together.
 MAX_CONCEPTS = 3
-# Notation that shows a concept on screen even when no sentence names it.
-MATH_SIGNS = {
-    "power series": re.compile(
-        r"!.*(?:dots|\.\.\.|\u22ef|\u2026)|(?:dots|\.\.\.|\u22ef|\u2026).*!"
+# Notation that shows a concept on screen even when no sentence names it, with the declared
+# names that cover it. A lab series showed each of these without teaching it; an independent
+# review found the newcomer lost at every one (8 December 2026).
+MATH_SIGNS: dict[str, tuple[re.Pattern[str], tuple[str, ...]]] = {
+    "power series": (
+        re.compile(
+            r"!.*(?:dots|\.\.\.|\u22ef|\u2026)|(?:dots|\.\.\.|\u22ef|\u2026).*!"
+            r"|sum_\(.*\)\^\(?\s*(?:oo|infinity|\u221e)"
+        ),
+        ("series",),
+    ),
+    "complex exponential": (
+        re.compile(r"\be\^\(\s*-?\s*i\b"),
+        ("exponential", "euler", "phase factor"),
+    ),
+    "Kronecker delta": (re.compile(r"\bdelta_\(\s*\w+'?\s+\w+'?\s*\)"), ("delta",)),
+    "commutator": (
+        re.compile(r"\[\s*(?:[A-Z]|sigma|hat)[^,\]]*,\s*(?:[A-Z]|sigma|hat)[^\]]*\]"),
+        ("commutator", "bracket"),
+    ),
+    "diagonal matrix": (
+        re.compile(r"dots\.down|\bdiag\("),
+        ("diagonal", "spectral", "eigendecomposition", "diagonaliz"),
     ),
 }
 # Spoken words that only look like a lexicon term.
@@ -102,8 +121,8 @@ def concept_errors(
         seen[term.casefold()] = first.key
     # Constructions the formulas show without the narration naming them: a series written with
     # factorials and dots (a lab video turned one into cosine and sine with no lesson behind it).
-    for term, sign in MATH_SIGNS.items():
-        if term in seen or any(pattern(term).search(name) or "series" in name for name in names):
+    for term, (sign, covers) in MATH_SIGNS.items():
+        if term.casefold() in seen or any(word in name for name in names for word in covers):
             continue
         shown = next(
             (
@@ -114,7 +133,7 @@ def concept_errors(
             None,
         )
         if shown is not None:
-            seen[term] = shown.key
+            seen[term.casefold()] = shown.key
     if seen:
         listed = ", ".join(f"'{term}' ({beat})" for term, beat in list(seen.items())[:6])
         errors.append(

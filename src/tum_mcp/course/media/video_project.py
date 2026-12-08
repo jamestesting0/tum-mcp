@@ -1273,7 +1273,8 @@ FRESH_PROMPT = (
     "2. First-time viewer, over every beat from the first: list every word, symbol or formula "
     "you could not explain in your own words when it is used, and whether nothing explained "
     "it, it got a one-line definition with nothing shown, or it came too early (more at once "
-    "than you could take in).\n"
+    "than you could take in). Count as a term any part of a drawing the narration names (an "
+    "axis, a pole, a box, a bar) that the frame does not label.\n"
     "If you cannot open the files, say so in `summary` and leave `pause` empty.\n"
     '{tools}Do not edit anything. Return only JSON: {{"pause": [{{"beat": "b05", '
     '"sentence": 2, "operation": "...", "shown": false, "missing": "..."}}], "viewer": '

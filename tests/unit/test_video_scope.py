@@ -1027,3 +1027,32 @@ def test_a_letter_keeps_its_meaning_across_the_videos_watched_before() -> None:
     )
     errors = symbol_drift(later, [("01_qubits", first)])
     assert len(errors) == 1 and errors[0].startswith("symbols.series 'theta'")
+
+
+@pytest.mark.parametrize(
+    ("typst", "term"),
+    [
+        ("e^(A) = sum_(k = 0)^(oo) frac(1, k!) A^(k)", "power series"),
+        ("alpha = e^(i gamma) cos(theta/2)", "complex exponential"),
+        ("⟨ u_j | u_(j') ⟩ = delta_(j j')", "kronecker delta"),
+        ("[ X , S ] = X S - S X", "commutator"),
+        ("A = U mat(lambda_1, 0; 0, dots.down) U^(†)", "diagonal matrix"),
+        ("x in [a, b]", None),  # an interval is not a commutator
+        ("delta_(x) = 0.1", None),  # one index is not a Kronecker delta
+    ],
+)
+def test_notation_a_formula_shows_is_a_concept_to_declare(typst: str, term: str | None) -> None:
+    # An independent review of a lab series found the newcomer lost at each of these, shown in
+    # formulas that no sentence named.
+    from tum_mcp.course.media.video_concepts import concept_errors
+    from tum_mcp.course.media.video_content import Storyboard
+
+    story = lesson([("overview", ["What happens next?"]),
+                    ("mechanism", ["Look at this line.", "It holds."]),
+                    ("recap", ["So it holds."])], [])  # fmt: skip
+    data = story.model_dump(mode="json")
+    data["chapters"][0]["beats"][1]["on_screen"] = [
+        {"key": "line", "kind": "math", "typst": typst, "cue": 1}
+    ]
+    errors = concept_errors(Storyboard.model_validate(data))
+    assert (term is not None and f"'{term}' (b02)" in errors[0]) if term else not errors, errors
