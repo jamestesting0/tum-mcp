@@ -2,9 +2,10 @@
 
 import json
 import math
+import os
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 from pydantic import BaseModel
@@ -236,7 +237,9 @@ def render(
     project: Path,
     video: str,
     final: Annotated[bool, typer.Option("--final/--draft", help="Render quality.")] = False,
-    jobs: Annotated[int, typer.Option(min=1, max=8, help="Parallel chapter renders.")] = 2,
+    jobs: Annotated[
+        int, typer.Option(min=1, max=8, help="Parallel chapter renders (default: cores, max 6).")
+    ] = min(6, max(2, (os.cpu_count() or 2) - 2)),
     max_minutes: Annotated[
         float | None, typer.Option(min=1, help="Stop at a chapter boundary after this time.")
     ] = None,
@@ -283,6 +286,36 @@ def frames(
     if not times or len(times) > 24 or any(not math.isfinite(t) or t < 0 for t in times):
         raise CampusError(Code.INVALID_RESPONSE, "Give 1 to 24 non-negative times.")
     _emit({"sheet": extract(_project(project), video, run, times)})
+
+
+@app.command("fresh-review")
+def fresh_review(
+    project: Path,
+    video: str,
+    run: Annotated[str, typer.Option(help="Run id, usually a draft run.")],
+    host: Annotated[Literal["claude", "codex"], typer.Option()] = "claude",
+    command: Annotated[
+        str | None, typer.Option(help="A checker command template; {prompt} is replaced.")
+    ] = None,
+) -> None:
+    """Check a run in a separate read-only session: every sentence against its frame, and the
+    whole video as a newcomer. Publishing a current-rules video requires it."""
+    from tum_mcp.course.media.video_project import fresh_review as check
+
+    _emit(check(_project(project), video, run, host, command))
+
+
+@app.command("pause-packet")
+def pause_packet(
+    project: Path,
+    video: str,
+    run: Annotated[str, typer.Option(help="Run id.")],
+) -> None:
+    """Write a sheet per beat with a frame as each sentence ends, and the sentences, for a
+    fresh reviewer to check each working beat's operations and every term a newcomer meets."""
+    from tum_mcp.course.media.video_project import pause_packet as build
+
+    _emit(build(_project(project), video, run))
 
 
 @app.command()

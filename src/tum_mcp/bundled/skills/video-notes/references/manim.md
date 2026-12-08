@@ -36,9 +36,11 @@ block; time outside beats is not allowed.
 
 A beat's duration comes from measured narration. `b.duration` is that budget,
 `b.share(f)` a fraction of it (0 < f ≤ 1) and `b.remaining` what is left. When the
-block ends the scene waits out the rest exactly, frame for frame. Running more than
-one frame past the budget fails with "animations run Ns past the narration": shorten
-`run_time` values or split the beat. Leave a little slack; Manim rounds each
+block ends the scene waits out the rest exactly, frame for frame. Fades that clear
+the screen after a beat's last cue run at the end of that wait, so the working stays
+up while the viewer reads it; anything played after such a fade brings it forward.
+Running more than one frame past the budget fails with "animations run Ns past the
+narration": shorten `run_time` values or split the beat. Leave a little slack; Manim rounds each
 animation up to whole frames.
 
 Use `with self.cue(1) as cue:` inside a beat to start at its first measured
@@ -53,7 +55,13 @@ beginning because the whole beat mentions it eventually.
 | Call | Returns |
 | --- | --- |
 | `self.label(key, size=32, color=None, width=None)` | Plain-text label in the house font; an explicit scene width wraps without shrinking. |
-| `self.math(key, size=40, color=None)` | Typst math (LaTeX only if the course style opts in). |
+| `self.math(key, size=None, color=None)` | Typst math (LaTeX only if the course style opts in), 56 pt by default (40 under the first rules). Every declared symbol in it is a coloured part. |
+| `self.part(formula, "name")` (Typst math only; under the LaTeX style name symbols with `self.legend`) | The occurrences of a declared symbol in a formula, to highlight or move. |
+| `self.name(formula, "name", direction=DOWN)` | Flashes the symbol and writes its meaning beside it with a short line; returns the meaning to fade out later. |
+| `self.legend("a", "b", near=None, region="main")` | A column of declared symbols with their meanings, placed in free space (beside `near`, else a free corner of `region`); while it is on screen it names them. |
+| `self.place(mobject, near=None, region="main", prefer=None)` | Moves a label, note or legend to where no text, line or filled shape is: beside `near` (the `prefer` side first) or a free corner or edge of `region`. Use it instead of coordinates for anything placed beside a drawing; `self.name` uses it too. |
+| `self.tag(item, at=point_or_mobject, prefer=None)` | Attaches a diagram label (θ at an angle, `\|0⟩` at a pole, x at an axis, a value on a bar) to a point or mobject. When it is first played it is set beside that point where no line, text or fill is, including lines drawn in the same `play`. Setting such a label or a legend at a chosen point (`.move_to(origin + UP * 0.5)`) is refused by the scene check; a label that lines cross is reported after rendering. |
+| `self.board(region="main")` | Worked lines: `board.step("math-key", why="label-or-math-key")` adds a line under the last, aligns its "=" under the previous line's, dims earlier lines, carries matching terms and shows the reason; a math `why` shows the reason's own computation as a small formula. Old lines scroll away when the region fills. Render lint requires a board step for every worked line of a derivation the beat presents. |
 | `self.number(key, size=32, color=None)` | Formatted storyboard number with its unit. |
 | `self.value(key)` | The number as a float, for geometry or `tracker.set_value(self.value("k"))`. |
 | `self.code(key, size=24)` | `VGroup` of code lines; `lines[i]` is line i + 1. |
@@ -61,6 +69,24 @@ beginning because the whole beat mentions it eventually.
 | `self.color(token)`, `self.symbol(name)` | Colors (see visuals). |
 | `self.anchor(row, column)`, `self.region(name)` | Layout positions. |
 | `self.asset(name)` | An SVG from `videos/assets/`. |
+
+Every render traces what each beat shows after every animation and times it against the
+sentences. It reports `cue.static` (a sentence of a working beat during which nothing on
+screen changes or is pointed at: show each step, highlight or name while its sentence is
+spoken), `symbols.introduced` (a declared symbol on screen and not named
+by the end of the sentence that first shows it), `cue.late` and `cue.unshown` (an item
+with a `cue` not on screen by the end of that sentence), `working.board` (a worked line
+of the source not shown as a board step in its beat), `visual.formula_static` (a formula
+a working beat introduces that nothing points at: name a symbol in it, move a part,
+make it a board step, transform the line before into it, or draw an arrow or box beside
+it), `visual.replaced_working` (working removed and a new line added, even sentences
+later, without carrying its terms), `layout.fill` (content under 30 % of the frame),
+`layout.viewing_size` (a new formula under 56 pt) and `pace.formula` (formula narration
+outside 125 to 165 words a minute). They block the final check. A beat's `layout_waiver`
+with a real reason keeps a layout issue only; it never excuses a teaching finding or a
+missing board step. Show each item inside `self.cue(n)` for the sentence that says it.
+The render result's `teaching` block summarises them. A storyboard under the first
+rules (no `rules`) gets none of these, as before.
 
 Every render reports `visual.text_only` for a teaching beat (bridge, instance,
 mechanism, generalize, pitfall, work, verify) that ends with only label text and

@@ -38,7 +38,8 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
 2. **Select.** Use [teaching](references/teaching.md) for concepts and
    [exercise walkthroughs](references/exercise-walkthroughs.md) for solutions and
    Exam patterns. The selection file lists `units`, `exercises` and `patterns`
-   (`schema --example selection`). Run `tum-mcp video-notes plan PROJECT --selection
+   (`schema --example selection`); a long unit becomes a series of short videos with
+   `"parts": N`, one mechanism each. Run `tum-mcp video-notes plan PROJECT --selection
    FILE`. Explicit Exercise requests are not filtered out for being text-heavy. For a
    course, finish one demanding target end to end before batching. Register each planned
    video with `tum-mcp study task start PROJECT --media video/STEM --owner OWNER` (the
@@ -52,7 +53,16 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    `left_to_page` with the reason the page serves it better. `unit`, `exercise` or
    `pattern` prints the source itself. `schema --example unit-beat` prints a beat with its
    rule; `exercise-beat`, `pattern-beat`, `on-screen` and `left-to-page` work the same way. Then
-   run `storyboard check PROJECT STEM`. For lessons, name sections and their
+   run `storyboard check PROJECT STEM`. The outline starts a section that holds a
+   derivation with one mechanism beat and its other blocks on the page (other sections
+   keep a beat per block), and seeds `symbols` and `concepts` from the
+   source; write each symbol's meaning in plain words, and give each concept its kind
+   (new, recall, assumed) and the beat that teaches or recalls it with a picture before
+   the narration says it. Each math item in a working beat names its `cue` sentence. At
+   least one beat asks the viewer to work out a step the video has just made doable
+   (`"predict": true`, a 1-3 s hold: the viewer pauses the video to try) before the next beat shows it. The
+   check refuses survey pacing, undeclared or doubled symbols, concepts said before they
+   are taught, and parts left to the page that no part of the series teaches. For lessons, name sections and their
    knowledge points, then an overview, sustained explanation and closing synthesis.
    For Exercises, establish the problem and work through every part to an emphasized
    checked answer. For an Exam pattern, teach the method a student reuses: its cues,
@@ -60,7 +70,9 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    [explanation design](references/explanation-design.md); no duration target.
 4. **Teaching gate.** Review the storyboard against its locators before any audio:
    coverage (including each `left_to_page` reason), fidelity, reasoning, referents,
-   orientation/ending and visual correspondences. Passing role checks does not establish good teaching. Questions
+   orientation/ending, visual correspondences and the first-time viewer pass in
+   [verification](references/verification.md): every word and picture is known before it
+   is said. Passing role checks does not establish good teaching. Questions
    are optional, source-backed and never a quota. Record the review. A gap it finds is
    yours to fix now: revise the storyboard, review again and continue; the gate never
    ends the request with a storyboard or outline.
@@ -73,13 +85,19 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    A screen of label text is a slide, not an explanation. `render PROJECT STEM
    --draft` lints, renders, mixes, checks and writes contact sheets.
 7. **Repair.** Fix every reported issue (`visual.text_only`, `visual.no_thread`,
-   layout) and what the entry/middle/exit sheets show, then render again. Repeat
+   `symbols.introduced`, `cue.static`, `cue.late`, `cue.unshown`, `working.board`,
+   `visual.formula_static`, `visual.replaced_working`, layout including `layout.crossing`,
+   which no waiver excuses, pace) and what the entry/middle/exit sheets show, then render again. Repeat
    until the sheets pass the six visual criteria; a defect you can see is yours to
    fix in this request, not a note for the student.
 8. **Final and publish.** A requested video with narration ends published. One that
    must stay a silent draft, because its language has no voice, is reported as pending.
-   Publish with `render --final`, then
-   `publish` with the teaching review and the visual review state. Then
+   Iterate at draft quality: run `video-notes fresh-review` on the draft run (a separate
+   session checks every sentence and reads it as a newcomer, see
+   [verification](references/verification.md)) and fix what it finds; render `--final` once
+   the draft passes, then
+   `publish` with the teaching review, which records the pause test and the first-time
+   viewer pass, and the visual review state. Then
    `listen PROJECT STEM`: it transcribes the narration, checks every sentence and its
    timing against the cues, re-listens to doubtful sentences alone, and samples a
    frame while each sentence is spoken. Reword sentences it still flags, fix frames
@@ -112,6 +130,13 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
 | What to check and what counts as done | [Verification](references/verification.md) |
 
 ## Boundaries
+
+Every video is made through `tum-mcp video-notes`: outline, storyboard check, narration,
+timing, render, publish. Never make or export a video another way (your own render or
+slideshow script, ffmpeg over frames, a player outside Study): it skips every check this
+workflow exists for. A request for one lecture of a unit that holds several is a series:
+plan the unit with `"parts"`, and make the requested lecture's part. When a check blocks the
+request, follow the fix its message names, or stop and report the blocker.
 
 All course outputs stay inside `videos/`; shared runtimes and voice models live in
 host user storage. Installed videos play in Study, inside Exercise solutions and

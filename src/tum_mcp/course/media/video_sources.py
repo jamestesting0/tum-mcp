@@ -1,6 +1,6 @@
 """Prepared Study, Exercise and Exam pattern sources shared by the video workflow."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from tum_mcp.course.content.exam import ExamContent, Pattern
@@ -147,7 +147,11 @@ class VideoSources:
     exam_sha256: str | None = None
 
     def get(self, key: str) -> VideoSource:
-        item = self.items.get(key)
+        # A later part of a unit's series ("study/unit#2") teaches from the unit itself.
+        base = key.partition("#")[0]
+        item = self.items.get(base)
+        if item is not None and base != key:
+            item = replace(item, identity=key)
         if item is None:
             raise CampusError(Code.STALE_RESULT, f"Prepared source '{key}' was removed or moved.")
         if item.stale:
@@ -202,10 +206,14 @@ def read_sources(root: Path) -> VideoSources:
 
 
 def check_pattern(board: PatternStoryboard, source: VideoSource) -> StoryboardReport:
-    from tum_mcp.course.media.video_teaching import pattern_errors
+    from tum_mcp.course.media.video_concepts import concept_errors
+    from tum_mcp.course.media.video_density import density_errors
+    from tum_mcp.course.media.video_teaching import legacy, pattern_errors
 
     errors = pattern_errors(board, source.data if isinstance(source.data, Pattern) else None)
-    errors += unwritten(board.model_dump(mode="json"))
+    pattern = source.data if isinstance(source.data, Pattern) else None
+    errors += unwritten(board.model_dump(mode="json")) + density_errors(board, pattern)
+    errors += concept_errors(board)
     if source.identity != f"exam/patterns/{board.pattern}":
         errors.append("plan.pattern: storyboard does not match the selected pattern")
     if source.teaching_hash != board.pattern_hash:
@@ -227,7 +235,7 @@ def check_pattern(board: PatternStoryboard, source: VideoSource) -> StoryboardRe
                 + ", ".join(gaps)
                 + "; present them or leave them to the page with a reason"
             )
-    warnings: list[str] = []
+    warnings: list[str] = legacy(board)
     for chapter in board.chapters:
         for index, beat in enumerate(chapter.beats):
             found, notes = spoken(beat.key, beat.narration, opens=index == 0)
@@ -245,9 +253,13 @@ def check_pattern(board: PatternStoryboard, source: VideoSource) -> StoryboardRe
 
 
 def check_exercise(board: ExerciseStoryboard, source: VideoSource) -> StoryboardReport:
-    from tum_mcp.course.media.video_teaching import exercise_errors
+    from tum_mcp.course.media.video_concepts import concept_errors
+    from tum_mcp.course.media.video_density import density_errors
+    from tum_mcp.course.media.video_teaching import exercise_errors, legacy
 
     errors = exercise_errors(board) + unwritten(board.model_dump(mode="json"))
+    errors += density_errors(board, source.data if isinstance(source.data, Exercise) else None)
+    errors += concept_errors(board, source.study.definitions() if source.study else ())
     if source.identity != f"exercises/{board.exercise.key}":
         errors.append("plan.exercise: storyboard does not match the selected exercise")
     if source.teaching_hash != board.exercise_hash:
@@ -255,7 +267,7 @@ def check_exercise(board: ExerciseStoryboard, source: VideoSource) -> Storyboard
     required = tuple(locator for locator in source.locators() if locator.kind == "answer")
     if board.answers != required:
         errors.append("answer.coverage: required answers must match the complete prepared solution")
-    warnings: list[str] = []
+    warnings: list[str] = legacy(board)
     placed = [(beat.key, locator) for beat in board.beats() for locator in beat.locators]
     placed += [("left_to_page", item.locator) for item in board.left_to_page]
     for where, locator in placed:

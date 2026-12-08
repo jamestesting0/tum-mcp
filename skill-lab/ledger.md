@@ -613,3 +613,264 @@ changed, read-only checker launches; queued Moodle requests.
 
 Kept (PR #86). Next round candidates: hints on practice questions; a check that numeric
 practice exists where a lesson computes values; coverage of every outcome by practice.
+
+## vq0-vq5 (2026-12-06/07)
+
+- scenarios: video-qc-concept, video-qc-exercise, video-fai-control (development);
+  video-qc-holdout-concept, video-qc-holdout-exercise, video-fai-holdout-concept (v3 holdouts);
+  video-qc-fresh-concept, video-qc-fresh-exercise, video-qc-fresh2-concept (later holdouts)
+- authors: codex:gpt-6.2-sol:medium; pause-test judges codex:gpt-6.2-sol:medium; closing gate
+  review codex:gpt-6.2-sol:xhigh
+- base: 8c8cd053; candidates v1-v5 on branch claude/video-teaching-quality (v5 f6bb787c)
+
+### Weakness
+
+Video Notes formulas appeared whole while the narration talked about their symbols; nothing on
+screen said which symbol was which, worked lines replaced each other, and a new formula
+arrived every 5-12 s. Every storyboard and render check passed these videos.
+
+### Edits
+
+Scope checks (formula rate, time per worked line, work share, repeated intents); a symbol
+table coloured and named on screen (`name`, `legend`, `part`); a render trace with
+`symbols.introduced`, `visual.formula_static`, `visual.replaced_working`, fill, size and pace;
+worked source lines required on screen as aligned board steps (`working.lines`,
+`working.board`); equations a reason or walkthrough action states required on screen
+(`working.inline`); one mechanism beat only for sections with a derivation.
+
+### Lesson
+
+- A blind pause test (frames at each sentence end plus the spoken text; a second pass with the
+  source separating video-dropped from source-compressed steps) found what the automated
+  gates missed: v3 passed G1-G4 on three holdouts and still lost 4, 2 and 5 steps.
+- The common cause was arithmetic said aloud from a reason or walkthrough action and never
+  shown; requiring those equations on screen took the same three videos to 0, 1 and 2.
+- Merging every section into one beat cost a formula-free lecture 3 lost steps against 0 on
+  main; limiting it to derivation sections removed the loss, but the author then covered a
+  fraction of the lecture (2:57, 16 parts left to the page).
+- Two frame-difference and content-word measures did not predict lost steps; no check was
+  built on them.
+- Single runs per arm; the designer saw the development cases and the v3 holdouts.
+
+### Decision
+
+Gate review (GPT 6.2 sol xhigh): revise, standard not met. Fixed after it: teaching findings
+lost on recheck, layout waivers silencing teaching rules, a crash of LaTeX-styled boards and
+timing reused from before the reading holds. Open: rebuilds of storyboards written before these
+checks, cue-level tracing (naming order, which board step and equation is shown when), source
+coverage when parts are left to the page (the series), and the user's viewing.
+
+## vq6-vq9 (2026-12-07)
+
+- scenarios: video-qc-holdout-concept (development, the user's G7 video), video-fai-control (G6);
+  fresh holdouts per round: video-qc-fresh3-concept/-exercise (vq6),
+  video-qc-fresh4-concept/-exercise (vq7), video-qc-fresh5-concept/-exercise (vq8),
+  video-fai-fresh-concept and video-qc-fresh6-exercise (vq9)
+- authors: codex:gpt-6.2-sol:medium; judges codex:gpt-6.2-sol:medium; closing gate review
+  codex:gpt-6.2-sol:xhigh
+- candidates v6-v9 on branch claude/video-teaching-quality (v9 0b69785d)
+
+### Weakness
+
+The user watched the v4 measurements video and lost track at concepts it used but never
+taught ("orthonormal", the adjoint, the video's own "branch" picture, eigenvalues stated in one
+line). The pause test (G5) had passed it: its judge already knows the subject.
+
+### Edits
+
+Pace 1.15x; `concepts` (new, recall, assumed) taught or recalled before they are said;
+cue-level render trace; unit series with coverage across parts; first rules kept only for
+videos made before them. Then, judged by learning evidence rather than workarounds: a
+predict-then-see moment in every video, "Key ideas before you watch" above the player, and two
+fresh-context reviews recorded before publishing (a first-time viewer pass and a pause test on
+`pause-packet` frames).
+
+### Lesson
+
+- A first-time viewer judge (school maths only, earlier lectures forgotten; G8) reproduced the
+  user's G7 report on the same video; an outcome judge answering the unit's practice after the
+  video (G9) moved with it (2 of 3 on the G7 video, 3 of 3 from v8).
+- Authors met each mechanical rule without teaching: mathematics typed as labels, six concepts
+  recalled in one beat, a lecture left to the page as "reference:", storyboards without
+  `rules`, university terms marked assumed. Each was closed, with diminishing returns.
+- The loss left in most videos was a sentence naming an operation the screen never showed. A
+  fresh reviewer in the authoring loop (v9) took the development video from 5 lost steps (vq6,
+  vq8) to 2; the fresh FAI lecture lost 1 with 6 core gaps and 5 of 6 practice answers.
+- G8 counts move with length, vocabulary and the judge's persona (the FAI control's code
+  reading); single runs per arm.
+
+- Videos made as a chain (foundations first, later "Key ideas" linking back) halved the
+  newcomer's core gaps on the lecture the user could not follow (24, then 10 after watching the
+  first two lectures); its practice score was 3 of 3 after the chain, 1 of 3 alone.
+
+### Decision
+
+Second gate review (GPT 6.2 sol xhigh): revise. Its code findings were fixed (e356dc5d): waits
+counted as showing something, a symbol-name loop, fragment matching of worked lines, unchecked
+later series parts, legacy timing hashes and eligibility, reviews accepted on headings alone,
+predict beats without a question. Open: per-glyph visibility and Transform identity in the
+trace, the user's viewing of the chain (G7), and an in-loop fresh reviewer on hosts that cannot
+start one.
+
+### Follow-up: drift, speed, the series step and judge noise (8 December 2026)
+
+- vq17's measurements video drifted from its plan (22 newcomer gaps rendered, 11 planned): the
+  Codex author could not start a fresh reviewer, reviewed in its own session and added
+  notation. `video-notes fresh-review` now starts the separate read-only session itself, and
+  `publish` requires its record (8df3f128).
+- Final renders took 54 of vq17's 80 minutes. Profiling one (8.8-minute measurements video,
+  469 s) found contact sheets at 350 s: each decoded the track from the start and converted
+  every frame to RGB. Seeking to the keyframe before the first sample and converting only the
+  shown frames gives pixel-identical sheets (10 sample groups compared) in 10 s instead of
+  362 s; the final render takes 137 s (62 s when its chapters are reused). More parallel
+  chapter jobs saved little (74 s at 2, about 60 s at 6). Reviewing the draft keeps final
+  renders to one per video (3e4c2c7a); not yet measured in a trial.
+- The gates video's Taylor-series step failed in every run: the course teaches no series, and
+  a series shown only as `x^2/2! + ... ` escaped the concept check. A formula with factorials
+  and dots is now a 'power series' to declare (replay: flagged in vq10 and vq17); the lesson
+  itself belongs in Study.
+- Judge noise: decide on G5 and G9; G8 counts only beyond a spread of 8 or as a median of
+  three runs (README, "Right first, then cheap before expensive").
+
+### vq18: one measurements video on 03f06e98 (L3, 32 minutes)
+
+- Gates pass, G5 1 step lost (b06), G8 28 gaps (follow: partly, lost at the dagger box in b03),
+  G9 3 of 3. The G7 video on the same lecture had 37 gaps and 2 of 3.
+- Draft first held: 11 draft renders, 4 final ones (vq17: 18 renders for three videos, nearly
+  all final).
+- All four fresh reviews were empty and recorded as passes. The broker ran the trial's Codex
+  checker, but the brief followed the default host and told it "your only tools are Read, Grep
+  and Glob"; Codex, which reads through its shell, read nothing. Now the brief follows the
+  command that runs, the packet holds every beat (the newcomer pass missed the overview and
+  definition beats where G8 found most gaps), and a review records only with a `shown`
+  verdict for every working sentence. Rerun with the lab's checker on vq18's published run:
+  16 sheets opened, 49 sentences judged, newcomer findings matching G8 (|0⟩ in b02, the dagger
+  in b03, the surviving direction, the inner product stated without a picture). Drift is still
+  unmeasured in a trial: vq18's author never received a review.
+
+### vq19: the same video on 6ee0a046 (L3, 30 minutes)
+
+- The fresh review now works in the loop: three reviews, each judging all 56-57 working
+  sentences, then one final render, published. Draft first held (15 drafts, 1 final).
+- No measurable gain over vq18: G5 2 steps lost (b02, b07), G8 32 gaps, G9 2 of 3 (vq18: 1, 28,
+  3 of 3; inside judge noise). The reviewer's lists did not shrink (not shown 28, 22, 26;
+  newcomer 72, 76, 66): about 70 items a run is too many to act on, and most newcomer items
+  (qubit, ket, basis, adjoint, unitary) are plan decisions the render loop cannot fix.
+- Next: rank the review to the few blocking items, and send newcomer terms back to the plan
+  (`concepts`), where the narration-only check (L2) can judge them before any render.
+
+### vq20: the three-lecture series on 1b55bb7e (L3, 63 minutes), then two runtime fixes
+
+- Series, scored in order: qubits G5 3, G8 21, G9 5 of 5; gates G5 3, G8 31, G9 4 of 4;
+  measurements G5 3, G8 20, G9 3 of 3 (vq17: 4/31/4 of 5, 5/28/4 of 4, 0/22/3 of 3, 80 min).
+  Same teaching outcome within judge noise, 21% faster; every fresh review read its packet.
+- Looking at the frames found what no judge named: a beat that ended by fading its working
+  played its hold (the time left for reading) on an emptied screen, in 17 of 43 holds (125 of
+  311 s). The runtime now runs closing fades at the end of the hold; re-rendering the same
+  scenes: 0 of 43. Formulas also lost their shape: `| alpha |^(2)` set 40% wider than
+  `abs(alpha)^(2)`, kets written with `angle.r` escaped the Dirac normalizer, `T|1⟩` became the
+  unknown variable `Tlr`, and a bracket could span "=". Replayed over 1858 lab formulas: 131
+  set differently, 58 that failed to compile now compile, none newly fails.
+- Left: the gates video's matrix exponential (two sentences for an infinite series; the course
+  has no lesson on series) and a stray φ label in the qubits video.
+
+### User viewing of vq20 and an independent Opus 5.5 review (8 December 2026)
+
+- The user found the pause after each concept too long and labels laid over their diagram (½θ
+  on its arrow, |0⟩ and |1⟩ on the sphere). A separate Opus 5.5 reviewer, given only the three
+  videos, measured 340 s of end-of-beat silence (15-25% of each video; 34 of 65 holds 5 s or
+  more, fixed steps up to 10.9 s), found letters that changed meaning between videos (α a
+  weight, then a phase), unlabelled diagram parts, steps past school mathematics and spaced
+  norm bars.
+- Causes and fixes: authors met the reading-time rule with `pause_s` up to 10, so a narrated
+  beat now holds at most 2 s (`pace.hold`, 3 s for a question). Labels were set at computed
+  points, which the lint missed (it caught literal lists only), and the crossing check skipped
+  math labels and an arrow's own line (only its tip was a leaf). Now `self.tag(item, at=...)`
+  places a label beside its point when played, avoiding lines drawn in the same play; the lint
+  refuses legends, labels and short math set at a chosen point, also through a variable; the
+  crossing check covers short math labels and samples lines every 0.04 units. A letter keeps
+  its meaning across a course's earlier concept videos (`symbols.series`). Spaced norm bars
+  become norm().
+- Re-rendering the vq20 qubits scene rewritten with tag: ½θ, α and β clear of the triangle;
+  |0⟩ and |1⟩ on the sphere now reported. Replay: 67 holds and 88 placements in vq17-vq20
+  would now be refused before rendering. Left to content: series depth in the gates video and
+  diagrams without axis or box labels.
+
+### Loop round 1 (vq21): one qubits video on 3690aad1 (31 minutes)
+
+- G5 1 step lost (b07), G8 19 gaps (13 of them "late" terms in the overview), G9 5 of 5
+  (vq20's qubits video: 3, 21, 5 of 5). End-of-beat silence 18 s in all (vq20: about 60 s);
+  28 tag() and 13 place() calls; no layout or teaching issue reported; four fresh reviews on
+  drafts, one final render.
+- Independent Opus 5.5 review: silence 10% of the runtime, only the question hold over 2 s;
+  overlaps down to near-touches. Left: notation before explanation (complex numbers, i, the
+  conjugate bar, ≃, e^{iγ} in two sentences), labels set away from what they name (about 9),
+  five sentences naming what the screen does not show, key results set as small grey notes.
+  Its advice to hold questions 5-8 s and derivation steps 2-3 s was not taken: the user asked
+  for short holds and a viewer can pause.
+- Round 2 changes: complex numbers, real and imaginary parts, the conjugate and "equal up to
+  a phase" are concepts to declare (replay: fire on vq18, vq20 and vq21 where the review found
+  them); a board note that states a result is set in ink at 46 pt; the fresh review counts
+  labels set away from what they name.
+
+### Loop round 2 (vq22): one qubits video on 55a2155d (41 minutes)
+
+- G5 1 (b07), G8 20, G9 5 of 5; silence 15 s; one final render; no layout issue reported.
+- Why notation stayed untaught: the author filed other concepts under a concept's `said`
+  forms ("bra" and "conjugate" under inner product, "basis" and "amplitude" under ket,
+  "phase factor" under relative phase), which declared them without teaching. Replay found
+  the same in vq20 ("power series", "Taylor series", "factorial" under matrix exponential;
+  "eigenvector", "eigenspace" under eigenvalue), where the gates video lost every viewer.
+  `said` now holds spellings of the term only (`concepts.alias`), and only a concept's term
+  covers notation a formula shows.
+- Independent Opus review: θ and φ arcs, segments and poles unlabelled (6), labels away from
+  what they name (8), skipped steps (4). An angle mark with no name within 1 unit of its middle
+  is now reported (`layout.unlabelled_angle`); tag(label, at=arc) sets it there.
+
+### Loop round 3 (vq23): one qubits video on 97c63720 (36 minutes)
+
+- G5 3 (skipped lines at b03 and b06; the θ arc left behind when the arrow turns at b11),
+  G8 17, G9 5 of 5; silence 12 s; one final render; no layout issue reported. Concepts now
+  declared one by one (complex number, imaginary unit, complex exponential, bra); 36 tag()
+  calls, 2 place() calls.
+- Independent Opus review: no overlaps, crowding in 4 places, silence fine. Left: a formula
+  error (α = cos(θ/2) where |α| is meant), labels away from what they name (8, as in rounds 1
+  and 2: legends at the screen edge, a tag anchored at the wrong corner), five sentences the
+  screen does not show, e^{iγ} recalled in one line, a recap that adds a new idea.
+- Across rounds 1-3 the harness classes closed (overlaps, long holds, untaught notation by
+  alias, unlabelled arcs) while G5 (1, 1, 3) and G8 (19, 20, 17) stayed within judge noise.
+  What remains is the author's judgement inside the rules: where a label is anchored, which
+  step is written out, how deep a recall goes. Not yet the standard for the three-video run.
+
+### Loop round 4 changes (on top of f935e089)
+
+- A legend without `near` is placed, when played, beside the shown items whose text uses its
+  symbols (legends had sat in a free corner up to 500 px away); one played before any of its
+  symbols is on screen is reported (`layout.legend_early`). A legend the author moved stays.
+- `publish` requires the teaching review's `## Pause test` to answer, by id, each sentence the
+  latest fresh review of the run (or its same-content draft) found not shown.
+- Not built: comparing each formula with its source. The round-3 error (α = cos(θ/2)) copies
+  the source's formula but drops its condition ("real amplitudes"); a text comparison would
+  pass it, so it stays with the teaching review.
+
+### Loop round 4 (vq24): one qubits video on 1d73c106 (40 minutes)
+
+- G5 3, G8 23, G9 5 of 5; 11 minutes (rounds 1-3: about 9); silence 14 s; one final render.
+  Answering unshown sentences changed the author's work: fresh reviews went 39, 27, 19 not
+  shown, and the board showed 35 steps (round 3: 13).
+- Independent Opus review, verdict "no, one focused revision pass": the same dropped
+  condition as round 3 (α = cos(θ/2) for the lengths), e^{iγ} in one sentence and ≃ never
+  named, labels away from what they name (10), overlaps (5, round 3 had none), sentences not
+  shown (7). Good: one worked example carried through, correct arithmetic, a useful recap.
+- Four rounds: every class the harness could rule out closed and stayed closed, while the
+  judges stayed flat (G5 1, 1, 3, 3; G8 19, 20, 17, 23) and each review found the same kinds
+  of author judgement left. More rules of this kind move the author's effort around rather than
+  converge. Next levers to test: one revision pass driven by a ranked independent review, and
+  a stronger author model or effort on the same scenario.
+
+### Decision (8 December 2026)
+
+Rounds 2-4 did not beat round 1 (vq21) on any measure. The checks that close loopholes the
+reviews found stay (`concepts.alias`, unlabelled angles, legends beside their symbols). The
+round-4 rule that `publish` needs an answer for every unshown sentence is removed: it made
+the video two minutes longer with no gain a viewer would see. The loop stops here.

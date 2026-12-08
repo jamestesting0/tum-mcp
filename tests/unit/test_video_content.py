@@ -19,6 +19,7 @@ from tum_mcp.course.media.video_content import (
     compose_timing,
     locator_fingerprint,
     semantic_hash,
+    source_key,
     voice_tag,
 )
 
@@ -284,3 +285,131 @@ def test_lesson_cannot_skip_orientation_knowledge_points_and_closure(
     board = Storyboard.model_validate(value)
     rules = {error.split()[0].rstrip(":") for error in check_storyboard(board, content).errors}
     assert {"lesson.overview", "lesson.point", "lesson.closure"} <= rules
+
+
+def test_a_long_unit_becomes_a_numbered_series_that_keeps_its_stems(
+    content: StudyContent,
+) -> None:
+    # A lab video covered 3 minutes of a lecture and left the rest to the page; a series
+    # gives the rest its own short videos, numbered right after the first part.
+    selections = (
+        Selection(unit="bfs", decision="video", reason="Two mechanisms.", parts=3),
+        Selection(unit="graphs", decision="video", reason="Structure."),
+    )
+    first = allocate(None, selections, content, frozenset())
+    series = [item for item in first if item.unit == "bfs"]
+    assert [item.part for item in series] == [1, 2, 3]
+    assert [source_key(item) for item in series] == ["study/bfs", "study/bfs#2", "study/bfs#3"]
+    assert len({item.stem for item in first}) == len(first)
+    assert series[1].stem and "part-2" in series[1].stem
+    plan = VideoPlan(course_key=content.course_key, content_sha256="0" * 64, videos=first)
+    shorter = allocate(
+        plan, (Selection(unit="bfs", decision="video", reason="One less.", parts=2),), content
+    )
+    kept = {source_key(item): item.stem for item in shorter if item.unit == "bfs"}
+    assert kept == {source_key(i): i.stem for i in series[:2]}
+
+
+def test_a_part_left_out_of_one_video_is_taught_by_another_part(content: StudyContent) -> None:
+    from tum_mcp.course.media.video_content import Storyboard, series_errors
+
+    board = storyboard(content, rules=2)
+    board["left_to_page"] = [
+        item | {"reason": "table: read on the page"} for item in board["left_to_page"]
+    ]
+    left = next(i for i in board["left_to_page"] if i["locator"]["kind"] == "block")
+    left["reason"] = "scope: belongs to another mechanism of this lecture"
+    errors, _ = series_errors(Storyboard.model_validate(board), 1, {})
+    assert errors and errors[0].startswith("series.left")
+    left["reason"] = "table: the comparison is read row by row"
+    assert series_errors(Storyboard.model_validate(board), 1, {}) == ([], [])
+    left["part"] = 2
+    errors, notes = series_errors(Storyboard.model_validate(board), 2, {2: None})
+    assert not errors and notes[0].startswith("series.pending")
+    second = Storyboard.model_validate(board | {"part": 2})  # presents none of it
+    errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: second})
+    assert errors[0].startswith("series.uncovered")
+    errors, _ = series_errors(Storyboard.model_validate(board), 1, {})
+    assert errors[0].startswith("series.part")  # no part 2 in a one-video plan
+
+
+def test_a_derivation_in_a_presented_section_is_not_sent_to_the_page(
+    content: StudyContent,
+) -> None:
+    # A lab video walked through a section's procedure and left the derivation that works
+    # it to the page; the state changes it skipped were the steps viewers lost.
+    from tum_mcp.course.content.study import DerivationBlock
+    from tum_mcp.course.media.video_content import series_errors
+
+    unit = next(item for item in content.units if item.key == "bfs")
+    working = DerivationBlock.model_validate(
+        {"kind": "derivation", "sources": list(unit.blocks[0].sources),
+         "groups": [{"lines": [{"latex": "d(v) = d(u) + 1", "reason": "One edge further."}]}]}
+    )  # fmt: skip
+    unit = unit.model_copy(update={"blocks": (unit.blocks[0], working, *unit.blocks[1:])})
+    board = storyboard(content, rules=2)
+    board["chapters"][0]["beats"][0]["locators"].append(
+        {"kind": "block", "ref": "blocks[0]", "fingerprint": "0" * 64}
+    )
+    board["left_to_page"] = [
+        {"locator": {"kind": "block", "ref": "blocks[1]", "fingerprint": "0" * 64},
+         "reason": "proof: read the derivation at your own pace."}
+    ]  # fmt: skip
+    errors, _ = series_errors(Storyboard.model_validate(board), 1, {}, unit)
+    assert [e.split(" ", 1)[0] for e in errors] == ["series.derivation"]
+    board["chapters"][0]["beats"][0]["locators"].pop()
+    assert series_errors(Storyboard.model_validate(board), 1, {}, unit) == ([], [])
+
+
+def test_the_outline_links_a_recalled_concept_to_the_lesson_that_first_uses_it(
+    content: StudyContent,
+) -> None:
+    # Lab authors left 50 recalled concepts without the lesson that teaches them; the outline
+    # now seeds it: a course definition's unit, else the earliest earlier lesson using the term.
+    from tum_mcp.course.media.outline import _concepts
+
+    probability = next(unit for unit in content.units if unit.key == "probability")
+    later = probability.model_copy(update={"key": "bayes-later"})
+    study = content.model_copy(update={"units": (*content.units, later)})
+    seeds = {seed["term"]: seed for seed in _concepts(later, study, "bayes-later")}
+    assert seeds["posterior"]["kind"] == "recall" and seeds["posterior"]["unit"] == "probability"
+    first = {seed["term"]: seed for seed in _concepts(probability, study, "probability")}
+    assert first["posterior"]["kind"] == "new" and "unit" not in first["posterior"]
+
+
+def test_a_lesson_video_longer_than_twelve_minutes_becomes_a_series(
+    content: StudyContent,
+) -> None:
+    from tum_mcp.course.media.video_content import Storyboard, series_errors
+
+    board = storyboard(content, rules=2)
+    board["left_to_page"] = [item | {"part": 2} for item in board["left_to_page"]]
+    beats = board["chapters"][0]["beats"]
+    long_beat = {"key": "b02", "kind": "mechanism", "point": "Queue order",
+                 "narration": ["The queue holds the frontier in the order it was found."] * 12,
+                 "intent": "Trace the queue.", "locators": beats[0]["locators"]}  # fmt: skip
+    board["chapters"][0]["beats"] = (
+        [beats[0]]
+        + [long_beat | {"key": f"b{i:02d}", "intent": f"Trace step {i}."} for i in range(2, 22)]
+        + [beats[-1] | {"key": "b22"}]
+    )
+    errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: None})
+    assert any(e.startswith("series.length") for e in errors)
+
+
+def test_a_video_with_more_than_six_new_concepts_becomes_a_series(
+    content: StudyContent,
+) -> None:
+    from tum_mcp.course.media.video_content import Storyboard, series_errors
+
+    board = storyboard(content, rules=2)
+    board["left_to_page"] = [item | {"part": 2} for item in board["left_to_page"]]
+    board["concepts"] = [
+        {"term": f"idea {i}", "meaning": "A new idea", "kind": "new", "beat": "b01"}
+        for i in range(7)
+    ]
+    errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: None})
+    assert any(e.startswith("series.load") for e in errors)
+    board["concepts"] = board["concepts"][:6]
+    errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: None})
+    assert not any(e.startswith("series.load") for e in errors)

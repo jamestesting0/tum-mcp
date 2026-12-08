@@ -65,7 +65,11 @@ def _render_request(
     arguments = job["arguments"]
     cwd = Path(job["cwd"]).resolve()
     command = arguments[:2]
-    if offline and command not in (["study", "visuals"], ["review", "run-checker"]):
+    if offline and command not in (
+        ["study", "visuals"],
+        ["review", "run-checker"],
+        ["video-notes", "fresh-review"],
+    ):
         raise LabError("The offline broker only runs local browser checks and fresh checkers.")
     if not cwd.is_relative_to(workspace) or command not in (
         ["study", "visuals"],
@@ -73,6 +77,7 @@ def _render_request(
         ["lecture", "prepare"],
         ["audio-notes", "listen"],
         ["video-notes", "listen"],
+        ["video-notes", "fresh-review"],
     ):
         raise LabError(
             "The broker only runs study visuals, review run-checker, lecture prepare and "
@@ -122,6 +127,16 @@ def _render_request(
     # with the trial's own host and model, so a trial cannot run anything else on the host.
     if checker is None:
         raise LabError("This trial has no fresh checker.")
+    if command == ["video-notes", "fresh-review"]:
+        # A video's fresh review names its stem and one rendered run, nothing else.
+        if (
+            len(arguments) != 6
+            or not STEM.fullmatch(arguments[3])
+            or arguments[4] != "--run"
+            or re.fullmatch(r"r-[a-f0-9]{8}", arguments[5]) is None
+        ):
+            raise LabError("A fresh video review names its project, one stem and --run RUN.")
+        return [*arguments, "--command", shlex.join(checker)], cwd
     chosen: list[str] = []
     batch = False
     for option in options:
@@ -198,7 +213,11 @@ def render_broker(
         started = datetime.now(UTC).isoformat()
         try:
             observed, log = checker, request
-            is_checker = bool(checker and job["arguments"][:2] == ["review", "run-checker"])
+            is_checker = bool(
+                checker
+                and job["arguments"][:2]
+                in (["review", "run-checker"], ["video-notes", "fresh-review"])
+            )
             if is_checker and checker:
                 kind = "plan_check" if "--plans" in job["arguments"] else "review_packet"
                 log = request.with_name(request.name.replace(".request.json", ".sessions.jsonl"))

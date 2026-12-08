@@ -39,7 +39,17 @@ the reason the page serves it better.
 2. **Strategy:** explain why this method fits the givens and requested quantity.
 3. **Work:** show meaningful transformations, live state and reasons in order.
    Retain earlier results when reused. Group only routine arithmetic, not the
-   inference the exercise tests.
+   inference the exercise tests. That inference gets most of the part's time: show it
+   on a `self.board()`, one operation per sentence, with the entries or terms it uses
+   named and coloured. Every worked line of the prepared step appears on screen with its
+   LaTeX as `source_latex`, and so does each computation a line's reason states
+   (\(i \cdot (-i) = 1\)), usually as the `why` math of its board step (`working.inline`);
+   where the prepared working itself skips a step, report the gap
+   to prepare-exercises rather than inventing it. Work one decisive instance fully (one
+   cofactor, one product entry), then ask the viewer for the analogous next one before
+   showing it: the asking work beat sets `"predict": true` with a 1-3 s hold, and the
+   next work beat shows it. Every walkthrough has at least one such moment
+   (`predict.missing`); give each part with two or more work steps one.
 4. **Verify:** independently check domain, signs, units, substitution, residual,
    boundary conditions or the logical claim as applicable.
 5. **Answer:** emphasize the requested result after its explanation and check.

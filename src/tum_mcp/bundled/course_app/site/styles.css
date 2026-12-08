@@ -340,6 +340,9 @@ html[data-audio-dock] .page-layout { padding-bottom: 96px; }
   .player-time { padding: 0 var(--s1); }
 }
 .video-links { margin-top: var(--s2); }
+.video-ideas { margin-bottom: var(--s3); }
+.video-ideas-list { margin: var(--s2) 0 0; padding-left: var(--s5); }
+.video-ideas-list li { margin-bottom: var(--s1); }
 .section-heading { display: flex; align-items: flex-start; gap: var(--s2); margin-bottom: var(--space-heading); }
 .section-heading > :is(h2, h3, h4, h5, h6) { flex: 1; min-width: 0; padding-block: var(--s1); }
 /* Section levels step down in size: a subsection reads as part of the section above it. */

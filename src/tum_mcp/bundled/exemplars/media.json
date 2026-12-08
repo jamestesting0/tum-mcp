@@ -9,7 +9,7 @@
       ],
       "on_screen": [
         {"key": "queue", "kind": "label", "text": "Queue: A, B, C"},
-        {"key": "layer-rule", "kind": "math", "typst": "d(v) = d(u) + 1", "source_latex": "d(v) = d(u) + 1"}
+        {"key": "layer-rule", "kind": "math", "typst": "d(v) = d(u) + 1", "source_latex": "d(v) = d(u) + 1", "cue": 1}
       ],
       "locators": [
         {"kind": "block", "ref": "blocks[2]", "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"}
@@ -23,7 +23,7 @@
         "Relax the edge from A to C: two plus three is five, which beats the current seven."
       ],
       "on_screen": [
-        {"key": "relax-c", "kind": "math", "typst": "d(C) = min(7, 2 + 3) = 5", "source_latex": "d(C) = \\min(7, 2 + 3) = 5"}
+        {"key": "relax-c", "kind": "math", "typst": "d(C) = min(7, 2 + 3) = 5", "source_latex": "d(C) = \\min(7, 2 + 3) = 5", "cue": 1}
       ],
       "locators": [
         {"kind": "step", "ref": "relax-c", "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"}
@@ -37,20 +37,35 @@
         "Step two: take the frontier node with the smallest path cost, not the one found first."
       ],
       "on_screen": [
-        {"key": "pick-cheapest", "kind": "math", "typst": "n = arg min_(m in F) g(m)", "source_latex": "n = \\arg\\min_{m \\in F} g(m)"}
+        {"key": "pick-cheapest", "kind": "math", "typst": "n = arg min_(m in F) g(m)", "source_latex": "n = \\arg\\min_{m \\in F} g(m)", "cue": 1}
       ],
       "locators": [
         {"kind": "workflow", "ref": "workflow[1]", "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"}
       ],
       "intent": "Highlight the cheapest entry of the frontier table as the rule appears."
     },
-    "on-screen": {"key": "relax-c", "kind": "math", "typst": "d(C) = min(7, 2 + 3) = 5", "source_latex": "d(C) = \\min(7, 2 + 3) = 5"},
+    "on-screen": {"key": "relax-c", "kind": "math", "typst": "d(C) = min(7, 2 + 3) = 5", "source_latex": "d(C) = \\min(7, 2 + 3) = 5", "cue": 1},
     "left-to-page": {
       "locator": {"kind": "block", "ref": "blocks[5]", "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"},
-      "reason": "A twelve-row comparison table is read, not watched."
+      "reason": "table: a twelve-row comparison table is read, not watched."
+    },
+    "left-to-series": {
+      "locator": {"kind": "block", "ref": "blocks[7]", "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"},
+      "reason": "Its own mechanism, taught in the next video of the series.",
+      "part": 2
+    },
+    "concept": {
+      "term": "eigenvalue",
+      "meaning": "How much a matrix stretches a direction it leaves on its own line",
+      "kind": "new",
+      "beat": "b04",
+      "said": ["eigenvalues"]
     },
     "selection": {
-      "units": [{"unit": "bfs", "decision": "video", "reason": "The traversal is a moving process."}],
+      "units": [
+        {"unit": "bfs", "decision": "video", "reason": "The traversal is a moving process."},
+        {"unit": "measurements", "decision": "video", "reason": "Two mechanisms: measuring in a basis, then projective measurement.", "parts": 2}
+      ],
       "exercises": [
         {"exercise": {"set": "sheet-1", "exercise": "dijkstra"}, "decision": "video", "reason": "A worked method with a decision at every step."}
       ],

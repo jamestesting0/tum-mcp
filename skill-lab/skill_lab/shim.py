@@ -53,6 +53,7 @@ BROKERED = (
     ["lecture", "prepare"],
     ["audio-notes", "listen"],
     ["video-notes", "listen"],
+    ["video-notes", "fresh-review"],
 )
 WAIT_SECONDS = 2400
 

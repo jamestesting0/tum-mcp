@@ -1,9 +1,10 @@
 """Static checks for agent-written chapter scenes. A guard against mistakes, not a sandbox."""
 
 import ast
+import re
 from dataclasses import dataclass
 
-from tum_mcp.course.media.video_content import ExerciseStoryboard, Storyboard
+from tum_mcp.course.media.video_content import ExerciseStoryboard, PatternStoryboard, Storyboard
 
 ALLOWED_IMPORTS = {"manim", "numpy", "math", "vnotes"}
 FORBIDDEN_NAMES = {
@@ -105,11 +106,31 @@ class LintReport:
         return not self.errors
 
 
+DIRECTIONS = {"UP", "DOWN", "LEFT", "RIGHT", "ORIGIN", "UL", "UR", "DL", "DR", "IN", "OUT"}
+
+
+def _symbol_label(typst: str) -> bool:
+    """Short math with no relation, such as θ, |0⟩, ½θ or 4/6, names part of a drawing. The
+    runtime's crossing check uses the same rule (vnotes NotesScene._symbol_label)."""
+    return len(re.sub(r"\s+", "", typst)) <= 12 and not re.search(r"=|<|>|\u2264|\u2265", typst)
+
+
+def _a_point(node: ast.AST) -> bool:
+    """A coordinate rather than a mobject: [x, y, 0], RIGHT * 3, origin + UP * 0.5."""
+    if isinstance(node, ast.List | ast.Tuple | ast.BinOp | ast.UnaryOp):
+        return True
+    return isinstance(node, ast.Name) and node.id in DIRECTIONS
+
+
 def _literal(node: ast.AST) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
-def lint(source: str, storyboard: Storyboard | ExerciseStoryboard) -> LintReport:
+def lint(
+    source: str,
+    storyboard: Storyboard | ExerciseStoryboard | PatternStoryboard,
+    worked: frozenset[str] = frozenset(),
+) -> LintReport:
     errors: list[str] = []
     warnings: list[str] = []
     try:
@@ -117,13 +138,49 @@ def lint(source: str, storyboard: Storyboard | ExerciseStoryboard) -> LintReport
     except SyntaxError as error:
         return LintReport((f"syntax line {error.lineno}: {error.msg}",), ())
     screen = storyboard.screen()
+    symbols = {symbol.name for symbol in storyboard.symbols}
     used: set[str] = set()
     beats_by_chapter = {c.key: [b.key for b in c.beats] for c in storyboard.chapters}
     classes: dict[str, list[str]] = {}
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    # Names bound to text helpers, so `legend = self.legend(...)` then `legend.move_to(...)` is
+    # read like the chained call (the lab author who set ½θ on its arrow wrote both forms).
+    made: dict[str, tuple[str, str | None]] = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+            and isinstance(node.value.func.value, ast.Name)
+            and node.value.func.value.id == "self"
+            and node.value.func.attr in {"legend", "label", "number", "math"}
+        ):
+            key = _literal(node.value.args[0]) if node.value.args else None
+            made[node.targets[0].id] = (node.value.func.attr, key)
 
     def where(node: ast.AST) -> str:
         return f"line {getattr(node, 'lineno', '?')}"
+
+    def enclosing(node: ast.AST) -> str | None:
+        """The beat key of the `with self.beat(...)` block around a call."""
+        parent = parents.get(node)
+        while parent is not None:
+            if isinstance(parent, ast.With):
+                for item in parent.items:
+                    call = item.context_expr
+                    if (
+                        isinstance(call, ast.Call)
+                        and isinstance(call.func, ast.Attribute)
+                        and isinstance(call.func.value, ast.Name)
+                        and call.func.value.id == "self"
+                        and call.func.attr == "beat"
+                        and call.args
+                    ):
+                        return _literal(call.args[0])
+            parent = parents.get(parent)
+        return None
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -167,31 +224,8 @@ def lint(source: str, storyboard: Storyboard | ExerciseStoryboard) -> LintReport
                     if node.args and isinstance(node.args[0], ast.Constant)
                     else None
                 )
-                parent = parents.get(node)
-                beat = None
-                while parent is not None:
-                    if isinstance(parent, ast.With):
-                        for item in parent.items:
-                            call = item.context_expr
-                            if (
-                                isinstance(call, ast.Call)
-                                and isinstance(call.func, ast.Attribute)
-                                and isinstance(call.func.value, ast.Name)
-                                and call.func.value.id == "self"
-                                and call.func.attr == "beat"
-                                and call.args
-                            ):
-                                beat = next(
-                                    (
-                                        b
-                                        for b in storyboard.beats()
-                                        if b.key == _literal(call.args[0])
-                                    ),
-                                    None,
-                                )
-                        if beat is not None:
-                            break
-                    parent = parents.get(parent)
+                inside = enclosing(node)
+                beat = next((b for b in storyboard.beats() if b.key == inside), None)
                 if beat is None:
                     errors.append(f"cue {where(node)}: self.cue() needs an enclosing beat")
                 elif type(index) is not int or not 1 <= index <= len(beat.narration):
@@ -210,6 +244,75 @@ def lint(source: str, storyboard: Storyboard | ExerciseStoryboard) -> LintReport
                     )
                 else:
                     used.add(key)
+            if is_self and name in {"name", "part", "legend"}:
+                given = node.args[1:] if name in {"name", "part"} else node.args
+                if not given:
+                    errors.append(f"symbol {where(node)}: self.{name}() needs a symbol name")
+                for argument in given[:1] if name in {"name", "part"} else given:
+                    symbol = _literal(argument)
+                    if symbol is None:
+                        errors.append(f"symbol {where(node)}: self.{name}() takes literal names")
+                    elif symbol not in symbols:
+                        errors.append(
+                            f"symbol {where(node)}: '{symbol}' is not in the storyboard's symbols"
+                        )
+            if not is_self and name == "step" and storyboard.rules >= 2:
+                key = _literal(node.args[0]) if node.args else None
+                why = next((_literal(k.value) for k in node.keywords if k.arg == "why"), None)
+                if key is None:
+                    errors.append(f"key {where(node)}: board.step() needs a literal math key")
+                elif key not in screen or screen[key].kind != "math":
+                    errors.append(f"key {where(node)}: board.step('{key}') needs a math item")
+                else:
+                    used.add(key)
+                if any(k.arg == "why" for k in node.keywords):
+                    if (
+                        why is None
+                        or why not in screen
+                        or screen[why].kind not in {"label", "math"}
+                    ):
+                        errors.append(f"key {where(node)}: step(why=...) needs a label or math key")
+                    else:
+                        used.add(why)
+            # Text set at a chosen point lands on whatever is drawn there: a lab author put every
+            # legend at [4.25, -0.83, 0], on the Bloch sphere, and another set ½θ, α and β at
+            # computed points across their own triangle. place and tag find free space.
+            maker, made_key = None, None
+            if (
+                isinstance(owner, ast.Call)
+                and isinstance(owner.func, ast.Attribute)
+                and isinstance(owner.func.value, ast.Name)
+                and owner.func.value.id == "self"
+            ):
+                maker = owner.func.attr
+                made_key = _literal(owner.args[0]) if owner.args else None
+            elif isinstance(owner, ast.Name) and owner.id in made:
+                maker, made_key = made[owner.id]
+            label_math = (
+                maker == "math"
+                and made_key in screen
+                and screen[made_key].kind == "math"
+                and _symbol_label(screen[made_key].typst or "")
+            )
+            if (
+                name in {"move_to", "shift"}
+                and storyboard.rules >= 2
+                and (maker in {"legend", "label", "number"} or label_math)
+                and node.args
+                and _a_point(node.args[0])
+            ):
+                fix = (
+                    "self.tag(item, at=point_or_mobject) to set it beside what it names"
+                    if label_math
+                    else "self.tag(item, at=...) beside what it names, or "
+                    "self.place(item, region=...) for a caption"
+                    if maker == "label"
+                    else "self.place(item, near=target) or self.place(item, region=...)"
+                )
+                errors.append(
+                    f"layout {where(node)}: self.{maker}(...).{name}(...) sets text at a chosen "
+                    f"point, where a drawing's lines may run; use {fix}, which find free space"
+                )
             if is_self and name == "grid":
                 rows = node.args[0] if node.args else None
                 cells = (
@@ -280,6 +383,24 @@ def lint(source: str, storyboard: Storyboard | ExerciseStoryboard) -> LintReport
     extra = sorted(set(classes) - {key.upper() for key in beats_by_chapter})
     if extra:
         errors.append("classes without a storyboard chapter: " + ", ".join(extra))
+    # A worked line is a board step inside the beat that lists it; a layout waiver excuses
+    # layout, never missing working.
+    stepped = {
+        (_literal(call.args[0]), enclosing(call))
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "step"
+        and call.args
+    }
+    owner = {item.key: beat.key for beat in storyboard.beats() for item in beat.on_screen}
+    for key in sorted(worked):
+        if (key, owner.get(key)) not in stepped:
+            errors.append(
+                f"working.board: '{key}' is a worked line of the source; show it with "
+                f"board.step('{key}') inside self.beat('{owner.get(key)}') so the derivation "
+                "stays in order on screen"
+            )
     unused = sorted(set(screen) - used)
     if unused:
         warnings.append("on-screen items never shown: " + ", ".join(unused))

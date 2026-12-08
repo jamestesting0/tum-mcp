@@ -135,6 +135,7 @@ def render(request: dict) -> dict:
         "frames": frames,
         "duration": round(frames / quality["fps"], 4),
         "layout": context.issues,
+        "trace": context.trace,
     }
 
 
@@ -460,19 +461,28 @@ def frames(request: dict) -> dict:
     with av.open(request["file"]) as container:
         stream = container.streams.video[0]
         wanted = sorted(enumerate(times), key=lambda pair: pair[1])
+        if wanted:
+            # Start at the keyframe before the earliest sample instead of decoding the track
+            # from its start for every sheet; the frames shown are the same.
+            container.seek(
+                max(0, int(wanted[0][1] / stream.time_base)), stream=stream, backward=True
+            )
         captured: dict[int, Image.Image] = {}
         position = 0
         previous = None
         for frame in container.decode(stream):
             moment = float(frame.pts * stream.time_base)
             while position < len(wanted) and moment > wanted[position][1] + 1e-6:
-                captured[wanted[position][0]] = previous or frame.to_image()
+                # Converting every decoded frame to RGB cost most of a sheet's time; only
+                # the shown frames are converted.
+                captured[wanted[position][0]] = (frame if previous is None else previous).to_image()
                 position += 1
             if position >= len(wanted):
                 break
-            previous = frame.to_image()
+            previous = frame
+        last = None if previous is None else previous.to_image()
         for index in range(len(times)):
-            image = captured.get(index, previous)
+            image = captured.get(index, last)
             if image is not None:
                 thumbs.append(image)
     width = 480

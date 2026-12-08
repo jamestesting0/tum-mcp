@@ -78,6 +78,39 @@ Every run first checks the campus connection live and refuses to start unless Mo
 Ready; a run whose Moodle session expires midway stops as `campus-session-expired`. Run
 `tum-mcp login` and select Moodle, then repeat the run.
 
+## Right first, then cheap before expensive
+
+A finding from a judge, a review or a user is a class of mistake, not one instance. Fix it at
+the cheapest point that makes it impossible, in this order:
+
+1. **Prevent it by construction.** Make the right thing the default the agent gets without
+   trying: a helper that places, sizes or formats correctly, a normalizer applied before use,
+   an outline that writes the correct field. Examples: Dirac notation rewritten before Typst
+   sets it, legends and symbol names placed in free space by `self.place`, board lines that
+   fade in, `rules` written by the outline. Guidance alone is the weakest prevention.
+2. **Catch it before the expensive step,** with an error that names the fix: storyboard check
+   before narration, scene lint before rendering, a draft render before the final one.
+3. **Catch it after rendering** only when nothing earlier can see it (the render trace, a fresh
+   pause test). This is the most expensive place; each such finding should prompt asking how
+   step 1 or 2 could have caught it.
+
+Test changes on the cheapest level that can show the effect, and promote a change to the next
+level only when it passes there. A full trial is the last check, not the first:
+
+| Level | What runs | Cost | Shows |
+|---|---|---|---|
+| L0 replay | current checks and lint on every stored lab storyboard and scene (`video-replay-lab.py`) | seconds | which rules fire, false positives |
+| L1 re-render | existing scenes through the working runtime (`video-notes render WORKSPACE STEM --draft`) | minutes | renderer and trace changes without an author |
+| L2 plan trial | a trial that stops when its storyboards pass, judged on narration (`video-viewer.py --narration-only`) | 10-20 min | author behaviour, concept and coverage rules |
+| L3 full trial | a scenario to published videos, with G5, G8 and G9 | 30-60 min per video | the teaching outcome |
+
+Judges are noisy, so read them by their spread, not by one run. The same video's newcomer gap
+count (G8) moved by about 8 between runs, more than most changes it was meant to compare, while
+the pause test (G5, steps lost) and practice transfer (G9, solved of asked) held steady. Decide
+on G5 and G9. Use G8 for the terms it names (the fix list) and as a count only when two runs
+differ by more than 8 gaps; for a closer call, take the median of three G8 runs of each side.
+Never compare a G8 count across judge models or prompts.
+
 ## A round
 
 A round judges candidate skills against a **baseline**: runs that already exist, normally the

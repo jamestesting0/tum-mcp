@@ -33,7 +33,14 @@ export function videoPanel(unit) {
 function panel(unit) {
   const entry = videos.videos[unit.key];
   if (!entry) return null;
-  return player(entry, unit, 'Video explainer');
+  if (!entry.series) return player(entry, unit, 'Video explainer');
+  // A long unit is a series of short videos, one mechanism each, played in order.
+  const series = node('div', 'video-series');
+  const total = entry.series.length;
+  for (const part of entry.series) {
+    series.append(player(part, { ...unit, key: `${unit.key}-part-${part.part}` }, `Video explainer, part ${part.part} of ${total}`));
+  }
+  return series;
 }
 
 // An Exam pattern's walkthrough; a changed pattern is reported by the index as sourceStale.
@@ -87,6 +94,8 @@ function player(entry, item, title) {
   if (entry.sourceStale || entry.madeForRevision !== item.revision) {
     section.append(node('p', 'notice', 'This video was made for an earlier version; the text is current.'));
   }
+  const ideas = keyIdeas(entry);
+  if (ideas) section.append(ideas);
   const video = node('video');
   Object.assign(video, { preload: 'none', playsInline: true, poster: entry.poster });
   video.setAttribute('aria-label', `${title || 'Video solution'}: ${entry.title}`);
@@ -101,6 +110,25 @@ function player(entry, item, title) {
   if (!entry.narrated) links.append(' · Synthetic preview without narration');
   section.append(links);
   return section;
+}
+
+// Pre-training: the names and meanings of the concepts the video relies on, read before
+// watching, each linked to where Study teaches it.
+function keyIdeas(entry) {
+  if (!entry.concepts?.length) return null;
+  const details = node('details', 'disclosure video-ideas');
+  details.open = true;
+  const list = node('ul', 'video-ideas-list');
+  for (const idea of entry.concepts) {
+    const item = append(node('li'), node('strong', '', idea.term), ` – ${idea.meaning}`);
+    if (idea.unit) {
+      const link = node('a', 'term-more', idea.kind === 'recall' ? 'Recall in Study' : 'Read in Study');
+      link.href = `#${idea.unit}/content${idea.block ? `/${idea.block}` : ''}`;
+      item.append(' ', link);
+    }
+    list.append(item);
+  }
+  return append(details, node('summary', '', 'Key ideas before you watch'), list);
 }
 
 const rates = [1, 1.25, 1.5, 1.75, 2, 0.75], prefsKey = 'study-space:player';

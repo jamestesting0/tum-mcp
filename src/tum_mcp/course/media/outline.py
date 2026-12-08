@@ -3,6 +3,7 @@ part of their source item. The author writes the words, the pictures and the sce
 text still to write starts with the placeholder, and the checks refuse it until it is replaced."""
 
 import json
+import re
 from itertools import islice
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from pydantic import JsonValue
 
 from tum_mcp.course.content.exam import Pattern
 from tum_mcp.course.content.exercises import Exercise
-from tum_mcp.course.content.study import Unit
+from tum_mcp.course.content.study import StudyContent, Unit
 from tum_mcp.course.media.sources import Item, find, part_fingerprint, required_parts, teaching_hash
 from tum_mcp.course.media.speech import PLACEHOLDER, unwritten
 from tum_mcp.errors import CampusError, Code
@@ -56,13 +57,174 @@ def _chapters(groups: list[tuple[str, list[Json], Json]]) -> list[Json]:
     ]
 
 
-def _unit(unit: Unit, beat: _Beats) -> Json:
-    sections: list[list[int]] = []
-    for index, block in enumerate(unit.blocks):
-        if not sections or (getattr(block, "title", None) and len(sections) < 10):
-            sections.append([index])
+GREEK = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε",
+    "zeta": "ζ", "eta": "η", "theta": "θ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ",
+    "nu": "ν", "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "upsilon": "υ",
+    "phi": "φ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ",
+    "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ",
+    "Omega": "Ω",
+}  # fmt: skip
+ACCENTS = {"vec": "arrow", "hat": "hat", "bar": "overline", "tilde": "tilde"}
+_GREEK = r"\\(" + "|".join(sorted(GREEK, key=len, reverse=True)) + r")(?![A-Za-z])"
+
+
+def _typst(latex: str) -> str | None:
+    """A Typst spelling for a simple LaTeX symbol (a letter, a Greek letter, an accent, a
+    subscript or a dagger), or None when it needs an author."""
+    text = latex.strip().removeprefix("\\(").removesuffix("\\)").strip()
+    if "," in text or " " in text.strip("\\ "):
+        text = text if re.fullmatch(r"\\[a-z]+\s+[A-Za-z]", text) else ""
+    for name, typst in ACCENTS.items():
+        text = re.sub(r"\\" + name + r"\s*\{(\\?[A-Za-z]+)\}", typst + r"(\1)", text)
+        text = re.sub(r"\\" + name + r"\s*(\\[A-Za-z]+|[A-Za-z])", typst + r"(\1)", text)
+    text = re.sub(_GREEK, lambda m: m[1].removeprefix("var"), text)
+    text = re.sub(r"\^\{?\\dagger\}?", "^dagger", text)
+    text = re.sub(r"_\{([^{}]+)\}", r"_(\1)", text)
+    if not text or any(c in text for c in "\\{} ,") or len(text) > 40:
+        return None
+    return text
+
+
+def _plain(meaning: str) -> str | None:
+    """A meaning with its inline LaTeX turned into plain text, or None when that is unsafe."""
+
+    def words(match: re.Match[str]) -> str:
+        math = match[1]
+        math = re.sub(r"\\vec\s*\{?([A-Za-z])\}?", "\\1\u20d7", math)
+        math = re.sub(_GREEK, lambda m: GREEK[m[1]], math)
+        for latex, text in (
+            (r"\times", "×"), (r"\cdot", "·"), (r"\dagger", "†"), (r"\to", "→"),
+            (r"\lvert", "|"), (r"\rangle", "⟩"), (r"\langle", "⟨"), (r"\rvert", "|"),
+            (r"\ne", "≠"), (r"\le", "≤"), (r"\ge", "≥"), (r"\,", " "), (r"\in", "∈"),
+        ):  # fmt: skip
+            math = math.replace(latex, text)
+        return re.sub(r"[{}]", "", math)
+
+    plain = re.sub(r"\\\((.+?)\\\)", words, meaning)
+    if "\\" in plain or len(plain) > 150:
+        return None
+    return plain
+
+
+def _name(spelling: str) -> str:
+    name = re.sub(r"[A-Z]", lambda m: m[0].lower() + "_cap", spelling)
+    name = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:28] or "symbol"
+    return name if name[0].isalpha() else f"s_{name}"[:31]
+
+
+def _symbols(data: object) -> list[Json]:
+    """Seed the storyboard's symbol table from every symbol meaning the source declares."""
+    found: list[tuple[str, str]] = []
+
+    def visit(value: object) -> None:
+        if isinstance(value, dict):
+            for item in value.get("symbols") or ():
+                if isinstance(item, dict) and "symbol" in item and "meaning" in item:
+                    latex = str(item["symbol"])
+                    pieces = latex.split(",") if not latex.strip().startswith("(") else [latex]
+                    found.extend((piece.strip(), str(item["meaning"])) for piece in pieces)
+            for item in value.values():
+                visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+
+    visit(data)
+    symbols: list[Json] = []
+    names: set[str] = set()
+    seen: set[str] = set()
+    for latex, meaning in found:
+        if latex in seen:
+            continue
+        seen.add(latex)
+        typst = _typst(latex)
+        base = name = _name(typst or latex)
+        suffix = 2
+        while name in names:  # a counter, so a taken suffix (a_2) is never generated again
+            name = f"{base[:27]}_{suffix}"
+            suffix += 1
+        names.add(name)
+        plain = _plain(meaning)
+        symbols.append(
+            {
+                "name": name,
+                "typst": typst or f"{PLACEHOLDER} Typst for {latex}"[:40],
+                "meaning": plain or f"{PLACEHOLDER} in plain words: {meaning}"[:150],
+            }
+        )
+        if len(symbols) == 40:
+            break
+    return symbols
+
+
+def _concepts(item: Item, study: StudyContent | None, unit: str | None = None) -> list[Json]:
+    """Seed the concepts the source relies on: terms this unit defines start as new; terms
+    earlier lessons define and common mathematical vocabulary the source uses start as
+    recall. The author writes each meaning, keeps or changes its kind, gives its beat and
+    removes the ones the narration will not say."""
+    from tum_mcp.course.media.video_concepts import LEXICON, pattern
+
+    text = json.dumps(item.model_dump(mode="json"), ensure_ascii=False)
+    units = [u.key for u in study.units] if study else []
+    before = set(units[: units.index(unit)]) if unit in units else set(units)
+    found: list[Json] = []
+    seen: set[str] = set()
+    definitions = study.definitions() if study else {}
+    for term, info in definitions.items():
+        if info["unit"] == unit:
+            kind = "new"
+        elif info["unit"] in before and pattern(term).search(text):
+            kind = "recall"
         else:
-            sections[-1].append(index)
+            continue
+        seen.add(term.casefold())
+        entry: Json = {
+            "term": term[:150],
+            "kind": kind,
+            "meaning": f"{PLACEHOLDER} in plain words: {info['statement']}"[:150],
+        }
+        if kind == "recall":
+            entry["unit"] = str(info["unit"])
+        found.append(entry)
+    # The earliest earlier lesson that uses a common term is the unit a recall links to, so the
+    # author does not look it up; a term no earlier lesson uses starts as new.
+    earlier = [
+        (u.key, json.dumps(u.model_dump(mode="json"), ensure_ascii=False))
+        for u in (study.units if study else ())
+        if u.key in before
+    ]
+    for word in LEXICON:
+        term = word.replace("-", " ")
+        if any(pattern(term).search(s) or pattern(s).search(term) for s in seen):
+            continue
+        if pattern(term).search(text):
+            seen.add(term.casefold())
+            first = next((key for key, body in earlier if pattern(term).search(body)), None)
+            entry = {
+                "term": term,
+                "kind": "recall" if first else "new",
+                "meaning": f"{PLACEHOLDER} {'recall' if first else 'new'}? in plain words",
+            }
+            if first:
+                entry["unit"] = first
+            found.append(entry)
+    return found[:40]
+
+
+def sections(unit: Unit) -> list[list[int]]:
+    """The unit's block indexes grouped into sections, each starting at a titled block."""
+    found: list[list[int]] = []
+    for index, block in enumerate(unit.blocks):
+        if not found or (getattr(block, "title", None) and len(found) < 10):
+            found.append([index])
+        else:
+            found[-1].append(index)
+    return found
+
+
+def _unit(unit: Unit, beat: _Beats) -> Json:
+    sections_ = sections(unit)
     point = f"{PLACEHOLDER} name the knowledge point"
     overview = [_locator(unit, "summary", "summary")] + [
         _locator(unit, "objective", objective.key) for objective in unit.objectives
@@ -77,19 +239,53 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
             {},
         )
     ]
-    for section in sections:
+    # A section with a derivation gets one mechanism beat, not one beat per block: a beat per
+    # formula block made a survey that names every formula and teaches none. Its other blocks
+    # start on the page; move one into a beat only when the mechanism needs it. A section
+    # without a derivation keeps a beat per block: merged, a beat said more than its picture
+    # showed (lab round vq4, FAI control: 3 lost steps against 0 with a beat per block).
+    left: list[Json] = []
+    for section in sections_:
         first = unit.blocks[section[0]]
         title = getattr(first, "title", None) or f"{PLACEHOLDER} chapter title"
+        if not any(unit.blocks[i].kind == "derivation" for i in section):
+            beats = [
+                beat(
+                    "instance"
+                    if unit.blocks[i].kind in {"example", "walkthrough"}
+                    else "mechanism",
+                    [_locator(unit, "block", f"blocks[{i}]")],
+                    f"what blocks[{i}] teaches",
+                    point=point,
+                )
+                for i in section
+            ]
+            groups.append((str(title)[:150], beats, {}))
+            continue
+        lead = next(
+            i for i in section if unit.blocks[i].kind in {"derivation", "example", "walkthrough"}
+        )
         beats = [
             beat(
-                "instance" if unit.blocks[i].kind in {"example", "walkthrough"} else "mechanism",
-                [_locator(unit, "block", f"blocks[{i}]")],
-                f"what blocks[{i}] teaches",
+                "instance" if unit.blocks[lead].kind in {"example", "walkthrough"} else "mechanism",
+                [_locator(unit, "block", f"blocks[{lead}]")],
+                f"how blocks[{lead}] works, shown step by step",
                 point=point,
             )
-            for i in section
         ]
         groups.append((str(title)[:150], beats, {}))
+        for i in section:
+            if i == lead:
+                continue
+            block = unit.blocks[i]
+            name = getattr(block, "title", None) or getattr(block, "term", None) or block.kind
+            left.append(
+                {
+                    "locator": _locator(unit, "block", f"blocks[{i}]"),
+                    "reason": f"{PLACEHOLDER} {block.kind} '{str(name)[:60]}': teach it in a beat "
+                    "or give the `part` of the series that teaches it",
+                }
+            )
     groups.append(
         ("Recap", [beat("recap", [_locator(unit, "summary", "summary")], "the taught results")], {})
     )
@@ -97,7 +293,9 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
         "unit": unit.key,
         "unit_hash": teaching_hash(unit),
         "objectives": [objective.key for objective in unit.objectives],
+        "symbols": _symbols(unit.model_dump(mode="json")),
         "chapters": _chapters(groups),
+        "left_to_page": left,
     }
 
 
@@ -137,6 +335,7 @@ def _exercise(exercise: Exercise, group: str, beat: _Beats) -> Json:
     return {
         "exercise": {"set": group, "exercise": exercise.key},
         "exercise_hash": teaching_hash(exercise),
+        "symbols": _symbols(exercise.model_dump(mode="json")),
         "answers": [_locator(exercise, "answer", f"answers[{i}]") for i in range(len(answers))],
         "chapters": _chapters(groups),
     }
@@ -219,13 +418,14 @@ def _pattern(pattern: Pattern, beat: _Beats) -> Json:
     return {
         "pattern": pattern.key,
         "pattern_hash": teaching_hash(pattern),
+        "symbols": _symbols(pattern.model_dump(mode="json")),
         "chapters": _chapters(groups),
         "left_to_page": left,
     }
 
 
 def video(root: Path, stem: str, language: str = "en") -> dict[str, JsonValue]:
-    from tum_mcp.course.media.video_content import StoryboardFile
+    from tum_mcp.course.media.video_content import CURRENT_RULES, StoryboardFile
     from tum_mcp.course.media.video_project import _planned, videos
     from tum_mcp.course.media.video_sources import read_sources
 
@@ -235,16 +435,30 @@ def video(root: Path, stem: str, language: str = "en") -> dict[str, JsonValue]:
             Code.ACTION_REQUIRED,
             f"videos/storyboards/{stem}.json exists; an outline is only a new draft.",
         )
-    source = read_sources(root).get(_planned(root, stem))
+    sources = read_sources(root)
+    identity = _planned(root, stem)
+    source = sources.get(identity)
     beat = _Beats()
     match source.data:
         case Unit() as unit:
             body = _unit(unit, beat)
+            # A later part of the unit's series ("study/unit#2") is that part of the series.
+            body["part"] = int(identity.partition("#")[2] or 1)
+            concepts = _concepts(unit, sources.study, unit.key)
         case Exercise() as exercise:
             body = _exercise(exercise, source.exercise.set if source.exercise else "", beat)
+            concepts = _concepts(exercise, sources.study)
         case Pattern() as pattern:
             body = _pattern(pattern, beat)
-    board = {"video": stem, "title": str(source.data.title)[:150], "language": language, **body}
+            concepts = _concepts(pattern, sources.study)
+    board = {
+        "video": stem,
+        "rules": CURRENT_RULES,
+        "title": str(source.data.title)[:150],
+        "language": language,
+        **body,
+        "concepts": concepts,
+    }
     StoryboardFile.model_validate(board)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.write_text(json.dumps(board, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

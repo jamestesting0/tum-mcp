@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import time
 from collections.abc import Iterator
@@ -19,15 +20,19 @@ from pydantic import BaseModel, ValidationError
 from tum_mcp.course.app.build import read_content
 from tum_mcp.course.content.study import StudyContent, Unit
 from tum_mcp.course.media.video_content import (
+    CURRENT_RULES,
+    PACE,
     ChapterBound,
     ExerciseChapterBound,
     ExerciseReceipt,
     ExerciseStoryboard,
     FileReceipt,
+    KeyIdea,
     Locator,
     Manifest,
     PatternReceipt,
     PatternStoryboard,
+    PlannedVideo,
     Receipt,
     SelectionFile,
     Storyboard,
@@ -43,15 +48,19 @@ from tum_mcp.course.media.video_content import (
     chunk_name,
     compose_timing,
     estimate_seconds,
+    key_ideas,
     locator_fingerprint,
     now,
     semantic_hash,
+    series_errors,
     sha256,
     source_key,
+    symbol_drift,
     transcript,
     unit_revision,
     voice_tag,
 )
+from tum_mcp.course.media.video_density import worked_keys
 from tum_mcp.course.media.video_lint import LintReport, lint
 from tum_mcp.course.media.video_media import (
     QUALITY,
@@ -70,6 +79,7 @@ from tum_mcp.course.media.video_sources import (
     read_sources,
 )
 from tum_mcp.course.media.video_style import staged_bytes
+from tum_mcp.course.media.video_trace import teaching_issues
 from tum_mcp.course.project.store import confined
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
@@ -294,9 +304,26 @@ def plan(root: Path, selection_file: Path) -> VideoPlan:
         return result
 
 
+def _earlier_lessons(root: Path, plan_: VideoPlan | None, stem: str) -> list:
+    """Concept videos the plan lists before this one, as they are stored now."""
+    earlier = []
+    for item in plan_.videos if plan_ else ():
+        if not isinstance(item, PlannedVideo) or not item.stem or item.decision != "video":
+            continue
+        if item.stem == stem:
+            break
+        try:
+            other = stored_storyboard(root, item.stem)[0]
+        except CampusError:
+            continue
+        if isinstance(other, Storyboard):
+            earlier.append((item.stem, other))
+    return earlier
+
+
 def check(root: Path, stem: str) -> StoryboardReport:
     identity = _planned(root, stem)
-    storyboard, _ = stored_storyboard(root, stem)
+    storyboard, story_bytes = stored_storyboard(root, stem)
     sources = read_sources(root)
     source = sources.get(identity)
     plan_ = load_plan(root)
@@ -307,11 +334,44 @@ def check(root: Path, stem: str) -> StoryboardReport:
             if sources.study is None:
                 raise CampusError(Code.ACTION_REQUIRED, "Prepare the selected Study unit first.")
             report = check_storyboard(storyboard, sources.study)
+            series = [
+                item
+                for item in (plan_.videos if plan_ else ())
+                if isinstance(item, PlannedVideo)
+                and item.unit == storyboard.unit
+                and item.decision == "video"
+            ]
+            siblings: dict[int, Storyboard | None] = {}
+            for item in series:
+                if item.stem and item.part != storyboard.part:
+                    try:
+                        other = stored_storyboard(root, item.stem)[0]
+                    except CampusError:
+                        other = None
+                    siblings[item.part] = other if isinstance(other, Storyboard) else None
+            unit = next((u for u in sources.study.units if u.key == storyboard.unit), None)
+            found, notes = series_errors(storyboard, len(series), siblings, unit)
+            found += symbol_drift(storyboard, _earlier_lessons(root, plan_, stem))
+            report = report.model_copy(
+                update={
+                    "errors": report.errors + tuple(found),
+                    "warnings": report.warnings + tuple(notes),
+                }
+            )
         case ExerciseStoryboard():
             report = check_exercise(storyboard, source)
         case PatternStoryboard():
             report = check_pattern(storyboard, source)
     errors = list(report.errors)
+    if storyboard.rules < CURRENT_RULES and not _made_before(root, stem, story_bytes):
+        # A lab author wrote a storyboard without `rules` and so skipped every current check;
+        # the first rules are kept only for a video made before them.
+        errors.insert(
+            0,
+            f'rules.missing: a new storyboard uses the current rules; set "rules": '
+            f"{CURRENT_RULES} (video-notes outline writes it). The first rules are kept only for "
+            "videos published or timed before them",
+        )
     if source_key(storyboard) != identity:
         errors.insert(0, f"plan.source: the plan assigns '{stem}' to '{identity}'")
     report = report.model_copy(update={"errors": tuple(errors)})
@@ -322,6 +382,22 @@ def check(root: Path, stem: str) -> StoryboardReport:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             private_write(path, transcript(storyboard).encode())
     return report
+
+
+def _made_before(root: Path, stem: str, story_bytes: bytes) -> bool:
+    """Whether this storyboard revision existed before the current rules: it was published, or
+    timed under the first pace. A rewritten storyboard on an old stem is new."""
+    digest = sha256(story_bytes)
+    manifest = load_manifest(root)
+    receipt = manifest.videos.get(stem) if manifest is not None else None
+    if receipt is not None and receipt.inputs.get("storyboard") == digest:
+        return True
+    path = work(root, stem, "timing.json")
+    try:
+        timing = Timing.model_validate_json(path.read_bytes()) if path.is_file() else None
+    except ValidationError:
+        return False
+    return timing is not None and timing.policy == 1 and timing.storyboard_sha256 == digest
 
 
 def unit_locators(root: Path, unit_key: str) -> dict:
@@ -522,12 +598,75 @@ def timing(
     return result_timing
 
 
+REVIEW_SECTIONS = {
+    "pause test": "run `video-notes pause-packet` on this run, have a fresh reviewer check that "
+    "every operation the narration names is on screen as its sentence ends, fix what it finds "
+    "and record what was checked and changed",
+    "first-time viewer": "read the narration as a student who knows only school mathematics and "
+    "record, for every term, symbol and picture, the beat that teaches or recalls it before use",
+}
+
+
+def _check_review(text: str, run: str, same: tuple[str, ...] = ()) -> None:
+    """A current-rules teaching review records both fresh reviews with their findings, for
+    the run being published. Headings alone, or a review of another run, do not count."""
+    sections: dict[str, str] = {}
+    heading = None
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            heading = line.lstrip("# ").strip().casefold()
+            sections.setdefault(heading, "")
+        elif heading is not None:
+            sections[heading] += line.strip() + " "
+    for name, how in REVIEW_SECTIONS.items():
+        body = next((value for key, value in sections.items() if key.startswith(name)), "")
+        if len(body.strip()) < 80:
+            raise CampusError(
+                Code.ACTION_REQUIRED,
+                f"Add a '{name.capitalize()}' section to the teaching review: {how}.",
+            )
+    if not any(name in text for name in (run, *same)):
+        raise CampusError(
+            Code.ACTION_REQUIRED,
+            f"The teaching review must name the run it reviewed: {run}, or a draft run with the "
+            "same storyboard, scenes, timing and voice; review one of them.",
+        )
+
+
+def _same_content_runs(root: Path, stem: str, run: str) -> tuple[str, ...]:
+    """Runs whose content matches `run` and differ only in quality: a pause test on such a
+    draft run reviewed the same video, so the author iterates at draft speed and renders final
+    once (a lab author rendered 18 final runs for three videos, 54 of its 80 minutes)."""
+    folder = _run_folder(root, stem, run)
+    target = (_pending(folder) or {}).get("inputs") or {}
+    wanted = {k: v for k, v in target.items() if k != "quality"}
+    matches = []
+    for other in work(root, stem, "runs").glob("r-*"):
+        inputs = (_pending(other) or {}).get("inputs") or {}
+        if other.name != run and {k: v for k, v in inputs.items() if k != "quality"} == wanted:
+            matches.append(other.name)
+    return tuple(matches)
+
+
+def timing_digest(timing: Timing) -> str:
+    """The timing input a run records. Timing from the first pace hashes as it did before the
+    policy field existed, so a run checked before the upgrade still publishes."""
+    exclude = {"policy"} if timing.policy == 1 else None
+    return sha256(timing.model_dump_json(exclude=exclude).encode())
+
+
 def load_timing(root: Path, stem: str, storyboard_bytes: bytes) -> Timing:
     value = _read(work(root, stem, "timing.json"), Timing)
     if value is None:
         raise CampusError(Code.ACTION_REQUIRED, "Run timing for this video first.")
     if value.storyboard_sha256 != sha256(storyboard_bytes):
         raise CampusError(Code.STALE_RESULT, "The storyboard changed; run timing again.")
+    rules = StoryboardFile.model_validate_json(storyboard_bytes).root.rules
+    if value.policy != PACE[rules].policy:
+        raise CampusError(
+            Code.STALE_RESULT,
+            "This timing was composed under other pacing rules; run timing again.",
+        )
     if not value.silent:
         key = value.voice.split("@", 1)[0]
         profile = load_voice(root).profiles.get(key)
@@ -598,7 +737,7 @@ def render(
             "Install the render runtime first: tum-mcp video-notes runtime install"
             + (f" ({'; '.join(runtime.commands)})" if runtime.commands else ""),
         )
-    storyboard, story_bytes, _ = _ready_storyboard(root, stem)
+    storyboard, story_bytes, sources = _ready_storyboard(root, stem)
     timings = load_timing(root, stem, story_bytes)
     scene_path = videos(root, f"scenes/{stem}/chapters.py")
     if not scene_path.is_file() or scene_path.stat().st_size > 512 * 1024:
@@ -606,7 +745,13 @@ def render(
     # Hash the bytes publish and inspect hash; read_text would normalize CRLF (Windows).
     scene_bytes = scene_path.read_bytes()
     source = scene_bytes.decode("utf-8")
-    report = lint(source, storyboard)
+    try:
+        # A later part of a series ("study/unit#2") resolves to its unit like part 1.
+        item = sources.get(_planned(root, stem)) if sources is not None else None
+    except CampusError:
+        item = None
+    worked = frozenset(worked_keys(storyboard, item.data if item is not None else None))
+    report = lint(source, storyboard, worked)
     if not report.ok:
         return {
             "stem": stem,
@@ -621,7 +766,7 @@ def render(
         "storyboard": sha256(story_bytes),
         "scene": sha256(scene_bytes),
         "style": sha256(style_bytes),
-        "timing": sha256(timings.model_dump_json().encode()),
+        "timing": timing_digest(timings),
         "voice": sha256(timings.voice.encode()),
         "assets": _asset_digest(root, source),
         "profile": runtime_profile,
@@ -662,6 +807,7 @@ def render(
             jobs,
             max_minutes,
             runtime_profile,
+            worked,
         )
 
 
@@ -679,6 +825,7 @@ def _render_run(
     jobs: int,
     max_minutes: float | None,
     runtime_profile: str,
+    worked: frozenset[str] = frozenset(),
 ) -> dict:
     from tum_mcp.course.media.video_runtime import call_worker, python_path
 
@@ -702,6 +849,7 @@ def _render_run(
                     shared,
                     classes.get(key.upper(), ""),
                     spec.model_dump(mode="json"),
+                    [symbol.model_dump(mode="json") for symbol in storyboard.symbols],
                     beat_times,
                     inputs["style"],
                     inputs["assets"],
@@ -736,6 +884,7 @@ def _render_run(
             cache.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(target, video)
             kept = {k: result[k] for k in ("chapter", "ok", "frames", "duration", "layout")}
+            kept["trace"] = result.get("trace", [])
             private_write(record, json.dumps(kept).encode())
         return result
 
@@ -765,6 +914,7 @@ def _render_run(
                     done[key] = {
                         "frames": int(result["frames"]),
                         "layout": result.get("layout", []),
+                        "trace": result.get("trace", []),
                         "cached": bool(result.get("cached")),
                     }
                     current = _pending(folder) or {}
@@ -788,6 +938,9 @@ def _render_run(
     order = [chapter.key for chapter in storyboard.chapters]
     frame_counts = [done[key]["frames"] for key in order]
     layout = [issue for key in order for issue in done[key]["layout"]]
+    trace = [record for key in order for record in done[key].get("trace", [])]
+    taught, teaching = teaching_issues(storyboard, timings, trace, worked)
+    layout += taught
     bounds, clock = [], 0
     for chapter, frames in zip(storyboard.chapters, frame_counts, strict=True):
         bounds.append(
@@ -848,7 +1001,10 @@ def _render_run(
     result = _check_run(folder, quality, timings, probe, layout)
     current = _pending(folder) or {}
     current.update(
-        stage="checked", ok=result.ok, bounds=[b.model_dump(mode="json") for b in bounds]
+        stage="checked",
+        ok=result.ok,
+        bounds=[b.model_dump(mode="json") for b in bounds],
+        taught=taught,  # recheck keeps the render's teaching findings
     )
     _save_pending(folder, current)
     seconds, _ = estimate_seconds(storyboard)
@@ -859,6 +1015,7 @@ def _render_run(
         estimated=seconds,
         check={"passed": list(result.passed), "failed": list(result.failed)},
         layout=layout,
+        teaching=teaching,
         sheets=[_display(root, sheet) for sheet in sheets],
         formulas=[
             {
@@ -1004,6 +1161,7 @@ def recheck(root: Path, stem: str, run: str) -> CheckReport:
     if timings is None:
         raise CampusError(Code.WORKSPACE_CONFLICT, f"Run {run} lost its timing record.")
     layout = [issue for item in pending.get("chapters", {}).values() for issue in item["layout"]]
+    layout += pending.get("taught", [])
     return _check_run(folder, pending["inputs"]["quality"], timings, probe, layout)
 
 
@@ -1031,6 +1189,157 @@ def frames(root: Path, stem: str, run: str, times: list[float]) -> str:
     return _display(root, output)
 
 
+# The brief a fresh agent gets with a pause packet. Lab rounds found the same loss in most
+# videos: the narration names an operation (square the magnitudes, apply the adjoint) while the
+# screen never shows it; a reader who knows the material does not notice, a fresh one does.
+PAUSE_BRIEF = (
+    "You are a student new to this material. For each sheet in this folder, one frame was taken "
+    "as each sentence in items.md ends (labels S1, S2, ...). For every sentence of a beat "
+    "marked working: name the operation it describes (expand, multiply, square, apply, "
+    "cancel, substitute, compare, update), then say whether its input, the change and its "
+    "result are all visible in that frame, or which of them you cannot see. Use only the "
+    "frames and sentences, never your own knowledge of the subject."
+)
+
+
+def pause_packet(root: Path, stem: str, run: str) -> dict:
+    """One sheet per beat with a frame as each sentence ends, and the sentences, for a fresh
+    reviewer to check that every operation a working beat names is on screen. The other beats
+    are there for the first-time viewer, who lost track at terms an overview or a definition
+    used before they were taught."""
+    from tum_mcp.course.media.video_runtime import call_worker
+    from tum_mcp.course.media.video_trace import FOCUS
+
+    folder = _run_folder(root, stem, run)
+    track = folder / "track.mp4"
+    if not track.is_file():
+        raise CampusError(Code.ACTION_REQUIRED, f"Run {run} has no assembled track.")
+    # Everything from the run's staged inputs, so the packet matches the track it reviews.
+    storyboard = StoryboardFile.model_validate_json((folder / "storyboard.json").read_bytes()).root
+    timing = Timing.model_validate_json((folder / "timing.json").read_bytes())
+    kinds = {beat.key: beat.kind for beat in storyboard.beats()}
+    packet = folder / "pause"
+    if packet.exists():
+        shutil.rmtree(packet)
+    packet.mkdir()
+    lines = ["# Pause packet", "", PAUSE_BRIEF, ""]
+    sheets = 0
+    working_sentences: list[str] = []
+    for beat in timing.beats:
+        if not beat.cues:
+            continue
+        cues = beat.cues[:24]
+        result = call_worker(
+            {
+                "action": "frames",
+                "file": str(track),
+                "times": [max(cue.start, cue.end - 0.1) for cue in cues],
+                "labels": [f"{beat.key} S{number}" for number in range(1, len(cues) + 1)],
+                "output": str(packet / f"{beat.key}.png"),
+            },
+            timeout=600,
+        )
+        if not result.get("ok"):
+            raise CampusError(
+                Code.INVALID_RESPONSE, f"Frame extraction failed: {result.get('error')}"
+            )
+        sheets += 1
+        working = kinds.get(beat.key) in FOCUS
+        if working:
+            working_sentences += [f"{beat.key} S{n}" for n in range(1, len(cues) + 1)]
+        lines += [f"## {beat.key} ({beat.key}.png{', working' if working else ''})", ""]
+        lines += [f"- S{number}: {cue.text}" for number, cue in enumerate(cues, 1)]
+        lines.append("")
+    (packet / "items.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {
+        "packet": _display(root, packet),
+        "sheets": sheets,
+        "working_sentences": working_sentences,
+        "brief": PAUSE_BRIEF,
+    }
+
+
+# A fresh reviewer run by the harness in its own read-only session, so the review is fresh on
+# every host: lab authors that "reviewed fresh" in their own session added notation the
+# reviewer would have flagged, and the rendered video drifted from a well-judged plan.
+FRESH_PROMPT = (
+    "You are a first-year student who knows school mathematics only and has forgotten earlier "
+    "lectures. You did not make this video. Read {packet}/items.md and open every sheet it "
+    "lists: the whole narration in order, one frame as each sentence ends. Use only what the "
+    "frames and sentences show, never your own knowledge of the subject.\n"
+    "1. Pause test: give one `pause` entry for every sentence of a beat marked working: the "
+    "operation it describes, `shown` true when its input, the change and its result are all "
+    "visible in that frame, otherwise false with what you cannot see in `missing`.\n"
+    "2. First-time viewer, over every beat from the first: list every word, symbol or formula "
+    "you could not explain in your own words when it is used, and whether nothing explained "
+    "it, it got a one-line definition with nothing shown, or it came too early (more at once "
+    "than you could take in). Count as a term any part of a drawing the narration names (an "
+    "axis, a pole, a box, a bar) that the frame does not label, and any label set away from "
+    "what it names (a θ beside a segment instead of at its arc, a caption in a corner).\n"
+    "If you cannot open the files, say so in `summary` and leave `pause` empty.\n"
+    '{tools}Do not edit anything. Return only JSON: {{"pause": [{{"beat": "b05", '
+    '"sentence": 2, "operation": "...", "shown": false, "missing": "..."}}], "viewer": '
+    '[{{"beat": "b07", "term": "...", "kind": "unexplained|stated|crowded"}}], '
+    '"summary": "..."}}'
+)
+
+
+def fresh_review(
+    root: Path, stem: str, run: str, host: str = "claude", command: str | None = None
+) -> dict:
+    """Have a fresh session check a rendered run sentence by sentence and as a newcomer, and
+    record its findings with the run; publish requires them under the current rules."""
+    from tum_mcp.course.review.runner import TOOLS, _ask
+
+    packet = pause_packet(root, stem, run)
+    # Brief the tools of the session that actually runs: a Codex checker told it had only
+    # Read, Grep and Glob read nothing, and four empty lab reviews were recorded as passes.
+    runs = Path(shlex.split(command)[0]).name if command else host
+    prompt = FRESH_PROMPT.format(packet=packet["packet"], tools=TOOLS.get(runs, ""))
+    answers = _ask(root, prompt, host, command)
+    # One verdict per working sentence proves the session read the packet; empty lists from a
+    # session that could not open it are no pass.
+    pause = [
+        item
+        for item in answers.get("pause", [])
+        if isinstance(item, dict) and isinstance(item.get("shown"), bool)
+    ]
+    judged = {f"{item.get('beat')} S{item.get('sentence')}" for item in pause}
+    expected = packet["working_sentences"]
+    left = [key for key in expected if key not in judged]
+    if left:
+        raise CampusError(
+            Code.ACTION_REQUIRED,
+            f"The fresh review judged {len(expected) - len(left)} of {len(expected)} working "
+            f"sentences (first unjudged: {', '.join(left[:3])}), so nothing was recorded; run "
+            f"fresh-review again. It said: {str(answers.get('summary', ''))[:300]}",
+        )
+    unseen = [item for item in pause if not item["shown"]]
+    viewer = [item for item in answers.get("viewer", []) if isinstance(item, dict)]
+    record = {
+        "run": run,
+        "host": host if command is None else "command",
+        "recorded_at": now().isoformat(),
+        "pause": unseen,
+        "judged": len(pause),
+        "viewer": viewer,
+        "summary": str(answers.get("summary", ""))[:2000],
+    }
+    with locked(root):
+        private_write(
+            _run_folder(root, stem, run) / "fresh-review.json",
+            json.dumps(record, indent=2, ensure_ascii=False).encode(),
+        )
+    return {
+        "run": run,
+        "sentences_not_shown": len(unseen),
+        "newcomer_gaps": len(viewer),
+        "review": _display(root, _run_folder(root, stem, run) / "fresh-review.json"),
+        "next": "fix what it lists, render --draft and run fresh-review again; when it lists "
+        "nothing that matters, render --final and publish",
+    }
+
+
 def _current_inputs(root: Path, stem: str) -> dict[str, str]:
     _, story_bytes = stored_storyboard(root, stem)
     timings = load_timing(root, stem, story_bytes)
@@ -1039,7 +1348,7 @@ def _current_inputs(root: Path, stem: str) -> dict[str, str]:
         "storyboard": sha256(story_bytes),
         "scene": sha256(scene),
         "style": sha256(staged_bytes(load_style(root))),
-        "timing": sha256(timings.model_dump_json().encode()),
+        "timing": timing_digest(timings),
         "voice": sha256(timings.voice.encode()),
         "assets": _asset_digest(root, scene.decode("utf-8")),
     }
@@ -1085,6 +1394,18 @@ def publish(
     review = teaching_review.read_bytes()
     if not review.strip() or len(review) > 256 * 1024:
         raise CampusError(Code.INVALID_RESPONSE, "The teaching review must be 1 byte to 256 KiB.")
+    if storyboard.rules >= 2:
+        same = _same_content_runs(root, stem, run)
+        _check_review(review.decode("utf-8", "replace"), run, same)
+        if not any(
+            (_run_folder(root, stem, name) / "fresh-review.json").is_file() for name in (run, *same)
+        ):
+            raise CampusError(
+                Code.ACTION_REQUIRED,
+                f"Run `tum-mcp video-notes fresh-review PROJECT {stem} --run RUN` on this run or "
+                "its draft with the same content, and fix what it finds: a fresh session checks "
+                "every sentence against its frame and reads the video as a newcomer.",
+            )
     with locked(root):
         folder = _run_folder(root, stem, run)
         if folder.is_dir() and not _idle(folder):
@@ -1187,12 +1508,14 @@ def publish(
             ),
             guidance_sha256=guidance_hash("video"),
             teaching_review_sha256=sha256(review),
+            concepts=key_ideas(storyboard, sources_.study),
         )
         match storyboard:
             case Storyboard():
                 receipt = Receipt(
                     **fields,
                     unit=storyboard.unit,
+                    part=storyboard.part,
                     unit_hash=source_.teaching_hash,
                     chapters=bounds,
                     objectives=storyboard.objectives,
@@ -1343,7 +1666,21 @@ def inspect(root: Path, *, stem: str | None = None, verify: bool = False) -> dic
     exercise_rows = []
     entries = {source_key(item): item for item in plan_.videos} if plan_ else {}
     by_source = {source_key(receipt): receipt for receipt in receipts.values()}
-    for identity, source in sources.items.items():
+    # A unit's series lists each later part after the unit itself.
+    parts = {
+        identity: sources.get(identity)
+        for identity in sorted({*entries, *by_source})
+        if "#" in identity and identity.partition("#")[0] in sources.items
+    }
+    listed = {
+        key: value
+        for identity, source in sources.items.items()
+        for key, value in [
+            (identity, source),
+            *((k, v) for k, v in parts.items() if k.partition("#")[0] == identity),
+        ]
+    }
+    for identity, source in listed.items():
         entry = entries.get(identity)
         receipt = by_source.get(identity)
         name = entry.stem if entry else receipt.stem if receipt else None
@@ -1357,6 +1694,7 @@ def inspect(root: Path, *, stem: str | None = None, verify: bool = False) -> dic
             ),
             "source": identity,
             "title": source.data.title,
+            **({"part": int(identity.partition("#")[2])} if "#" in identity else {}),
             "decision": entry.decision if entry else "unplanned",
             "stem": name,
         }
@@ -1365,7 +1703,7 @@ def inspect(root: Path, *, stem: str | None = None, verify: bool = False) -> dic
         if name:
             row.update(_video_state(root, name, source, receipts.get(name), verify))
         (exercise_rows if source.exercise else rows).append(row)
-    known = set(sources.items)
+    known = set(listed)
     orphans = sorted(
         {
             source_key(item)
@@ -1656,7 +1994,7 @@ def preview_index(root: Path) -> dict:
             raise CampusError(Code.SCOPE_DENIED, "Video manifest belongs to another course.")
     except (CampusError, OSError):
         return {"videos": {}, "exercises": {}, "patterns": {}}
-    entries: dict[str, dict] = {}
+    entries: dict[str, dict[int, dict]] = {}
     exercise_entries: dict[str, dict] = {}
     pattern_entries: dict[str, dict] = {}
     for receipt in manifest.videos.values() if manifest else ():
@@ -1685,10 +2023,13 @@ def preview_index(root: Path) -> dict:
             "chapters": [
                 {"title": bound.title, "start": bound.start} for bound in receipt.chapters
             ],
+            "concepts": [
+                idea.model_dump(mode="json", exclude_none=True) for idea in receipt.concepts
+            ],
         }
         match receipt:
             case Receipt():
-                entries[receipt.unit] = entry
+                entries.setdefault(receipt.unit, {})[receipt.part] = entry
             case ExerciseReceipt():
                 source = inventory.items.get(source_key(receipt))
                 entry["sourceStale"] = (
@@ -1708,7 +2049,12 @@ def preview_index(root: Path) -> dict:
                     or source.source_references != receipt.source_references
                 )
                 pattern_entries[receipt.pattern] = entry
-    return {"videos": entries, "exercises": exercise_entries, "patterns": pattern_entries}
+    # A unit's entry is its first published part; a series also lists every part in order.
+    units: dict[str, dict] = {}
+    for unit, by_part in entries.items():
+        ordered = [by_part[part] | {"part": part} for part in sorted(by_part)]
+        units[unit] = ordered[0] | ({"series": ordered} if len(ordered) > 1 else {})
+    return {"videos": units, "exercises": exercise_entries, "patterns": pattern_entries}
 
 
 def install_demo(root: Path, example: Path) -> Receipt:
@@ -1760,6 +2106,13 @@ def install_demo(root: Path, example: Path) -> Receipt:
             visual_review="not_performed",
             run="r-00000000",
             published_at=now(),
+            concepts=(
+                KeyIdea(
+                    term="mean",
+                    meaning="The sum of the values divided by how many there are",
+                    kind="recall",
+                ),
+            ),
         )
         manifest = load_manifest(root) or Manifest(course_key=content.course_key)
         if manifest.course_key != content.course_key:
