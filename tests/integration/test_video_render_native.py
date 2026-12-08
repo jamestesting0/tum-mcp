@@ -595,6 +595,9 @@ def test_named_symbols_and_a_board_pass_where_a_bare_formula_is_reported(
     assert any("symbols.introduced" in failure for failure in again.failed)
 
 
+@pytest.mark.skipif(
+    shutil.which("latex") is None, reason="The LaTeX math style needs a TeX installation."
+)
 def test_a_latex_styled_board_renders_and_traces_its_symbols(
     installed: Path, tmp_path: Path
 ) -> None:
