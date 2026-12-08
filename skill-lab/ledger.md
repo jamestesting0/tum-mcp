@@ -747,3 +747,14 @@ start one.
   16 sheets opened, 49 sentences judged, newcomer findings matching G8 (|0⟩ in b02, the dagger
   in b03, the surviving direction, the inner product stated without a picture). Drift is still
   unmeasured in a trial: vq18's author never received a review.
+
+### vq19: the same video on 6ee0a046 (L3, 30 minutes)
+
+- The fresh review now works in the loop: three reviews, each judging all 56-57 working
+  sentences, then one final render, published. Draft first held (15 drafts, 1 final).
+- No measurable gain over vq18: G5 2 steps lost (b02, b07), G8 32 gaps, G9 2 of 3 (vq18: 1, 28,
+  3 of 3; inside judge noise). The reviewer's lists did not shrink (not shown 28, 22, 26;
+  newcomer 72, 76, 66): about 70 items a run is too many to act on, and most newcomer items
+  (qubit, ket, basis, adjoint, unitary) are plan decisions the render loop cannot fix.
+- Next: rank the review to the few blocking items, and send newcomer terms back to the plan
+  (`concepts`), where the narration-only check (L2) can judge them before any render.
