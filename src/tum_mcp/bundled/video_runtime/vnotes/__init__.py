@@ -1365,6 +1365,18 @@ class NotesScene(Scene):
             if not held:
                 where = f"box at ({leaf.get_center()[0]:.1f}, {leaf.get_center()[1]:.1f})"
                 self._issue(context, beat, "layout.empty_box", where, waived)
+        # An angle mark with no name at it (the review found θ and φ arcs on a sphere with no
+        # letters, and π/3 written outside the sphere, away from its arc).
+        centres = [((a + b) / 2, (c + d) / 2) for a, b, c, d in texts]
+        for leaf in drawn:
+            if type(leaf).__name__ not in {"Arc", "Angle", "ArcBetweenPoints"}:
+                continue
+            if getattr(leaf, "radius", 0) > 1.5 or not _stroked(leaf) or leaf.width < 0.05:
+                continue
+            middle = leaf.point_from_proportion(0.5)
+            if not any(math.dist(middle[:2], centre) <= 1.0 for centre in centres):
+                where = f"arc at ({middle[0]:.1f}, {middle[1]:.1f})"
+                self._issue(context, beat, "layout.unlabelled_angle", where, waived)
         for mobject in self.mobjects:
             if getattr(mobject, "vnotes_key", None) is not None or id(mobject) in glyphs:
                 continue

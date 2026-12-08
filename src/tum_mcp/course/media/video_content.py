@@ -240,7 +240,9 @@ class Concept(Frozen):
     `new` concept is taught in `beat` (a picture that builds it, then the plain meaning, then
     the formal statement); a `recall` concept, taught in an earlier lecture or course, gets a
     short visual refresher in `beat`; an `assumed` one is school-level background the viewer
-    certainly has (a fraction, a matrix times a vector). `said` lists other spoken forms."""
+    certainly has (a fraction, a matrix times a vector). `said` lists other spellings of the
+    same term (normalized for normalization), never another concept: each concept the
+    narration uses is declared and taught on its own."""
 
     term: Short
     meaning: Short

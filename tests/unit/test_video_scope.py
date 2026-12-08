@@ -1060,3 +1060,29 @@ def test_notation_a_formula_shows_is_a_concept_to_declare(typst: str, term: str 
     ]
     errors = concept_errors(Storyboard.model_validate(data))
     assert (term is not None and f"'{term}' (b02)" in errors[0]) if term else not errors, errors
+
+
+@pytest.mark.parametrize(
+    ("term", "said", "refused"),
+    [
+        ("inner product", "conjugate", True),  # a lab author never taught the conjugate
+        ("ket", "basis", True),
+        ("Eigenvalue", "eigenvector", True),
+        ("Matrix exponential", "power series", True),
+        ("normalization", "normalized", False),  # another spelling of the same term
+        ("Eigenvalue", "eigenvalues", False),
+        ("Orthogonal projection", "projector", False),
+    ],
+)
+def test_spoken_forms_of_a_concept_are_spellings_of_its_term(
+    term: str, said: str, refused: bool
+) -> None:
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    concept = {"term": term, "meaning": "What it is.", "kind": "new", "beat": "b02",
+               "said": [said]}  # fmt: skip
+    story = lesson([("overview", ["What comes next?"]),
+                    ("mechanism", [f"This is the {term}.", "It works like this."])],
+                   [concept])  # fmt: skip
+    aliases = [e for e in concept_errors(story) if e.startswith("concepts.alias")]
+    assert bool(aliases) == refused, aliases

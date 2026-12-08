@@ -812,3 +812,17 @@ start one.
   a phase" are concepts to declare (replay: fire on vq18, vq20 and vq21 where the review found
   them); a board note that states a result is set in ink at 46 pt; the fresh review counts
   labels set away from what they name.
+
+### Loop round 2 (vq22): one qubits video on 55a2155d (41 minutes)
+
+- G5 1 (b07), G8 20, G9 5 of 5; silence 15 s; one final render; no layout issue reported.
+- Why notation stayed untaught: the author filed other concepts under a concept's `said`
+  forms ("bra" and "conjugate" under inner product, "basis" and "amplitude" under ket,
+  "phase factor" under relative phase), which declared them without teaching. Replay found
+  the same in vq20 ("power series", "Taylor series", "factorial" under matrix exponential;
+  "eigenvector", "eigenspace" under eigenvalue), where the gates video lost every viewer.
+  `said` now holds spellings of the term only (`concepts.alias`), and only a concept's term
+  covers notation a formula shows.
+- Independent Opus review: θ and φ arcs, segments and poles unlabelled (6), labels away from
+  what they name (8), skipped steps (4). An angle mark with no name within 1 unit of its middle
+  is now reported (`layout.unlabelled_angle`); tag(label, at=arc) sets it there.

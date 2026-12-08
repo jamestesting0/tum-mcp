@@ -94,6 +94,25 @@ def pattern(term: str, said: Iterable[str] = ()) -> re.Pattern[str]:
     return re.compile(r"(?<![\w-])(?:" + "|".join(forms) + r")(?![\w-])", re.IGNORECASE)
 
 
+SUFFIXES = ("izations", "ization", "izing", "ized", "izes", "ize", "ations", "ation", "ions",
+            "ion", "ors", "or", "ing", "ed", "es", "s")  # fmt: skip
+
+
+def _stem(word: str) -> str:
+    for suffix in SUFFIXES:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            word = word[: -len(suffix)]
+            break
+    return word.removesuffix("e")  # eigenvalue and eigenvalues, phase and phases
+
+
+def _related(form: str, term: str) -> bool:
+    """Whether a spoken form shares a word with the term, up to its ending (normalized and
+    normalization, projector and projection; not eigenvector and eigenvalue)."""
+    words = {_stem(w) for w in re.findall(r"[a-z]+", term.casefold()) if len(w) > 2}
+    return any(_stem(w) in words for w in re.findall(r"[a-z]+", form.casefold()) if len(w) > 2)
+
+
 def _said(beat: Beat | ExerciseBeat | PatternBeat, term: re.Pattern[str]) -> bool:
     return any(term.search(sentence) for sentence in beat.narration)
 
@@ -134,8 +153,11 @@ def concept_errors(
         seen[term.casefold()] = first.key
     # Constructions the formulas show without the narration naming them: a series written with
     # factorials and dots (a lab video turned one into cosine and sine with no lesson behind it).
+    # Only a concept's own term covers notation: a lab author listed "phase factor" among the
+    # spoken forms of "relative phase" and so never taught e^(iγ).
+    terms = [c.term.casefold() for c, _ in declared]
     for term, (sign, covers) in MATH_SIGNS.items():
-        if term.casefold() in seen or any(word in name for name in names for word in covers):
+        if term.casefold() in seen or any(word in name for name in terms for word in covers):
             continue
         shown = next(
             (
@@ -158,6 +180,24 @@ def concept_errors(
     taught = [pattern(term) for term in defined] + [
         pattern(word.replace("-", " ")) for word in LEXICON
     ]
+    known = [*defined, *(word.replace("-", " ") for word in LEXICON)]
+    for concept, _ in declared:
+        for form in concept.said:
+            # `said` holds other spellings of the same term. A lab author listed "bra" and
+            # "conjugate" under "inner product" and "basis" under "ket", which declared them
+            # without teaching them; the newcomer lost track at the conjugate.
+            other = any(
+                pattern(name).search(form)
+                and not pattern(name).search(concept.term)
+                and not _related(name, concept.term)
+                for name in known
+            )
+            if other or not _related(form, concept.term):
+                errors.append(
+                    f"concepts.alias '{form}' under '{concept.term}': `said` lists other "
+                    f"spellings of the same term; '{form}' is a concept of its own, so declare "
+                    "it as one (new, recall or assumed)"
+                )
     for concept, found in declared:
         mentioned = [beat for beat in beats if _said(beat, found)]
         if concept.kind == "assumed":

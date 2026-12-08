@@ -895,3 +895,26 @@ def test_a_tagged_label_avoids_lines_drawn_with_it_and_a_crossed_one_is_reported
     crossings = [i for i in result["layout"] if i["rule"] == "layout.crossing"]
     found = [i for i in crossings if i["detail"] == "tilt"]
     assert bool(found) == crossed, [(i["beat"], i["rule"], i["detail"]) for i in result["layout"]]
+
+
+@pytest.mark.parametrize(("labelled", "reported"), [(True, False), (False, True)])
+def test_an_angle_mark_needs_its_name_beside_it(
+    installed: Path, tmp_path: Path, labelled: bool, reported: bool
+) -> None:
+    # A review found θ and φ arcs on a Bloch sphere with no letters at them.
+    def edit(board: dict) -> None:
+        beat = board["chapters"][0]["beats"][1]
+        beat["on_screen"].append({"key": "tilt", "kind": "math", "typst": "1/2", "cue": 1})
+
+    corner = "LEFT * 4 + DOWN * 1.5"
+    shown = "FadeIn(self.tag(self.math('tilt'), at=mark))" if labelled else "Wait(0.01)"
+    extra = (
+        f"            mark = Arc(radius=0.5, angle=0.7, arc_center={corner})\n"
+        f"            self.play(Create(mark), {shown}, run_time=b.share(0.1))\n"
+    )
+    marker = '            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.2))\n'
+    root = course(tmp_path, SCENE.replace(marker, marker + extra), edit)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert not result.get("lint") and not result.get("failures"), result
+    angles = [i for i in result["layout"] if i["rule"].startswith("layout.unlabelled_angle")]
+    assert bool(angles) == reported, result["layout"]
