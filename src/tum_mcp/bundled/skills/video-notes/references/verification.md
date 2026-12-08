@@ -38,9 +38,11 @@ what you meant to show; a review you write yourself does not count, and lab auth
 reviewed "fresh" in their own session added the very notation that lost the viewer.
 
 Work at draft speed: `render --draft`, then `video-notes fresh-review PROJECT STEM --run RUN
---host claude` (or `codex`). It starts a separate read-only session that sees only one frame as
-each sentence ends and the sentences, checks every sentence's operation against its frame and
-reads the video as a newcomer, and records its findings with the run. Fix what it lists by
+--host claude` (or `codex`). It starts a separate read-only session that sees the whole
+narration with one frame as each sentence ends, checks every working sentence's operation against
+its frame, reads the video from the first beat as a newcomer, and records its findings with the
+run. A session that compared fewer working sentences than the run has (one that could not open
+the packet compares none) records nothing; run it again. Fix what it lists by
 showing the step or by removing notation, never by adding more to a crowded frame; render
 `--draft` and run it again. When it lists nothing that matters, render `--final` once and
 publish: `publish` requires a recorded fresh review of the final run or of its draft with the

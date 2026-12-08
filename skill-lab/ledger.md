@@ -731,3 +731,19 @@ start one.
   itself belongs in Study.
 - Judge noise: decide on G5 and G9; G8 counts only beyond a spread of 8 or as a median of
   three runs (README, "Right first, then cheap before expensive").
+
+### vq18: one measurements video on 03f06e98 (L3, 32 minutes)
+
+- Gates pass, G5 1 step lost (b06), G8 28 gaps (follow: partly, lost at the dagger box in b03),
+  G9 3 of 3. The G7 video on the same lecture had 37 gaps and 2 of 3.
+- Draft first held: 11 draft renders, 4 final ones (vq17: 18 renders for three videos, nearly
+  all final).
+- All four fresh reviews were empty and recorded as passes. The broker ran the trial's Codex
+  checker, but the brief followed the default host and told it "your only tools are Read, Grep
+  and Glob"; Codex, which reads through its shell, read nothing. Now the brief follows the
+  command that runs, the packet holds every beat (the newcomer pass missed the overview and
+  definition beats where G8 found most gaps), and a review records only with a `shown`
+  verdict for every working sentence. Rerun with the lab's checker on vq18's published run:
+  16 sheets opened, 49 sentences judged, newcomer findings matching G8 (|0⟩ in b02, the dagger
+  in b03, the surviving direction, the inner product stated without a picture). Drift is still
+  unmeasured in a trial: vq18's author never received a review.

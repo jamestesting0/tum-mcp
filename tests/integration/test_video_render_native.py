@@ -257,10 +257,11 @@ def test_real_render_mixes_checks_and_publishes(
         )
     packet = project.pause_packet(root, STEM, final["run"])
     folder = root / packet["packet"]
-    assert packet["sheets"] == 2 and {p.name for p in folder.iterdir()} == {
-        "b02.png", "b03.png", "items.md"
-    }  # fmt: skip
-    assert "- S1: Which node joins the frontier next" in (folder / "items.md").read_text()
+    # Every beat, so the newcomer pass reads overviews and definitions; working beats marked.
+    items = (folder / "items.md").read_text()
+    assert packet["sheets"] == len(list(folder.glob("*.png"))) >= 4
+    assert "## b01 (b01.png)" in items and "## b03 (b03.png, working)" in items
+    assert "- S1: Which node joins the frontier next" in items
     review.write_text(
         # The pause test ran on the draft run, whose content the final run renders again.
         f"Synthetic narration; every beat traced. Run {draft['run']}.\n\n## Pause test\n\n"
@@ -272,12 +273,23 @@ def test_real_render_mixes_checks_and_publishes(
         project.publish(
             root, STEM, final["run"], teaching_review=review, visual_review="not_performed"
         )
+
     # The fresh review is run and recorded by the harness, on the draft with the same content;
     # a stand-in checker command answers here instead of a model.
-    answer = json.dumps({"pause": [], "viewer": [], "summary": "Every step is on screen."})
-    checked = project.fresh_review(
-        root, STEM, draft["run"], command=f"python3 -c {shlex.quote(f'print({answer!r})')}"
-    )
+    def checker(judged: list[str]) -> str:
+        pause = [
+            {"beat": key.split()[0], "sentence": int(key.split()[1][1:]), "shown": True}
+            for key in judged
+        ]
+        answer = json.dumps({"pause": pause, "viewer": [], "summary": "Fine."})
+        return f"python3 -c {shlex.quote(f'print({answer!r})')}"
+
+    # A reviewer that could not open the packet judged nothing; its empty lists are no pass.
+    sentences = packet["working_sentences"]
+    with pytest.raises(CampusError, match=f"judged 0 of {len(sentences)}"):
+        project.fresh_review(root, STEM, draft["run"], command=checker([]))
+    assert not (project._run_folder(root, STEM, draft["run"]) / "fresh-review.json").exists()
+    checked = project.fresh_review(root, STEM, draft["run"], command=checker(sentences))
     assert checked["sentences_not_shown"] == 0 and checked["review"].endswith("fresh-review.json")
     review.write_text(
         review.read_text(encoding="utf-8") + "\n## First-time viewer\n\n"

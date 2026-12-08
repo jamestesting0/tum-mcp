@@ -311,8 +311,8 @@ def pause_packet(
     video: str,
     run: Annotated[str, typer.Option(help="Run id.")],
 ) -> None:
-    """Write a sheet per working beat with a frame as each sentence ends, and the sentences,
-    for a fresh reviewer to check every named operation is on screen."""
+    """Write a sheet per beat with a frame as each sentence ends, and the sentences, for a
+    fresh reviewer to check each working beat's operations and every term a newcomer meets."""
     from tum_mcp.course.media.video_project import pause_packet as build
 
     _emit(build(_project(project), video, run))

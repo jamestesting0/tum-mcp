@@ -19,6 +19,7 @@ from tum_mcp.course.media.video_lint import lint
 from tum_mcp.course.media.video_parts import occurs, wrap
 from tum_mcp.course.media.video_teaching import symbol_errors
 from tum_mcp.course.media.video_trace import teaching_issues
+from tum_mcp.errors import CampusError
 
 SENTENCE = "Multiply the first row by the column and add the three products in order."
 
@@ -893,7 +894,6 @@ def test_text_at_fixed_coordinates_is_refused_before_rendering() -> None:
 
 def test_a_review_names_the_published_run_or_a_draft_with_the_same_content() -> None:
     from tum_mcp.course.media.video_project import _check_review
-    from tum_mcp.errors import CampusError
 
     body = "A fresh reviewer checked every sentence against its frame and found nothing missing."
     review = f"## Pause test\n\n{body}\n\n## First-time viewer\n\n{body}\n\nReviewed r-0000draft."
@@ -919,3 +919,42 @@ def test_a_series_shown_only_in_formulas_is_a_concept_to_declare() -> None:
 
     errors = concept_errors(Storyboard.model_validate(data))
     assert errors and "'power series' (b02)" in errors[0]
+
+
+@pytest.mark.parametrize(
+    ("host", "command", "brief"),
+    [
+        ("claude", None, "Your only tools are Read, Grep and Glob"),
+        ("codex", None, "read-only shell"),
+        # The lab runs the trial's own checker: a Codex session briefed as Claude read nothing.
+        ("claude", "/opt/bin/codex exec -s read-only {prompt}", "read-only shell"),
+        ("codex", "claude -p {prompt} --allowedTools Read", "Your only tools are Read"),
+    ],
+)
+def test_a_fresh_review_briefs_the_tools_of_the_session_that_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str, command: str | None, brief: str
+) -> None:
+    from tum_mcp.course.media import video_project
+    from tum_mcp.course.review import runner
+
+    asked: list[str] = []
+    packet = {
+        "packet": "videos/.build/x/runs/r-00000000/pause",
+        "working_sentences": ["b02 S1", "b02 S2", "b03 S1"],
+    }
+    monkeypatch.setattr(video_project, "pause_packet", lambda *_: packet)
+
+    def ask(root: Path, prompt: str, host: str, command: str | None) -> dict:
+        asked.append(prompt)
+        # A prose answer for a sentence carries no verdict; only b02 S1 is judged.
+        pause = [
+            {"beat": "b02", "sentence": 1, "shown": True},
+            {"beat": "b02", "sentence": 2, "missing": "All visible."},
+        ]
+        return {"pause": pause, "summary": "I could not open every sheet."}
+
+    monkeypatch.setattr(runner, "_ask", ask)
+    # It also judged one of three sentences, which records nothing.
+    with pytest.raises(CampusError, match="judged 1 of 3 working sentences .*b02 S2"):
+        video_project.fresh_review(tmp_path, "s", "r-00000000", host=host, command=command)
+    assert brief in asked[0]
