@@ -35,7 +35,8 @@ LEXICON = (
     "Jacobian Hessian convex admissible heuristic branching-factor invariant isomorphism "
     "homomorphism bijection injective surjective qubit ket bra basis change-of-basis phase "
     "operator linearity expected-value expectation Taylor-series power-series series-expansion "
-    "matrix-exponential factorial"
+    "matrix-exponential factorial complex-number imaginary-part real-part imaginary-unit modulus "
+    "global-phase"
 ).split()
 # Concepts one beat may make known, new and recalled together.
 MAX_CONCEPTS = 3
@@ -58,6 +59,18 @@ MATH_SIGNS: dict[str, tuple[re.Pattern[str], tuple[str, ...]]] = {
     "commutator": (
         re.compile(r"\[\s*(?:[A-Z]|sigma|hat)[^,\]]*,\s*(?:[A-Z]|sigma|hat)[^\]]*\]"),
         ("commutator", "bracket"),
+    ),
+    "complex number": (
+        re.compile(r"\b\d+\s*[+-]\s*\d*\s*i\b|\bi\s*\^\s*\(?\s*2"),
+        ("complex", "imaginary"),
+    ),
+    "complex conjugate": (
+        re.compile(r"overline\(|\^\(\s*(?:\*|ast)\s*\)|\^\*"),
+        ("conjugate", "dagger", "adjoint", "bra"),
+    ),
+    "equal up to a phase": (
+        re.compile(r"\u2243|\btilde\.eq\b|\bsimeq\b"),
+        ("up to", "global phase", "equivalent", "same state"),
     ),
     "diagonal matrix": (
         re.compile(r"dots\.down|\bdiag\("),

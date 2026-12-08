@@ -1037,6 +1037,10 @@ def test_a_letter_keeps_its_meaning_across_the_videos_watched_before() -> None:
         ("⟨ u_j | u_(j') ⟩ = delta_(j j')", "kronecker delta"),
         ("[ X , S ] = X S - S X", "commutator"),
         ("A = U mat(lambda_1, 0; 0, dots.down) U^(†)", "diagonal matrix"),
+        ("abs(1 + i)^(2) = 1^(2) + 1^(2)", "complex number"),
+        ("mat(overline(alpha), overline(beta))", "complex conjugate"),
+        ("e^(i gamma) lr(|psi⟩) ≃ lr(|psi⟩)", "complex exponential"),
+        ("lr(|psi⟩) ≃ lr(|phi⟩)", "equal up to a phase"),
         ("x in [a, b]", None),  # an interval is not a commutator
         ("delta_(x) = 0.1", None),  # one index is not a Kronecker delta
     ],

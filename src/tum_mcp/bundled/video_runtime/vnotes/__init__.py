@@ -215,9 +215,14 @@ class Board:
             line.move_to([x, self.top - 0.1 - line.height / 2, 0])
         note = None
         if why is not None:
-            # A reason that computes something (i(-i) = 1) is a math item, a small formula.
-            if scene.screen.get(why, {}).get("kind") == "math":
-                note = scene.math(why, size=40, color="muted")
+            # A reason that computes something (i(-i) = 1) is a math item, a small formula. One
+            # that states a result (cos(π/6) = √3/2) is part of the working: an independent
+            # review found such steps set small and grey, so it is set in ink and larger.
+            item = scene.screen.get(why, {})
+            if item.get("kind") == "math":
+                computes = "=" in (item.get("typst") or "")
+                note = scene.math(why, size=46 if computes else 40,
+                                  color="ink" if computes else "muted")  # fmt: skip
             else:
                 note = scene.label(why, size=26, color="muted")
             # A reason beside its line is read with the line, not as a line of its own.

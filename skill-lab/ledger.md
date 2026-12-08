@@ -795,3 +795,20 @@ start one.
   |0⟩ and |1⟩ on the sphere now reported. Replay: 67 holds and 88 placements in vq17-vq20
   would now be refused before rendering. Left to content: series depth in the gates video and
   diagrams without axis or box labels.
+
+### Loop round 1 (vq21): one qubits video on 3690aad1 (31 minutes)
+
+- G5 1 step lost (b07), G8 19 gaps (13 of them "late" terms in the overview), G9 5 of 5
+  (vq20's qubits video: 3, 21, 5 of 5). End-of-beat silence 18 s in all (vq20: about 60 s);
+  28 tag() and 13 place() calls; no layout or teaching issue reported; four fresh reviews on
+  drafts, one final render.
+- Independent Opus 5.5 review: silence 10% of the runtime, only the question hold over 2 s;
+  overlaps down to near-touches. Left: notation before explanation (complex numbers, i, the
+  conjugate bar, ≃, e^{iγ} in two sentences), labels set away from what they name (about 9),
+  five sentences naming what the screen does not show, key results set as small grey notes.
+  Its advice to hold questions 5-8 s and derivation steps 2-3 s was not taken: the user asked
+  for short holds and a viewer can pause.
+- Round 2 changes: complex numbers, real and imaginary parts, the conjugate and "equal up to
+  a phase" are concepts to declare (replay: fire on vq18, vq20 and vq21 where the review found
+  them); a board note that states a result is set in ink at 46 pt; the fresh review counts
+  labels set away from what they name.
