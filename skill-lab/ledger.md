@@ -841,3 +841,14 @@ start one.
   alias, unlabelled arcs) while G5 (1, 1, 3) and G8 (19, 20, 17) stayed within judge noise.
   What remains is the author's judgement inside the rules: where a label is anchored, which
   step is written out, how deep a recall goes. Not yet the standard for the three-video run.
+
+### Loop round 4 changes (on top of f935e089)
+
+- A legend without `near` is placed, when played, beside the shown items whose text uses its
+  symbols (legends had sat in a free corner up to 500 px away); one played before any of its
+  symbols is on screen is reported (`layout.legend_early`). A legend the author moved stays.
+- `publish` requires the teaching review's `## Pause test` to answer, by id, each sentence the
+  latest fresh review of the run (or its same-content draft) found not shown.
+- Not built: comparing each formula with its source. The round-3 error (α = cos(θ/2)) copies
+  the source's formula but drops its condition ("real amplitudes"); a text comparison would
+  pass it, so it stays with the teaching review.

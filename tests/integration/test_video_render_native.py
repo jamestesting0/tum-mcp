@@ -918,3 +918,34 @@ def test_an_angle_mark_needs_its_name_beside_it(
     assert not result.get("lint") and not result.get("failures"), result
     angles = [i for i in result["layout"] if i["rule"].startswith("layout.unlabelled_angle")]
     assert bool(angles) == reported, result["layout"]
+
+
+@pytest.mark.parametrize("early", [False, True])
+def test_a_legend_sits_beside_the_formula_using_its_symbols(
+    installed: Path, tmp_path: Path, early: bool
+) -> None:
+    # A review found legends in a free corner 500 px from their symbols, and one listing θ
+    # long before anything with θ was shown.
+    old = '            names = self.legend("u", "v").to_edge(RIGHT, buff=0.8)\n'
+    new = (
+        '            names = self.legend("u", "v")\n'
+        "            self.play(FadeIn(names), run_time=b.share(0.05))\n"
+        if early
+        else '            names = self.legend("u", "v")\n'
+    )
+    scene = SCENE.replace(old, new)
+    if not early:
+        scene = scene.replace(
+            '            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.2))\n',
+            '            self.name(formula, "d", direction=RIGHT, run_time=b.share(0.2))\n'
+            "            gap = max(names.get_left()[0] - formula.get_right()[0],\n"
+            "                      formula.get_left()[0] - names.get_right()[0],\n"
+            "                      names.get_bottom()[1] - formula.get_top()[1],\n"
+            "                      formula.get_bottom()[1] - names.get_top()[1])\n"
+            "            assert gap < 0.8, gap\n",
+        )
+    root = course(tmp_path, scene)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert not result.get("lint") and not result.get("failures"), result
+    found = [i for i in result["layout"] if i["rule"].startswith("layout.legend_early")]
+    assert bool(found) == early, result["layout"]

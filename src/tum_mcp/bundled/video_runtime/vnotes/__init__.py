@@ -699,9 +699,14 @@ class NotesScene(Scene):
             rows.append(VGroup(mark, text).arrange(RIGHT, buff=0.3))
         group = VGroup(*rows).arrange(DOWN, aligned_edge=LEFT, buff=0.25)
         group.vnotes_legend = tuple(symbols)
+        # Without `near`, it goes beside the formulas that use its symbols when it is played:
+        # legends in a free corner sat 500 px from their symbols (an independent review).
+        group.vnotes_legend_region = region if near is None else None
         # Placed in free space by default: an unplaced legend sat at the centre of the frame,
         # on top of the diagram there (seen by the user). Move it only to a free place.
-        return self.place(group, near=near, region=region)
+        self.place(group, near=near, region=region)
+        group.vnotes_legend_at = group.get_center().copy()  # moved by the author: kept there
+        return group
 
     def place(
         self,
@@ -801,9 +806,15 @@ class NotesScene(Scene):
             for leaf in mobject.get_family()
             if getattr(leaf, "vnotes_anchor", None) is not None
         ]
-        if not tags:
+        legends = [
+            leaf
+            for mobject in shown
+            for leaf in mobject.get_family()
+            if getattr(leaf, "vnotes_legend_region", None) is not None
+        ]
+        if not tags and not legends:
             return
-        family = {id(leaf) for tag in tags for leaf in tag.get_family()}
+        family = {id(leaf) for item in (*tags, *legends) for leaf in item.get_family()}
         extra = [m for m in shown if id(m) not in family and m not in self.mobjects]
         self.mobjects.extend(extra)  # seen as obstacles only; nothing is rendered meanwhile
         try:
@@ -811,9 +822,40 @@ class NotesScene(Scene):
                 anchor, prefer, buff = tag.vnotes_anchor
                 self.place(tag, near=anchor, prefer=prefer, buff=buff, beside=True)
                 tag.vnotes_anchor = None
+            for legend in legends:
+                region, legend.vnotes_legend_region = legend.vnotes_legend_region, None
+                users = self._using(legend.vnotes_legend, legend)
+                if not np.allclose(legend.get_center(), legend.vnotes_legend_at):
+                    continue  # the author placed it
+                if users:
+                    self.place(legend, near=VGroup(*users), region=region)
+                elif self.active_beat is not None:
+                    # A legend before its symbols: θ "tilt from the north pole" was listed
+                    # 80 s before any sphere or tilt existed (an independent review).
+                    self._issue(
+                        _context(), self.active_beat, "layout.legend_early",
+                        ", ".join(legend.vnotes_legend),
+                        self.beat_specs[self.active_beat].get("layout_waiver"),
+                    )  # fmt: skip
         finally:
             for mobject in extra:
                 self.mobjects.remove(mobject)
+
+    def _using(self, symbols: tuple[str, ...], legend: Mobject) -> list[Mobject]:
+        """Shown storyboard items whose text uses one of these declared symbols."""
+        own = {id(x) for x in legend.get_family()}
+        spellings = [
+            re.compile(r"(?<![A-Za-z])" + re.escape(self.symbols[s]["typst"]) + r"(?![A-Za-z])")
+            for s in symbols
+            if s in self.symbols
+        ]
+        found = []
+        for mobject in self._texts():
+            item = self.screen.get(getattr(mobject, "vnotes_key", ""), {})
+            text = item.get("typst") or item.get("text") or ""
+            if id(mobject) not in own and any(p.search(text) for p in spellings):
+                found.append(mobject)
+        return found
 
     def _obstacles(
         self, exclude: Mobject

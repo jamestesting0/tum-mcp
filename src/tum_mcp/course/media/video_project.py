@@ -633,6 +633,33 @@ def _check_review(text: str, run: str, same: tuple[str, ...] = ()) -> None:
         )
 
 
+def _check_answers(text: str, unseen: list) -> None:
+    """Every sentence the fresh review found not shown is answered in the teaching review:
+    fixed (render and review again) or kept with a reason. Lab authors published with five
+    such sentences a video, read by an independent reviewer as steps the screen skipped."""
+    pause = ""
+    heading = None
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            heading = line.lstrip("# ").strip().casefold()
+        elif heading is not None and heading.startswith("pause test"):
+            pause += line + "\n"
+    asked = [
+        f"{item.get('beat')} S{item.get('sentence')}"
+        for item in unseen
+        if isinstance(item, dict) and item.get("beat")
+    ]
+    missing = [key for key in asked if not re.search(rf"\b{re.escape(key)}\b", pause)]
+    if missing:
+        raise CampusError(
+            Code.ACTION_REQUIRED,
+            f"The fresh review found {len(asked)} sentence(s) whose step is not on screen. Show "
+            "the step and run fresh-review again, or answer each under '## Pause test' with its "
+            f"id and why it stays (b05 S2: ...). Not answered: {', '.join(missing[:8])}"
+            f"{' ...' if len(missing) > 8 else ''}",
+        )
+
+
 def _same_content_runs(root: Path, stem: str, run: str) -> tuple[str, ...]:
     """Runs whose content matches `run` and differ only in quality: a pause test on such a
     draft run reviewed the same video, so the author iterates at draft speed and renders final
@@ -1397,15 +1424,20 @@ def publish(
     if storyboard.rules >= 2:
         same = _same_content_runs(root, stem, run)
         _check_review(review.decode("utf-8", "replace"), run, same)
-        if not any(
-            (_run_folder(root, stem, name) / "fresh-review.json").is_file() for name in (run, *same)
-        ):
+        records = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for name in (run, *same)
+            if (path := _run_folder(root, stem, name) / "fresh-review.json").is_file()
+        ]
+        if not records:
             raise CampusError(
                 Code.ACTION_REQUIRED,
                 f"Run `tum-mcp video-notes fresh-review PROJECT {stem} --run RUN` on this run or "
                 "its draft with the same content, and fix what it finds: a fresh session checks "
                 "every sentence against its frame and reads the video as a newcomer.",
             )
+        latest = max(records, key=lambda record: record.get("recorded_at", ""))
+        _check_answers(review.decode("utf-8", "replace"), latest.get("pause", []))
     with locked(root):
         folder = _run_folder(root, stem, run)
         if folder.is_dir() and not _idle(folder):
