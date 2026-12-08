@@ -316,7 +316,8 @@ def walkthrough_server(
         fields = {
             key: value
             for key, value in base.items()
-            if key not in {"unit", "unit_hash", "objectives"}
+            # Lesson-only receipt fields; an exercise video has none of them.
+            if key not in {"unit", "unit_hash", "objectives", "part", "concepts"}
         }
         fields.update(
             stem=stem,
