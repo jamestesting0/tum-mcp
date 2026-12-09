@@ -123,9 +123,9 @@ const continues = block => block.kind === 'definition' || !block.title;
 // untitled section. `depth` shifts every level under an enclosing heading, such as a step's;
 // `inherited` lists the sources that heading already cites, so an untitled section citing
 // nothing more adds no row of its own.
-export function renderReading(unit, { depth = 1, withVideo = true, inherited = [] } = {}) {
+export function renderReading(unit, { depth = 1, withVideo = true, inherited = [], videoSignal } = {}) {
   const root = node('div');
-  const video = withVideo ? videoPanel(unit) : null;
+  const video = withVideo ? videoPanel(unit, videoSignal) : null;
   if (video) root.append(video);
   let material = null;
   for (const [index, block] of unit.blocks.entries()) {

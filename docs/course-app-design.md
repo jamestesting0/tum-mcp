@@ -69,6 +69,15 @@ all parts.
   bottom action in Explore is “Back to Content”.
 - Optional backlog and unknown coverage stay in agent reports. The learner overview
   shows only known core preparation gaps. Pending work never creates an empty Explore tab.
+- Study video series use one outline heading and a set of ordered topic tabs above
+  the selected player. In narrow reading columns, use full-width topic rows
+  with the part number beside the title and durations aligned at the trailing edge.
+  Let titles wrap and keep the 44px targets. Arrow keys move focus, including Up
+  and Down in the row layout. Enter or Space activates the focused tab. Visited clips stay
+  paused when hidden so returning to a part keeps its place. Only the selected
+  clip's materials are available. The footer joins the player in one frame,
+  with a collapsed Key ideas disclosure and a three-dot transcript control. A playback error
+  reveals the transcript link. Single clips retain their current layout.
 
 - Topic row: semantic list item with one full-width link, title and metadata, optional trailing
   progress. The link contains the entire row, including the

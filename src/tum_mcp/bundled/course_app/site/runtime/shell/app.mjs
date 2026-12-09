@@ -59,6 +59,7 @@ const navigationState = { collapsed: narrow.matches };
 let currentIndex = 0, currentView = 'content', revising = false, home = false, reviewing = false;
 let main, unitHeading, unitEyebrow = null, step, headerDetails = [], syncMode = () => {};
 let disposeView = () => {};
+let studyVideo;
 const tabButtons = new Map(), panels = new Map();
 const persistenceNote = node('p', 'notice'); persistenceNote.setAttribute('role', 'status');
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -122,6 +123,7 @@ function workspaceHref(value) {
 }
 function readingStart() { window.scrollTo({ top: 0, behavior: 'instant' }); main.scrollTop = 0; }
 function changeView(view, fromBottom = false) {
+  if (view === 'content' && currentView === 'content') return;
   currentView = view; history.replaceState(null, '', viewHash(view)); remember();
   renderedHash = location.hash;
   renderPanel();
@@ -151,6 +153,9 @@ function emptyMessage() {
   return currentView === 'flashcards' ? 'No cards marked Again in these topics.' : 'No incorrect answers in these topics.';
 }
 function renderPanel() {
+  studyVideo?.abort();
+  studyVideo = currentView === 'content' ? new AbortController() : null;
+  const videoSignal = studyVideo?.signal;
   stopComments();
   const unit = activeUnit(), ui = stateFor(unit);
   ui.card = Math.min(ui.card, Math.max(0, unit.flashcards.length - 1));
@@ -176,7 +181,7 @@ function renderPanel() {
     const view = currentView;
     function activity() {
       switch (view) {
-        case 'content': return renderReading(unit);
+        case 'content': return renderReading(unit, { videoSignal });
         case 'flashcards': return renderFlashcards(unit, ui, progress, persist);
         case 'practice': return renderPractice(unit, ui, progress, persist);
         default: throw new Error('Unknown study view.');
@@ -314,6 +319,7 @@ function modePicker() {
   return group;
 }
 function render() {
+  studyVideo?.abort(); studyVideo = null;
   disposeView(); disposeView = () => {};
   stopComments(); syncMode = () => {};
   const shell = node('div', 'shell');

@@ -787,10 +787,10 @@ then make the BFS one first.
 The agent proposes which topics get a video and records a reason for each topic it
 leaves text-first. A concept video teaches one mechanism fully rather than surveying a
 whole lesson; a long lesson becomes a short series (`"parts": N` in the selection), and
-the Study page plays its parts in order. Every concept the narration relies on is taught
+the Study page lists the playable parts in order. Every concept the narration relies on is taught
 or briefly recalled with a picture before it is said, including what earlier lectures
 taught, and each video asks the viewer at least once to work out a step before it is shown, with
-a short "Pause and try it" hold so a viewer can pause the video and try. Above the player, "Key ideas before you watch" lists those concepts with their
+a short "Pause and try it" hold so a viewer can pause the video and try. "Key ideas before you watch" lists those concepts with their
 meanings and links to the lessons that define them. Concept videos develop that
 mechanism with sustained visual reasoning, without a duration target. They adapt the prepared lesson: the problem first, the
 course's own example before the general rule, and consistent objects and symbols.
@@ -899,7 +899,16 @@ videos/
 
 Published videos appear above the topic's Content in the local app (`tum-mcp study`)
 with chapters, captions and a transcript link, and show a notice when the topic
-changed after the video was made. Exercise videos mount only when Solution (or
+changed after the video was made. A series shows the available parts above one player,
+with full-width topic rows on narrow screens and tabs where there is room.
+**Key ideas** opens below it, and the three-dot **More video options**
+control reveals the transcript link. Switching pauses the current video, and each part keeps its
+position while Content is open. The arrow keys move between tabs. Enter or Space
+selects the focused part. An existing course picks up the tabs on its next app
+build. A hosted course picks up the tabs and later-part media on its next publish.
+Existing video files can be reused.
+
+Exercise videos mount only when Solution (or
 “Video solution (all parts)”) opens, never autoplay, pause on close, and do not
 change written-answer progress. A published study site plays the same installed
 videos; copy files from `videos/tracks/` to watch them elsewhere. `tum-mcp video-notes inspect PROJECT` reports planned, stale, pending and

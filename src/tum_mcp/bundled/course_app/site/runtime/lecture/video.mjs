@@ -1,5 +1,5 @@
 import { node, append, button } from '../shell/dom.mjs';
-import { iconGlyph } from '../shell/navigation.mjs';
+import { cycleIndex, iconGlyph } from '../shell/navigation.mjs';
 
 // The local preview builds the index on request; a published site carries it as a file. It loads
 // beside the app rather than holding it back, so a busy server only delays the video panel.
@@ -23,23 +23,111 @@ function clock(seconds) {
 }
 
 // The panel when the index is known; until then a placeholder that becomes the panel, or goes.
-export function videoPanel(unit) {
-  if (videos) return panel(unit);
+export function videoPanel(unit, signal) {
+  if (signal?.aborted) return null;
+  if (videos) return panel(unit, signal);
   const slot = node('div', 'video-slot');
-  loadIndex().then(() => { const made = panel(unit); if (made) slot.replaceWith(made); else slot.remove(); });
+  loadIndex().then(() => {
+    if (signal?.aborted || !slot.isConnected) return;
+    const made = panel(unit, signal);
+    if (made) slot.replaceWith(made); else slot.remove();
+  });
   return slot;
 }
 
-function panel(unit) {
+function panel(unit, signal) {
   const entry = videos.videos[unit.key];
   if (!entry) return null;
-  if (!entry.series) return player(entry, unit, 'Video explainer');
-  // A long unit is a series of short videos, one mechanism each, played in order.
-  const series = node('div', 'video-series');
-  const total = entry.series.length;
-  for (const part of entry.series) {
-    series.append(player(part, { ...unit, key: `${unit.key}-part-${part.part}` }, `Video explainer, part ${part.part} of ${total}`));
+  if (!entry.series) return player(entry, unit, 'Video explainer', { signal }).section;
+  return seriesPanel(entry.series, unit, signal);
+}
+
+function seriesPanel(parts, unit, signal) {
+  const series = node('section', 'video-series');
+  const heading = node('h2', '', 'Video explainers');
+  heading.id = `video-${unit.key}`;
+  series.setAttribute('aria-labelledby', heading.id);
+  const duration = parts.reduce((total, part) => total + part.duration, 0);
+  series.append(append(node('div', 'section-heading'), heading,
+    node('span', 'small video-length', `${parts.length} videos · ${clock(duration)} total`)));
+  const tabs = node('div', 'video-tabs');
+  tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', 'Video parts');
+  series.append(tabs);
+  const orientationObserver = new ResizeObserver(() => {
+    const orientation = getComputedStyle(tabs).getPropertyValue('--video-tab-orientation').trim();
+    if (orientation !== tabs.getAttribute('aria-orientation')) tabs.setAttribute('aria-orientation', orientation);
+  });
+  orientationObserver.observe(tabs);
+  signal?.addEventListener('abort', () => orientationObserver.disconnect(), { once: true });
+
+  let active;
+  const items = parts.map((part, index) => {
+    const id = `${heading.id}-part-${part.part}`;
+    const tab = button('', () => {
+      setTabStop(index);
+      tab.focus({ preventScroll: true });
+      activate(index);
+    }, 'video-tab');
+    tab.id = `${id}-tab`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', id);
+    tab.setAttribute('aria-selected', 'false');
+    tab.setAttribute('aria-label', `Part ${part.part}: ${part.title}, ${clock(part.duration)}`);
+    const title = node('span', 'video-tab-title', part.title);
+    title.lang = part.language;
+    tab.append(node('span', 'small video-part', String(part.part)), title,
+      node('span', 'small video-tab-time', clock(part.duration)));
+    tabs.append(tab);
+
+    const pane = node('div');
+    pane.id = id;
+    pane.hidden = true;
+    pane.setAttribute('role', 'tabpanel');
+    pane.setAttribute('aria-labelledby', tab.id);
+    series.append(pane);
+    return { part, tab, pane, note: null };
+  });
+
+  function setTabStop(index) {
+    items.forEach(({ tab }, position) => { tab.tabIndex = position === index ? 0 : -1; });
   }
+  function activate(index) {
+    const next = items[index];
+    if (active === next) return;
+    if (active) {
+      active.note.video.pause();
+      active.tab.setAttribute('aria-selected', 'false');
+      active.pane.hidden = true;
+    }
+    active = next;
+    active.tab.setAttribute('aria-selected', 'true');
+    active.pane.hidden = false;
+    if (!active.note) {
+      active.note = player(active.part, unit, `Part ${active.part.part}`, { series: true, signal });
+      active.pane.append(active.note.section);
+    } else active.note.syncPreferences();
+  }
+  tabs.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const index = items.findIndex(({ tab }) => tab === event.target);
+    if (index < 0) return;
+    const vertical = tabs.getAttribute('aria-orientation') === 'vertical';
+    const previous = cycleIndex(index - 1, items.length), following = cycleIndex(index + 1, items.length);
+    const next = { ArrowLeft: previous, ArrowRight: following,
+      ArrowUp: vertical ? previous : undefined, ArrowDown: vertical ? following : undefined,
+      Home: 0, End: items.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setTabStop(next);
+    items[next].tab.focus();
+  });
+  tabs.addEventListener('focusout', event => {
+    if (!tabs.contains(event.relatedTarget)) setTabStop(items.indexOf(active));
+  });
+  setTabStop(0);
+  activate(0);
   return series;
 }
 
@@ -47,7 +135,7 @@ function panel(unit) {
 export function patternVideo(pattern) {
   const made = () => {
     const entry = videos.patterns[pattern.key];
-    return entry ? player(entry, { ...pattern, revision: entry.madeForRevision }, 'Video walkthrough') : null;
+    return entry ? player(entry, { ...pattern, revision: entry.madeForRevision }, 'Video walkthrough').section : null;
   };
   if (videos) return made() || node('div', 'video-slot');
   const slot = node('div', 'video-slot');
@@ -73,7 +161,7 @@ export function exerciseVideo(exercise, identity, solution = null) {
     let made = null;
     function toggle() {
       if (details.open && !made) {
-        made = player(entry, { ...exercise, revision: exercise.videoRevision }, solution ? 'Video solution' : null);
+        made = player(entry, { ...exercise, revision: exercise.videoRevision }, solution ? 'Video solution' : null).section;
         if (solution) slot.append(made); else details.append(append(node('div', 'disclosure-panel'), made));
       } else if (!details.open && made) made.querySelector('video').pause();
     }
@@ -83,9 +171,9 @@ export function exerciseVideo(exercise, identity, solution = null) {
   return slot;
 }
 
-function player(entry, item, title) {
+function player(entry, item, title, { series = false, signal } = {}) {
   const section = node('section', 'video-note');
-  if (title) {
+  if (title && !series) {
     const heading = node('h2', '', title);
     heading.id = `video-${item.key}`;
     section.setAttribute('aria-labelledby', heading.id);
@@ -94,8 +182,8 @@ function player(entry, item, title) {
   if (entry.sourceStale || entry.madeForRevision !== item.revision) {
     section.append(node('p', 'notice', 'This video was made for an earlier version; the text is current.'));
   }
-  const ideas = keyIdeas(entry);
-  if (ideas) section.append(ideas);
+  const ideas = keyIdeas(entry, series);
+  if (ideas && !series) section.append(ideas);
   const video = node('video');
   Object.assign(video, { preload: 'none', playsInline: true, poster: entry.poster });
   video.setAttribute('aria-label', `${title || 'Video solution'}: ${entry.title}`);
@@ -103,21 +191,36 @@ function player(entry, item, title) {
   const track = node('track');
   Object.assign(track, { kind: 'captions', src: entry.captions, srclang: entry.language, label: 'Captions' });
   video.append(source, track);
-  section.append(controlled(video, track, entry));
-  const links = node('p', 'small video-links');
   const transcript = node('a', '', 'Transcript'); transcript.href = entry.transcript;
-  links.append(transcript);
-  if (!entry.narrated) links.append(' · Synthetic preview without narration');
-  section.append(links);
-  return section;
+  const more = series ? append(node('details', 'disclosure plain video-more'), moreSummary(), transcript) : null;
+  const { root, error, syncPreferences } = controlled(video, source, track, entry, signal, more);
+  const previewNote = 'Synthetic preview without narration';
+  if (more) {
+    if (!entry.narrated) (ideas || more).append(node('p', 'small video-preview-note', previewNote));
+    const extras = append(node('div', 'video-extras'), ...(ideas ? [ideas] : []), more);
+    section.append(append(node('div', 'video-frame'), root, extras), error);
+  } else {
+    const links = append(node('p', 'small video-links'), transcript);
+    if (!entry.narrated) links.append(` · ${previewNote}`);
+    section.append(root, error, links);
+  }
+  return { section, video, syncPreferences };
+}
+
+function moreSummary() {
+  const summary = append(node('summary'), iconGlyph('more'));
+  summary.title = 'More video options';
+  summary.setAttribute('aria-label', summary.title);
+  return summary;
 }
 
 // Pre-training: the names and meanings of the concepts the video relies on, read before
 // watching, each linked to where Study teaches it.
-function keyIdeas(entry) {
+function keyIdeas(entry, series) {
   if (!entry.concepts?.length) return null;
   const details = node('details', 'disclosure video-ideas');
-  details.open = true;
+  details.classList.toggle('plain', series);
+  details.open = !series;
   const list = node('ul', 'video-ideas-list');
   for (const idea of entry.concepts) {
     const item = append(node('li'), node('strong', '', idea.term), ` – ${idea.meaning}`);
@@ -128,7 +231,7 @@ function keyIdeas(entry) {
     }
     list.append(item);
   }
-  return append(details, node('summary', '', 'Key ideas before you watch'), list);
+  return append(details, node('summary', '', series ? 'Key ideas' : 'Key ideas before you watch'), list);
 }
 
 const rates = [1, 1.25, 1.5, 1.75, 2, 0.75], prefsKey = 'study-space:player';
@@ -143,7 +246,7 @@ function setControl(element, label, icon) { element.setAttribute('aria-label', l
 
 // A minimal player: the picture, a seek bar split at the chapters and one row of controls that fades
 // while the video plays. Captions are drawn by the app so they rise above the controls.
-function controlled(video, track, entry) {
+function controlled(video, source, track, entry, signal, more) {
   const root = node('div', 'player'); root.tabIndex = -1;
   const length = () => (video.duration > 0 && Number.isFinite(video.duration) ? video.duration : entry.duration);
   // A video without chapters plays as one whole segment.
@@ -164,7 +267,25 @@ function controlled(video, track, entry) {
   const tip = append(node('span', 'player-tip'), tipTitle, tipTime);
   seek.append(append(node('span', 'player-track'), ...segments), thumb, tip);
 
-  const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
+  const error = node('p', 'notice video-error', 'This video couldn’t load. Try Play again or open its transcript.');
+  error.hidden = true;
+  error.setAttribute('role', 'status');
+  const events = { signal };
+  function showError() {
+    video.pause();
+    delete root.dataset.waiting;
+    delete root.dataset.playing;
+    setControl(play, 'Play', 'play');
+    error.hidden = false;
+    if (more) more.open = true;
+  }
+  function toggle() {
+    if (!error.hidden) { error.hidden = true; video.load(); }
+    else if (!video.paused) { video.pause(); return; }
+    video.play().catch(reason => {
+      if (!signal?.aborted && (video.error || reason.name === 'NotSupportedError')) showError();
+    });
+  }
   const play = control('Play', 'play', toggle, 'player-play'), big = control('Play', 'play', toggle, 'player-big');
   const mute = control('Mute', 'volume', () => { video.muted = !video.muted; }, 'player-mute');
   const time = node('span', 'player-time'), current = node('span', 'player-chapter');
@@ -178,7 +299,11 @@ function controlled(video, track, entry) {
 
   // Segment geometry, for the thumb and for mapping a pointer to a time across the gaps.
   let geometry = [];
-  new ResizeObserver(() => { geometry = segments.map(segment => [segment.offsetLeft, segment.offsetWidth]); paint(); }).observe(seek);
+  const observer = new ResizeObserver(() => {
+    geometry = segments.map(segment => [segment.offsetLeft, segment.offsetWidth]);
+    paint();
+  });
+  observer.observe(seek);
   function timeAt(clientX) {
     const x = clientX - seek.getBoundingClientRect().left;
     for (const [index, [left, width]] of geometry.entries()) {
@@ -239,19 +364,21 @@ function controlled(video, track, entry) {
     root.dataset.started = ''; root.dataset.playing = ''; setControl(play, 'Pause', 'pause');
     if (!frame) frame = requestAnimationFrame(loop);
     wake();
-  });
-  video.addEventListener('pause', () => { delete root.dataset.playing; delete root.dataset.waiting; setControl(play, 'Play', 'play'); wake(); paint(); });
-  for (const name of ['timeupdate', 'seeked', 'durationchange']) video.addEventListener(name, () => { if (video.paused) paint(); });
-  video.addEventListener('waiting', () => { root.dataset.waiting = ''; });
-  for (const name of ['playing', 'canplay', 'seeked']) video.addEventListener(name, () => { delete root.dataset.waiting; });
+  }, events);
+  video.addEventListener('pause', () => { delete root.dataset.playing; delete root.dataset.waiting; setControl(play, 'Play', 'play'); wake(); paint(); }, events);
+  for (const name of ['timeupdate', 'seeked', 'durationchange']) video.addEventListener(name, () => { if (video.paused) paint(); }, events);
+  video.addEventListener('waiting', () => { root.dataset.waiting = ''; }, events);
+  for (const name of ['playing', 'canplay', 'seeked']) video.addEventListener(name, () => { delete root.dataset.waiting; }, events);
+  source.addEventListener('error', showError, events);
+  video.addEventListener('error', showError, events);
   video.addEventListener('progress', () => {
     const ranges = video.buffered;
     for (let index = 0; index < ranges.length; index++) {
       if (ranges.start(index) <= video.currentTime + 0.5 && video.currentTime <= ranges.end(index)) seek.style.setProperty('--buffered', ranges.end(index) / entry.duration);
     }
-  });
-  video.addEventListener('volumechange', () => setControl(mute, video.muted ? 'Unmute' : 'Mute', video.muted ? 'muted' : 'volume'));
-  track.track.addEventListener('cuechange', () => { if (captions) showCues(); });
+  }, events);
+  video.addEventListener('volumechange', () => setControl(mute, video.muted ? 'Unmute' : 'Mute', video.muted ? 'muted' : 'volume'), events);
+  track.track.addEventListener('cuechange', () => { if (captions) showCues(); }, events);
   root.addEventListener('fullscreenchange', () => {
     const on = document.fullscreenElement === root;
     setControl(full, on ? 'Exit full screen' : 'Full screen', on ? 'shrink' : 'expand');
@@ -294,7 +421,7 @@ function controlled(video, track, entry) {
     scrubbing = false; delete root.dataset.scrubbing; seekTo(scrubTime); wake();
     if (event.pointerType !== 'mouse') unhover();
   };
-  seek.addEventListener('pointerup', release); seek.addEventListener('pointercancel', release);
+  seek.addEventListener('pointerup', release, events); seek.addEventListener('pointercancel', release, events);
   seek.addEventListener('pointerleave', () => { if (!scrubbing) unhover(); });
   seek.addEventListener('keydown', event => {
     const now = video.currentTime, index = at(now), back = now - chapters[index].start < 2 ? Math.max(0, index - 1) : index;
@@ -314,9 +441,23 @@ function controlled(video, track, entry) {
     event.preventDefault(); action(); wake();
   });
 
-  const saved = prefs();
-  setRate(rates.includes(saved.rate) ? saved.rate : 1, false);
-  setCaptions(saved.captions === true, false);
+  signal?.addEventListener('abort', () => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    cancelAnimationFrame(pendingSeek);
+    clearTimeout(idle);
+    video.pause();
+    video.removeAttribute('poster');
+    video.replaceChildren();
+    video.load();
+  }, { once: true });
+
+  function syncPreferences() {
+    const saved = prefs();
+    setRate(rates.includes(saved.rate) ? saved.rate : 1, false);
+    setCaptions(saved.captions === true, false);
+  }
+  syncPreferences();
   paint();
-  return root;
+  return { root, error, syncPreferences };
 }

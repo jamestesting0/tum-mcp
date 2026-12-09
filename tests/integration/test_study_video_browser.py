@@ -3,6 +3,7 @@ import os
 import shutil
 from collections.abc import Iterator
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from threading import Thread
 
@@ -17,6 +18,7 @@ from tum_mcp.course.app.preview import Handler, PreviewServer
 from tum_mcp.course.app.publish_site import export_site
 
 STEM = "01_reusable-components"
+SERIES_STEMS = (STEM, "02_composing-components", "03_testing-components")
 
 
 @pytest.fixture
@@ -32,6 +34,50 @@ def demo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     result = CliRunner().invoke(app, ["study", "demo", str(root), "--videos"])
     assert result.exit_code == 0, result.output or repr(result.exception)
     return root
+
+
+@pytest.fixture
+def series(demo: Path) -> Path:
+    from tum_mcp.course.media.video_content import Manifest
+
+    media = demo / "videos"
+    manifest_path = media / "manifest.json"
+    original = json.loads(manifest_path.read_bytes())
+    base = original["videos"][STEM]
+    for part, stem in enumerate(SERIES_STEMS[1:], 2):
+        files = {}
+        for kind, file in base["files"].items():
+            path = file["path"].replace(STEM, stem)
+            body = (media / file["path"]).read_bytes()
+            if kind == "captions":
+                body = f"WEBVTT\n\n00:00:00.000 --> 00:00:20.000\nPart {part} captions\n".encode()
+            elif kind == "transcript":
+                body = f"Transcript for part {part}\n".encode()
+            (media / path).write_bytes(body)
+            files[kind] = {"path": path, "sha256": sha256(body).hexdigest(), "size": len(body)}
+        original["videos"][stem] = {
+            **base,
+            "stem": stem,
+            "part": part,
+            "title": ("Composing components", "Testing components")[part - 2],
+            "made_for_revision": "0" * 64 if part == 2 else base["made_for_revision"],
+            "chapters": [
+                {**chapter, "title": f"Part {part} chapter {index}"}
+                for index, chapter in enumerate(base["chapters"], 1)
+            ],
+            "files": files,
+            "concepts": [
+                {"term": f"Part {part} idea", "meaning": "A concept for this part.", "kind": "new"}
+            ],
+            "voice_profile": {
+                "provider": "ElevenLabs" if part == 2 else "Kokoro",
+                "route": "synthetic",
+                "voice": "fixture",
+                "language": "en",
+            },
+        }
+    manifest_path.write_text(Manifest.model_validate(original).model_dump_json(), encoding="utf-8")
+    return demo
 
 
 @pytest.fixture
@@ -136,6 +182,57 @@ def test_export_carries_installed_videos_and_nothing_behind_them(demo: Path) -> 
     exported = export_site(demo)
     assert [name for name in exported if name.startswith("videos/")] == ["videos/index.json"]
     assert json.loads(exported["videos/index.json"])["videos"] == {}
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_export_carries_every_playable_series_part(series: Path, missing: bool) -> None:
+    if missing:
+        (series / f"videos/posters/{SERIES_STEMS[1]}.jpg").unlink()
+    site = export_site(series)
+    entry = json.loads(site["videos/index.json"])["videos"]["components"]
+    expected = [(1, SERIES_STEMS[0]), (3, SERIES_STEMS[2])]
+    if not missing:
+        expected.insert(1, (2, SERIES_STEMS[1]))
+    assert [part["part"] for part in entry["series"]] == [part for part, _ in expected]
+    assert "provider" not in entry
+    assert {key: value for key, value in entry.items() if key != "series"} == entry["series"][0]
+    expected_paths = {"videos/index.json"}
+    for part, (ordinal, stem) in zip(entry["series"], expected, strict=True):
+        assert "provider" not in part
+        if ordinal == 2:
+            assert part["title"] == "Composing components (elevenlabs.io)"
+        for key, leaf in (
+            ("track", f"tracks/{stem}.mp4"),
+            ("poster", f"posters/{stem}.jpg"),
+            ("captions", f"captions/{stem}.vtt"),
+            ("transcript", f"narration/{stem}.txt"),
+        ):
+            path = f"videos/{leaf}"
+            expected_paths.add(path)
+            assert part[key] == path
+            assert site[path] == (series / path).read_bytes()
+    assert {path for path in site if path.startswith("videos/")} == expected_paths
+
+
+def test_rebuilding_a_study_series_keeps_installed_media_and_revisions(series: Path) -> None:
+    site = series / "app"
+    receipt = site / ".managed.json"
+    record = json.loads(receipt.read_bytes())
+    revisions = (site / "data.mjs").read_bytes()
+    media = {path: path.read_bytes() for path in (series / "videos").rglob("*") if path.is_file()}
+    templates = {
+        name: (site / name).read_bytes() for name in ("runtime/lecture/video.mjs", "styles.css")
+    }
+    for name in templates:
+        old = b"/* previous managed template */\n"
+        (site / name).write_bytes(old)
+        record["files"][name] = sha256(old).hexdigest()
+    receipt.write_text(json.dumps(record), encoding="utf-8")
+    result = CliRunner().invoke(app, ["study", "build", str(series), "--local-only"])
+    assert result.exit_code == 0, result.output or repr(result.exception)
+    assert all((site / name).read_bytes() == current for name, current in templates.items())
+    assert (site / "data.mjs").read_bytes() == revisions
+    assert all(path.read_bytes() == original for path, original in media.items())
 
 
 @pytest.fixture(scope="module")
@@ -270,7 +367,10 @@ def test_webkit_resizes_study_drawings_without_resize_errors(browsers: dict, ser
 
 
 @browser_only
-def test_a_slow_video_index_never_holds_back_the_page(browsers: dict, server: str) -> None:
+@pytest.mark.parametrize("navigate", [False, True])
+def test_a_slow_video_index_never_holds_back_the_page(
+    browsers: dict, server: str, navigate: bool
+) -> None:
     context = browsers["chromium"].new_context(viewport={"width": 1440, "height": 900})
     page = context.new_page()
     held: list = []
@@ -279,8 +379,13 @@ def test_a_slow_video_index_never_holds_back_the_page(browsers: dict, server: st
     page.get_by_role("heading", name="Reusable components").wait_for()
     # The page is readable while the index is still pending; the panel follows it.
     assert held and page.locator("section.video-note").count() == 0
+    if navigate:
+        page.get_by_role("tab", name="Flashcards", exact=False).click()
     held[0].continue_()
+    if navigate:
+        page.get_by_role("tab", name="Content", exact=True).click()
     page.locator("section.video-note").wait_for()
+    assert page.locator("video").count() == 1
     context.close()
 
 
@@ -295,6 +400,208 @@ def test_a_published_site_plays_seeks_and_captions_its_videos(
             context = browsers[name].new_context(viewport={"width": width, "height": 900})
             check_page(context.new_page(), hosted)
             context.close()
+
+
+def check_series(page, url: str) -> None:  # noqa: ANN001 - Playwright page
+    from playwright.sync_api import expect
+
+    errors: list[str] = []
+    requests: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("request", lambda request: requests.append(request.url))
+    page.goto(url + "/#components")
+    tab_list = page.get_by_role("tablist", name="Video parts")
+    tabs = tab_list.get_by_role("tab")
+    expect(tabs).to_have_count(3)
+    series = page.get_by_role("region", name="Video explainers")
+    panel = series.get_by_role("tabpanel")
+    first, second, third = tabs.all()
+    expect(first).to_have_attribute("aria-selected", "true")
+    outline_entry = page.locator(".page-outline").get_by_text("Video explainers", exact=True)
+    expect(outline_entry).to_have_count(1)
+    expect(series.locator("video")).to_have_count(1)
+    assert not any(stem in request for stem in SERIES_STEMS[1:] for request in requests)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    heights = tabs.evaluate_all("tabs => tabs.map(tab => tab.getBoundingClientRect().height)")
+    assert min(heights) >= 44
+    narrow = page.evaluate("innerWidth < 480")
+    if not narrow:
+        expect(tab_list).to_have_attribute("aria-orientation", "horizontal")
+        page.locator(".reading").evaluate("el => { el.style.maxWidth = '400px' }")
+    expect(tab_list).to_have_attribute("aria-orientation", "vertical")
+    rows = [tab.bounding_box() for tab in tabs.all()]
+    assert all(row is not None for row in rows)
+    assert len({row["y"] for row in rows}) == 3
+    right_edges = tab_list.locator(".video-tab-time").evaluate_all(
+        "labels => labels.map(label => label.getBoundingClientRect().right)"
+    )
+    assert max(right_edges) - min(right_edges) < 1
+    if not narrow:
+        page.locator(".reading").evaluate("el => el.style.removeProperty('max-width')")
+        expect(tab_list).to_have_attribute("aria-orientation", "horizontal")
+
+    first_video = panel.locator("video").element_handle()
+    assert first_video is not None
+    first_video.evaluate("v => { v.muted = true }")
+    panel.get_by_role("button", name="Captions").click()
+    panel.get_by_role("button", name="Speed 1×", exact=True).click()
+    panel.get_by_role("slider", name="Seek").press("PageUp")
+    panel.get_by_role("button", name="Play", exact=True).first.click()
+    page.wait_for_function(
+        "() => { const video = document.querySelector('.video-series video');"
+        " return video.readyState >= 2 && !video.seeking && video.currentTime > 13.2; }"
+    )
+    first.focus()
+    page.keyboard.press("ArrowDown" if narrow else "ArrowRight")
+    expect(second).to_be_focused()
+    expect(first).to_have_attribute("aria-selected", "true")
+    assert not first_video.evaluate("v => v.paused")
+    expect(series.locator("video")).to_have_count(1)
+
+    page.keyboard.press("Enter")
+    expect(second).to_have_attribute("aria-selected", "true")
+    assert first_video.evaluate("v => v.paused")
+    first_position = first_video.evaluate("v => v.currentTime")
+    expect(series.locator("video:visible")).to_have_count(1)
+    expect(panel.get_by_text("made for an earlier version", exact=False)).to_be_visible()
+    ideas = panel.locator(".video-ideas")
+    preview_note = panel.get_by_text("Synthetic preview without narration", exact=True)
+    expect(ideas.locator("summary")).to_be_visible()
+    expect(preview_note).to_be_hidden()
+    expect(panel.get_by_text("Part 2 idea")).to_be_hidden()
+    assert ideas.evaluate(
+        "ideas => ideas.getBoundingClientRect().top >= "
+        "ideas.closest('.video-note').querySelector('.player').getBoundingClientRect().bottom"
+    )
+    ideas.locator("summary").click()
+    expect(panel.get_by_text("Part 2 idea")).to_be_visible()
+    expect(ideas.get_by_text("Synthetic preview without narration", exact=True)).to_be_visible()
+    expect(panel.get_by_role("button", name="Captions")).to_have_attribute("aria-pressed", "true")
+    expect(panel.get_by_role("button", name="Speed 1.25×")).to_be_visible()
+    expect(panel.locator("video")).to_have_attribute(
+        "poster", f"videos/posters/{SERIES_STEMS[1]}.jpg"
+    )
+    assert panel.locator("video").evaluate("v => v.paused")
+    transcript = panel.get_by_role("link", name="Transcript")
+    expect(transcript).to_have_count(0)
+    panel.get_by_label("More video options").press("Enter")
+    expect(transcript).to_be_visible()
+    response = page.request.get(transcript.evaluate("link => link.href"))
+    assert response.ok and response.text().strip() == "Transcript for part 2"
+
+    panel.locator("video").evaluate("v => { v.muted = true }")
+    panel.get_by_role("button", name="Play", exact=True).first.click()
+    expect(panel.locator(".player-caption")).to_have_text("Part 2 captions")
+    expect(panel.locator(".player-chapter")).to_have_text("Part 2 chapter 1")
+    assert panel.locator("video").evaluate("v => v.currentSrc").endswith(f"{SERIES_STEMS[1]}.mp4")
+    third.click()
+    first.click()
+    expect(first).to_have_attribute("aria-selected", "true")
+    assert first_video.evaluate("v => v.paused")
+    assert first_video.evaluate("v => v.currentTime") == pytest.approx(first_position, abs=0.1)
+
+    panel.get_by_role("button", name="Play", exact=True).first.click()
+    first.click()
+    page.get_by_role("tab", name="Content", exact=True).click()
+    assert not first_video.evaluate("v => v.paused")
+    page.get_by_role("tab", name="Flashcards", exact=False).click()
+    assert first_video.evaluate("v => v.paused && !v.hasChildNodes()")
+    expect(series).to_have_count(0)
+    assert errors == []
+
+
+@browser_only
+@pytest.mark.parametrize(
+    "engine,width,theme,hosted",
+    [
+        ("chromium", 320, "light", False),
+        ("chromium", 1440, "dark", False),
+        ("webkit", 390, "dark", True),
+    ],
+)
+def test_study_series_switches_and_plays_each_part(
+    browsers: dict,
+    series: Path,
+    server: str,
+    tmp_path: Path,
+    engine: str,
+    width: int,
+    theme: str,
+    hosted: bool,
+) -> None:
+    if engine not in browsers:
+        pytest.skip(f"{engine} is not installed on this host.")
+    context = browsers[engine].new_context(
+        viewport={"width": width, "height": 900}, color_scheme=theme, has_touch=width < 400
+    )
+    try:
+        if hosted:
+            site = {f"course/{name}": body for name, body in export_site(series).items()}
+            with serve_export(site, tmp_path / "pages") as exported:
+                check_series(context.new_page(), exported + "/course")
+        else:
+            check_series(context.new_page(), server)
+    finally:
+        context.close()
+
+
+@browser_only
+def test_study_series_recovers_from_a_failed_track(
+    browsers: dict, series: Path, server: str
+) -> None:
+    from playwright.sync_api import expect
+
+    context = browsers["chromium"].new_context()
+    try:
+        page = context.new_page()
+        track = f"**/videos/tracks/{SERIES_STEMS[1]}.mp4"
+        page.route(track, lambda route: route.abort())
+        page.goto(server + "/#components")
+        tabs = page.get_by_role("tablist", name="Video parts").get_by_role("tab")
+        tabs.nth(1).click()
+        series_panel = page.get_by_role("region", name="Video explainers")
+        panel = series_panel.get_by_role("tabpanel")
+        panel.locator("video").evaluate("v => { v.muted = true }")
+        panel.get_by_role("button", name="Play", exact=True).first.click()
+        expect(panel.get_by_role("status")).to_contain_text("couldn’t load")
+        expect(panel.get_by_role("link", name="Transcript")).to_be_visible()
+        page.unroute(track)
+        panel.get_by_role("button", name="Play", exact=True).first.click()
+        page.wait_for_function(
+            "() => document.querySelector('.video-series [role=tabpanel]:not([hidden]) video')"
+            ".currentTime > 0"
+        )
+        expect(panel.get_by_role("status")).to_have_count(0)
+        tabs.nth(2).click()
+        expect(panel.locator("video")).to_have_attribute(
+            "poster", f"videos/posters/{SERIES_STEMS[2]}.jpg"
+        )
+    finally:
+        context.close()
+
+
+@browser_only
+def test_study_series_keeps_part_numbers_when_a_clip_is_missing(
+    browsers: dict, series: Path, server: str
+) -> None:
+    from playwright.sync_api import expect
+
+    (series / f"videos/posters/{SERIES_STEMS[1]}.jpg").unlink()
+    context = browsers["chromium"].new_context()
+    try:
+        page = context.new_page()
+        page.goto(server + "/#components")
+        series_panel = page.get_by_role("region", name="Video explainers")
+        tabs = series_panel.get_by_role("tab")
+        expect(tabs).to_have_count(2)
+        expect(tabs.nth(1)).to_have_accessible_name("Part 3: Testing components, 0:25")
+        expect(series_panel.get_by_text("2 videos", exact=False)).to_be_visible()
+        tabs.nth(1).click()
+        expect(series_panel.locator("video:visible")).to_have_attribute(
+            "poster", f"videos/posters/{SERIES_STEMS[2]}.jpg"
+        )
+    finally:
+        context.close()
 
 
 @browser_only

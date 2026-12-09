@@ -51,14 +51,16 @@ def media_files(root: Path) -> dict[str, bytes]:
     def add(path: str) -> None:
         if MEDIA.fullmatch(path) is None:
             raise ValueError(f"Unexpected media path {path}")
-        output[path] = confined(root, path).read_bytes()
+        if path not in output:
+            output[path] = confined(root, path).read_bytes()
 
     videos = video_index(root)
     for group in videos.values():
         for entry in group.values():
-            _credited(entry)
-            for name in ("track", "captions", "poster", "transcript"):
-                add(entry[name])
+            for part in (entry, *entry.get("series", ())):
+                _credited(part)
+                for name in ("track", "captions", "poster", "transcript"):
+                    add(part[name])
     if any(videos.values()):
         output["videos/index.json"] = json.dumps(videos, ensure_ascii=True).encode()
     audio = audio_index(root)
