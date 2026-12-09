@@ -219,9 +219,15 @@ export function renderPlot(block) {
     root.append(footer, region);
   } else if (footer.childElementCount) root.append(footer);
   draw(600);
+  let resizeFrame = 0;
   new ResizeObserver(() => {
-    const width = Math.round(holder.clientWidth);
-    if (width && Math.abs(width - drawnWidth) > 2) draw(width);
+    // Redrawing changes the plot's intrinsic height and can resize its ancestors.
+    resizeFrame ||= requestAnimationFrame(() => {
+      resizeFrame = 0;
+      if (!holder.isConnected) return;
+      const width = Math.round(holder.clientWidth);
+      if (width && Math.abs(width - drawnWidth) > 2) draw(width);
+    });
   }).observe(holder);
   return { root, graph, series, area, x: value => X(value), y: value => Y(value), onResize: listener => listeners.push(listener) };
 }

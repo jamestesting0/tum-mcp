@@ -235,6 +235,41 @@ def test_webkit_plays_through_range_requests(browsers: dict, demo: Path, server:
 
 
 @browser_only
+def test_webkit_resizes_study_drawings_without_resize_errors(browsers: dict, server: str) -> None:
+    if "webkit" not in browsers:
+        pytest.skip("Playwright WebKit is not installed on this host.")
+    context = browsers["webkit"].new_context(viewport={"width": 390, "height": 844})
+    try:
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.route("**/videos/index.json", lambda route: route.fulfill(json={"videos": {}}))
+        page.goto(server + "/#components")
+        figure = page.locator(".figure svg").first
+        figure.wait_for()
+        page.wait_for_function(
+            "() => { const svg = document.querySelector('.figure svg');"
+            " return Math.abs(svg.viewBox.baseVal.width - svg.getBBox().width - 24) < 1; }"
+        )
+        phone_width = figure.evaluate("svg => svg.getBoundingClientRect().width")
+        plot_fits = (
+            "() => { const plot = document.querySelector('.plot-drawing svg');"
+            " return Math.abs(plot.viewBox.baseVal.width - plot.parentElement.clientWidth) <= 2; }"
+        )
+        page.wait_for_function(plot_fits)
+        page.set_viewport_size({"width": 1024, "height": 844})
+        page.wait_for_function(
+            "width => document.querySelector('.figure svg').getBoundingClientRect().width > width",
+            arg=phone_width,
+        )
+        page.wait_for_function(plot_fits)
+        assert page.locator("video").count() == 0
+        assert errors == []
+    finally:
+        context.close()
+
+
+@browser_only
 def test_a_slow_video_index_never_holds_back_the_page(browsers: dict, server: str) -> None:
     context = browsers["chromium"].new_context(viewport={"width": 1440, "height": 900})
     page = context.new_page()

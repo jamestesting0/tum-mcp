@@ -202,14 +202,20 @@ function figureBlock(block) {
     svg.style.maxWidth = `${svg.viewBox.baseVal.width}px`;
     figure.append(svg);
     // Crop to what is drawn, once it is on screen, so unused canvas never leaves empty space.
+    let cropFrame = 0;
     const crop = new ResizeObserver(() => {
-      const drawn = svg.getBBox();
-      if (!drawn.width || !drawn.height) return;
-      typesetLabels(svg);
-      const box = svg.getBBox();
-      svg.setAttribute('viewBox', `${box.x - 12} ${box.y - 12} ${box.width + 24} ${box.height + 24}`);
-      svg.style.maxWidth = `${box.width + 24}px`;
-      crop.disconnect();
+      // Measuring and cropping can reflow ancestors of the SVG being observed.
+      cropFrame ||= requestAnimationFrame(() => {
+        cropFrame = 0;
+        if (!svg.isConnected) { crop.disconnect(); return; }
+        const drawn = svg.getBBox();
+        if (!drawn.width || !drawn.height) return;
+        crop.disconnect();
+        typesetLabels(svg);
+        const box = svg.getBBox();
+        svg.setAttribute('viewBox', `${box.x - 12} ${box.y - 12} ${box.width + 24} ${box.height + 24}`);
+        svg.style.maxWidth = `${box.width + 24}px`;
+      });
     });
     crop.observe(svg);
   } else {
