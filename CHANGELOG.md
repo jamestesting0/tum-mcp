@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.31.0 — 2026-12-09
+
+- Study video series share one player. Select a part using topic rows on phones
+  or tabs on wider screens. Each part keeps its place while the lesson is open.
+  Key ideas open below the player, and transcripts are in More video options.
+- Video Notes can split a long lesson into focused parts. New videos have stronger
+  checks for what the narration explains and what appears on screen, plus a
+  separate viewer review before publication. Previously generated videos remain usable.
+- Study diagrams refit when their available width changes, including in Recall.
+- Existing courses keep their installed UI through content rebuilds and publishing.
+
+To apply the new UI to an existing course, update TUM MCP, then run
+`tum-mcp study refresh` from the course folder and reload the preview. Use the
+usual publish flow to update a hosted course.
+
 ## 0.30.3 — 2026-12-05
 
 - Keep numbered questions visible when their labels match the exercise number.

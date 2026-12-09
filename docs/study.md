@@ -904,8 +904,9 @@ with full-width topic rows on narrow screens and tabs where there is room.
 **Key ideas** opens below it, and the three-dot **More video options**
 control reveals the transcript link. Switching pauses the current video, and each part keeps its
 position while Content is open. The arrow keys move between tabs. Enter or Space
-selects the focused part. An existing course picks up the tabs on its next app
-build. A hosted course picks up the tabs and later-part media on its next publish.
+selects the focused part. To apply the new player to an existing course, run
+`tum-mcp study refresh` from its folder after updating TUM MCP. Publish the refreshed
+course to apply the layout and include its playable parts on the hosted site.
 Existing video files can be reused.
 
 Exercise videos mount only when Solution (or

@@ -71,6 +71,8 @@ Zulip channel.
   while an exercise waits for clarification. The readiness report shows what
   still needs attention in each workspace.
 - Study lessons go from the source's reasoning to worked steps, then to practice.
+- Video Notes series use one player. Choose a part above the video and open its key
+  ideas below it.
 - Exercise guides follow the solution step by step. Compare shows the full working;
   Solution shows only the answer.
 
