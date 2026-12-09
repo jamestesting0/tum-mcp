@@ -298,10 +298,10 @@ def _gallery(route: str) -> list[Visit]:
 
 
 def app_revision(site: Path) -> str:
-    from tum_mcp.course.app.build import TEMPLATE_FILES
+    from tum_mcp.course.app.build import installed_template_files
 
     digest = hashlib.sha256()
-    for name in TEMPLATE_FILES:
+    for name in installed_template_files(site.parent):
         path = site / name
         if path.is_file():
             digest.update(name.encode() + b"\0" + path.read_bytes())

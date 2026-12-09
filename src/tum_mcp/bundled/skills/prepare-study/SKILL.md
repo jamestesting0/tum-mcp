@@ -1,7 +1,12 @@
 ---
 name: prepare-study
-description: Build or update a local TUM study website, or address its passage comments, with source-backed explanations, flashcards and practice; includes explicit synthetic demos.
+description: Build or update a local TUM study website, refresh its installed UI on request, or address its passage comments with source-backed explanations, flashcards and practice; includes explicit synthetic demos.
 ---
+
+When the student asks to update the UI, run `tum-mcp study refresh` from the
+bound course root. Report the local update or the specific file conflict. A UI
+refresh alone needs no course authoring batch or publication. For ordinary
+content work, `study build` keeps the installed UI.
 
 For a bound local course, read `.tum-mcp/course.md` and the relevant source records
 first. Keep course/agent notes and state under `.tum-mcp/`; root AGENTS.md is the

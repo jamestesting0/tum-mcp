@@ -157,5 +157,9 @@ tum-mcp uninstall
 Sessions, downloads, course projects and edited skills are preserved. Reload the
 client after updates. [Update and removal options](docs/setup.md#update-and-remove).
 
+Run `tum-mcp study refresh` inside a course folder when you want its local app
+to use the UI from the installed package. You can also ask the agent to update
+that course's UI. [Course app details](docs/study.md#the-course-app).
+
 [Command guide](docs/tum-mcp.md) · [Development](docs/development.md) ·
 [MIT](LICENSE) · [NOTICE](NOTICE) · [Report a problem](https://github.com/jamestesting0/tum-mcp/issues)

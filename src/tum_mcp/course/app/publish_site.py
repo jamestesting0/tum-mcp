@@ -30,7 +30,6 @@ from tum_mcp.settings import Frozen
 MARKER: Final = "tum-mcp-site.json"
 # Every export carries both media indexes, empty when nothing is installed.
 SITE_FILES: Final = (*TEMPLATE_FILES, "data.mjs", ".nojekyll", *EMPTY)
-# Markers from older exports may list retired files; the next commit removes them.
 KNOWN_SITE_FILES: Final = frozenset((*SITE_FILES, *RETIRED_TEMPLATE_FILES))
 MiB: Final = 1024**2
 APP_BUDGET: Final = 16 * MiB
@@ -85,7 +84,7 @@ def preflight(site: dict[str, bytes], identity: str) -> SiteMarker:
             Code.ACTION_REQUIRED,
             f"The static export exceeds {MAX_FILES} managed files including its marker.",
         )
-    if any(name not in SITE_FILES and not _asset_path(name) for name in site):
+    if any(name not in KNOWN_SITE_FILES and not _asset_path(name) for name in site):
         raise CampusError(Code.SCOPE_DENIED, "The export contains an unmanaged site path.")
     marker = SiteMarker(
         course_identity=identity, files={name: blob_sha(value) for name, value in site.items()}
@@ -111,7 +110,12 @@ def preflight(site: dict[str, bytes], identity: str) -> SiteMarker:
 
 def export_site(root: Path, *, media: bool = True) -> dict[str, bytes]:
     """Export every prepared workspace without originals, provenance or personal state."""
-    output = {name: app_path(root, name).read_bytes() for name in (*TEMPLATE_FILES, "data.mjs")}
+    from tum_mcp.course.app.build import installed_template_files
+
+    output = {
+        name: app_path(root, name).read_bytes()
+        for name in (*installed_template_files(root), "data.mjs")
+    }
     data = output["data.mjs"]
     payload = _checked_payload(root, data)
     output.update(assets(root, payload))

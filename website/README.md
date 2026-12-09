@@ -17,7 +17,7 @@ Run from `website/` with Node.js 22.14+ and the repository's `uv` environment.
 | `npm run build` | Writes `dist/tum-mcp-walkthrough.html`. |
 | `npm run dev` | Serves the page at http://127.0.0.1:4310 and rebuilds it on every load. |
 | `npm run check` | Checks the built page: size budget, no network requests, tokens shared with the study app, and that every story step names real chapters, terminal screens and course files. |
-| `npm run course -- --build` | Re-syncs the synthetic course from `tools/course-sources.mjs` and rebuilds its app with `tum-mcp study build`. |
+| `npm run course -- --build` | Re-syncs the synthetic course from `tools/course-sources.mjs` and applies the bundled UI with `tum-mcp study refresh`. |
 | `npm run capture-cli` | Records the real `tum-mcp setup` screens for each agent in a throwaway HOME (needs `.venv` from `uv sync`). |
 
 ## Layout
@@ -106,7 +106,6 @@ website/
 Exercises, Exam and Lecture content, Audio Notes track and Video Notes video were produced
 with the bundled workflows and pass `tum-mcp study lint`. The formal plan gate and the
 review loop were not run, because they need fresh reviewer agents. After changing a
-source, run `npm run course -- --build`. After changing the bundled study app, run
-`uv run tum-mcp study build website/course` from the repository root to refresh the
+source or the bundled study app, run `npm run course -- --build` to refresh the
 embedded app. After changing the CLI's setup screens, run `npm run capture-cli`.
 Then rebuild the walkthrough.

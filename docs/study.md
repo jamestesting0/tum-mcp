@@ -946,10 +946,22 @@ metadata is removed from the public export.
 
 The shared course app is packaged in `bundled/course_app/site/`, separately from the
 skill instructions. It owns layout, styling and interaction for Study, Exercises and
-Lecture. Agents author only course content; `study build` installs the app,
-preserves customized files and checks sources, so courses gain app improvements
-without rewriting content. `tum-mcp study template` shows the bundled files and
-their combined revision for reproducible development.
+Lecture. `study build` installs the UI on the first build. Later content builds
+and publishes use the course's installed UI, including after a package upgrade.
+
+When you want the new UI, ask the agent to update this course's UI or run this
+from the course folder:
+
+```sh
+tum-mcp study refresh
+```
+
+Refresh runs a local build with the UI bundled in the installed package. If a
+customized UI file conflicts with the update, the command names the file and
+preserves the current UI. Use the existing publish flow to update a hosted copy.
+Courses with automatic publishing enabled will also upload the refreshed UI on
+the next eligible content build. `tum-mcp study template` shows the bundled files
+and their combined revision for reproducible development.
 
 To see every component with synthetic data:
 

@@ -214,7 +214,9 @@ def test_export_carries_every_playable_series_part(series: Path, missing: bool) 
     assert {path for path in site if path.startswith("videos/")} == expected_paths
 
 
-def test_rebuilding_a_study_series_keeps_installed_media_and_revisions(series: Path) -> None:
+def test_refreshing_a_study_series_keeps_installed_media_and_revisions(
+    series: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     site = series / "app"
     receipt = site / ".managed.json"
     record = json.loads(receipt.read_bytes())
@@ -223,12 +225,16 @@ def test_rebuilding_a_study_series_keeps_installed_media_and_revisions(series: P
     templates = {
         name: (site / name).read_bytes() for name in ("runtime/lecture/video.mjs", "styles.css")
     }
+    old = b"/* previous managed template */\n"
     for name in templates:
-        old = b"/* previous managed template */\n"
         (site / name).write_bytes(old)
         record["files"][name] = sha256(old).hexdigest()
     receipt.write_text(json.dumps(record), encoding="utf-8")
     result = CliRunner().invoke(app, ["study", "build", str(series), "--local-only"])
+    assert result.exit_code == 0, result.output or repr(result.exception)
+    assert all((site / name).read_bytes() == old for name in templates)
+    monkeypatch.chdir(series)
+    result = CliRunner().invoke(app, ["study", "refresh"])
     assert result.exit_code == 0, result.output or repr(result.exception)
     assert all((site / name).read_bytes() == current for name, current in templates.items())
     assert (site / "data.mjs").read_bytes() == revisions

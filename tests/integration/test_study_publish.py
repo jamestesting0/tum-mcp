@@ -336,6 +336,22 @@ def test_retired_template_files_leave_an_older_publication(
     assert retired not in json.loads(files[MARKER])["files"]
 
 
+def test_study_refresh_keeps_the_hosted_site_untouched(
+    project: Path, github: GitHubFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert first_publish(project).exit_code == 0
+    publication = load_publication(project)
+    assert publication.auto_sync
+    before = github.files(publication.repository)
+    change_lesson(project)
+
+    monkeypatch.chdir(project)
+    refreshed = CliRunner().invoke(app, ["study", "refresh"])
+    assert refreshed.exit_code == 0, refreshed.output
+    assert b"Updated synthetic lesson." in (project / "app/data.mjs").read_bytes()
+    assert github.files(publication.repository) == before
+
+
 @pytest.mark.parametrize("pending", ["build", "old_commit", "checks", "workflow"])
 def test_pending_deployment_retries_without_duplicate_commits(
     project: Path,

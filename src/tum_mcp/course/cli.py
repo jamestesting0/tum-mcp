@@ -57,6 +57,15 @@ def launch(
 
 
 @app.command(rich_help_panel="Setup")
+def refresh() -> None:
+    """Apply the installed package's UI to this local course."""
+    from tum_mcp.course.app.build import build as build_site
+
+    _ = build_site(Path.cwd(), refresh_ui=True)
+    typer.echo("Study UI is up to date locally.")
+
+
+@app.command(rich_help_panel="Setup")
 def template() -> None:
     """Describe the packaged study starter; build installs it without overwriting edits."""
     from tum_mcp.course.app.build import TEMPLATE_FILES

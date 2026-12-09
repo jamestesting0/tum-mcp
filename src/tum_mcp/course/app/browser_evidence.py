@@ -124,7 +124,7 @@ def build_files(root: Path) -> tuple[Digest, bool]:
 
 
 def _built(root: Path) -> tuple[dict[str, str], bool]:
-    from tum_mcp.course.app.build import TEMPLATE_FILES
+    from tum_mcp.course.app.build import TEMPLATE_FILES, installed_template_files
 
     data = read_bytes(confined(root, "app/data.mjs"))
     if data is None:
@@ -137,12 +137,13 @@ def _built(root: Path) -> tuple[dict[str, str], bool]:
         ) from None
     bundled = files("tum_mcp.bundled").joinpath("course_app/site")
     hashes: dict[str, str] = {"data.mjs": digest(data)}
-    managed = True
-    for name in TEMPLATE_FILES:
+    templates = installed_template_files(root)
+    managed = templates == TEMPLATE_FILES
+    for name in templates:
         actual = read_bytes(confined(root, f"app/{name}"))
         if actual is None:
             raise CampusError(Code.ACTION_REQUIRED, f"The built app lacks {name}. Rebuild it.")
-        managed &= actual == bundled.joinpath(name).read_bytes()
+        managed = managed and actual == bundled.joinpath(name).read_bytes()
         hashes[name] = digest(actual)
     assets = set(figure_images(payload))
     thumbnails = confined(root, "app/lecture-assets")

@@ -6,6 +6,8 @@ from typer.testing import CliRunner
 
 from tum_mcp.cli import app
 from tum_mcp.course.app.build import RETIRED_TEMPLATE_FILES, build, read_content, unit_revision
+from tum_mcp.course.app.publish import build_for_publication
+from tum_mcp.course.content.store import index_name
 from tum_mcp.course.project.store import digest
 from tum_mcp.errors import CampusError
 
@@ -28,6 +30,53 @@ def test_rebuild_keeps_learning_identities_and_paths(project: Path) -> None:
     assert json.loads(inspected.output)["exercises_path"] == "app/exercises/sets.json"
 
 
+def test_only_explicit_refresh_updates_an_installed_ui(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = project / "app"
+    css = site / "styles.css"
+    packaged = css.read_bytes()
+    old_style = packaged + b"\n/* previous release */\n"
+    css.write_bytes(old_style)
+    manifest = site / ".managed.json"
+    record = json.loads(manifest.read_bytes())
+    record["files"]["styles.css"] = digest(old_style)
+    manifest.write_text(json.dumps(record), encoding="utf-8")
+    content = project / index_name("study")
+    lesson = json.loads(content.read_bytes())
+    lesson["introduction"] += " New course content."
+    content.write_text(json.dumps(lesson), encoding="utf-8")
+
+    build(project, publish=False)
+    assert css.read_bytes() == old_style
+    assert b"New course content." in (site / "data.mjs").read_bytes()
+    assert build_for_publication(project)["styles.css"] == old_style
+
+    monkeypatch.chdir(project)
+    result = CliRunner().invoke(app, ["study", "refresh"])
+    assert result.exit_code == 0, result.output
+    assert css.read_bytes() == packaged
+    assert b"New course content." in (site / "data.mjs").read_bytes()
+    assert build_for_publication(project)["styles.css"] == packaged
+
+
+def test_refresh_reports_customizations_and_leaves_the_ui_intact(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    css = project / "app/styles.css"
+    custom = css.read_bytes() + b"\n/* local theme */\n"
+    css.write_bytes(custom)
+    record = project / "app/.managed.json"
+    before = record.read_bytes()
+
+    monkeypatch.chdir(project)
+    result = CliRunner().invoke(app, ["study", "refresh"])
+    assert isinstance(result.exception, CampusError)
+    assert "styles.css" in str(result.exception)
+    assert css.read_bytes() == custom
+    assert record.read_bytes() == before
+
+
 def test_retired_template_files_are_removed_unless_edited(project: Path) -> None:
     # Given a site built by an older template that still owns two retired files.
     site = project / "app"
@@ -39,9 +88,11 @@ def test_retired_template_files_are_removed_unless_edited(project: Path) -> None
         record["files"][name] = digest(b"synthetic retired font")
     (site / edited).write_bytes(b"locally edited font")
     record_path.write_text(json.dumps(record), encoding="utf-8")
-    # When the current template builds the same project, twice.
     build(project, publish=False)
-    build(project, publish=False)
+    assert (site / unedited).exists()
+    assert unedited in json.loads(record_path.read_bytes())["files"]
+    build(project, publish=False, refresh_ui=True)
+    build(project, publish=False, refresh_ui=True)
     # Then the unedited copy is gone, the edit stays and neither remains managed.
     assert not (site / unedited).exists()
     assert (site / edited).read_bytes() == b"locally edited font"
@@ -80,14 +131,21 @@ def test_flat_runtime_migration_removes_only_unmodified_managed_files(
     unrelated = site / "my-notes.txt"
     unrelated.write_text("Keep these notes.", encoding="utf-8")
 
+    build(project, publish=False)
+    assert old.exists()
+    assert not new.exists()
+    export = build_for_publication(project)
+    assert export["reading.mjs"] == old.read_bytes()
+    assert "runtime/reading/reading.mjs" not in export
+
     if edited:
         with pytest.raises(CampusError, match="customized files"):
-            build(project, publish=False)
+            build(project, publish=False, refresh_ui=True)
         assert old.read_bytes() == b"// Local edit"
         assert not new.exists()
         assert json.loads(record_path.read_bytes()) == record
     else:
-        build(project, publish=False)
+        build(project, publish=False, refresh_ui=True)
         assert not old.exists()
         assert new.is_file()
         assert "reading.mjs" not in json.loads(record_path.read_bytes())["files"]

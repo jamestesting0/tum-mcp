@@ -100,7 +100,8 @@ installation and refreshes previously configured clients. `update --local`
 refreshes the installed version without npm. Retained runtimes keep pinned
 clients working, and newer installed versions are not silently downgraded.
 [Update and removal behavior](setup.md#update-and-remove) covers ownership
-receipts, conflict handling and explicit cleanup. `uninstall` removes managed
+receipts, conflict handling and explicit cleanup. Run `tum-mcp study refresh`
+in a course folder to apply the new UI to that course. `uninstall` removes managed
 clients and npm; `--client NAME` or `--keep-package` retains the package.
 Customized files and saved data are preserved. If interrupted setup leaves `setup.lock`,
 confirm that no setup process is running before removing that directory locally.

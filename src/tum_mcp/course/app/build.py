@@ -122,8 +122,6 @@ TEMPLATE_FILES = (
     "runtime/visuals/uml-layout.mjs",
     "runtime/visuals/uml.mjs",
 )
-# Earlier templates installed these unused files. Builds remove unedited copies and
-# stop managing edited ones; publication removes them from previously managed sites.
 LEGACY_FLAT_FILES = tuple(name.rsplit("/", 1)[-1] for name in TEMPLATE_FILES if "/" in name)
 RETIRED_TEMPLATE_FILES = (
     "font-serif-latin.woff2",
@@ -131,6 +129,7 @@ RETIRED_TEMPLATE_FILES = (
     "font-serif-greek.woff2",
     *LEGACY_FLAT_FILES,
 )
+KNOWN_TEMPLATE_FILES = frozenset((*TEMPLATE_FILES, *RETIRED_TEMPLATE_FILES))
 
 
 class BuildRecord(Frozen):
@@ -138,6 +137,31 @@ class BuildRecord(Frozen):
     files: dict[str, Digest] = Field(
         default_factory=dict, max_length=len(TEMPLATE_FILES) + len(RETIRED_TEMPLATE_FILES) + 1
     )
+
+
+def _read_build_record(root: Path) -> tuple[bytes | None, BuildRecord]:
+    body = read_bytes(app_path(root, ".managed.json"))
+    try:
+        record = BuildRecord.model_validate_json(body) if body is not None else BuildRecord()
+    except ValidationError:
+        raise CampusError(
+            Code.WORKSPACE_CONFLICT, "Edited study build record needs review."
+        ) from None
+    if not record.files.keys() <= KNOWN_TEMPLATE_FILES | {"data.mjs"}:
+        raise CampusError(Code.WORKSPACE_CONFLICT, "Unknown generated site files were preserved.")
+    return body, record
+
+
+def installed_template_files(root: Path, record: BuildRecord | None = None) -> tuple[str, ...]:
+    if record is None:
+        _, record = _read_build_record(root)
+    if not record.files:
+        return TEMPLATE_FILES
+    current = (
+        name for name in TEMPLATE_FILES if name in record.files or app_path(root, name).is_file()
+    )
+    retired = (name for name in RETIRED_TEMPLATE_FILES if name in record.files)
+    return (*current, *retired)
 
 
 class ProgressSource(Frozen):
@@ -433,7 +457,7 @@ def _inline_math(value: JsonValue) -> dict[str, str]:
             return {}
 
 
-def build(root: Path, *, publish: bool = True) -> BuildReport:
+def build(root: Path, *, publish: bool = True, refresh_ui: bool = False) -> BuildReport:
     root = root.expanduser().resolve()
     load_state(root)
     with FileLock(str(private_path(root, "update.lock"))):
@@ -517,19 +541,9 @@ def build(root: Path, *, publish: bool = True) -> BuildReport:
                 Code.STALE_RESULT, "Refresh content for changed source units: " + ", ".join(stale)
             )
         folder = APP
-        record_path = confined(root, f"{folder}/.managed.json")
-        previous = read_bytes(record_path)
-        try:
-            record = BuildRecord.model_validate_json(previous) if previous else BuildRecord()
-        except ValidationError:
-            raise CampusError(
-                Code.WORKSPACE_CONFLICT, "Edited study build record needs review."
-            ) from None
-        if not set(record.files) <= {*TEMPLATE_FILES, *RETIRED_TEMPLATE_FILES, "data.mjs"}:
-            raise CampusError(
-                Code.WORKSPACE_CONFLICT, "Unknown generated site files were preserved."
-            )
-        legacy = set(record.files).intersection(LEGACY_FLAT_FILES)
+        previous, record = _read_build_record(root)
+        install_ui = refresh_ui or not record.files
+        legacy = set(record.files).intersection(LEGACY_FLAT_FILES) if install_ui else set[str]()
         if legacy:
             # A flat custom entry point may still import files in the old locations.
             changed = [
@@ -545,23 +559,39 @@ def build(root: Path, *, publish: bool = True) -> BuildReport:
                     "before migrating: " + ", ".join(changed),
                 )
         source = files("tum_mcp") / "bundled/course_app/site"
-        desired = {name: (source / name).read_bytes() for name in TEMPLATE_FILES}
+        desired: dict[str, bytes] = {}
+        writes: list[Write] = []
+        owned = dict(record.files)
+        preserved: list[str] = []
+        if install_ui:
+            desired = {name: (source / name).read_bytes() for name in TEMPLATE_FILES}
+            for name in RETIRED_TEMPLATE_FILES:
+                if (expected := owned.pop(name, None)) is None:
+                    continue
+                before = read_bytes(app_path(root, name))
+                if before is not None and digest(before) == expected:
+                    writes.append(Write(f"{folder}/{name}", before, None))
+        else:
+            for name in installed_template_files(root, record):
+                before = read_bytes(app_path(root, name))
+                expected = owned.get(name)
+                if before is not None:
+                    if digest(before) != expected:
+                        preserved.append(name)
+                    continue
+                bundled = (source / name).read_bytes() if name in TEMPLATE_FILES else None
+                if bundled is None or digest(bundled) != expected:
+                    raise CampusError(
+                        Code.ACTION_REQUIRED,
+                        f"Installed UI file {name} is missing. Restore it or run "
+                        + "tum-mcp study refresh from this course folder.",
+                    )
+                desired[name] = bundled
         payload = _app_data(state, content, exercises, lectures, root, exam, preparing_slides=True)
         lecture_writes = asset_writes(root, lectures, state, payload.get("lectures", {}))
         for image in sorted(set(figure_images(payload))):
             figure_bytes(app_path(root, image))
         desired["data.mjs"] = data_module(payload)
-        writes: list[Write] = []
-        owned = {
-            name: value
-            for name, value in record.files.items()
-            if name not in RETIRED_TEMPLATE_FILES
-        }
-        for name in RETIRED_TEMPLATE_FILES:
-            before = read_bytes(confined(root, f"{folder}/{name}"))
-            if before is not None and digest(before) == record.files.get(name):
-                writes.append(Write(f"{folder}/{name}", before, None))
-        preserved: list[str] = []
         for name, after in desired.items():
             before = read_bytes(confined(root, f"{folder}/{name}"))
             if before is not None and before != after and digest(before) != record.files.get(name):
@@ -579,6 +609,12 @@ def build(root: Path, *, publish: bool = True) -> BuildReport:
             raise CampusError(
                 Code.WORKSPACE_CONFLICT,
                 "New app layout paths are already customized. The previous app was preserved: "
+                + ", ".join(preserved),
+            )
+        if refresh_ui and preserved:
+            raise CampusError(
+                Code.WORKSPACE_CONFLICT,
+                "Customized UI files were preserved. Review them before refreshing: "
                 + ", ".join(preserved),
             )
         if (exercises or lectures or exam) and preserved:
@@ -623,7 +659,7 @@ def build(root: Path, *, publish: bool = True) -> BuildReport:
             else {},
             comments_removed=removed,
         )
-    if publish:
+    if publish and not refresh_ui:
         from tum_mcp.course.app.publish import after_build
 
         return BuildReport(
