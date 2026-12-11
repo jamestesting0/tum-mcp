@@ -23,15 +23,16 @@ Then create a folder for one course, open an agent chat in it and run `$sync-cou
 agent collects the course's materials and you get your own learning harness for that
 course.
 
-Recommended models:
+### Recommended models
 
-| Model | Why |
-| --- | --- |
-| GPT-6 Luna max | Free |
-| GPT-6.2 Sol medium | Efficient and intelligent |
-| GPT-6.1 Terra high | Slow but thorough |
-| Claude Opus 5.5 medium | Best choice for Claude |
-| Cursor Auto | Free |
+| Provider | Best model | Free option |
+| --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/pricing/) | GPT-6.3 Astra (Medium) | GPT-6 Luna (Max) |
+| [Claude Code](https://code.claude.com/docs/en/quickstart) | Claude Opus 5.5 (Medium) | — |
+| [Cursor](https://cursor.com/docs/models-and-pricing) | Claude Opus 5.5 (Medium) | Auto |
+| [Antigravity](https://antigravity.google/docs/models/) | Gemini 4 Neon (High) | Gemini 4 Hydrogen |
+
+Free options are subject to usage limits and account availability.
 
 ## Read and study
 
