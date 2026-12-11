@@ -4,7 +4,6 @@ import errno
 import os
 import select
 import shlex
-import signal
 import socket
 import subprocess
 import sys
@@ -147,26 +146,50 @@ def test_launch_serves_current_project_on_a_free_port(
 def test_interrupt_exits_while_an_agent_status_check_is_pending(
     project: Path, tmp_path: Path
 ) -> None:
+    import pty
+    import termios
+
     readiness_timeout = 60
     commands = tmp_path / "bin"
     commands.mkdir()
     with socket.create_server(("127.0.0.1", 0)) as gate:
         gate_address: tuple[str, int] = gate.getsockname()
         port = gate_address[1]
-        probe = f"import socket; socket.create_connection(('127.0.0.1', {port})).recv(1)"
+        # A provider CLI can enter raw mode on a terminal it inherits. Ctrl+C then
+        # becomes an input byte, even though sending SIGINT directly still works.
+        probe = (
+            "import os, socket, tty; "
+            "os.isatty(0) and tty.setraw(0); "
+            f"socket.create_connection(('127.0.0.1', {port})).recv(1)"
+        )
         claude = commands / "claude"
         _ = claude.write_text(
             f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(probe)}\n"
         )
         claude.chmod(0o700)
         gate.settimeout(readiness_timeout)
-        with subprocess.Popen[str](
-            [sys.executable, "-u", "-m", "tum_mcp", "study", "serve", ".", "--port", "0"],
-            cwd=project,
-            env={**os.environ, "PATH": str(commands)},
-            stdout=subprocess.PIPE,
-            text=True,
-        ) as preview:
+        master, slave = pty.openpty()
+        attributes = termios.tcgetattr(slave)
+        attributes[3] &= ~termios.ECHO
+        termios.tcsetattr(slave, termios.TCSANOW, attributes)
+        terminal = (
+            "import fcntl, runpy, termios; "
+            "fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
+            "runpy.run_module('tum_mcp', run_name='__main__')"
+        )
+        with (
+            os.fdopen(master, "wb", buffering=0) as keyboard,
+            os.fdopen(slave, "rb") as tty,
+            subprocess.Popen[str](
+                [sys.executable, "-u", "-c", terminal, "study", "serve", ".", "--port", "0"],
+                cwd=project,
+                env={**os.environ, "PATH": str(commands)},
+                start_new_session=True,
+                stdin=tty,
+                stdout=subprocess.PIPE,
+                text=True,
+            ) as preview,
+        ):
             assert preview.stdout is not None
             try:
                 assert select.select([preview.stdout], [], [], readiness_timeout)[0], (
@@ -181,7 +204,7 @@ def test_interrupt_exits_while_an_agent_status_check_is_pending(
                     http.request("GET", "/_study/agent/status")
                     pending = gate.accept()[0]
                     with pending:
-                        preview.send_signal(signal.SIGINT)
+                        keyboard.write(b"\x03")
                         assert preview.wait(timeout=3) == 0
                 with (
                     pytest.raises(ConnectionRefusedError),

@@ -328,6 +328,7 @@ def claude_status() -> dict:
         result = subprocess.run(  # noqa: S603
             [_claude(), "auth", "status", "--json"],
             env=_claude_env(),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -362,6 +363,7 @@ def claude_logout() -> None:
     subprocess.run(  # noqa: S603
         [_claude(), "auth", "logout"],
         env=_claude_env(),
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=20,
         check=False,
@@ -883,6 +885,7 @@ def cursor_status() -> dict:
         result = subprocess.run(  # noqa: S603
             [_cursor(), "status", "--format", "json"],
             env=_cursor_env(),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -910,7 +913,12 @@ def cursor_login() -> None:
 
 def cursor_logout() -> None:
     _ = subprocess.run(  # noqa: S603
-        [_cursor(), "logout"], env=_cursor_env(), capture_output=True, timeout=20, check=False
+        [_cursor(), "logout"],
+        env=_cursor_env(),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=20,
+        check=False,
     )
 
 
@@ -985,6 +993,7 @@ def cursor_models(key: bool = False) -> list[dict]:
         result = subprocess.run(  # noqa: S603
             [_cursor(), "models"],
             env=_cursor_env(load_cursor_key() if key else None),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
