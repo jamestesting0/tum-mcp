@@ -468,10 +468,17 @@ section in view, is what you ask about. It runs on your own account, in a deskto
   Needs Codex (`npm install -g @openai/codex`).
 - **Cursor:** sign in with your Cursor plan, or paste a Cursor API key. Needs the Cursor
   CLI (`curl https://cursor.com/install -fsS | bash`). Its model menu starts on Auto.
+- **Antigravity** uses your Google account through the
+  [Antigravity CLI](https://antigravity.google/cli). Install it so `agy acp --help`
+  works in the terminal where you start Study. Choose **Add account** and sign in
+  with Antigravity. Google may reuse your CLI sign-in or open a browser. **Disconnect**
+  stops Study from using the account and leaves the CLI signed in. The model and
+  thinking choices come from the CLI. This agent works with your selected context
+  and a temporary copy of the course's authored JSON files. It can revise existing
+  items, but cannot run terminal commands to fetch source pages.
 
-You can connect several accounts at once: a Claude subscription, an Anthropic key, a
-ChatGPT subscription, an OpenAI key, a Cursor plan and a Cursor key. The round account button at the top of the
-panel lists them: choose one to switch, or sign out of one with the button beside it.
+You can connect several accounts at once. The round account button at the top of the
+panel lists them. Choose one to switch, or remove one with the button beside it.
 **Add account** connects another; once its sign-in finishes, the panel returns to the
 chat with the new account in use. Chats belong to the course, not to an account, so
 any account can continue one with its earlier messages. The model menu follows Claude

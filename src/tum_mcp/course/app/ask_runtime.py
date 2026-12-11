@@ -1,4 +1,4 @@
-"""Ask agent runtimes: the student's own Claude Code or Codex, run from tum-mcp's agent homes.
+"""Ask agent runtimes run from tum-mcp's agent homes.
 
 tum-mcp never handles subscription tokens: sign-in runs through each vendor's own flow inside
 a home under the tum-mcp data folder, so the student's personal configuration stays untouched
@@ -27,7 +27,7 @@ from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
 from tum_mcp.settings import data_dir
 
-Provider = Literal["claude", "codex", "cursor"]
+Provider = Literal["claude", "codex", "cursor", "antigravity"]
 SKILLS = ("prepare-study", "prepare-exercises", "prepare-exams", "prepare-lecture", "read-content")
 TOOLS = "Read,Edit,Write,Grep,Glob,Bash"
 DENY = [
@@ -133,6 +133,7 @@ Profile = Literal[
     "codex-key",
     "cursor-subscription",
     "cursor-key",
+    "antigravity-subscription",
 ]
 # Codex keeps one sign-in per home, so an OpenAI key gets its own home and app-server.
 CODEX_HOMES: dict[str, str] = {"codex-subscription": "codex", "codex-key": "codex-key"}

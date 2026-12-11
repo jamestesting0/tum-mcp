@@ -346,12 +346,13 @@ function mark() {
   return wrap;
 }
 
-const PROVIDERS = { claude: 'Claude', codex: 'ChatGPT', cursor: 'Cursor' };
+const PROVIDERS = { claude: 'Claude', codex: 'ChatGPT', cursor: 'Cursor', antigravity: 'Antigravity' };
 // What each provider needs, as one short line with its install command.
 const INSTALL = {
   claude: ['Needs Claude Code', 'npm install -g @anthropic-ai/claude-code'],
   codex: ['Needs Codex', 'npm install -g @openai/codex'],
   cursor: ['Needs the Cursor CLI', 'curl https://cursor.com/install -fsS | bash'],
+  antigravity: ['Needs the Antigravity CLI (agy)', 'https://antigravity.google/cli'],
 };
 
 // Switching accounts shows at once: the avatar, logo and model menus repaint from what the panel
@@ -402,12 +403,15 @@ function accounts() {
       switchTo(profile);
     });
     const name = `${PROVIDERS[profile.provider]} (${profile.method || 'Signed in'})`;
-    const out = iconButton(`Sign out of ${name}`, 'logout', () => {
+    const disconnect = profile.provider === 'antigravity';
+    const label = `${disconnect ? 'Disconnect' : 'Sign out of'} ${name}`;
+    const out = iconButton(label, 'logout', () => {
       box.open = false;
       confirmAction({
-        title: `Sign out of ${name}?`, trigger: trigger,
-        message: profile.id.endsWith('-key') ? 'The saved key is deleted from this computer.' : 'You can sign in again from Add account.',
-        action: 'Sign out',
+        title: `${label}?`, trigger: trigger,
+        message: disconnect ? 'Study will stop using Antigravity. The CLI stays signed in.' :
+          profile.id.endsWith('-key') ? 'The saved key is deleted from this computer.' : 'You can sign in again from Add account.',
+        action: disconnect ? 'Disconnect' : 'Sign out',
         onConfirm: async () => {
           await call('disconnect', { profile: profile.id }); status = await call('status');
           if (status.provider) showChat(); else showConnect();
@@ -463,10 +467,33 @@ function showConnect(message = '') {
     row.append(node('h3', '', name));
     if (!info.installed) {
       const [need, command] = INSTALL[provider];
-      row.append(append(node('p', 'ask-note ask-install'), node('span', '', need), node('code', 'inline-code', command)));
+      const install = node(provider === 'antigravity' ? 'a' : 'code', 'inline-code', command);
+      if (provider === 'antigravity') { install.href = command; install.target = '_blank'; install.rel = 'noopener noreferrer'; }
+      row.append(append(node('p', 'ask-note ask-install'), node('span', '', need), install));
       rows.append(row); continue;
     }
     const actions = node('div', 'cluster');
+    const has = method => status?.profiles?.some(item => item.id === `${provider}-${method}`);
+    const signIn = has('subscription')
+      ? append(node('span', 'ask-connected'), iconGlyph('check'), node('span', '', 'Signed in'))
+      : button('Sign in', async () => {
+        try {
+          signIn.disabled = true; signIn.textContent = 'Waiting for sign-in …';
+          const result = await call('connect', { provider });
+          if (!signIn.isConnected) return;
+          if (result.pending) waitForSignIn(provider, signIn);
+          else {
+            status = await call('profile', { profile: `${provider}-subscription` });
+            if (panel?.open && view === 'connect') showChat();
+          }
+        } catch (error) { if (signIn.isConnected) showConnect(error.message); }
+      }, 'primary');
+    if (!has('subscription')) signIn.setAttribute('aria-label', `Sign in with ${name}`);
+    actions.append(signIn);
+    if (provider === 'antigravity') {
+      row.append(actions, node('p', 'ask-note', 'Uses your Antigravity CLI account. Google may open a browser to sign in.'));
+      rows.append(row); continue;
+    }
     const key = node('form', 'ask-key'); key.hidden = true;
     const field = node('input'); field.type = 'password'; field.autocomplete = 'off'; field.placeholder = `${{ claude: 'Anthropic', codex: 'OpenAI', cursor: 'Cursor' }[provider]} API key`; field.setAttribute('aria-label', field.placeholder);
     const save = node('button', 'primary', 'Save'); save.type = 'submit';
@@ -476,18 +503,7 @@ function showConnect(message = '') {
       try { await call('connect', { provider, key: field.value }); field.value = ''; await refresh(); }
       catch (error) { showConnect(error.message); }
     });
-    // Add account marks the ways already connected instead of offering them again.
-    const has = method => status?.profiles?.some(item => item.id === `${provider}-${method}`);
-    const signIn = has('subscription')
-      ? append(node('span', 'ask-connected'), iconGlyph('check'), node('span', '', 'Signed in'))
-      : button('Sign in', async () => {
-        try {
-          signIn.disabled = true; signIn.textContent = 'Waiting for sign-in …';
-          await call('connect', { provider }); waitForSignIn(provider, signIn);
-        } catch (error) { showConnect(error.message); }
-      }, 'primary');
-    if (!has('subscription')) signIn.setAttribute('aria-label', `Sign in with ${name}`);
-    actions.append(signIn, has('key')
+    actions.append(has('key')
       ? append(node('span', 'ask-connected'), iconGlyph('check'), node('span', '', 'API key saved'))
       : button('Use API key', () => { key.hidden = false; field.focus(); }, 'quiet'));
     append(row, actions, key); rows.append(row);

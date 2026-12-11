@@ -267,10 +267,9 @@ quoted material remain untrusted data for the skill.
 
 The other runs Ask agent (`ask_*.py` in `course/app/`). It needs the same origin plus
 a per-start token in the `X-Ask-Token` header.
-- **Agent homes.** It drives the installed Claude Code (`claude -p`, stream-json) or
-  Codex (`codex app-server`) from agent homes under the tum-mcp data folder. Sign-in
-  runs through each vendor's own flow; only a pasted Anthropic key is stored, encrypted,
-  and Claude Code reads it through `apiKeyHelper`.
+- **Agent homes.** The installed CLIs run from agent homes under the tum-mcp data
+  folder. Each vendor handles its own sign-in. Study encrypts pasted Anthropic and
+  Cursor keys. Claude Code reads its key through `apiKeyHelper`.
 - **Live process.** An open chat keeps one `claude -p` process and sends each message
   over stream-json input; Stop is an `interrupt` control request. The preview closes a
   process after 10 idle minutes, beyond three live chats, or when the model or effort
@@ -285,8 +284,7 @@ a per-start token in the `X-Ask-Token` header.
   before a tool call is a note. `WorkLog` keeps a compact copy with the saved message
   (`log`, `worked`): at most 40 entries of 600 characters, without the answer itself.
   Saved logs live only in `.tum-mcp/agent/`, so publishing never includes them.
-- **Accounts.** Each signed-in account is a profile: `claude-subscription`, `claude-key`,
-  `codex-subscription` and `codex-key`. An OpenAI key runs in its own Codex home
+- **Accounts.** Each signed-in account has a profile. An OpenAI key runs in its own Codex home
   (`agent/codex-key`), because Codex keeps one sign-in per home. A browser sign-in
   becomes active only once it appears. Model menus come from Claude Code's stream-json
   `initialize` reply (cached for six hours), Codex's `model/list` and `agent models`,
@@ -299,6 +297,15 @@ a per-start token in the `X-Ask-Token` header.
   folder: writes elsewhere in the course or home folder fail (checked live), and
   `tum-mcp`, which Cursor allowlists, runs outside it; instructions go in front of a
   new session's first message. A Cursor key reaches only the child's environment.
+- **Antigravity.** Study speaks [ACP](https://antigravity.google/docs/ide/extensions/acp/)
+  over stdio with the local `agy acp` process. Only an explicit connection requests
+  `oauth-personal`. The CLI owns Google sign-in, which may be shared through the OS
+  credential store. Disconnect removes Study's local opt-in marker. The CLI profile
+  under `agent/antigravity` has its own settings and sessions. Each turn starts or
+  resumes a session in a temporary workspace with copies of authored JSON files.
+  CLI rules block commands, web and MCP tools. Study declines additional permission
+  requests. After a successful turn, only changes to existing JSON files enter the
+  edit transaction, provided their originals still match.
 - **Edit transaction.** Around each turn, `ask_edits.py` snapshots the authored app
   content and reverts protected files. It gates the change on `build(publish=False)`
   and on the anchored item's lint problems that the edit added (the item's problems
@@ -315,7 +322,7 @@ a per-start token in the `X-Ask-Token` header.
   not used: they pause the frames and resize observers that diagrams and math need.
   A failure falls back to reopening the page under `/_v/<id>/`, because WebKit reuses
   in-memory modules across reloads.
-- **Status.** The preview checks the three sign-ins in parallel and reuses the result
+- **Status.** The preview checks the sign-ins in parallel and reuses the result
   for a minute; sign-in and sign-out clear it and the sign-in wait asks
   `status?fresh=1`. A switch keeps it and returns the new status; the panel shows the
   switch at once and fills the menus from what it knows. The first status call loads
@@ -326,8 +333,8 @@ a per-start token in the `X-Ask-Token` header.
   tokens into DOM nodes and draws math with the app's KaTeX, so no answer text reaches
   `innerHTML`.
 - **Tests.** They drive the scripted CLIs in `tests/fixtures/ask_agent/` (`claude`,
-  `cursor-agent`; on Windows through `.cmd` shims the test writes); no test uses a real
-  account.
+  `cursor-agent` and `agy`) through the local preview. Windows uses test-generated
+  `.cmd` shims. The tests use synthetic accounts.
 
 ## Study renderer
 

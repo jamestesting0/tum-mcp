@@ -20,7 +20,7 @@ from uuid import UUID
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from tum_mcp.course.app import ask_edits, ask_runtime, ask_threads
+from tum_mcp.course.app import ask_antigravity, ask_edits, ask_runtime, ask_threads
 from tum_mcp.course.app.ask_context import ANCHOR, View, anchor_file, location, packet
 from tum_mcp.course.app.comment_api import reply, same_origin
 from tum_mcp.course.project.store import private_path
@@ -68,6 +68,7 @@ class Service:
         self.root = root
         self.token = secrets.token_urlsafe(32)
         self.codex: dict[str, ask_runtime.Codex] = {}
+        self.antigravity = ask_antigravity.Account()
         self.turns: dict[UUID, object] = {}
         self.claude: dict[UUID, ask_runtime.ClaudeSession] = {}
         self.active: str | None = None
@@ -138,7 +139,13 @@ class Service:
         claude = start_probe(ask_runtime.claude_status)
         codex = start_probe(self._codex_status)
         cursor = start_probe(ask_runtime.cursor_status)
-        providers = {"claude": claude.result(), "codex": codex.result(), "cursor": cursor.result()}
+        antigravity = start_probe(self.antigravity.status)
+        providers = {
+            "claude": claude.result(),
+            "codex": codex.result(),
+            "cursor": cursor.result(),
+            "antigravity": antigravity.result(),
+        }
         self.checked = (time.monotonic(), providers)
         return providers
 
@@ -164,6 +171,9 @@ class Service:
             else None,
             {"id": "cursor-key", "provider": "cursor", "method": "API key"}
             if cursor["installed"] and ask_runtime.has_cursor_key()
+            else None,
+            {"id": "antigravity-subscription", "provider": "antigravity", "method": "Google"}
+            if providers["antigravity"]["connected"]
             else None,
         ]
         profiles = [profile for profile in profiles if profile]
@@ -195,6 +205,8 @@ class Service:
             return ask_runtime.claude_models()
         if provider == "cursor":
             return ask_runtime.cursor_models(key=profile == "cursor-key")
+        if provider == "antigravity":
+            return self.antigravity.models
         try:
             return self.codex_server(profile or "codex-subscription").models()
         except CampusError:
@@ -224,6 +236,12 @@ class Service:
     def connect(self, request: Connect) -> dict:
         self.checked = None
         url = None
+        if request.provider == "antigravity":
+            if request.key is not None:
+                raise ValueError("Antigravity uses Google sign-in")
+            self.antigravity.connect()
+            self.checked = None
+            return {"pending": False, "url": None}
         if request.provider == "claude":
             if request.key:
                 ask_runtime.save_key(request.key)
@@ -268,6 +286,8 @@ class Service:
             ask_runtime.forget_cursor_key()
         elif profile == "cursor-subscription":
             ask_runtime.cursor_logout()
+        elif profile == "antigravity-subscription":
+            self.antigravity.disconnect()
         else:
             self.codex_server(profile).sign_out()
             if profile == "codex-key":
@@ -275,9 +295,20 @@ class Service:
         if ask_runtime.chosen() == profile:
             ask_runtime.choose(None)
 
-    def _turn(self, provider: ask_runtime.Provider, chat: ask_threads.Chat, prompt: str):
+    def _turn(
+        self,
+        provider: ask_runtime.Provider,
+        chat: ask_threads.Chat,
+        prompt: str,
+        before: ask_edits.Snapshot,
+        changes: ask_antigravity.Changes,
+    ):
         chosen = self.options(provider, self.active) or {}
         model, effort = chosen.get("model", ""), chosen.get("effort", "")
+        if provider == "antigravity":
+            return ask_antigravity.Turn(
+                self.root, before, changes, chat.session, prompt, model, effort
+            )
         if provider == "cursor":
             # A Cursor model runs as the variant for the chosen effort (claude-opus-5-5-high).
             item = next((m for m in chosen.get("models", []) if m["id"] == model), {})
@@ -327,6 +358,8 @@ class Service:
         if request.chat:
             chat = ask_threads.read(self.root, request.chat)
             first = not chat.messages or self._moved(chat, provider)
+            if provider == "antigravity" and not chat.session:
+                first = True
         else:
             chat = ask_threads.create(
                 self.root,
@@ -406,7 +439,7 @@ class Service:
         changes: dict[str, tuple[bytes | None, bytes | None]] = {}
         reverted: list[str] = []
         for attempt in range(2):
-            turn = self._turn(provider, chat, prompt)
+            turn = self._turn(provider, chat, prompt, before, changes)
             self.turns[chat.id] = turn
             chat = ask_threads.save(self.root, chat.model_copy(update={"session": turn.session}))
             for event in ask_runtime.stream(turn.events()):
@@ -417,13 +450,25 @@ class Service:
                 else:
                     yield log.take(event)
             self.turns.pop(chat.id, None)
-            # Cursor names a new session only once it starts, so it is saved again afterwards.
+            # Some CLIs name the session only once the turn starts.
             if turn.session and turn.session != chat.session:
                 chat = ask_threads.save(
                     self.root, chat.model_copy(update={"session": turn.session})
                 )
-            reverted = ask_edits.revert_protected(self.root, before)
-            changes = ask_edits.changed(self.root, before)
+            if isinstance(turn, ask_antigravity.Turn):
+                if not error:
+                    try:
+                        changes = turn.commit()
+                    except CampusError as conflict:
+                        error = conflict.message
+                if error:
+                    if changes:
+                        ask_edits.restore(self.root, changes)
+                        ask_edits.rebuild(self.root)
+                    break
+            else:
+                reverted = ask_edits.revert_protected(self.root, before)
+                changes = ask_edits.changed(self.root, before)
             if error or not changes:
                 break
             problem, checks = ask_edits.rebuild(self.root), False

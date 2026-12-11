@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from tum_mcp.course.app.ask_runtime import Provider
 from tum_mcp.course.project.store import private_path
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
@@ -50,7 +51,7 @@ class Message(BaseModel):
 class Chat(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: UUID
-    provider: Literal["claude", "codex", "cursor"]
+    provider: Provider
     profile: str = ""
     session: str = ""
     title: Annotated[str, Field(max_length=200)] = ""
@@ -86,7 +87,7 @@ def _load(path: Path) -> Chat | None:
 
 def create(
     root: Path,
-    provider: Literal["claude", "codex", "cursor"],
+    provider: Provider,
     *,
     title: str,
     place: str,

@@ -29,6 +29,7 @@ def preview(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> I
 
     (FAKE / "claude").chmod(0o755)
     (FAKE / "cursor-agent").chmod(0o755)
+    (FAKE / "agy").chmod(0o755)
     # Windows finds commands by extension, so each scripted CLI gets a .cmd shim there. The PATH
     # keeps out any real agent CLIs installed on the machine.
     commands = FAKE
@@ -36,7 +37,7 @@ def preview(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> I
     if os.name == "nt":
         commands = tmp_path / "bin"
         commands.mkdir()
-        for name in ("claude", "cursor-agent"):
+        for name in ("claude", "cursor-agent", "agy"):
             (commands / f"{name}.cmd").write_text(f'@"{sys.executable}" "{FAKE / name}" %*\r\n')
         system = [str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32")]
     path = [str(commands), str(Path(sys.executable).parent), *system]
@@ -387,6 +388,125 @@ def test_cursor_runs_auto_resumes_its_session_and_edits_through_the_gate(
     config = ask_runtime.agent_dir() / "cursor" / ".cursor" / "cli-config.json"
     rules = json.loads(config.read_text(encoding="utf-8"))["permissions"]
     assert "Write(app/**)" in rules["allow"] and "Write(AGENTS.md)" in rules["deny"]
+
+
+def connect_antigravity(preview: str) -> str:
+    status = call(preview, "status")
+    assert status["providers"]["antigravity"] == {"installed": True, "connected": False}
+    token = status["token"]
+    call(preview, "connect", {"provider": "antigravity"}, token=token)
+    call(preview, "profile", {"profile": "antigravity-subscription"}, token=token)
+    return token
+
+
+def test_antigravity_connects_explicitly_streams_resumes_and_disconnects_locally(
+    preview: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.app import ask_runtime
+
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic")
+    token = connect_antigravity(preview)
+    status = call(preview, "status")
+    assert status["profile"] == "antigravity-subscription"
+    assert [item["label"] for item in status["options"]["models"]] == ["Gemini Flash", "Gemini Pro"]
+    assert (
+        request(
+            preview, "connect", {"provider": "antigravity", "key": "unused"}, {"X-Ask-Token": token}
+        )[0]
+        == 400
+    )
+    settings = {"provider": "antigravity", "model": "pro", "effort": "high"}
+    call(preview, "settings", settings, token=token)
+    first = send(preview, token, {"text": "Why?", "anchor": ANCHOR})
+    assert [event["text"] for event in first if event["type"] == "note"] == ["Star", "ted pro high"]
+    follow = send(preview, token, {"chat": first[0]["id"], "text": "And then?"})
+    assert follow[-2]["message"]["text"] == "Resumed pro high"
+    call(preview, "disconnect", {"profile": "antigravity-subscription"}, token=token)
+    assert not call(preview, "status?fresh=1")["providers"]["antigravity"]["connected"]
+    assert (ask_runtime.agent_dir() / "antigravity/.gemini/signed-in").exists()
+
+
+def test_antigravity_only_applies_completed_course_edits_through_the_gate(
+    preview: str, project: Path
+) -> None:
+    token = connect_antigravity(preview)
+    before = unit_text(project)
+    guide = (project / "AGENTS.md").read_bytes()
+    failed = send(preview, token, {"text": "FAIL", "anchor": ANCHOR})
+    assert "private provider data" not in str(failed)
+    assert failed[-1]["edited"] is False
+    assert unit_text(project) == before
+    edit = send(preview, token, {"text": "IMPROVE", "anchor": ANCHOR})
+    assert edit[-1]["edited"] is True
+    assert (project / "AGENTS.md").read_bytes() == guide
+    assert "Antigravity adds a sentence." in (project / "app/data.mjs").read_text()
+    path = f"chats/{edit[0]['id']}"
+    change = edit[-2]["message"]["change"]["id"]
+    call(preview, f"{path}/undo/{change}", {}, token=token)
+    assert unit_text(project) == before
+    call(preview, f"{path}/redo/{change}", {}, token=token)
+    assert "Antigravity adds a sentence." in unit_text(project)
+
+
+def test_antigravity_repairs_the_rejected_version_or_restores_the_original(
+    preview: str, project: Path
+) -> None:
+    token = connect_antigravity(preview)
+    before = unit_text(project)
+    events = send(preview, token, {"text": "REPAIR", "anchor": ANCHOR})
+    assert any(event.get("text") == "Fixing the edit" for event in events)
+    assert events[-2]["message"]["text"].startswith("The edit did not build, so it was undone")
+    assert unit_text(project) == before
+
+
+def test_stopping_antigravity_preserves_concurrent_edits(preview: str, project: Path) -> None:
+    token = connect_antigravity(preview)
+    connection = HTTPConnection(preview.removeprefix("http://"), timeout=10)
+    try:
+        connection.request(
+            "POST",
+            "/_study/agent/send",
+            json.dumps({"text": "IMPROVE and WAIT", "anchor": ANCHOR}),
+            {"Origin": preview, "Content-Type": "application/json", "X-Ask-Token": token},
+        )
+        response = connection.getresponse()
+        chat = json.loads(response.readline())["id"]
+        while json.loads(response.readline()).get("text") != "Waiting":
+            pass
+        path = project / "app/study/units/graphs.json"
+        saved = path.read_bytes() + b"\n"
+        path.write_bytes(saved)
+        call(preview, f"chats/{chat}/interrupt", {}, token=token)
+        events = [json.loads(line) for line in response.read().splitlines()]
+        assert events[-2]["message"]["text"] == "Stopped."
+        assert path.read_bytes() == saved
+    finally:
+        connection.close()
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_antigravity_account_in_the_panel(preview: str, course_browser: Browser) -> None:
+    with course_browser.new_page() as page:
+        page.goto(preview + "/#graphs/content")
+        page.get_by_role("button", name="Ask agent", exact=True).click()
+        page.locator(".ask-avatar").first.click()
+        page.get_by_role("button", name="Add account").click()
+        row = page.locator(".ask-row-provider").filter(has_text="Antigravity")
+        expect(row.locator("input")).to_have_count(0)
+        row.get_by_role("button", name="Sign in with Antigravity").click()
+        expect(page.locator(".ask-menus")).to_contain_text("Gemini Flash")
+        message = page.get_by_role("textbox", name="Message")
+        message.fill("Why?")
+        message.press("Enter")
+        expect(page.locator(".ask-answer")).to_contain_text("Started flash low")
+        page.locator(".ask-avatar").first.click()
+        page.get_by_role("button", name="Disconnect Antigravity (Google)").click()
+        page.get_by_role("button", name="Disconnect", exact=True).click()
+        expect(page.locator("summary.ask-avatar")).to_have_attribute(
+            "aria-label", "Account: Claude, Max plan"
+        )
 
 
 def test_an_anthropic_key_stays_out_of_arguments_and_rejects_login_tokens(
