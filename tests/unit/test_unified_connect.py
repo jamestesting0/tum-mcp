@@ -42,8 +42,8 @@ def test_only_selected_tabs_open_and_all_sessions_use_local_files(
     monkeypatch.setenv("TUM_MOODLE_DATA_DIR", str(tmp_path / "moodle"))
     monkeypatch.setattr(auth, "system_keyring", lambda: pytest.fail("No native-store reads"))
     manager = MagicMock()
-    browser = manager.return_value.__enter__.return_value.chromium.launch.return_value
-    context = browser.new_context.return_value
+    engine = manager.return_value.__enter__.return_value.chromium
+    context = engine.launch_persistent_context.return_value
     payloads = {
         BASE_URL + "/my/courses.php": b'<a href="logout.php">Logout</a>',
         ARTEMIS + "/api/core/public/account": b'{"id":7,"login":"fixture"}',
@@ -102,7 +102,7 @@ def test_only_selected_tabs_open_and_all_sessions_use_local_files(
     ]
     assert tuple(result.service for result in results) == selected
     assert completed == list(results)
-    browser.close.assert_called_once()
+    context.close.assert_called_once()
     for result in results:
         if result.account:
             cookies = Vault().load(result.account).cookies
@@ -126,8 +126,8 @@ def test_pending_sign_in_failure_names_the_service_and_preserves_completed_conne
 ) -> None:
     monkeypatch.setenv("TUM_MOODLE_DATA_DIR", str(tmp_path))
     manager = MagicMock()
-    browser = manager.return_value.__enter__.return_value.chromium.launch.return_value
-    context = browser.new_context.return_value
+    engine = manager.return_value.__enter__.return_value.chromium
+    context = engine.launch_persistent_context.return_value
     success = MagicMock(status=200)
     success.body.return_value = b"logout.php"
     context.request.get.side_effect = [success, MagicMock(status=401)]
@@ -147,7 +147,7 @@ def test_pending_sign_in_failure_names_the_service_and_preserves_completed_conne
     assert "Moodle" not in failure.value.message
     assert "completed connections were saved" in failure.value.message.lower()
     assert SessionStore(Paths.default(), storage="file").load().cookies[0].value == "synthetic-only"
-    browser.close.assert_called_once()
+    context.close.assert_called_once()
 
 
 @pytest.mark.parametrize("saved", [False, True])
@@ -156,26 +156,65 @@ def test_browser_closing_during_cleanup_keeps_successful_login(
 ) -> None:
     monkeypatch.setenv("TUM_MOODLE_DATA_DIR", str(tmp_path))
     manager = MagicMock()
-    browser = manager.return_value.__enter__.return_value.chromium.launch.return_value
-    context = browser.new_context.return_value
+    engine = manager.return_value.__enter__.return_value.chromium
+    context = engine.launch_persistent_context.return_value
     context.request.get.return_value = MagicMock(status=200, **{"body.return_value": b"logout.php"})
     context.cookies.return_value = [
         {"name": "session", "value": "synthetic-only", "domain": "www.moodle.tum.de"}
     ]
-    browser.close.side_effect = connect.BrowserError("closed")
+    context.close.side_effect = connect.BrowserError("closed")
     choice = BrowserChoice("Synthetic", "unused")
     if saved:
         choice = browser_profiles.create_profile(choice, "Study")
-        engine = manager.return_value.__enter__.return_value.chromium
-        engine.launch_persistent_context.return_value = context
         context.browser.is_connected.return_value = True
-        context.close.side_effect = connect.BrowserError("closed")
     monkeypatch.setattr(connect, "sync_playwright", manager)
 
     (completed,) = connect.connect_services((ServiceChoice.MOODLE,), browser=choice)
 
     assert completed.service == ServiceChoice.MOODLE
     assert SessionStore(Paths.default(), storage="file").load().cookies[0].value == "synthetic-only"
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_only_manual_saved_login_waits_for_the_user_to_close_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+    manual: bool,
+) -> None:
+    from tum_mcp.profile_cookies import cookie_file
+
+    choice = browser_profiles.create_profile(BrowserChoice("Synthetic", "unused"), "Study")
+    manager = MagicMock()
+    engine = manager.return_value.__enter__.return_value.chromium
+    context = engine.launch_persistent_context.return_value
+    page = MagicMock()
+    context.pages = [page]
+    success = MagicMock(status=200, **{"body.return_value": b"logout.php"})
+    context.request.get.side_effect = [MagicMock(status=401), success] if manual else [success]
+    context.cookies.return_value = [
+        {"name": "session", "value": "synthetic-only", "domain": "www.moodle.tum.de"}
+    ]
+    monkeypatch.setattr(connect, "sync_playwright", manager)
+    closed_by_user = []
+
+    def finish_save(event: str, *, timeout: float) -> None:
+        assert event == "close" and timeout == 0
+        assert cookie_file(choice.profile).exists()
+        context.close.assert_not_called()
+        assert completed == [ServiceChoice.MOODLE]
+        context.pages = []
+        context.browser.is_connected.return_value = False
+        closed_by_user.append(True)
+
+    page.wait_for_event.side_effect = finish_save
+    completed = []
+    (result,) = connect.connect_services(
+        (ServiceChoice.MOODLE,),
+        browser=choice,
+        on_connected=lambda connection: completed.append(connection.service),
+    )
+    assert result.service == ServiceChoice.MOODLE
+    assert closed_by_user == ([True] if manual else [])
+    context.close.assert_called_once()
 
 
 def test_reconnect_preserves_settings_changed_during_sign_in(
@@ -214,11 +253,12 @@ def test_slow_saved_profile_launch_keeps_the_full_settling_window(
     manager = MagicMock()
     engine = manager.return_value.__enter__.return_value.chromium
     context = MagicMock()
-    context.pages = []
+    page = MagicMock()
+    context.pages = [page]
     context.cookies.return_value = [
         {"name": "session", "value": "synthetic-only", "domain": "campus.tum.de", "secure": True}
     ]
-    page = context.new_page.return_value
+    page.wait_for_event.side_effect = AssertionError("An automatic refresh must close on its own")
     page.goto.side_effect = lambda *args, **kwargs: advance(3)
     page.wait_for_timeout.side_effect = lambda milliseconds: advance(milliseconds / 1000)
 
@@ -253,3 +293,4 @@ def test_slow_saved_profile_launch_keeps_the_full_settling_window(
     (result,) = connect.connect_services((ServiceChoice.TUMONLINE,), browser=saved)
     assert result.service == ServiceChoice.TUMONLINE and result.account is not None
     assert refreshes[0] == 1000 + launch + 3
+    context.close.assert_called_once()

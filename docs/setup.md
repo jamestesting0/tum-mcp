@@ -92,7 +92,7 @@ Run **`tum-mcp login`**, with no arguments, in an interactive terminal:
    `Google Chrome (TUM)`. When that browser has none, the first entry is
    `Google Chrome - saved profile (recommended)`, which creates one named TUM.
    A saved profile shows its name in parentheses. Entries marked `(one-time)`
-   open a fresh window that keeps no browser data.
+   open a regular window with a temporary profile that is discarded on exit.
 3. Complete TUM sign-in/MFA in the opened window. Only selected service tabs open.
 4. Return to the terminal for the saved-connection result.
 
@@ -120,8 +120,13 @@ in the opened window. Later, choose it (e.g. `Google Chrome (TUM)`) to reuse its
 sign-in. Saved profiles do not inherit passwords from your everyday profile, and
 expired sessions still require sign-in or MFA.
 
-In a saved profile the browser can save your TUM password and fill it in at the
-next login. You can also install a password-manager extension there. Google may
+Both login modes use regular browser windows. To reuse a password, choose the
+same saved profile each time. After manual sign-in, the terminal confirms that
+the connections are saved. Finish the browser's **Save password** prompt and
+close the sign-in window when you're ready. There is no countdown. If the
+session is already signed in, the window closes automatically.
+
+You can also install a password-manager extension in a saved profile. Google may
 refuse Chrome sync sign-in in a window that TUM MCP opens; then use the browser's
 password manager or an extension instead. One-time windows keep none of this.
 

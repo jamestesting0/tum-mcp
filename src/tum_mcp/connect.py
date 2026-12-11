@@ -101,10 +101,12 @@ def _connect_campus_services(
     try:
         with browser_driver(selected_browser), sync_playwright() as playwright:
             launched: list[float] = []
+            waited_for_login = False
             with login_context(
                 playwright.chromium,
                 selected_browser,
                 on_launch=lambda: launched.append(time.monotonic()),
+                manual_sign_in=lambda: waited_for_login,
             ) as context:
                 settle_until = launched[0] + SETTLE_SECONDS if launched else None
                 pages: dict[ServiceChoice, Page] = {}
@@ -128,7 +130,10 @@ def _connect_campus_services(
                                     Code.STALE_RESULT, "TUMonline login attempt missing."
                                 )
                             account = connect_context(context, attempt, settle_until=settle_until)
+                            if account == "settling":
+                                continue
                             if account is None:
+                                waited_for_login = True
                                 continue
                             result = ConnectionResult(service, account)
                             connected[service] = result
@@ -146,6 +151,7 @@ def _connect_campus_services(
                             origin + identity_path, max_redirects=0, timeout=10000
                         )
                         if response.status != 200:
+                            waited_for_login = True
                             continue
                         payload = response.body()
                         if len(payload) > MAX_RESPONSE:
@@ -153,11 +159,13 @@ def _connect_campus_services(
                                 Code.INVALID_RESPONSE, "Identity response exceeded budget."
                             )
                         if service == ServiceChoice.MOODLE and b"logout.php" not in payload:
+                            waited_for_login = True
                             continue
                         if (
                             service == ServiceChoice.TUM_LIVE
                             and decode(LiveIdentity, payload).user is None
                         ):
+                            waited_for_login = True
                             continue
                         allowed_hosts = {urlsplit(origin).hostname}
                         if service == ServiceChoice.MOODLE:

@@ -12,6 +12,12 @@ from tum_mcp.profile_cookies import restore_cookies, retain_cookies
 from tum_mcp.profile_paths import profile_root, protect_directory, windows_driver_path
 
 
+def _wait_for_windows_to_close(context: BrowserContext) -> None:
+    with suppress(TargetClosedError):
+        while context.pages:
+            context.pages[0].wait_for_event("close", timeout=0)
+
+
 @contextmanager
 def login_context(
     engine: BrowserType,
@@ -19,16 +25,22 @@ def login_context(
     *,
     headless: bool = False,
     on_launch: Callable[[], None] | None = None,
+    manual_sign_in: Callable[[], bool] | None = None,
 ) -> Iterator[BrowserContext]:
     """Open a one-time window or a saved profile; `on_launch` runs once a saved profile has
     launched, before its campus cookies are restored."""
     profile = browser.profile
     if profile is None:
-        instance = engine.launch(executable_path=browser.executable, headless=headless)
+        context = engine.launch_persistent_context(
+            user_data_dir="",
+            executable_path=browser.executable,
+            headless=headless,
+            args=["--enable-automation"],
+        )
         try:
-            yield instance.new_context()
+            yield context
         finally:
-            instance.close()
+            context.close()
         return
     root = profile_root(browser)
     if not root.is_dir():
@@ -46,7 +58,7 @@ def login_context(
                 headless=headless,
                 args=[f"--profile-directory={profile.directory}"],
                 # Saved profiles keep the real keychain, sync and extensions such as a
-                # password manager; one-time windows keep Playwright's defaults.
+                # password manager.
                 ignore_default_args=[
                     "--enable-automation",
                     "--password-store=basic",
@@ -65,6 +77,8 @@ def login_context(
                     with suppress(TargetClosedError):
                         if context.browser is not None and context.browser.is_connected():
                             retain_cookies(context, profile)
+                if manual_sign_in is not None and manual_sign_in():
+                    _wait_for_windows_to_close(context)
             finally:
                 with suppress(TargetClosedError):
                     context.close()
@@ -84,5 +98,4 @@ def open_profile(browser: BrowserChoice) -> None:
         with login_context(driver.chromium, browser) as context:
             if not context.pages:
                 context.new_page()
-            while context.pages:
-                context.pages[0].wait_for_event("close", timeout=0)
+            _wait_for_windows_to_close(context)

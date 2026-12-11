@@ -1,5 +1,4 @@
 import time
-from functools import partial
 from typing import assert_never
 
 import anyio
@@ -31,8 +30,7 @@ async def _login(store: SessionStore) -> None:
     progress = LoginProgress(operation_id=generation, state="authenticating", started_at=started)
     store.set_progress(progress)
     try:
-        await anyio.to_thread.run_sync(partial(_sign_in, store, generation))
-        store.set_progress(progress.model_copy(update={"state": "connected"}))
+        await anyio.to_thread.run_sync(_sign_in, store, progress)
     except (MoodleError, BrowserSetupError, TimeoutError, BrowserError) as error:
         match error:
             case MoodleError() | BrowserSetupError():
@@ -50,14 +48,18 @@ async def _login(store: SessionStore) -> None:
         raise MoodleError(ErrorCode.AUTH_REQUIRED, message) from None
 
 
-def _sign_in(store: SessionStore, generation: str) -> None:
+def _sign_in(store: SessionStore, progress: LoginProgress) -> None:
+    generation = progress.operation_id
     available = discover_browsers()
     if not available:
         raise BrowserSetupError("Install a Chromium browser, then retry local sign-in.")
     # The saved profile chosen at the last tum-mcp login, under the same lock; else one-time.
     selected = remembered_profile(available) or available[0]
     with browser_driver(selected), sync_playwright() as playwright:
-        with login_context(playwright.chromium, selected) as context:
+        waited_for_login = False
+        with login_context(
+            playwright.chromium, selected, manual_sign_in=lambda: waited_for_login
+        ) as context:
             page = next(iter(context.pages), None) or context.new_page()
             page.goto(BASE_URL, wait_until="domcontentloaded")
             deadline = time.monotonic() + 600
@@ -66,6 +68,7 @@ def _sign_in(store: SessionStore, generation: str) -> None:
                     raise MoodleError(ErrorCode.SESSION_EXPIRED, "Login was cancelled.")
                 if time.monotonic() >= deadline:
                     raise TimeoutError
+                waited_for_login = True
                 page.wait_for_timeout(1000)
             response = context.request.get(f"{BASE_URL}/my/courses.php")
             if response.status != 200 or "logout.php" not in response.text():
@@ -78,3 +81,4 @@ def _sign_in(store: SessionStore, generation: str) -> None:
             if not cookies:
                 raise MoodleError(ErrorCode.AUTH_REQUIRED, "No Moodle session was established.")
             store.save(Session(generation=generation, cookies=cookies, verified_at=time.time()))
+            store.set_progress(progress.model_copy(update={"state": "connected"}))

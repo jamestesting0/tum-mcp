@@ -136,8 +136,10 @@ verification triggers a live identity check before the selector opens. Fresh
 results are reused. `doctor` checks again.
 A saved dedicated profile is the default: the last used saved profile comes
 first, otherwise the saved profile of the last used (or first found) browser,
-created on choice when it has none. `(one-time)` entries open a fresh window
-instead.
+created on choice when it has none. Both choices open regular browser windows.
+`(one-time)` uses a temporary profile that is discarded when the window closes.
+After a manual sign-in with a saved profile, finish the browser's password prompt
+and close the window when ready. An immediately restored session closes automatically.
 Only selected tabs open in the browser context. Moodle,
 Artemis, Zulip and TUMonline all follow this flow.
 Sign-in/MFA stays in the browser. `TERM=dumb` uses numbered prompts: Enter accepts

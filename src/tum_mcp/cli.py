@@ -175,6 +175,12 @@ def connect() -> None:
         if pending:
             remaining = ", ".join(service.label for service in pending)
             hint(console, f"  Waiting for {remaining}")
+        elif browser.profile is not None:
+            hint(
+                console,
+                "Sign-in complete. If the browser stays open, finish saving your password "
+                "and close the sign-in window to return to the terminal.",
+            )
 
     try:
         results = connect_services(selected, on_connected=connected, browser=browser)

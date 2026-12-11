@@ -55,8 +55,11 @@ def test_agent_login_opens_the_remembered_saved_profile_under_its_lock(
     # Without a remembered saved profile, the agent opens a one-time window.
     with pytest.raises(MoodleError, match="Could not verify"):
         anyio.run(login_module.login, paths)
-    engine.launch.assert_called_once_with(executable_path="chrome", headless=False)
-    engine.launch_persistent_context.assert_not_called()
+    engine.launch_persistent_context.assert_called_once()
+    temporary = engine.launch_persistent_context.call_args.kwargs
+    assert temporary["user_data_dir"] == "" and temporary["executable_path"] == "chrome"
+    assert not temporary["headless"]
+    engine.launch_persistent_context.reset_mock()
 
     # A remembered saved profile in use elsewhere is never opened twice.
     saved = profiles.create_profile(chrome, "Study")
@@ -70,5 +73,40 @@ def test_agent_login_opens_the_remembered_saved_profile_under_its_lock(
         anyio.run(login_module.login, paths)
     launch = engine.launch_persistent_context.call_args.kwargs
     assert launch["user_data_dir"] == saved.profile.root
-    assert {"--disable-sync", "--disable-extensions"} <= set(launch["ignore_default_args"])
-    assert engine.launch.call_count == 1
+    assert {
+        "--disable-sync",
+        "--disable-extensions",
+        "--password-store=basic",
+        "--use-mock-keychain",
+    } <= set(launch["ignore_default_args"])
+    engine.launch.assert_not_called()
+
+
+def test_agent_can_use_the_saved_session_while_the_login_window_is_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TUM_MOODLE_SESSION_STORAGE", "file")
+    chrome = BrowserChoice("Chrome", "chrome")
+    profiles.remember_browser(profiles.create_profile(chrome, "Study"))
+    driver = MagicMock()
+    engine = driver.__enter__.return_value.chromium
+    context = engine.launch_persistent_context.return_value
+    page = MagicMock()
+    context.pages = [page]
+    page.locator.return_value.count.side_effect = [0, 1]
+    context.request.get.return_value = MagicMock(status=200, **{"text.return_value": "logout.php"})
+    context.cookies.return_value = [
+        {"name": "session", "value": "synthetic-only", "domain": "www.moodle.tum.de"}
+    ]
+    monkeypatch.setattr(login_module, "sync_playwright", lambda: driver)
+    monkeypatch.setattr(login_module, "discover_browsers", lambda: (chrome,))
+    paths = Paths(tmp_path)
+
+    def close_window(event: str, *, timeout: float) -> None:
+        assert SessionStore(paths).status()["state"] == "SAVED_SESSION"
+        assert event == "close" and timeout == 0
+        context.pages = []
+
+    page.wait_for_event.side_effect = close_window
+    anyio.run(login_module.login, paths)
+    page.wait_for_event.assert_called_once()

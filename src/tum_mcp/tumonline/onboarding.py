@@ -1,6 +1,7 @@
 """Store a verified TUMonline connection without resetting its local policy."""
 
 import time
+from typing import Literal
 from uuid import uuid4
 
 from filelock import FileLock
@@ -78,7 +79,7 @@ def save_connection(session: ResumedSession, *, attempt: str) -> AccountRef:
 
 def connect_context(
     context: BrowserContext, attempt: str, *, settle_until: float | None
-) -> AccountRef | None:
+) -> AccountRef | Literal["settling"] | None:
     """Detect sign-in in the login browser, then verify a resumed session.
 
     Until the monotonic `settle_until`, a saved profile's restored session may answer the first
@@ -106,7 +107,7 @@ def connect_context(
             initial, _ = resume_session(cookies)
         except UnsettledRefresh:
             if settle_until is not None and time.monotonic() < settle_until:
-                return None
+                return "settling"
             raise
         verified, _ = resume_session(initial.cookies, expected=initial.account)
     except CampusError as error:

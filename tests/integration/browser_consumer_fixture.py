@@ -128,6 +128,12 @@ def saved_profile_journey(engine: BrowserType, choice: BrowserChoice) -> None:
                 (item["name"], item["value"]) for item in context.cookies("https://artemis.tum.de/")
             ] == [("artemis", "synthetic-other-service")]
         with login_context(engine, choice, headless=True) as context:
+            assert context.browser is not None
+            session = context.browser.new_browser_cdp_session()
+            try:
+                assert session.send("Target.getBrowserContexts")["browserContextIds"] == []
+            finally:
+                session.detach()
             assert context.cookies("https://www.moodle.tum.de/") == []
     except BrowserSetupError as error:
         raise AssertionError(

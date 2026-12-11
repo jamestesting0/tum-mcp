@@ -12,8 +12,9 @@ app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
 
 @app.command("login")
 def login_command() -> None:
-    """Open a private browser window for personal TUM sign-in."""
+    """Open a regular browser window with the remembered or a temporary profile."""
     typer.echo("Complete TUM sign-in in the opened browser. Do not send credentials in chat.")
+    typer.echo("If the window stays open after sign-in, finish saving your password and close it.")
     anyio.run(login, Paths.default())
     typer.echo("Moodle session encrypted using your system's native credential store.")
 

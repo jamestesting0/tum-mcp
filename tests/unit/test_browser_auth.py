@@ -68,8 +68,8 @@ def test_one_temporary_context_connects_both_services_and_discards_idp_cookies(
 ) -> None:
     monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path))
     manager = MagicMock()
-    browser = manager.return_value.__enter__.return_value.chromium.launch.return_value
-    context = browser.new_context.return_value
+    engine = manager.return_value.__enter__.return_value.chromium
+    context = engine.launch_persistent_context.return_value
     payloads = {
         ARTEMIS + "/api/core/public/account": {"id": 7, "login": "fixture"},
         ZULIP + "/json/users/me": {"user_id": 8, "email": "fixture@example.invalid"},
@@ -106,8 +106,8 @@ def test_one_temporary_context_connects_both_services_and_discards_idp_cookies(
     accounts = connect.connect_browser((Provider.ARTEMIS, Provider.ZULIP))
     assert {account.provider for account in accounts} == {Provider.ARTEMIS, Provider.ZULIP}
     assert len(preferences().accounts) == 2
-    assert browser.new_context.call_count == 1
-    browser.close.assert_called_once()
+    engine.launch_persistent_context.assert_called_once()
+    context.close.assert_called_once()
     for account in accounts:
         saved = Vault().load(account)
         assert saved.authentication == "browser_session"

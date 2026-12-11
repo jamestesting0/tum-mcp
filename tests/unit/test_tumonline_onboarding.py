@@ -136,7 +136,8 @@ def test_anonymous_refresh_waits_then_connects_after_sign_in(
         with pytest.raises(CampusError, match="unexpected response"):
             connect_context(context, attempt, settle_until=None)
         calls.clear()
-    assert connect_context(context, attempt, settle_until=settle_until) is None
+    expected = "settling" if pending_status == 400 else None
+    assert connect_context(context, attempt, settle_until=settle_until) == expected
     assert calls == [auth.REFRESH]
     assert PolicyStore.snapshot() == ()
     assert not Vault().record_path(ACCOUNT).exists()
@@ -357,7 +358,7 @@ def test_settling_deadline_is_checked_when_the_refresh_answers(
     context = MagicMock()
     context.cookies.return_value = [COOKIE.model_dump()]
     if settles:
-        assert connect_context(context, begin_login(), settle_until=1030.0) is None
+        assert connect_context(context, begin_login(), settle_until=1030.0) == "settling"
     else:
         with pytest.raises(CampusError, match="unexpected response"):
             connect_context(context, begin_login(), settle_until=1030.0)
