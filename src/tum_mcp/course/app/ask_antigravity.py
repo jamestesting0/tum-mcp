@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from tum_mcp import __version__
@@ -69,9 +69,14 @@ class Client:
         self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
         self.process.stdin.flush()
 
+    def stop(self) -> None:
+        self.process.kill()
+        with suppress(BrokenPipeError):
+            self.process.stdin.close()
+
     def exchange(self, method: str, params: dict, timeout: int) -> Iterator[dict]:
         self.sequence += 1
-        timer = threading.Timer(timeout, self.process.kill)
+        timer = threading.Timer(timeout, self.stop)
         timer.start()
         try:
             self.send({"id": self.sequence, "method": method, "params": params})
@@ -248,7 +253,7 @@ class Turn:
     def interrupt(self) -> None:
         self.stopping = True
         if self.client and self.client.process.poll() is None:
-            self.client.process.terminate()
+            self.client.stop()
 
     def commit(self) -> Changes:
         if self.stopping or not _connected().exists():

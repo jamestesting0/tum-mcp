@@ -50,7 +50,9 @@ for line in sys.stdin.buffer:
     elif method == "session/list":
         result = {"sessions": []}
     elif method in ("session/new", "session/resume"):
-        assert Path(params["cwd"]).resolve() == Path.cwd() and params["mcpServers"] == []
+        workspace = Path(params["cwd"])
+        assert workspace.is_absolute() and workspace.samefile(Path.cwd())
+        assert params["mcpServers"] == []
         resumed = method == "session/resume"
         if resumed:
             assert params["sessionId"] == session
