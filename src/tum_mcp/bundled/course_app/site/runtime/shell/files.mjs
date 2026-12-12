@@ -20,10 +20,11 @@ const ICON = {
   edit: 'M10.5 2.5l3 3-7.5 7.5H3v-3z',
 };
 export const fileIcon = kind => icon(ICON[kind]);
-const storage = key => `course-app:${data.course.identity}:files:v1:${key}`;
+const unsaved = new Map();
 function readDrafts(key) {
-  try { const value = JSON.parse(localStorage.getItem(storage(key)) || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
-  catch { return {}; }
+  if (unsaved.has(key)) return unsaved.get(key);
+  try { const value = JSON.parse(localStorage.getItem(key)); return value && typeof value === 'object' && !Array.isArray(value) ? value : null; }
+  catch { return null; }
 }
 
 // Ask the project on this page that holds `path` to open it, optionally at `lines` and in its
@@ -133,9 +134,22 @@ function explain(listing, stops, onStep) {
 // solved file's path to its explained sections, and `ide.onStep` opens the step that writes one.
 export function renderFiles(block, ide = null) {
   const files = new Map(block.files.map(file => [file.path, file]));
-  const drafts = readDrafts(block.key);
+  const prefix = `course-app:${data.course.identity}:files:`;
+  const legacy = `${prefix}v1:${block.key}`;
+  const key = ide ? `${prefix}v2:${ide.exerciseKey}:${block.key}` : legacy;
+  const stored = readDrafts(key);
+  const older = ide ? readDrafts(legacy) : null;
+  const shared = older && data.exercises?.sets.flatMap(group => group.exercises)
+    .some(exercise => exercise.key !== ide.exerciseKey && exercise.statement.some(item => item.kind === 'files' && item.key === block.key));
+  const drafts = stored || (shared ? {} : older) || {};
   const content = path => typeof drafts[path] === 'string' ? drafts[path] : files.get(path).code;
-  const save = () => { try { localStorage.setItem(storage(block.key), JSON.stringify(drafts)); } catch { /* storage blocked: drafts last for this visit */ } };
+  const warning = node('p', 'notice', 'Draft not saved. Copy your code before closing or reloading this page.');
+  warning.setAttribute('role', 'status'); warning.hidden = !unsaved.has(key);
+  function save() {
+    try { localStorage.setItem(key, JSON.stringify(drafts)); unsaved.delete(key); }
+    catch { unsaved.set(key, drafts); }
+    warning.hidden = !unsaved.has(key);
+  }
   const root = node('div', 'project'); root.dataset.workspace = block.key;
   root.setAttribute('role', 'region'); root.setAttribute('aria-label', `Code workspace: ${block.description}`);
   const start = block.open || block.files.find(file => file.editable)?.path || block.files[0].path;
@@ -182,7 +196,7 @@ export function renderFiles(block, ide = null) {
   const controls = node('div', 'project-controls');
   (pathBar || bar).append(controls);
   const pane = node('div', 'project-pane'); pane.setAttribute('role', 'tabpanel');
-  const editor = append(node('div', 'project-editor'), bar, pathBar || '', pane);
+  const editor = append(node('div', 'project-editor'), bar, pathBar || '', warning, pane);
   const body = append(node('div', 'project-body'), treePanel, editor);
   root.append(body);
   if (ide) {
@@ -254,6 +268,13 @@ export function renderFiles(block, ide = null) {
       pathBar.replaceChildren(crumbs, side, controls);
     }
     controls.replaceChildren();
+    if (shared && file.editable && !solved.has(file.path) && typeof older[file.path] === 'string' && !Object.hasOwn(drafts, file.path)) {
+      const recover = button('Load old draft', () => {
+        drafts[file.path] = older[file.path]; save(); paint();
+      }, 'quiet project-view');
+      recover.title = 'This older draft may belong to another exercise with the same file name.';
+      controls.append(recover);
+    }
     if (typeof file.solution === 'string') {
       const showingSolution = solved.has(file.path);
       const toggle = button('Solution', () => {

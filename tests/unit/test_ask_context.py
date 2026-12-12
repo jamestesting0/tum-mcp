@@ -101,7 +101,15 @@ def test_a_codex_turn_sends_the_choice_and_reports_its_events(tmp_path) -> None:
         ("item/agentMessage/delta", {"itemId": "m1", "delta": "Checking "}),
         (
             "item/started",
-            {"item": {"type": "fileChange", "changes": [{"path": "app/study/units/graphs.json"}]}},
+            {
+                "item": {
+                    "type": "fileChange",
+                    "changes": [
+                        {"path": "app/study/units/graphs.json"},
+                        {"path": "app/study/units/bfs.json"},
+                    ],
+                }
+            },
         ),
         ("item/started", {"item": {"type": "agentMessage", "id": "m2", "phase": "final_answer"}}),
         ("item/agentMessage/delta", {"itemId": "m2", "delta": "Depth "}),
@@ -122,6 +130,7 @@ def test_a_codex_turn_sends_the_choice_and_reports_its_events(tmp_path) -> None:
         {"type": "final", "text": "Depth order."},
     ]
     assert "thread-1" not in codex.queues
+    assert turn.edited_paths == {"app/study/units/graphs.json", "app/study/units/bfs.json"}
 
 
 def test_model_menus_keep_the_current_model_of_each_family() -> None:

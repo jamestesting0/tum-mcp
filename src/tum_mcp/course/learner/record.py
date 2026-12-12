@@ -73,7 +73,7 @@ def consent(root: Path) -> str:
 
 
 def _consent_lock(root: Path) -> FileLock:
-    """Held while the record's choice is written, so setup's default never races a choice."""
+    """Serialize consent changes and read-modify-write operations on the learning record."""
     return FileLock(_consent_path(root).with_name("consent.lock"))
 
 
@@ -156,7 +156,6 @@ def record(
 ) -> dict:
     if consent(root) != "on":
         raise CampusError(Code.ACTION_REQUIRED, "The learning record is off for this course.")
-    rows = events(root)
     if kind in {"attempt", "mistake"}:
         graph = _graph(root)
         item = resolve_item(graph, item or "")
@@ -165,8 +164,6 @@ def record(
             if f"source/{key}" not in graph.nodes:
                 raise CampusError(Code.ACTION_REQUIRED, f"Unknown course source {source!r}.")
             source = key
-    if kind == "resolved" and not any(row.id == ref and row.kind == "mistake" for row in rows):
-        raise CampusError(Code.ACTION_REQUIRED, f"No recorded mistake {ref!r}.")
     event = Event(
         id=secrets.token_hex(4),
         at=_day(on),
@@ -178,19 +175,22 @@ def record(
         ref=ref,
         text=text,
     )
-    same = next(
-        (
-            row
-            for row in rows
-            if (row.kind, row.item, row.outcome, row.at, row.ref)
-            == (kind, item, outcome, event.at, ref)
-            and kind != "plan"
-        ),
-        None,
-    )
-    if same is not None:
-        return {"id": same.id, "recorded": False}
-    _save(root, [*rows, event])
+    # Course lookup can take time. Read consent and the latest events together at commit.
+    with _consent_lock(root):
+        if consent(root) != "on":
+            raise CampusError(Code.ACTION_REQUIRED, "The learning record is off for this course.")
+        rows = events(root)
+        if kind == "resolved" and not any(row.id == ref and row.kind == "mistake" for row in rows):
+            raise CampusError(Code.ACTION_REQUIRED, f"No recorded mistake {ref!r}.")
+        if kind != "plan":
+            identity = (kind, item, outcome, event.at, ref)
+            for row in rows:
+                if (row.kind, row.item, row.outcome, row.at, row.ref) != identity:
+                    continue
+                if kind == "mistake" and (row.note, row.source) != (event.note, event.source):
+                    continue
+                return {"id": row.id, "recorded": False}
+        _save(root, [*rows, event])
     return {"id": event.id, "recorded": True}
 
 
@@ -202,8 +202,6 @@ def forget(
     before: date | None = None,
     everything: bool = False,
 ) -> dict:
-    rows = events(root)
-
     def gone(row: Event) -> bool:
         if everything:
             return True
@@ -215,9 +213,11 @@ def forget(
                 return True
         return before is not None and row.at < before
 
-    removed = {row.id for row in rows if gone(row)}
-    kept = [row for row in rows if row.id not in removed and row.ref not in removed]
-    _save(root, kept)
+    with _consent_lock(root):
+        rows = events(root)
+        removed = {row.id for row in rows if gone(row)}
+        kept = [row for row in rows if row.id not in removed and row.ref not in removed]
+        _save(root, kept)
     return {"forgotten": len(rows) - len(kept), "kept": len(kept)}
 
 

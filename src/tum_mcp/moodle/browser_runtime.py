@@ -41,8 +41,20 @@ MAX_EXECUTABLE: Final = 128 * 1024 * 1024
 
 
 def launch_loopback_browser(engine: BrowserType, choice: BrowserChoice) -> Browser:
-    """Launch owned local QA without Chromium's Windows random-port allocation bug."""
+    """Launch the installed Chromium browser for isolated loopback checks."""
     args = ["--enable-automation"]
+    if sys.platform == "darwin":
+        # On macOS Chrome can stall in App Nap setup after its pipe opens. Wait for
+        # about:blank inside Playwright's launch deadline. An empty path requests
+        # a disposable profile. Callers still create their own isolated contexts.
+        startup = engine.launch_persistent_context(
+            user_data_dir="", executable_path=choice.executable, headless=True, args=args
+        )
+        browser = startup.browser
+        if browser is None:
+            startup.close()
+            raise BrowserSetupError("The local Chromium browser did not finish starting.")
+        return browser
     if sys.platform == "win32" or choice.windows_host:
         # Preserve Playwright's defaults: Chromium uses the last --disable-features value.
         with engine.launch(executable_path=choice.executable, headless=True, args=args) as baseline:

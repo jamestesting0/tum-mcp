@@ -57,6 +57,51 @@ def test_the_same_event_on_the_same_day_is_recorded_once(course: Path):
     assert len(record.events(course)) == 1
 
 
+def test_distinct_corrections_on_one_question_survive_same_day_retries(course: Path):
+    first = record.record(on(course), "mistake", item=PRACTICE, note=NOTE)
+    other = "Check that the observer is still subscribed."
+    second = record.record(course, "mistake", item=PRACTICE, note=other)
+    assert first["id"] != second["id"]
+    assert not record.record(course, "mistake", item=PRACTICE, note=other)["recorded"]
+    assert [row.note for row in record.events(course)] == [NOTE, other]
+
+
+@pytest.mark.parametrize("operation", ["forget", "disable"])
+def test_pending_attempt_respects_changes_during_course_lookup(
+    course: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    record.record(on(course), "plan", text="Review yesterday's work")
+    started, resume = Event(), Event()
+    graph = record._graph
+
+    def lookup(root: Path):
+        started.set()
+        assert resume.wait(10)
+        return graph(root)
+
+    monkeypatch.setattr(record, "_graph", lookup)
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(record.record, course, "attempt", item=PRACTICE, outcome="wrong")
+        try:
+            assert started.wait(10)
+            if operation == "disable":
+                record.set_consent(course, "off", "command")
+            else:
+                record.forget(course, everything=True)
+        finally:
+            resume.set()
+        if operation == "disable":
+            with pytest.raises(CampusError):
+                pending.result(timeout=10)
+            assert [row.kind for row in record.events(course)] == ["plan"]
+        else:
+            assert pending.result(timeout=10)["recorded"]
+            assert [row.kind for row in record.events(course)] == ["attempt"]
+
+
 def test_brief_lists_open_mistakes_with_prerequisite_review_and_drops_resolved(course: Path):
     on(course)
     kept = record.record(course, "mistake", item=PRACTICE, note=NOTE, source="exam-ws23")

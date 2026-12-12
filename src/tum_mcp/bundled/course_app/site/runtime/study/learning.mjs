@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, button, append, sourcesNote, focusHeading, shuffled, announce } from '../shell/dom.mjs';
+import { node, studyText, button, append, sourcesNote, focusHeading, shuffled, announce, answerRadio } from '../shell/dom.mjs';
 import { renderBlockBody } from '../reading/reading.mjs';
 import { arrowPaging, iconButton, iconGlyph } from '../shell/navigation.mjs';
 import { itemKey } from './revision.mjs';
@@ -48,7 +48,7 @@ export function renderPractice(unit, ui, progress, persist) {
   }
   for (const option of order) {
     const label = node('label', 'option');
-    const radio = node('input'); radio.type = 'radio'; radio.name = 'answer'; radio.value = option.key;
+    const radio = answerRadio('answer', option);
     radio.checked = state.selected === option.key; radio.disabled = state.checked;
     radio.addEventListener('change', () => { state.selected = option.key; check.disabled = false; });
     const body = node('span', 'option-body');
@@ -83,6 +83,8 @@ export function renderPractice(unit, ui, progress, persist) {
       const tag = node('span', 'option-state');
       tag.append(iconGlyph(correct ? 'check' : 'close'), chosen ? 'Your answer' : 'Correct answer');
       label.querySelector('.option-body').append(tag);
+      const radio = label.querySelector('input');
+      if (radio.ariaLabel) radio.ariaLabel += ' ' + tag.textContent;
     }
   }
   function summary() {
@@ -149,8 +151,7 @@ export function renderPractice(unit, ui, progress, persist) {
     event.preventDefault(); if (!answerable() || state.checked) return;
     if (value && !valueTyped(state.selected)) { readable(false); input.focus(); return; }
     state.checked = true;
-    if (!state.retry) progress.questions[key] = right();
-    persist();
+    if (!state.retry) persist('questions', key, right());
     group.querySelectorAll('input').forEach(input => { input.disabled = true; });
     actions.hidden = true; showFeedback().focus();
     root.dispatchEvent(new CustomEvent('study-activity-change', { bubbles: true }));

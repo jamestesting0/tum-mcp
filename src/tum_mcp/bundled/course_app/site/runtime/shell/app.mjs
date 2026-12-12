@@ -16,12 +16,17 @@ import { loadAudio, hasAudio, renderAudio, audioOutline, mountAudioDock, syncDoc
 
 const storageKey = `study-space:${data.course.identity}:progress:v1`;
 let memoryOnly = false;
+const persistenceNote = node('p', 'notice'); persistenceNote.setAttribute('role', 'status');
+function showPersistence() {
+  persistenceNote.hidden = !memoryOnly;
+  persistenceNote.textContent = memoryOnly ? 'Progress cannot be saved. It stays in memory for this session.' : '';
+}
 function readStored(key, fallback) {
   try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; }
   catch { memoryOnly = true; return fallback; }
 }
 function store(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { memoryOnly = true; }
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { memoryOnly = true; showPersistence(); }
 }
 const workspaces = [...(data.workspaces || ['study'])];
 const positionKey = `course-app:${data.course.identity}:positions:v1`;
@@ -29,20 +34,42 @@ const rawPositions = readStored(positionKey, {});
 const positions = rawPositions && typeof rawPositions === 'object' && !Array.isArray(rawPositions) ? rawPositions : {};
 let exercisePageView;
 let workspace = 'study', renderedHash = '', unavailable = false, routeMessage = '';
-const exercises = exerciseState(readStored, (key, value) => { store(key, value); if (main?.isConnected) persist(); });
-const saved = readStored(storageKey, {});
+const exercises = exerciseState(readStored, store);
+const ratingPrefix = `${storageKey}:rating:`;
 function validRatings(value) {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).filter(([key, rating]) => key.length < 300 && typeof rating === 'boolean')) : {};
 }
-const progress = { cards: validRatings(saved?.cards), questions: validRatings(saved?.questions) };
+const progress = {};
+// Keep existing ratings as a baseline. Each new answer owns one key across all tabs.
+function readRating(name) {
+  const suffix = name.slice(ratingPrefix.length), separator = suffix.indexOf(':');
+  const kind = suffix.slice(0, separator), key = suffix.slice(separator + 1);
+  if (!['cards', 'questions'].includes(kind) || !key || key.length >= 300) return;
+  const rating = readStored(name, null);
+  if (typeof rating === 'boolean') progress[kind][key] = rating;
+  else delete progress[kind][key];
+}
+function loadProgress() {
+  const saved = readStored(storageKey, {});
+  progress.cards = validRatings(saved?.cards);
+  progress.questions = validRatings(saved?.questions);
+  try {
+    for (const name of Object.keys(localStorage)) if (name.startsWith(ratingPrefix)) readRating(name);
+  } catch { memoryOnly = true; }
+}
+loadProgress();
 for (const unit of data.units) {
   const previous = unit.progressFrom;
   if (!previous) continue;
   for (const kind of ['cards', 'questions']) {
     for (const key of previous[kind]) {
       const rating = progress[kind][`${unit.key}:${previous.previous}:${key}`];
-      if (typeof rating === 'boolean') progress[kind][itemKey(unit, { key })] ??= rating;
+      const current = itemKey(unit, { key });
+      if (typeof rating === 'boolean' && progress[kind][current] === undefined) {
+        progress[kind][current] = rating;
+        store(`${ratingPrefix}${kind}:${current}`, rating);
+      }
     }
   }
 }
@@ -61,7 +88,6 @@ let main, unitHeading, unitEyebrow = null, step, headerDetails = [], syncMode = 
 let disposeView = () => {};
 let studyVideo;
 const tabButtons = new Map(), panels = new Map();
-const persistenceNote = node('p', 'notice'); persistenceNote.setAttribute('role', 'status');
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 function unitProgress(unit) {
@@ -84,11 +110,13 @@ function reviewItems(units, kind) {
 }
 function reviewCount(units) { return reviewItems(units, 'flashcards') + reviewItems(units, 'questions'); }
 function selectedUnits() { return data.units.filter(unit => selectedTopics.has(unit.key)); }
-function persist() {
-  try { if (workspaces.includes('study')) localStorage.setItem(storageKey, JSON.stringify(progress)); }
-  catch { memoryOnly = true; }
-  persistenceNote.hidden = !memoryOnly;
-  persistenceNote.textContent = memoryOnly ? 'Progress cannot be saved. It stays in memory for this session.' : '';
+function saveRating(kind, key, rating) {
+  progress[kind][key] = rating;
+  store(`${ratingPrefix}${kind}:${key}`, rating);
+  updateProgress();
+}
+function updateProgress() {
+  showPersistence();
   for (const label of document.querySelectorAll('[data-study-progress]')) {
     const result = unitProgress(data.units.find(item => item.key === label.dataset.studyProgress));
     label.hidden = !result.answered;
@@ -107,7 +135,7 @@ function viewHash(view) { return revising ? `#revision?view=${view}${reviewing ?
 function remember() {
   if (unavailable) return;
   if (workspace === 'study' && !home) {
-    if (currentView !== 'explore') store(lastKey, revising ? 'revision' : `${data.units[currentIndex].key}/${currentView}`);
+    if (currentView !== 'explore') store(lastKey, viewHash(currentView).slice(1));
     store(`${positionKey}:lastWorkspace`, 'study');
   } else if (workspace !== 'study' && location.hash.split('/').length > 1) store(`${positionKey}:lastWorkspace`, workspace);
 }
@@ -182,8 +210,8 @@ function renderPanel() {
     function activity() {
       switch (view) {
         case 'content': return renderReading(unit, { videoSignal });
-        case 'flashcards': return renderFlashcards(unit, ui, progress, persist);
-        case 'practice': return renderPractice(unit, ui, progress, persist);
+        case 'flashcards': return renderFlashcards(unit, ui, progress, saveRating);
+        case 'practice': return renderPractice(unit, ui, progress, saveRating);
         default: throw new Error('Unknown study view.');
       }
     }
@@ -243,8 +271,14 @@ function confirmReset(trigger) {
           for (const key of Object.keys(localStorage)) if (key.startsWith(exercisePrefix)) localStorage.removeItem(key);
         } catch { memoryOnly = true; }
         exercises.clear(); delete positions.exercises; store(positionKey, positions);
-      } else { progress.cards = {}; progress.questions = {}; states.clear(); answers.clear(); }
-      persist(); render(); document.querySelector('.home-reset')?.focus();
+      } else {
+        progress.cards = {}; progress.questions = {}; states.clear(); answers.clear();
+        try {
+          for (const key of Object.keys(localStorage)) if (key.startsWith(ratingPrefix)) localStorage.removeItem(key);
+          store(storageKey, { reset: Date.now() });
+        } catch { memoryOnly = true; }
+      }
+      render(); document.querySelector('.home-reset')?.focus();
     },
   });
 }
@@ -254,7 +288,8 @@ function resetButton() {
 }
 function resumeTarget() {
   const last = readStored(lastKey, '');
-  if (last === 'revision') return { href: '#revision?view=flashcards', action: 'Continue', label: 'Revision' };
+  if (typeof last === 'string' && /^revision(?:\?view=(?:practice|flashcards)(?:&mode=review)?)?$/.test(last))
+    return { href: last === 'revision' ? '#revision?view=flashcards' : `#${last}`, action: 'Continue', label: 'Revision' };
   const [key, view] = typeof last === 'string' ? last.split('/') : [];
   const unit = data.units.find(item => item.key === key);
   return unit ? { href: `#${unit.key}/${views.includes(view) ? view : 'content'}`, action: 'Continue', label: unit.title }
@@ -310,7 +345,7 @@ function modePicker() {
     const option = node('label'), input = node('input');
     input.type = 'radio'; input.name = 'revision-mode'; input.value = value; input.checked = (value === 'review') === reviewing;
     input.addEventListener('change', () => {
-      reviewing = value === 'review'; history.replaceState(null, '', viewHash(currentView));
+      reviewing = value === 'review'; history.replaceState(null, '', viewHash(currentView)); remember();
       states.delete('$revision'); if (reviewing) clearReviewAnswers(); renderPanel();
     });
     option.append(input, typeof label === 'string' ? node('span', '', label) : label); group.append(option);
@@ -341,7 +376,7 @@ function render() {
   navigationState.workspaceHref = workspaceHref;
   navigationState.theme = value => {
     document.documentElement.dataset.theme = value;
-    try { localStorage.setItem('study-space:theme', JSON.stringify(value)); } catch { memoryOnly = true; persist(); }
+    try { localStorage.setItem('study-space:theme', JSON.stringify(value)); } catch { memoryOnly = true; updateProgress(); }
   };
   const sidebar = renderSidebar(navigationState);
   main = node('main', 'main'); main.id = 'content'; main.tabIndex = -1;
@@ -370,7 +405,7 @@ function render() {
       heading.append(node('p', 'eyebrow', data.course.title), unitHeading, topicPicker(selectedTopics, () => {
         states.delete('$revision');
         try { localStorage.setItem(selectionKey, JSON.stringify([...selectedTopics])); } catch { memoryOnly = true; }
-        renderPanel(); persist();
+        renderPanel(); updateProgress();
       }));
     } else {
       const ancestry = unit.path || [];
@@ -409,7 +444,7 @@ function render() {
   if (!notesPage && !unavailable && !home) renderPanel();
   // An editor workspace is its own layout: its task panel scrolls apart from the code.
   contentsOutline(reading, !(home || unavailable || (notesPage && !notesPage.current) || notesPage?.workspace));
-  persist();
+  updateProgress();
   syncDock();
 }
 function route(initial = false) {
@@ -421,7 +456,7 @@ function route(initial = false) {
   if (!initial && depth && newParts[0] === workspace && newParts.length === depth &&
       oldParts.slice(0, depth - 1).join('/') === newParts.slice(0, depth - 1).join('/') &&
       exercisePageView?.navigateStep?.(newParts[depth - 1])) {
-    renderedHash = location.hash; remember(); persist(); return;
+    renderedHash = location.hash; remember(); updateProgress(); return;
   }
   const prefix = raw.split('/')[0];
   workspace = ['exercises', 'lectures', 'exam', 'audio'].includes(prefix) ? prefix : !raw ? workspaces[0] : 'study';
@@ -473,6 +508,16 @@ function route(initial = false) {
 }
 document.querySelector('.skip').addEventListener('click', event => { event.preventDefault(); main.focus(); });
 addEventListener('hashchange', () => route());
+addEventListener('storage', event => {
+  if (event.storageArea !== localStorage) return;
+  if (event.key === null || event.key === storageKey) {
+    loadProgress(); states.clear(); answers.clear();
+    if (workspace === 'study' && !home && !unavailable && ['practice', 'flashcards'].includes(currentView)) renderPanel();
+  } else if (event.key?.startsWith(ratingPrefix) && event.newValue !== null) readRating(event.key);
+  else return;
+  if (workspace === 'study' && home) render();
+  else updateProgress();
+});
 // An Ask agent edit replaced the course data: redraw this view where the reader is.
 addEventListener('course-data', () => route(true));
 addEventListener('keydown', event => { if (workspace === 'study' && currentView === 'flashcards') flashcardShortcut(event); });

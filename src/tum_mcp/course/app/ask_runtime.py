@@ -466,7 +466,7 @@ class ClaudeSession:
             self.process.stdin.write(json.dumps(message) + "\n")
             self.process.stdin.flush()
 
-    def turn(self, prompt: str) -> Iterator[dict]:
+    def turn(self, prompt: str, edited_paths: set[str]) -> Iterator[dict]:
         """Sends one message and yields the turn's events up to its result."""
         self.used = time.monotonic()
         try:
@@ -498,6 +498,8 @@ class ClaudeSession:
                 for block in event.get("message", {}).get("content", []):
                     if block.get("type") == "tool_use":
                         detail = block.get("input", {})
+                        if block.get("name") in ("Edit", "Write") and detail.get("file_path"):
+                            edited_paths.add(str(detail["file_path"]))
                         yield {
                             "type": "status",
                             "text": status_line(
@@ -540,9 +542,10 @@ class ClaudeTurn:
 
     def __init__(self, live: ClaudeSession, prompt: str) -> None:
         self.live, self.session, self.prompt = live, live.session, prompt
+        self.edited_paths: set[str] = set()
 
     def events(self) -> Iterator[dict]:
-        return self.live.turn(self.prompt)
+        return self.live.turn(self.prompt, self.edited_paths)
 
     def interrupt(self) -> None:
         self.live.interrupt()
@@ -700,6 +703,7 @@ class CodexTurn:
         effort: str = "",
     ) -> None:
         self.codex, self.session = codex, codex.start(root, session)
+        self.edited_paths: set[str] = set()
         self.queue: queue.Queue = queue.Queue()
         codex.queues[self.session] = self.queue
         writable = [str(root / "app"), str(root / ".tum-mcp")]
@@ -752,6 +756,11 @@ class CodexTurn:
                     elif item.get("type") == "commandExecution":
                         yield {"type": "status", "text": status_line("", item.get("command", ""))}
                     elif item.get("type") == "fileChange":
+                        self.edited_paths.update(
+                            str(file["path"])
+                            for file in item.get("changes", [])
+                            if file.get("path")
+                        )
                         path = next(iter(item.get("changes", [])), {}).get("path", "")
                         yield {"type": "status", "text": status_line("fileChange", path)}
                 elif method == "item/completed":
@@ -1016,6 +1025,7 @@ class CursorTurn:
         self, root: Path, session: str | None, prompt: str, model: str = "", *, key: bool = False
     ) -> None:
         self.session = session or ""
+        self.edited_paths: set[str] = set()
         self.stopping = False
         _cursor_rules()
         # Cursor has no system prompt flag, so a new session gets the instructions first. Its
@@ -1085,6 +1095,8 @@ class CursorTurn:
                 name, call = next(iter(event.get("tool_call", {}).items()), ("", {}))
                 args = call.get("args", {}) if isinstance(call, dict) else {}
                 detail = str(args.get("path") or args.get("command") or "")
+                if tools.get(name) in ("Edit", "Write") and args.get("path"):
+                    self.edited_paths.add(str(args["path"]))
                 yield {"type": "status", "text": status_line(tools.get(name, name), detail)}
             elif kind == "result":
                 final = event

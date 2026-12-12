@@ -350,6 +350,18 @@ class Service:
         return provider != "claude" and (chat.profile or f"{provider}-subscription") != self.active
 
     def send(self, request: Send):
+        lock = FileLock(str(private_path(self.root, "agent/edit.lock")), timeout=0)
+        try:
+            lock.acquire()
+        except Timeout:
+            yield {"type": "error", "text": "Another Ask agent turn is running in this course."}
+            return
+        try:
+            yield from self._send(request)
+        finally:
+            lock.release()
+
+    def _send(self, request: Send):
         state = self.status()
         provider, self.active = state["provider"], state["profile"]
         if provider is None:
@@ -415,20 +427,11 @@ class Service:
             ),
         )
         yield {"type": "chat", "id": str(chat.id)}
-        lock = FileLock(str(private_path(self.root, "agent/edit.lock")), timeout=0)
-        try:
-            lock.acquire()
-        except Timeout:
-            yield {"type": "error", "text": "Another Ask agent turn is running in this course."}
-            return
         # The anchored item's lint problems before the turn, computed while the agent works,
         # so the edit gate blocks only the problems the edit introduced.
         anchored = anchor or (ANCHOR.validate_python(chat.anchor) if chat.anchor else None)
         names = [anchor_file(anchored)] if anchored else []
-        try:
-            yield from self._run(chat, provider, prompt, ask_edits.Baseline(self.root, names))
-        finally:
-            lock.release()
+        yield from self._run(chat, provider, prompt, ask_edits.Baseline(self.root, names))
 
     def _run(
         self, chat: ask_threads.Chat, provider: str, prompt: str, baseline: ask_edits.Baseline
@@ -437,6 +440,7 @@ class Service:
         log = WorkLog()
         text, error = "", None
         changes: dict[str, tuple[bytes | None, bytes | None]] = {}
+        edited: set[Path] = set()
         reverted: list[str] = []
         for attempt in range(2):
             turn = self._turn(provider, chat, prompt, before, changes)
@@ -469,6 +473,9 @@ class Service:
             else:
                 reverted = ask_edits.revert_protected(self.root, before)
                 changes = ask_edits.changed(self.root, before)
+                edited.update(self.root / path for path in turn.edited_paths)
+                if error and changes:
+                    error += ask_edits.recover_failed_turn(self.root, changes, edited)
             if error or not changes:
                 break
             problem, checks = ask_edits.rebuild(self.root), False
@@ -650,14 +657,25 @@ def _stream(handler: BaseHTTPRequestHandler, events) -> None:
     handler.send_response(200)
     handler.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
     handler.end_headers()
-    try:
-        for event in events:
+    connected = True
+
+    def write(event: dict) -> None:
+        nonlocal connected
+        if not connected:
+            return
+        try:
             handler.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode())
             handler.wfile.flush()
+        except ConnectionError:
+            # The provider keeps running. Drain its events under the edit lock through
+            # validation, rollback and chat persistence even after the tab closes.
+            connected = False
+
+    try:
+        for event in events:
+            write(event)
     except CampusError as error:
-        handler.wfile.write((json.dumps({"type": "error", "text": error.message}) + "\n").encode())
-    except (BrokenPipeError, ConnectionResetError):
-        return
+        write({"type": "error", "text": error.message})
 
 
 def handle(handler: BaseHTTPRequestHandler, directory: str, *, write: bool) -> None:

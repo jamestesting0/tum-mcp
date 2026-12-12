@@ -36,7 +36,7 @@ export function exerciseState(read, write, prefix = exercisePrefix) {
     if (typeof latest === 'string' && latest !== exercise.revision && /^[a-f0-9]{64}$/.test(latest))
       write(`${prefix}${exercise.key}:previous`, latest);
     write(value.key, value);
-    write(`${prefix}${exercise.key}:latest`, exercise.revision);
+    if (latest !== exercise.revision) write(`${prefix}${exercise.key}:latest`, exercise.revision);
   }
   function attempt(exercise, step, correct = null) {
     const value = get(exercise), state = value.steps[step.key];
@@ -44,7 +44,7 @@ export function exerciseState(read, write, prefix = exercisePrefix) {
       ? value.partSolutions[step.part].viewed : value.solutionViewed;
     const summary = { value: state.draft, correct, hints: state.hints, solutionViewed: viewed };
     if (!Object.keys(state.first).length) state.first = summary;
-    state.latest = summary; save(exercise);
+    state.latest = summary;
   }
   return { get, save, attempt, clear: () => cache.clear() };
 }

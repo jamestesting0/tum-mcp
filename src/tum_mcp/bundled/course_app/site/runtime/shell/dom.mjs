@@ -19,11 +19,12 @@ export function answerMark(right) {
   badge.append(icon, node('span', 'visually-hidden', right ? 'Correct: ' : 'Incorrect: '));
   return badge;
 }
+const inlineMarkup = /`([^`\n]+)`|\\\((.*?)\\\)|\{\{([^{}\n]{1,80})\}\}/gs;
 export function studyText(tag, className = '', text = '') {
   const element = node(tag, className);
   let start = 0;
   // Inline math \( ... \), inline code `...` and defined {{terms}}; text inside backticks stays literal.
-  for (const match of text.matchAll(/`([^`\n]+)`|\\\((.*?)\\\)|\{\{([^{}\n]{1,80})\}\}/gs)) {
+  for (const match of text.matchAll(inlineMarkup)) {
     element.append(text.slice(start, match.index));
     if (match[1] !== undefined) element.append(node('code', 'inline-code', match[1]));
     else if (match[3] !== undefined) element.append(termTip(match[3]));
@@ -43,6 +44,15 @@ export function plainText(text) {
   const element = studyText('span', '', text);
   for (const hidden of element.querySelectorAll('.katex-mathml')) hidden.remove();
   return element.textContent;
+}
+export function answerRadio(name, option) {
+  const radio = node('input'); radio.type = 'radio'; radio.name = name; radio.value = option.key;
+  // Chromium omits MathML from the label. Keep the source so fractions and powers stay distinct.
+  if (option.text.includes('\\(')) {
+    radio.setAttribute('aria-label', option.text.replace(inlineMarkup,
+      (_, code, math, term) => code ?? math ?? term));
+  }
+  return radio;
 }
 // A small bubble beside its trigger (a toggletip): one click or Enter shows it, Escape, a
 // second click or moving on hides it. Terms, Recall chips and insights share it. The bubble

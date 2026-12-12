@@ -200,6 +200,62 @@ def test_undo_closes_once_the_page_changed_after_the_edit(preview: str, project:
     assert "heap" in unit_text(project)
 
 
+def test_failed_provider_turn_does_not_leave_a_partial_lesson(preview: str, project: Path) -> None:
+    token = call(preview, "status")["token"]
+    before = unit_text(project)
+    events = send(preview, token, {"text": "BREAK FAIL_AFTER_WRITE", "anchor": ANCHOR})
+    assert unit_text(project) == before
+    assert (project / "app/study/units/notes.txt").read_text() == "independent edit"
+    backup = next((project / ".tum-mcp/agent/snapshots").glob("*/0.bin"))
+    assert b"nonsense" in backup.read_bytes()
+    assert events[-1] == {"type": "done", "edited": False}
+    assert "Turn interrupted." in events[-2]["message"]["text"]
+    assert events[-2]["message"]["change"] is None
+
+
+@pytest.mark.usefixtures("preview")
+def test_disconnect_during_an_edit_still_finishes_the_transaction(project: Path) -> None:
+    from unittest.mock import Mock
+    from uuid import UUID
+
+    from tum_mcp.course.app import ask_api
+
+    service = ask_api.Service(project)
+    before = unit_text(project)
+    handler = Mock()
+    received = []
+
+    def write(line: bytes) -> None:
+        event = json.loads(line)
+        received.append(event)
+        if event.get("text") == "Editing graphs.json":
+            raise BrokenPipeError
+
+    handler.wfile.write.side_effect = write
+    try:
+        request = ask_api.Send(text="BREAK FAIL_AFTER_WRITE", anchor=ANCHOR)
+        ask_api._stream(handler, service.send(request))
+        assert received[-1]["text"] == "Editing graphs.json"
+        assert not service.turns
+        assert unit_text(project) == before
+        chat = service.chat(UUID(received[0]["id"]))
+        assert "Turn interrupted." in chat["messages"][-1]["text"]
+    finally:
+        service.close_claude()
+
+
+def test_busy_course_rejects_a_turn_without_saving_a_phantom_chat(
+    preview: str, project: Path
+) -> None:
+    from filelock import FileLock
+
+    token = call(preview, "status")["token"]
+    with FileLock(project / ".tum-mcp/agent/edit.lock"):
+        events = send(preview, token, {"text": "Explain this"})
+    assert events[-1]["type"] == "error"
+    assert call(preview, "chats", token=token)["chats"] == []
+
+
 def test_an_edit_that_does_not_build_is_rolled_back(preview: str, project: Path) -> None:
     token = call(preview, "status")["token"]
     before = unit_text(project)
@@ -385,6 +441,10 @@ def test_cursor_runs_auto_resumes_its_session_and_edits_through_the_gate(
     edit = send(preview, token, {"chat": chat, "text": "IMPROVE it", "anchor": ANCHOR})
     assert edit[-1] == {"type": "done", "edited": True}
     assert "Cursor adds a sentence." in unit_text(project)
+    saved = unit_text(project)
+    failed = send(preview, token, {"text": "IMPROVE FAIL_AFTER_WRITE", "anchor": ANCHOR})
+    assert "Turn interrupted." in failed[-2]["message"]["text"]
+    assert unit_text(project) == saved
     config = ask_runtime.agent_dir() / "cursor" / ".cursor" / "cli-config.json"
     rules = json.loads(config.read_text(encoding="utf-8"))["permissions"]
     assert "Write(app/**)" in rules["allow"] and "Write(AGENTS.md)" in rules["deny"]

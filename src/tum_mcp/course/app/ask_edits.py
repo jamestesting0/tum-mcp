@@ -256,6 +256,23 @@ def record(root: Path, changes: dict[str, tuple[bytes | None, bytes | None]]) ->
     return edit
 
 
+def recover_failed_turn(
+    root: Path, changes: dict[str, tuple[bytes | None, bytes | None]], edited: set[Path]
+) -> str:
+    """Undo reported paths only. Preserve even same-file concurrent work in a recovery copy."""
+    own = {name: pair for name, pair in changes.items() if root / name in edited}
+    message = ""
+    if own:
+        backup = record(root, {name: (new, old) for name, (old, new) in own.items()})
+        restore(root, own)
+        message = f"\n\nEdit undone. Recovery copy in .tum-mcp/agent/snapshots/{backup}."
+        if rebuild(root):
+            message += " The course still needs a rebuild."
+    if len(own) != len(changes):
+        message += "\n\nOther files changed during the turn. Review them before continuing."
+    return message
+
+
 def _manifest(root: Path, edit: str) -> dict | None:
     if not edit.isalnum():
         return None

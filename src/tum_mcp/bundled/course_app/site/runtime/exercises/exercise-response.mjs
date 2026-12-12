@@ -1,4 +1,4 @@
-import { node, svgNode, studyText, button, append, shuffled, answerMark } from '../shell/dom.mjs';
+import { node, svgNode, studyText, button, append, shuffled, answerMark, answerRadio } from '../shell/dom.mjs';
 import { graphResponse, plotResponse } from './graph-response.mjs';
 import { renderCode, codeEditor, languageName } from '../reading/code.mjs';
 import { openInWorkspace, solvedCode } from '../shell/files.mjs';
@@ -92,8 +92,8 @@ export function renderResponse(check, draft, edit, identity, shown = []) {
     let value = draft;
     const choices = node('fieldset', 'exercise-choices'); choices.append(node('legend', 'visually-hidden', 'Your answer'));
     for (const option of shuffled(check.options, identity)) {
-      const label = node('label', 'option'), input = node('input'); input.type = 'radio'; input.name = identity;
-      input.value = option.key; input.checked = value === option.key;
+      const label = node('label', 'option'), input = answerRadio(identity, option);
+      input.checked = value === option.key;
       input.addEventListener('change', () => { value = option.key; edit(option.key); }); label.append(input, studyText('span', 'option-body', option.text)); choices.append(label);
     }
     root.append(choices);

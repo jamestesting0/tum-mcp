@@ -73,7 +73,7 @@ export function renderFlashcards(unit, ui, progress, persist) {
   }
   function rate(remembered) {
     if (!ui.revealed) return;
-    progress.cards[key] = remembered; persist();
+    persist('cards', key, remembered);
     if (!last) { announce(`${remembered ? 'Got it' : 'Marked Again'}. Card ${ui.card + 2} of ${unit.flashcards.length}.`); go(ui.card + 1); return; }
     update();
     const values = unit.flashcards.map(item => progress.cards[itemKey(unit, item)]);

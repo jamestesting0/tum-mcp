@@ -34,6 +34,9 @@ def turn(args: list[str]) -> None:
         emit({"type": "tool_call", "subtype": "started", "call_id": "1",
               "tool_call": {"editToolCall": {"args": {"path": str(path)}}}, "session_id": session})
         path.write_text(json.dumps(unit, indent=2), encoding="utf-8")
+        if "FAIL_AFTER_WRITE" in prompt:
+            emit({"type": "result", "is_error": True, "result": "Turn interrupted."})
+            return
         answer = f"Updated {block.get('title', 'the section')}: added one sentence."
     for part in re.findall(r".{1,30}", answer, flags=re.S):
         emit({"type": "assistant", "timestamp_ms": 1,

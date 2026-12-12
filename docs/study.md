@@ -216,7 +216,11 @@ until you choose) and can focus on cards marked Again and questions you missed. 
 question you missed stays there after **Try again**; it leaves once you answer it
 correctly from a fresh start. Revision reuses the original items and progress, so
 changing the topic selection never clears results, and it remembers your selection
-for this course. A unit's header links the Lecture, exercises and Exam
+for this course. Continue reopens the last Revision view and filter. If you study
+in two tabs at the same address, each card and question keeps its own latest result.
+Reset progress clears these results across both tabs.
+
+A unit's header links the Lecture, exercises and Exam
 patterns that build on it. In the local preview, a citation opens the stored course
 file at the cited page. Formulas and inline
 notation such as `\(v_i\)` are validated at build and typeset in the browser by the
@@ -500,7 +504,11 @@ Answers show tables, lists, code and math. Ask a question, or say what to improv
 explained badly" or "add an example". An edit is checked by a build and the course
 checks, then the page shows it in place without moving, with the panel still open; **Undo** restores
 the previous version and **Redo** puts the edit back, while nothing else has changed
-since. While the agent works, one line shows its current step; afterwards the steps
+since. If Claude Code, Codex or Cursor reports an error after editing, the preview
+restores the files the provider identified as edits and shows where it saved a recovery
+copy. Other changed lesson files stay in place for you to review.
+
+While the agent works, one line shows its current step; afterwards the steps
 fold above the answer. Edited items count as unreviewed until the next
 review round. Chats stay in `.tum-mcp/agent/`, the newest 50 per course, listed under
 the clock icon. Ask agent works only in the local preview, never on a published
@@ -552,8 +560,13 @@ right-click any entry to mark it. A Next link leads to the following exercise. L
 programming exercises can come with small distilled practice exercises that train one
 idea each and link back to the original.
 
-Choices, code drafts, hints and completion marks stay in this browser. Changing a
-checked choice clears its verdict. Semantic changes start fresh progress for only that exercise, while retaining older
+Choices, code drafts, hints and completion marks stay in this browser. Each exercise
+keeps its own project drafts. If an older draft could belong to several exercises,
+use **Load old draft** in the intended exercise. If the editor warns that a draft
+could not be saved, copy your code before closing or reloading the page.
+
+Changing a checked choice clears its verdict. Semantic changes start fresh progress
+for only that exercise, while retaining older
 browser records; source-hash review alone preserves progress.
 Reset on each workspace home affects only that workspace. Exercise passage comments
 use the existing private comment service; hosted exports do not expose it.
@@ -1035,6 +1048,9 @@ A later `study init` without `--learner`, or any `study sync`, keeps the existin
 | Attempts on exercises and questions: solved, needed a hint, wrong, skipped | Chat text or quotes |
 | Mistakes, each with the course source that corrects it, and when they were resolved | Guessed ability or scores |
 | The next study step agreed in a chat | TUMonline data, names, credentials |
+
+Two different corrections for the same question on the same day are kept separately.
+Repeating the same correction with the same source records it once.
 
 For study, practice and "what next" requests the agent reads `study learner brief .`: at
 most 1.2 KB with open mistakes and the lessons to review for them, items due again (1, 3,

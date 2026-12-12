@@ -67,6 +67,11 @@ def turn(args: list[str], prompt: str) -> None:
             "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": str(path)}}]},
         })
         path.write_text(json.dumps(unit, indent=2), encoding="utf-8")
+        if "FAIL_AFTER_WRITE" in prompt:
+            # Simulate another local editor changing a different file during this turn.
+            (path.parent / "notes.txt").write_text("independent edit", encoding="utf-8")
+            emit({"type": "result", "is_error": True, "result": "Turn interrupted."})
+            return
         answer = f"Updated {block.get('title', 'the section')}: added the priority-queue rule."
     if "LONG" in prompt:
         # A long stretch of narration before a tool call, for checking the panel stays smooth.

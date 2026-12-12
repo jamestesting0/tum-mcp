@@ -2,6 +2,7 @@ import json
 import os
 import re
 import struct
+import sys
 from functools import partial
 from pathlib import Path
 from threading import Thread
@@ -330,8 +331,14 @@ def test_local_browser_preserves_defaults_and_disables_windows_port_randomizatio
         )
         return arguments[0], set(disabled)
 
+    if sys.platform == "darwin":
+        assert course_browser.contexts, "macOS needs a ready renderer before the first test context"
+        startup = course_browser.contexts[0].pages[0]
+        assert startup.url == "about:blank"
+        assert startup.evaluate("document.readyState") == "complete"
     executable, actual = flags(course_browser)
     with course_browser.new_context() as context:
+        assert not context.pages
         windows = context.new_page().evaluate("navigator.platform") == "Win32"
     with course_browser.browser_type.launch(
         executable_path=executable, headless=True, args=["--enable-automation"]
@@ -1018,6 +1025,98 @@ def test_a_tree_node_whose_value_repeats_its_label_shows_it_once(
             expect(page.locator('[data-node-key="r"] .node-value')).to_have_count(0)
             page.get_by_role("button", name="Next step", exact=True).click()
             expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("A")
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_progress_survives_another_tab_navigating_answering_and_resetting(
+    course_browser: Browser, project: Path
+) -> None:
+    server, worker = _serve(project)
+    url = f"http://127.0.0.1:{server.server_port}/"
+    try:
+        with course_browser.new_context() as context:
+            a, b = context.new_page(), context.new_page()
+            a.goto(url + "#graphs/practice")
+            b.goto(url + "#bfs/content")
+            expect(b.locator(".reading-material").first).to_be_visible()
+            a.get_by_role("radio", name="6", exact=True).check()
+            a.get_by_role("button", name="Check", exact=True).click()
+            b.goto(url + "#bfs/flashcards")
+            b.locator(".flashcard").click()
+            b.locator('[data-card-action="again"]').click()
+            a.goto(url + "#home")
+            a.reload()
+            expect(a.get_by_role("link", name="Review 2 items")).to_be_visible()
+            b.goto(url + "#graphs/practice")
+            b.get_by_role("radio", name="6", exact=True).check()
+            b.get_by_role("button", name="Check", exact=True).click()
+            expect(b.get_by_role("radio", name="6 Your answer", exact=True)).to_be_disabled()
+            a.get_by_role("button", name="Reset progress").click()
+            a.get_by_role("button", name="Reset", exact=True).click()
+            expect(a.locator(".home-actions a")).to_have_count(1)
+            expect(b.get_by_role("radio", name="6", exact=True)).to_be_enabled()
+            b.goto(url + "#graphs/content")
+            expect(b.locator(".reading-material").first).to_be_visible()
+            a.reload()
+            expect(a.locator(".home-actions a")).to_have_count(1)
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_practice_radio_names_include_the_maths_in_chromium(
+    course_browser: Browser, project: Path
+) -> None:
+    from documents import content_file
+
+    from tum_mcp.course.app.build import build
+
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    for choice in content["units"][0]["questions"][0]["options"]:
+        choice["text"] = rf"\({choice['text']}\) edges"
+    path.write_text(json.dumps(content))
+    build(project, publish=False)
+    server, worker = _serve(project)
+    url = f"http://127.0.0.1:{server.server_port}/"
+    try:
+        with course_browser.new_page() as page:
+            page.goto(url + "#graphs/practice")
+            for value in (3, 6, 12, 36):
+                expect(page.get_by_role("radio", name=f"{value} edges", exact=True)).to_be_visible()
+            # Playwright computes names independently and can see maths Chromium drops.
+            session = page.context.new_cdp_session(page)
+            nodes = session.send("Accessibility.getFullAXTree")["nodes"]
+            names = {n["name"]["value"] for n in nodes if n["role"]["value"] == "radio"}
+            assert names == {"3 edges", "6 edges", "12 edges", "36 edges"}
+    finally:
+        server.shutdown()
+        worker.join(timeout=3)
+
+
+def test_resume_returns_to_revision_practice(course_browser: Browser, project: Path) -> None:
+    server, worker = _serve(project)
+    url = f"http://127.0.0.1:{server.server_port}/"
+    try:
+        with course_browser.new_page() as page:
+            page.goto(url + "#home")
+            page.evaluate("""async () => {
+                const { course, units } = (await import('./data.mjs')).default;
+                const unit = units[0];
+                const key = [unit.key, unit.revision, unit.questions[0].key].join(':');
+                localStorage.setItem(`study-space:${course.identity}:progress:v1`,
+                    JSON.stringify({ questions: { [key]: false } }));
+            }""")
+            page.reload()
+            page.get_by_role("link", name="Review 1 item").click()
+            expect(page.locator(".practice-question")).to_be_visible()
+            page.goto(url + "#home")
+            page.reload()
+            page.locator(".home-actions .resume").click()
+            expect(page.locator(".practice-question")).to_be_visible()
+            expect(page.get_by_role("radio", name=re.compile("To review"))).to_be_checked()
     finally:
         server.shutdown()
         worker.join(timeout=3)

@@ -29,6 +29,7 @@ export function editorWorkspace({ block, task, exerciseKey, stepLabel, notes, op
   const save = change => { Object.assign(prefs, change); write(prefsKey, prefs); };
 
   const project = renderFiles(block, {
+    exerciseKey,
     treeWidth: prefs.treeWidth, treeOpen: false,
     onTreeWidth: width => save({ treeWidth: width }),
     onOpen: () => { if (size === 'narrow') setView('code'); },

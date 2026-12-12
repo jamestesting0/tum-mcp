@@ -1340,6 +1340,82 @@ def test_distilled_code_practice_writes_code_and_checks_literal_code(
         context.close()
 
 
+def _install_legacy_counter_draft(page: Page) -> None:
+    page.evaluate("""async () => {
+        const { course } = (await import('./data.mjs')).default;
+        localStorage.setItem(`course-app:${course.identity}:files:v1:counter`,
+            JSON.stringify({'src/Counter.java': 'legacy draft'}));
+    }""")
+    page.reload()
+
+
+@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
+def test_exercises_with_the_same_project_and_path_keep_separate_drafts(
+    course_browser: Browser, exercise_project: Path, exercise_url: str
+) -> None:
+    from copy import deepcopy
+
+    path = content_file(exercise_project, "exercises")
+    content = json.loads(path.read_bytes())
+    items = content["sets"][0]["exercises"]
+    other = deepcopy(next(item for item in items if item["key"] == "project-files"))
+    other.update(key="second-project", title="Another counter", label="Part two")
+    items.append(other)
+    path.write_text(json.dumps(content))
+    build(exercise_project, publish=False)
+    with course_browser.new_page() as page:
+        first = exercise_url + "#exercises/responses/project-files/write"
+        second = exercise_url + "#exercises/responses/second-project/write"
+        editor = page.get_by_label("Edit src/Counter.java", exact=True)
+        page.goto(first)
+        _install_legacy_counter_draft(page)
+        expect(editor).to_have_value(re.compile("TODO: add one"))
+        page.get_by_role("button", name="Load old draft").click()
+        expect(editor).to_have_value("legacy draft")
+        editor.fill("first draft")
+        page.goto(second)
+        expect(editor).to_have_value(re.compile("TODO: add one"))
+        editor.fill("second draft")
+        page.goto(first)
+        page.reload()
+        expect(editor).to_have_value("first draft")
+        page.get_by_role("button", name="Reset file").click()
+        page.goto(second)
+        expect(editor).to_have_value("second draft")
+
+
+@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
+def test_unsaved_project_draft_survives_navigation_and_warns_the_student(
+    course_browser: Browser, exercise_url: str
+) -> None:
+    with course_browser.new_page() as page:
+        url = exercise_url + "#exercises/responses/project-files/write"
+        page.goto(url)
+        editor = page.get_by_label("Edit src/Counter.java", exact=True)
+        _install_legacy_counter_draft(page)
+        expect(editor).to_have_value("legacy draft")
+        editor.fill("saved before quota")
+        page.evaluate("""() => {
+            const write = Storage.prototype.setItem;
+            window.restoreWrites = () => { Storage.prototype.setItem = write; };
+            Storage.prototype.setItem = function(key, value) {
+                if (key.includes(':files:')) throw new DOMException('Full', 'QuotaExceededError');
+                write.call(this, key, value);
+            };
+        }""")
+        editor.fill("keep this edit")
+        page.goto(exercise_url + "#exercises")
+        expect(editor).to_have_count(0)
+        page.goto(url)
+        expect(editor).to_have_value("keep this edit")
+        expect(page.locator(".project [role=status]")).to_be_visible()
+        page.evaluate("window.restoreWrites()")
+        editor.fill("storage available again")
+        expect(page.locator(".project [role=status]")).to_be_hidden()
+        page.reload()
+        expect(editor).to_have_value("storage available again")
+
+
 @pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
 def test_project_files_open_referenced_lines_and_keep_edits(
     course_browser: Browser, exercise_url: str
