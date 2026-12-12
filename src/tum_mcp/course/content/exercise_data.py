@@ -1,6 +1,7 @@
 """Read prepared exercise content and verify its existing local source inventory."""
 
 import json
+import re
 from pathlib import Path
 
 from pydantic import JsonValue, ValidationError
@@ -91,6 +92,33 @@ def check_terms(
         )
 
 
+_SOLUTION_CREDIT = re.compile(
+    r"(?:the |this )?(?:worked |authored )?solution (?:was |is )?"
+    r"(?:(?:derived from|based on) the (?:released problem|problem sheet|released statement)"
+    r"(?: and checked against the tutor(?:[’']s)? [a-z -]+)?|"
+    r"checked against the (?:tutor |tutorial |lecture |official )?(?:slides|solution|answer key)|"
+    r"follows the [a-z -]+ shown in the tutor slides)"
+    r"\.(?: [a-z -]+ (?:is|are) shown explicitly\.)?",
+    re.IGNORECASE,
+)
+
+
+def _teaching_notes(notes: list[dict]) -> list[dict]:
+    if any(block.get("title") or block.get("key") for block in notes):
+        return notes
+    kept = []
+    for block in notes:
+        if block["kind"] == "text":
+            paragraphs = [
+                p for p in block["paragraphs"] if not _SOLUTION_CREDIT.fullmatch(p.strip())
+            ]
+            if not (paragraphs or block["steps"] or block["points"]):
+                continue
+            block["paragraphs"] = paragraphs
+        kept.append(block)
+    return kept
+
+
 def render_exercises(content: ExerciseContent) -> dict[str, JsonValue]:
     """Compile safe blocks and attach stable learning revisions for the renderer."""
     from tum_mcp.course.media.sources import exercise_hash
@@ -100,6 +128,8 @@ def render_exercises(content: ExerciseContent) -> dict[str, JsonValue]:
         for exercise, rendered in zip(group.exercises, rendered_group["exercises"], strict=True):
             rendered["revision"] = exercise_revision(exercise)
             rendered["videoRevision"] = exercise_hash(exercise)
+            solution = rendered["solution"]
+            solution["notes"] = _teaching_notes(solution["notes"])
             # The Solution view marks what the task changed, computed once here.
             for block in rendered["statement"]:
                 for file in block.get("files", ()) if block["kind"] == "files" else ():

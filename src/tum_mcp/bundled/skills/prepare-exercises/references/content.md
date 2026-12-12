@@ -131,8 +131,11 @@ blocks accept `line_numbers: true` when a step refers to lines. Distilled practi
 block/graph sources must be declared. The solution's `answers` give one short, direct
 answer per original part, in order and labelled ("(a)"), in the form the part asks for: a
 filled table, the graph, a formula, code. The working belongs in the guided steps; the
-Solution repeats none of it. Keep a part-specific alternative with that answer; reserve shared `notes` for material that
-applies across the answers. Assumptions belong in the statement.
+Solution repeats none of it. Keep a useful alternative or correction with the answer
+it changes. Put shared assumptions in the statement before the parts that need them.
+Omit `solution.notes`. When editing older notes, move useful reasoning into the relevant
+guide and remove reports about authorship, source checks or what the solution shows.
+For example, show the substitution in the proof and skip “Substitution is shown explicitly.”
 
 `parts` lists the original parts' labels ("1.1.1", "(a)"); answers follow it in order.
 For separate guides, give the first statement block of each part a stable `key`, map
@@ -149,7 +152,7 @@ blocks when each needs a guide; do not leave them in one list and collect their 
 afterwards. The app uses explicit keys, never a guess from the title or problem number.
 Each anchored part has its own Guide and Solution controls. Its Solution reveals only
 the corresponding answer in `answers`, without requiring any guide steps or revealing
-another part. Shared solution notes appear once after the questions. A step may omit
+another part. A step may omit
 a check. Record whether a solution is authored or official (official requires
 a declared official_source) for provenance; the app shows every solution simply as the
 solution. Optional transfer contains a fresh prompt and comparison answer blocks. Set category, summary, week

@@ -1161,6 +1161,22 @@ def test_markdown_bold_is_flagged_outside_code_and_math() -> None:
     assert key not in {f["item"] for f in flags if f["flag"] == "markdown_markup"}
 
 
+def test_exercise_lint_redirects_solution_notes_even_without_a_heading() -> None:
+    payload = exercises()
+    exercise = payload["sets"][0]["exercises"][0]
+    exercise["solution"]["notes"] = [
+        {
+            "kind": "text",
+            "sources": exercise["statement"][0]["sources"],
+            "paragraphs": ["Worked solution follows the method shown in the tutor slides."],
+        }
+    ]
+    flags = quality_flags(None, ExerciseContent.model_validate(payload))
+    assert (exercise["key"], "solution_notes") in {(f["item"], f["flag"]) for f in flags}
+    clean = quality_flags(None, ExerciseContent.model_validate(exercises()))
+    assert not any(f["flag"] == "solution_notes" for f in clean)
+
+
 def test_flags_a_flat_outline_a_shared_guide_and_assumption_asides() -> None:
     # Given a five-unit course without groups and a two-part exercise with one guide.
     content = study()

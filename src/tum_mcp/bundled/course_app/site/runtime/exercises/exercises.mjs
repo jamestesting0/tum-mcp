@@ -467,12 +467,6 @@ export function exercisePage(exercise, options) {
     });
     const loose = guides.filter(guide => !placed.has(guide));
     if (loose.length) help.append(helpPill(loose, null));
-    if (exercise.solution.notes?.length) {
-      const notes = renderAnswers({ answers: [], notes: exercise.solution.notes }, (element, field) => target(element, field));
-      help.append(disclosure('Solution notes', notes, value.solutionOpen, opened => {
-        value.solutionOpen = opened; state.save(exercise); activityChanged();
-      }));
-    }
     if (options.video) help.append(exerciseVideo(exercise, options.video));
   } else {
     const solution = renderAnswers(exercise.solution, (element, field) => target(element, field), null, workspaceFiles);

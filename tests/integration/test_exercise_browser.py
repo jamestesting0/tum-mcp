@@ -972,7 +972,19 @@ def test_guides_follow_their_parts_and_keep_nested_context(
     }
     exercise["solution"]["answers"] = [answer | {"label": "(a)"}, second_answer]
     exercise["solution"]["notes"] = [
-        {"kind": "text", "sources": sources, "paragraphs": ["Edge costs stay fixed in both parts."]}
+        {
+            "kind": "text",
+            "sources": sources,
+            "paragraphs": [
+                "Worked solution derived from the released problem and checked against the "
+                "tutor’s example. The comparison is shown explicitly."
+            ],
+        },
+        {
+            "kind": "text",
+            "sources": sources,
+            "paragraphs": ["Edge costs stay fixed in both parts."],
+        },
     ]
     path.write_text(json.dumps(payload))
     build(exercise_project, publish=False)
@@ -1041,8 +1053,7 @@ def test_guides_follow_their_parts_and_keep_nested_context(
         )
         assert saved["steps"][exercise["steps"][0]["key"]]["first"]["solutionViewed"] is True
         assert saved["steps"][exercise["steps"][2]["key"]]["first"]["solutionViewed"] is False
-        page.locator(".exercise-help").get_by_text("Solution notes", exact=True).click()
-        expect(page.locator('[data-field="solution-note:0"]')).to_be_visible()
+        expect(page.get_by_text("Solution notes", exact=True)).to_have_count(0)
         # Guide steps and solutions stay out of Contents; the parts' headings lead there.
         if width < 1200:
             page.get_by_role("button", name="Show contents", exact=True).click()
@@ -1054,6 +1065,11 @@ def test_guides_follow_their_parts_and_keep_nested_context(
         # Opening one part's Solution leaves the other part's panel as it was.
         second.get_by_role("button", name="Solution", exact=True).click()
         expect(second.locator('[data-field="solution:1"]')).to_be_visible()
+        note = second.locator('[data-field="solution-note:0"]')
+        expect(note).to_be_visible()
+        expect(note.locator(".block-body")).to_have_text("Edge costs stay fixed in both parts.")
+        expect(page.get_by_text("Worked solution derived", exact=False)).to_have_count(0)
+        expect(page.get_by_text("Edge costs stay fixed in both parts.")).to_have_count(1)
         second.get_by_role("button", name="Solution", exact=True).click()
         expect(second).to_have_attribute("data-open", "")
         second.get_by_role("button", name="Guide", exact=True).click()

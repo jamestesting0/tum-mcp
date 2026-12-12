@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from tum_mcp.course.content.exercise_data import render_exercises
 from tum_mcp.course.content.exercises import ExerciseContent, NumericCheck, exercise_revision
 
 FIXTURE = Path(__file__).parents[1] / "fixtures/exercises.json"
@@ -29,6 +30,28 @@ def test_reviewed_provenance_and_navigation_preserve_learning_revision() -> None
     assert exercise_revision(semantic.sets[0].exercises[0]) != exercise_revision(
         original.sets[0].exercises[0]
     )
+
+
+def test_legacy_credits_stay_out_of_the_app_without_changing_answers_or_progress() -> None:
+    payload = json.loads(FIXTURE.read_bytes())
+    exercise = payload["sets"][0]["exercises"][0]
+    credit = "Worked solution checked against the tutor slides."
+    correction = "Solution checked against the slides but the shorter route goes via A."
+    exercise["solution"]["notes"] = [
+        {"kind": "text", "sources": exercise["statement"][0]["sources"], "paragraphs": [credit]}
+    ]
+    content = ExerciseContent.model_validate(payload)
+    original = content.sets[0].exercises[0]
+    revision = exercise_revision(original)
+    rendered = render_exercises(content)["sets"][0]["exercises"][0]
+    assert rendered["solution"]["notes"] == []
+    assert rendered["revision"] == revision
+    assert original.solution.notes[0].paragraphs == (credit,)
+
+    exercise["solution"]["notes"][0]["paragraphs"].append(correction)
+    content = ExerciseContent.model_validate(payload)
+    rendered = render_exercises(content)["sets"][0]["exercises"][0]
+    assert rendered["solution"]["notes"][0]["paragraphs"] == [correction]
 
 
 @pytest.mark.parametrize("answer", [float("inf"), float("nan"), True])

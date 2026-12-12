@@ -75,7 +75,7 @@ span per expression (JSON doubles each backslash). `study lint` reports `plain_m
       arithmetic.
    3. With an official solution, transcribe it, re-solve it and keep the correct answer.
       Its steps are the skeleton of your working; fill in the operations it skips. A slip
-      in it gets one note line that names the difference, and that line is authored.
+      in it makes the answer authored. Explain the correction beside the affected result.
       When a required input or rule is missing, set `blocked_reason` on the
       affected exercise demand in the preparation file. A conditional guide can
       help the student, but it does not satisfy a request for one definite
@@ -111,8 +111,10 @@ span per expression (JSON doubles each backslash). `study lint` reports `plain_m
    read [content](references/content.md) for identities, checks and source links.
    Anchor each part's guide with `part_blocks`, title each part with its label only (`a`;
    sub-questions `i`, `ii` at level 2), and nest its supporting headings beneath
-    the part; verify statement, context, Guide and Solution appear together before
-    the next question. Each Solution reveals only its part's answer, independently of the guide.
+   the part; verify statement, context, Guide and Solution appear together before
+   the next question. Each Solution reveals only its part's answer, independently of the guide.
+   Omit `solution.notes`. Record sources and verification in metadata and checks.
+   Skip commentary about how the answer was produced, checked or presented.
    Preserve unrelated Study/Exercise objects and template assets. Use the existing
    builder; do not create another site, tutor service or framework.
    Link each problem: `prerequisites` list the part map's linked needs; without Study,

@@ -2308,6 +2308,14 @@ def quality_flags(
                     f"{len(exercise.parts)} parts share one guide; name each step's `part` so "
                     "every part gets its own guide.",
                 )
+            if exercise.solution.notes:
+                flag(
+                    exercise.key,
+                    "solution_notes",
+                    "Omit solution.notes. Drop authoring and verification commentary, move "
+                    "givens to the statement and keep corrections with the affected answer. "
+                    "Record attribution in origin, official_source and citations.",
+                )
             for field, texts in _exercise_prose(exercise):
                 narrated = []
                 for text in texts:

@@ -242,7 +242,6 @@ function treeBlock(block) {
   return figure;
 }
 
-// The direct answers of a solution, one labelled answer per original part, then any notes.
 export function renderAnswers(solution, target = element => element, answerIndex = null, files = new Map()) {
   const root = node('div', 'solution-answers');
   solution.answers.forEach((answer, index) => {
@@ -255,7 +254,7 @@ export function renderAnswers(solution, target = element => element, answerIndex
     item.append(target(shown, `solution:${index}`));
     root.append(item);
   });
-  if (answerIndex === null && solution.notes?.length) {
+  if ((answerIndex === null || answerIndex === solution.answers.length - 1) && solution.notes?.length) {
     const notes = renderReading({ blocks: solution.notes }, { depth: 2 });
     [...notes.querySelectorAll('.reading-material')].forEach((element, index) => target(element, `solution-note:${index}`));
     root.append(notes);

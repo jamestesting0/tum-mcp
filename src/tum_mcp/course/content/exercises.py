@@ -90,14 +90,19 @@ class SolutionAnswer(Frozen):
 
 
 class WorkedSolution(Frozen):
-    """One answer per original part, then notes. It is official only when an official source
-    states these answers; a corrected slip is authored and named in a note."""
+    """One answer per original part. Use origin and official_source for attribution.
+    A corrected answer is authored. Explain the correction with that answer."""
 
     origin: Literal["authored", "official"] = "authored"
     official_source: Key | None = None
     answers: tuple[SolutionAnswer, ...] = Field(min_length=1, max_length=50)
-    # Assumptions, alternatives and anything else the answers alone do not say.
-    notes: tuple[Block, ...] = Field(default=(), max_length=10)
+    notes: tuple[Block, ...] = Field(
+        default=(),
+        max_length=10,
+        description="Legacy content only. Omit this field. Keep givens in the statement, "
+        "reasoning in the guide and corrections with the answer.",
+        json_schema_extra={"deprecated": True},
+    )
 
     @model_validator(mode="after")
     def attribution(self) -> "WorkedSolution":

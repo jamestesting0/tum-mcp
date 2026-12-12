@@ -98,8 +98,9 @@ all parts.
   drills) shows the single segment as a toggle. Reading the question is primary;
   guidance and the direct answer are optional peers, with no completion prerequisite.
   Each Solution reveals only its part's answer, without a repeated part heading. Keep
-  every answer, source link, review anchor and shared solution note. Shared notes appear
-  once after the questions, as do optional transfer tasks. Guide steps and solution
+  corrections with the affected result. Older shared material appears once inside the
+  last Solution with its citations and review anchors. There is no separate notes panel.
+  Optional transfer tasks follow the questions. Guide steps and solution
   headings stay out of Contents. Opening or closing one part's panel must not alter
   another part or the guide's progress.
 - Example: a worked case read whole, on `--surface` with the existing radius: a small

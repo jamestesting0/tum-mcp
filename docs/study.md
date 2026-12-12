@@ -526,8 +526,9 @@ deadline under its label until it passes.
 Each sub-question keeps its statement, supporting blocks, Guide and Solution together.
 Shared givens come first. Work on paper, open that question's Solution directly (as a
 table, graph, formula or code), or use its guide for one step at a time with optional
-hints. Solutions open independently and reveal only their own question's answer;
-shared solution notes appear once after the questions.
+hints. Solutions open independently and reveal only their own question's answer.
+Corrections appear beside the result they change. Older exercises can show shared
+explanations inside the last Solution.
 Multiple-choice steps are checked; for every other step you work on paper and press
 **Compare**, the one place that shows the answer, its reasoning and a hint for the
 likeliest mistake. The Recall row under the statement opens, next to the exercise on
