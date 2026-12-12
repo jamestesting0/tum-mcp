@@ -60,6 +60,10 @@ Zulip channel.
 - Each project holds one course. Run `tum-mcp study` in its folder to open the app.
   The launcher remembers a local port for each course and reopens its running preview.
   Press Ctrl+C in the terminal that started the preview to stop it.
+- In the local preview, select a passage and use [Ask agent](docs/study.md#ask-agent)
+  to ask a question or request an edit with Claude Code, Codex, Cursor or Antigravity.
+- After upgrading, run `tum-mcp study refresh` in an existing course folder and
+  reload the preview to pick up the new interface.
 - Ask the agent to refresh the app when sources change, or to address comments you
   left in it.
 - To add your own resources, such as past exams from other websites, put them in a

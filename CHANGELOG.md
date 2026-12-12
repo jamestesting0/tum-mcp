@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## 0.32.0 — 2026-12-12
+
+- Ask agent now supports Antigravity through the official CLI. Connect your
+  Google account in the local preview to ask questions or request lesson edits.
+- Ask finishes checking edits even if you close the tab. If Claude Code, Codex
+  or Cursor reports an error, Ask restores the files the provider identified
+  as edits and keeps a recovery copy.
+- Study keeps results for different cards and questions across tabs. Continue
+  returns to your last Revision view and filter. Screen readers can distinguish
+  answer choices that contain maths.
+- Coding exercises keep separate drafts even when file names match. Use
+  **Load old draft** when an older draft could belong to several exercises.
+  The editor warns you if the browser cannot save your work.
+- The optional learning record keeps distinct corrections for the same question
+  on the same day and respects changes to consent while saving.
+- After manual sign-in, you can finish the browser’s password prompt before
+  closing the window. Choose a saved profile to reuse passwords across sessions.
+- Local browser checks on macOS wait for a ready page before opening test contexts.
+
+For existing courses, update TUM MCP, run `tum-mcp study refresh` in the course
+folder and reload the preview. Use the usual publish flow to update a hosted course.
+
 ## 0.31.0 — 2026-12-09
 
 - Study video series share one player. Select a part using topic rows on phones
