@@ -12,10 +12,8 @@ from contextlib import closing
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
 from urllib.parse import urlsplit
 
-import httpx2
 import pytest
 from typer.testing import CliRunner
 
@@ -116,17 +114,14 @@ def test_launch_serves_current_project_on_a_free_port(
 
     def serve_once(server: ThreadingHTTPServer) -> None:
         server.timeout = 2
-        worker = Thread(target=server.handle_request, daemon=True)
-        worker.start()
-        url = f"http://127.0.0.1:{server.server_port}/"
-        try:
-            with httpx2.Client(trust_env=False, timeout=2) as client:
-                response = client.get(url)
-                assert response.status_code == 200
-                assert response.content == (project / "app/index.html").read_bytes()
-                served.append(url)
-        finally:
-            worker.join(timeout=3)
+        # Queue the request on the listening socket before starting the accept timeout.
+        with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=2)) as client:
+            client.request("GET", "/")
+            server.handle_request()
+            response = client.getresponse()
+            assert response.status == 200
+            assert response.read() == (project / "app/index.html").read_bytes()
+            served.append(f"http://127.0.0.1:{server.server_port}/")
         raise KeyboardInterrupt
 
     monkeypatch.setattr(study_preview.typer, "launch", open_browser)

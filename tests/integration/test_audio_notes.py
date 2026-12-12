@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
 from threading import Thread
+from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
@@ -17,6 +18,9 @@ from tum_mcp.course.app.preview import Handler, PreviewServer
 from tum_mcp.course.media import audio_project
 from tum_mcp.course.media.audio import AudioManifest
 from tum_mcp.errors import CampusError
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page
 
 SPEECH = Path(__file__).parents[1] / "fixtures/video/speech.wav"
 # Made by `audio-notes publish` from one-second clips of speech.wav for script(); 10.45 s.
@@ -536,6 +540,38 @@ def chromium() -> Iterator:
             browser.close()
 
 
+def check_read_along_and_seek(page: "Page") -> None:
+    from playwright.sync_api import expect
+
+    workspace = page.locator(".audio-workspace")
+    player = workspace.locator(".audio-player")
+    play = player.get_by_role("button", name="Play", exact=True)
+    sentences = workspace.locator(".audio-sentence")
+    chapters = workspace.locator(".audio-chapter")
+    for action, sentence, chapter in [(play, 0, 0), (sentences.nth(2), 2, 1)]:
+        action.evaluate("""button => {
+            const root = button.closest('.audio-workspace');
+            const pauseOnNextHighlight = new MutationObserver(changes => {
+                const active = '.audio-sentence[aria-current="true"]';
+                if (!changes.some(({target}) => target.matches(active))) return;
+                pauseOnNextHighlight.disconnect();
+                root.querySelector('.audio-player [aria-label="Pause"]').click();
+            });
+            button.addEventListener('click', () => {
+                pauseOnNextHighlight.observe(root, {
+                    subtree: true, attributeFilter: ['aria-current']
+                });
+            }, {capture: true, once: true});
+        }""")
+        action.click()
+        expect(sentences.nth(sentence)).to_have_attribute("aria-current", "true", timeout=10000)
+        expect(play).to_be_visible()
+        expect(chapters.nth(chapter)).to_have_attribute("aria-current", "true")
+        expect(workspace.locator('.audio-sentence[aria-current="true"]')).to_have_count(1)
+        play.click()
+        expect(player.get_by_role("button", name="Pause", exact=True)).to_be_visible()
+
+
 @browser_only
 def test_audio_workspace_reads_along_and_keeps_playing_elsewhere(chromium, server: str) -> None:  # noqa: ANN001
     from playwright.sync_api import expect
@@ -549,15 +585,9 @@ def test_audio_workspace_reads_along_and_keeps_playing_elsewhere(chromium, serve
     row.wait_for()
     expect(page.locator(".audio-download")).to_have_attribute("href", "audio/playlist.zip")
     row.locator("a").click()
-    page.locator(".audio-player").get_by_role("button", name="Play", exact=True).click()
-    sentences = page.locator(".audio-sentence")
-    expect(sentences.first).to_have_attribute("aria-current", "true", timeout=10000)
+    check_read_along_and_seek(page)
     dock = page.locator(".audio-dock")
     expect(dock).to_be_hidden()
-    # A sentence plays from its own start, and its chapter becomes the current one.
-    sentences.nth(2).click()
-    expect(sentences.nth(2)).to_have_attribute("aria-current", "true", timeout=10000)
-    expect(page.locator(".audio-chapter").nth(1)).to_have_attribute("aria-current", "true")
     # Elsewhere in the app the mini player keeps the track going.
     page.goto(server + "/#home")
     expect(dock).to_be_visible()
@@ -611,9 +641,5 @@ def test_a_published_site_plays_its_audio(chromium, published: Path, tmp_path: P
         row.wait_for()
         expect(page.locator(".audio-download")).to_have_attribute("download", name)
         row.locator("a").click()
-        page.locator(".audio-player").get_by_role("button", name="Play", exact=True).click()
-        sentences = page.locator(".audio-sentence")
-        expect(sentences.first).to_have_attribute("aria-current", "true", timeout=10000)
-        sentences.nth(2).click()
-        expect(sentences.nth(2)).to_have_attribute("aria-current", "true", timeout=10000)
+        check_read_along_and_seek(page)
         context.close()
