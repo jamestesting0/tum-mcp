@@ -21,12 +21,23 @@ export const PACE = {
 };
 
 const typing = text => Math.min(PACE.typeMax, Math.max(PACE.typeMin, text.length * PACE.typeChar));
-const plans = new WeakMap();
+const terminalPlans = new WeakMap();
+const stepPlans = new WeakMap();
+
+function cacheFor(root, frames) {
+  let byKey = root.get(frames);
+  if (!byKey) {
+    byKey = new WeakMap();
+    root.set(frames, byKey);
+  }
+  return byKey;
+}
 
 // A terminal's blocks become timed events. Recorded screens replace the screen before them,
 // as a full-screen program redraws; `exits` marks where the command returns to the prompt.
 export function terminalPlan(blocks, frames) {
-  if (plans.has(blocks)) return plans.get(blocks);
+  const byBlocks = cacheFor(terminalPlans, frames);
+  if (byBlocks.has(blocks)) return byBlocks.get(blocks);
   const events = [];
   let at = 0;
   for (const block of blocks) {
@@ -52,7 +63,7 @@ export function terminalPlan(blocks, frames) {
     }
   }
   const plan = { events, duration: at };
-  plans.set(blocks, plan);
+  byBlocks.set(blocks, plan);
   return plan;
 }
 
@@ -74,13 +85,17 @@ function chatPlan(step) {
 }
 
 export function stepPlan(step, frames) {
+  const byStep = cacheFor(stepPlans, frames);
+  if (byStep.has(step)) return byStep.get(step);
   const terminal = step.terminal ? terminalPlan(step.terminal.blocks, frames) : null;
   const chat = chatPlan(step);
   const browser = terminal?.events.find(event => event.kind === 'browser') ?? null;
   const played = Math.max(terminal?.duration ?? 0, chat.duration);
   // The app opens after what plays before it; a step that only shows the app has nothing to wait for.
   const appAt = step.app && played ? played : 0;
-  return { terminal, chat, browser, appAt, duration: appAt ? appAt + PACE.appOpen : played };
+  const plan = { terminal, chat, browser, appAt, duration: appAt ? appAt + PACE.appOpen : played };
+  byStep.set(step, plan);
+  return plan;
 }
 
 export function chatAt(step, plan, ms) {

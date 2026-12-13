@@ -1,5 +1,7 @@
+import hashlib
 import time
 
+from bs4 import BeautifulSoup
 from pydantic import JsonValue
 
 from tum_mcp.moodle.auth import SessionStore
@@ -10,12 +12,13 @@ from tum_mcp.moodle.extract_worker import run_extraction
 from tum_mcp.moodle.forums import posts_from_api
 from tum_mcp.moodle.http_client import Download, MoodleHTTP
 from tum_mcp.moodle.library import Library
-from tum_mcp.moodle.models import Extracted, Material, TextPage
+from tum_mcp.moodle.models import Extracted, Material, Post, TextPage
 from tum_mcp.moodle.moodle import Moodle
 from tum_mcp.moodle.parsing import (
     discussions_from_html,
     files_from_html,
     linked_pages_from_html,
+    main_text,
 )
 
 
@@ -56,9 +59,12 @@ class Service:
         self.check_generation()
         return material
 
-    def expand(self, material: Material, page: int = 0) -> tuple[list[Material], bool]:
+    def _expand_download(
+        self, material: Material, page: int = 0
+    ) -> tuple[list[Material], bool, Download]:
         url = material.url + (f"&p={page}" if page else "")
-        html = self.http.get(url).text()
+        download = self.http.get(url)
+        html = download.text()
         children = (
             discussions_from_html(html, material)
             if material.kind == "forum"
@@ -66,9 +72,13 @@ class Service:
         )
         self.library.put_materials(children)
         has_more = f"p={page + 1}" in html or f"page={page + 1}" in html
+        return children, has_more, download
+
+    def expand(self, material: Material, page: int = 0) -> tuple[list[Material], bool]:
+        children, has_more, _ = self._expand_download(material, page)
         return children, has_more
 
-    def discussion(self, identity: str) -> dict[str, JsonValue]:
+    def _discussion(self, identity: str) -> tuple[Material, list[Post], Extracted, float]:
         material = self.require_material(identity)
         if material.kind != "discussion":
             raise MoodleError(ErrorCode.RESOURCE_UNSUPPORTED, "Choose a forum discussion.")
@@ -90,10 +100,14 @@ class Service:
         )
         self.library.put_content(material, extracted)
         self.check_generation()
+        return material, posts, extracted, time.time()
+
+    def discussion(self, identity: str) -> dict[str, JsonValue]:
+        material, posts, _, fetched_at = self._discussion(identity)
         return {
             "discussion": material.model_dump(mode="json"),
             "posts": [post.model_dump(mode="json") for post in posts],
-            "fetched_at": time.time(),
+            "fetched_at": fetched_at,
         }
 
     def extract(
@@ -109,9 +123,8 @@ class Service:
                 pages=[TextPage(number=1, text=material.inline_text, unit="section")]
             ), b""
         if material.kind == "discussion":
-            self.discussion(material.id)
-            content = self.library.content(material.id)
-            return (content[0] if content else Extracted()), b""
+            _, _, extracted, _ = self._discussion(material.id)
+            return extracted, b""
         allowed = {
             "resource",
             "file",
@@ -137,32 +150,60 @@ class Service:
                 pages=[TextPage(number=1, text=material.url, unit="section")],
                 warnings=["LINK_ONLY: recordings are not downloaded or transcribed."],
             ), b""
-        if "html" in download.content_type:
-            self.library.put_materials(files_from_html(download.text(), material))
+        if "html" in download.content_type and not download.body.startswith(
+            (b"%PDF-", b"PK\x03\x04")
+        ):
+            soup = BeautifulSoup(download.text(), "html.parser")
+            self.library.put_materials(files_from_html(soup, material))
             if material.kind in {"book", "wiki"}:
-                self.library.put_materials(linked_pages_from_html(download.text(), material))
+                self.library.put_materials(linked_pages_from_html(soup, material))
+            return (
+                Extracted(pages=[TextPage(number=1, text=main_text(soup), unit="section")]),
+                download.body,
+            )
         extracted = run_extraction(download.body, download.content_type)
         return extracted, download.body
 
-    def read(self, identity: str, *, refresh: bool = False) -> tuple[Material, Extracted, float]:
+    def read(
+        self, identity: str, *, refresh: bool = False, response: Download | None = None
+    ) -> tuple[Material, Extracted, float]:
         material = self.require_material(identity)
-        cached = None if refresh else self.library.content(identity)
-        response = None
-        if material.kind not in {"url", "label", "discussion"}:
-            response = self.http.get(material.url)
-        blob = self.library.blob(identity)
-        unchanged = (
-            response is not None
-            and blob is not None
-            and blob.is_file()
-            and blob.read_bytes() == response.body
-        )
-        if cached and unchanged:
-            extracted, timestamp = cached
+        cached = None if refresh else self.library.cached_content(identity)
+        if response is None and material.kind not in {"url", "label", "discussion"}:
+            response = self.http.get(
+                material.url,
+                etag=cached.etag if cached is not None else "",
+                modified=cached.modified if cached is not None else "",
+            )
+        if cached is not None and response is not None and response.not_modified:
+            extracted, timestamp = cached.extracted, cached.fetched
         else:
-            extracted, body = self.extract(material, response)
-            self.library.put_content(material, extracted, body)
-            timestamp = time.time()
+            unchanged = False
+            if (
+                cached is not None
+                and response is not None
+                and cached.blob is not None
+                and cached.blob.is_file()
+            ):
+                if cached.sha256:
+                    unchanged = (
+                        cached.size == len(response.body)
+                        and hashlib.sha256(response.body).hexdigest() == cached.sha256
+                    )
+                else:
+                    unchanged = cached.blob.read_bytes() == response.body
+            if cached is not None and unchanged:
+                extracted, timestamp = cached.extracted, cached.fetched
+            else:
+                extracted, body = self.extract(material, response)
+                self.library.put_content(
+                    material,
+                    extracted,
+                    body,
+                    etag=response.etag if response else "",
+                    modified=response.modified if response else "",
+                )
+                timestamp = time.time()
         self.check_generation()
         return material, extracted, timestamp
 
@@ -182,9 +223,10 @@ class Service:
             if time.monotonic() > deadline:
                 break
             try:
+                prefetched: Download | None = None
                 if material.kind in {"forum", "folder"}:
-                    self.expand(material)
-                self.read(material.id, refresh=True)
+                    _, _, prefetched = self._expand_download(material)
+                self.read(material.id, refresh=True, response=prefetched)
             except MoodleError as error:
                 errors.append(
                     {"material_id": material.id, "code": error.code.value, "message": error.message}

@@ -290,7 +290,7 @@ def render_broker(
     def serve() -> None:
         # Each request runs on its own thread: a render never waits behind a long checker,
         # and a round's checkers run side by side.
-        while not stop.wait(1):
+        while not stop.wait(0.05):
             deadline = turn.deadline if turn else 0
             for request in sorted(folder.glob("*.request.json")):
                 job = json.loads(request.read_text(encoding="utf-8"))
@@ -615,6 +615,7 @@ def execute(
     variant_dir = paths.round_dir(round_id) / "variants" / variant_name
     if not (variant_dir / "variant.json").is_file():
         raise LabError(f"Variant {variant_name} does not exist; create it with `lab variant`.")
+    verified_installed_hash: str | None = None
     if scenario.offline:
         manifest = json.loads((variant_dir / "variant.json").read_text(encoding="utf-8"))
         variant_spec = manifest["spec"]
@@ -622,7 +623,8 @@ def execute(
             variant_spec["ref"] != config["base"]["ref"]
             or (variant_name == "base" and variant_spec["patches"])
             or any(variants.digest(Path(p["path"])) != p["sha256"] for p in variant_spec["patches"])
-            or manifest.get("installed_hash") != variants.installed_hash(variant_dir)
+            or manifest.get("installed_hash")
+            != (verified_installed_hash := variants.installed_hash(variant_dir))
         ):
             raise LabError("The installed variant or its recorded inputs have drifted.")
     start = 0
@@ -688,6 +690,7 @@ def execute(
             python or variants.python_of(variant_dir),
             plant=plant,
             drift=drift,
+            installed_hash=verified_installed_hash,
         )
     finally:
         lock.release()
@@ -710,6 +713,7 @@ def _run(
     *,
     plant: bool = False,
     drift: dict | None = None,
+    installed_hash: str | None = None,
 ) -> dict:
     run_dir = paths.round_dir(round_id) / "runs" / run_id
     downloads, bin_dir = run_dir / "downloads", run_dir / "bin"
@@ -768,7 +772,9 @@ def _run(
         "turns": [],
     }
     if scenario.offline:
-        record["installed_hash"] = variants.installed_hash(variant_dir)
+        record["installed_hash"] = (
+            installed_hash if installed_hash is not None else variants.installed_hash(variant_dir)
+        )
     write_record(run_dir, record)
     began = time.monotonic()
     storage = storage_environment(downloads, offline=scenario.offline)
@@ -882,7 +888,11 @@ def _run(
                         "ended_with_question": asked_student,
                     }
                 )
-                raw_text = (run_dir / "raw" / f"{label}.jsonl").read_text(encoding="utf-8")
+                raw_text = (
+                    result.raw_output
+                    if result.raw_output is not None
+                    else (run_dir / "raw" / f"{label}.jsonl").read_text(encoding="utf-8")
+                )
                 if any(marker in raw_text for marker in SESSION_EXPIRED_MARKERS):
                     result.is_error = True
                     result.error = EXPIRED_MESSAGE

@@ -4,8 +4,25 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { acquireSetupLock, currentPython, dataRoot, ensureRuntime, removeRuntimeFiles } from './runtime.mjs';
-import { managePackage } from './package-manager.mjs';
-import { hasHelp, printHelp } from './ui.mjs';
+
+const isHelpFlag = arg => arg === '--help' || arg === '-h';
+const LAUNCHER_HELP_COMMANDS = new Set(['setup', 'install', 'update', 'uninstall']);
+
+function canonicalHelp(args) {
+  if (args.length === 0 || (args.length === 1 && isHelpFlag(args[0]))) {
+    return { root: true };
+  }
+  if (args.length === 2 && LAUNCHER_HELP_COMMANDS.has(args[0]) && isHelpFlag(args[1])) {
+    return { command: args[0] };
+  }
+  if (args.length === 3 && args[0] === 'update' && args[1] === '--local' && isHelpFlag(args[2])) {
+    return { command: 'update' };
+  }
+  if (args.length === 3 && args[0] === 'uninstall' && args[1] === '--all' && isHelpFlag(args[2])) {
+    return { command: 'uninstall' };
+  }
+  return null;
+}
 
 async function runStudyPreview(python, args, env) {
   // Give the preview its own process group so terminal signals reach it only through this launcher.
@@ -26,20 +43,31 @@ async function runStudyPreview(python, args, env) {
 let args = process.argv.slice(2);
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 try {
-  const wantsHelp = args.length === 0 || args.some(arg => ['--help', '-h'].includes(arg));
-  const helpPython = wantsHelp ? currentPython() : null;
-  if (helpPython) {
-    const forwarded = args.length ? args.filter(arg => !['--local', '--keep-package'].includes(arg)) : ['--help'];
-    const env = { ...process.env }; delete env.PYTHONPATH; delete env.PYTHONHOME;
-    const child = spawnSync(helpPython, ['-I', '-m', 'tum_mcp', ...forwarded], { env, stdio: 'inherit', shell: false });
-    if (child.error) throw new Error('The TUM MCP runtime could not start; run tum-mcp setup to repair it.');
-    process.exitCode = child.status ?? 1;
-  } else if (args.length === 0 || (args.length === 1 && ['--help', '-h'].includes(args[0]))) {
-    printHelp(version);
-  } else if (['--version', 'version'].includes(args[0])) {
+  const staticHelp = canonicalHelp(args);
+  const wantsHelp = args.length === 0 || args.some(isHelpFlag);
+  if (args.length === 1 && ['--version', 'version'].includes(args[0])) {
     console.log(version);
-  } else if (hasHelp(args[0]) && args.some(arg => ['--help', '-h'].includes(arg))) {
-    printHelp(version, args[0]);
+  } else if (staticHelp) {
+    const { hasHelp, printHelp } = await import('./ui.mjs');
+    if (staticHelp.root) {
+      printHelp(version);
+    } else if (hasHelp(staticHelp.command)) {
+      printHelp(version, staticHelp.command);
+    }
+  } else if (wantsHelp) {
+    const helpPython = currentPython();
+    if (helpPython) {
+      const forwarded = args.filter(arg => !['--local', '--keep-package'].includes(arg));
+      const env = { ...process.env }; delete env.PYTHONPATH; delete env.PYTHONHOME;
+      const child = spawnSync(helpPython, ['-I', '-m', 'tum_mcp', ...forwarded], { env, stdio: 'inherit', shell: false });
+      if (child.error) throw new Error('The TUM MCP runtime could not start; run tum-mcp setup to repair it.');
+      process.exitCode = child.status ?? 1;
+    } else if (LAUNCHER_HELP_COMMANDS.has(args[0])) {
+      const { hasHelp, printHelp } = await import('./ui.mjs');
+      if (hasHelp(args[0])) printHelp(version, args[0]);
+    } else {
+      throw new Error('TUM MCP is not set up yet. Run tum-mcp setup first.');
+    }
   } else {
     const hasExtension = args.slice(1).some(arg => ['lecture', 'audio-notes', 'video-notes'].includes(arg));
     let packageAction = args[0] === 'update';
@@ -61,6 +89,7 @@ try {
       args = args.filter(arg => arg !== '--keep-package');
     }
     if (packageAction) {
+      const { managePackage } = await import('./package-manager.mjs');
       process.exitCode = await managePackage(args[0], args.slice(1), dataRoot());
     } else {
       let python = ['setup', 'update', 'install'].includes(args[0]) ? await ensureRuntime() : currentPython();
@@ -82,6 +111,7 @@ try {
         if (child.error) throw new Error('The TUM MCP runtime could not start; run tum-mcp setup to repair it.');
         process.exitCode = child.status ?? (child.signal === 'SIGINT' ? 130 : 1);
         if (args[0] === 'uninstall' && child.status === 20) {
+          const { managePackage } = await import('./package-manager.mjs');
           process.exitCode = await managePackage('uninstall', [...args.slice(1), '--all'], dataRoot());
         }
         if (purge && child.status === 0) await removeRuntimeFiles();

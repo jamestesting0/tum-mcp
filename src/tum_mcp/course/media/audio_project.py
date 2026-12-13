@@ -181,12 +181,12 @@ def _documents(
 
 
 def sources(root: Path) -> dict:
-    from tum_mcp.course.media.video_project import unit_locators
+    from tum_mcp.course.media.video_project import _unit_locators
 
     study, exam, exercises = _documents(root)
     result: dict = {"study": [], "exercises": [], "exam": {"concepts": [], "patterns": []}}
     for unit in study.units if study else ():
-        info = unit_locators(root, unit.key)
+        info = _unit_locators(unit)
         result["study"].append(
             {
                 "unit": unit.key,
@@ -244,17 +244,22 @@ def load_script(root: Path, stem: str) -> CategoryScript:
     return script
 
 
-def _items(root: Path, script: CategoryScript) -> dict[str, Item | None]:
-    study, exam, exercises = _documents(root)
+def _resolve_items(
+    documents: tuple[StudyContent | None, ExamContent | None, ExerciseContent | None],
+    script: CategoryScript,
+) -> dict[str, Item | None]:
+    study, exam, exercises = documents
     return {
         unit.target: find(study, exercises, exam, unit.kind, unit.unit, unit.set)
         for unit in script.units
     }
 
 
-def check(root: Path, stem: str) -> dict:
-    script = load_script(root, stem)
-    items = _items(root, script)
+def _items(root: Path, script: CategoryScript) -> dict[str, Item | None]:
+    return _resolve_items(_documents(root), script)
+
+
+def _check_script(script: CategoryScript, items: dict[str, Item | None]) -> dict:
     errors: list[str] = [f"source.missing: {key}" for key, item in items.items() if item is None]
     errors += unwritten(script.model_dump(mode="json"))
     warnings: list[str] = []
@@ -287,12 +292,17 @@ def check(root: Path, stem: str) -> dict:
     words = sum(len(s.split()) for chapter in script.chapters for s in chapter.sentences)
     return {
         "category": script.key,
-        "stem": stem,
+        "stem": script.stem,
         "errors": errors,
         "warnings": warnings,
         "words": words,
         "estimated_minutes": round(words / WORDS_PER_SECOND / 60, 1),
     }
+
+
+def check(root: Path, stem: str) -> dict:
+    script = load_script(root, stem)
+    return _check_script(script, _items(root, script))
 
 
 def _voice(root: Path, key: str):
@@ -305,8 +315,10 @@ def _voice(root: Path, key: str):
     return voice.profiles[key]
 
 
-def _chunks(root: Path, script: CategoryScript) -> list[dict]:
-    tag = voice_tag(script.voice, _voice(root, script.voice))
+def _chunks(
+    root: Path, script: CategoryScript, *, profile: VoiceProfile | None = None
+) -> list[dict]:
+    tag = voice_tag(script.voice, profile if profile is not None else _voice(root, script.voice))
     folder = audio(root, f".build/{script.stem}/chunks")
     items = []
     for chapter in script.chapters:
@@ -358,16 +370,18 @@ def _evidence(root: Path, path: Path, value: dict) -> MediaFile:
 
 
 def publish(root: Path, stem: str, teaching_review: Path) -> dict:
-    report = check(root, stem)
+    script = load_script(root, stem)
+    documents = _documents(root)
+    items = _resolve_items(documents, script)
+    report = _check_script(script, items)
     if report["errors"]:
         raise CampusError(
             Code.ACTION_REQUIRED, "Fix the category first: " + "; ".join(report["errors"][:8])
         )
     if teaching_review.is_symlink() or not teaching_review.is_file():
         raise CampusError(Code.ACTION_REQUIRED, "Pass the teaching review file you recorded.")
-    script = load_script(root, stem)
     profile = _voice(root, script.voice)
-    chunks = _chunks(root, script)
+    chunks = _chunks(root, script, profile=profile)
     absent = [item["file"] for item in chunks if not item["present"]]
     if absent:
         raise CampusError(
@@ -384,7 +398,16 @@ def publish(root: Path, stem: str, teaching_review: Path) -> dict:
             Code.WORKSPACE_CONFLICT, "Another Audio Notes command is running for this course."
         ) from None
     try:
-        return _publish(root, script, profile, chunks, teaching_review)
+        return _publish(
+            root,
+            script,
+            profile,
+            chunks,
+            teaching_review,
+            items=items,
+            study=documents[0],
+            warnings=report["warnings"],
+        )
     finally:
         lock.release()
 
@@ -395,16 +418,35 @@ def _publish(
     profile: VoiceProfile,
     chunks: list[dict],
     teaching_review: Path,
+    *,
+    items: dict[str, Item | None] | None = None,
+    study: StudyContent | None = None,
+    warnings: list[str] | None = None,
 ) -> dict:
-    from tum_mcp.course.media.video_runtime import call_worker, render_profile
+    from tum_mcp.course.media import video_runtime
+    from tum_mcp.course.media.video_runtime import render_profile
     from tum_mcp.course.project.store import load_state
     from tum_mcp.course.review.media_projection import guidance_hash
 
-    items = _items(root, script)
+    if items is None:
+        documents = _documents(root)
+        items = _resolve_items(documents, script)
+        study = documents[0]
     build = audio(root, f".build/{script.stem}")
-    measured = call_worker({"action": "measure", "files": [str(item["path"]) for item in chunks]})[
-        "durations"
-    ]
+    executable = video_runtime.verified_executable()
+    measured_result = video_runtime.call_worker(
+        {"action": "measure", "files": [str(item["path"]) for item in chunks]},
+        executable=executable,
+    )
+    if measured_result.get("ok") is False:
+        raise CampusError(
+            Code.INVALID_RESPONSE,
+            f"Measuring audio failed: {measured_result.get('error', measured_result)}",
+        )
+    measured = measured_result["durations"]
+    chunks_by_chapter: dict[str, list[dict]] = {}
+    for chunk in chunks:
+        chunks_by_chapter.setdefault(chunk["chapter"], []).append(chunk)
     plan: list[dict] = []
     timeline: list[dict] = []
     marks: list[dict] = []
@@ -414,7 +456,7 @@ def _publish(
         if marks:
             marks[-1]["end"] = start
         marks.append({"key": chapter.key, "title": chapter.title, "start": start})
-        for item in (c for c in chunks if c["chapter"] == chapter.key):
+        for item in chunks_by_chapter.get(chapter.key, ()):
             length = float(measured[str(item["path"])])
             plan.append(
                 {
@@ -438,7 +480,7 @@ def _publish(
     marks[-1]["end"] = total
     course = load_state(root).course
     output = build / "track.m4a"
-    result = call_worker(
+    result = video_runtime.call_worker(
         {
             "action": "track",
             "audio": plan,
@@ -454,8 +496,14 @@ def _publish(
                 "comment": "Generated by tum-mcp Audio Notes from the course app.",
             },
         },
+        executable=executable,
         timeout=1800,
     )
+    if result.get("ok") is False:
+        raise CampusError(
+            Code.CAPABILITY_UNSUPPORTED,
+            f"Assembling the track failed: {result.get('error', result)}",
+        )
     probe = result["probe"]
     problems = []
     if probe["audio_codec"] != "aac" or "m4a" not in probe["container"].split(","):
@@ -592,13 +640,16 @@ def _publish(
         update={"categories": {**manifest.categories, script.key: receipt}}
     )
     plan_record = _read(audio(root, "plan.json"), AudioPlan)
-    study = _documents(root)[0]
-    content_sha = sha256(canonical([semantic_hash(u) for u in study.units] if study else []))
+    content_sha = (
+        plan_record.content_sha256
+        if plan_record
+        else sha256(canonical([semantic_hash(u) for u in study.units] if study else []))
+    )
     planned = PlannedAudio(**base, pending="none", voice=profile)
     order = plan_record.category_order if plan_record else ()
     plan_record = AudioPlan(
         course_key=course.key,
-        content_sha256=plan_record.content_sha256 if plan_record else content_sha,
+        content_sha256=content_sha,
         category_order=order if script.key in order else (*order, script.key),
         categories={**(plan_record.categories if plan_record else {}), script.key: planned},
     )
@@ -617,6 +668,8 @@ def _publish(
         "chapters": [{"title": m["title"], "start": m["start"]} for m in marks],
         "loudness_lufs": probe["loudness_lufs"],
         "true_peak_dbtp": probe["true_peak_dbtp"],
-        "warnings": check(root, script.stem)["warnings"],
+        "warnings": (
+            warnings if warnings is not None else _check_script(script, items)["warnings"]
+        ),
         "listening": f"run tum-mcp audio-notes listen PROJECT {script.stem}",
     }

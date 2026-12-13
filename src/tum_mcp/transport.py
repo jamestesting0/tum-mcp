@@ -1,9 +1,12 @@
 """Bounded provider HTTP operations with endpoint and origin enforcement."""
 
+import atexit
 import logging
 import re
 import socket
+import threading
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Final, Literal, assert_never
 
 import httpx2
@@ -11,7 +14,7 @@ import httpx2
 from tum_mcp.credentials import Credential, Vault
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.auth import Session
-from tum_mcp.moodle.http_client import cookie_jar
+from tum_mcp.moodle.http_client import BorrowedTransport, cookie_jar
 from tum_mcp.settings import Account, Provider
 
 READ_PATHS: Final = {
@@ -41,6 +44,55 @@ READ_PATHS: Final = {
 }
 PUBLIC_PATHS: Final = {"/management/info", "/api/v1/server_settings"}
 MAX_RESPONSE: Final = 4 * 1024 * 1024
+
+logging.getLogger("httpx2").setLevel(logging.WARNING)
+logging.getLogger("httpcore2").setLevel(logging.WARNING)
+
+_REAL_HTTP_TRANSPORT = httpx2.HTTPTransport
+_TRANSPORT_POOL_LOCK = threading.Lock()
+_TRANSPORT_POOL: dict[tuple[str, int], httpx2.HTTPTransport] = {}
+_MAX_POOLED_TRANSPORTS: Final = 16
+
+
+def _close_pooled_transports() -> None:
+    with _TRANSPORT_POOL_LOCK:
+        transports = list(_TRANSPORT_POOL.values())
+        _TRANSPORT_POOL.clear()
+    for transport in transports:
+        with suppress(Exception):
+            transport.close()
+
+
+atexit.register(_close_pooled_transports)
+
+
+def _pooled_transport(origin: str, retries: int) -> httpx2.BaseTransport:
+    if httpx2.HTTPTransport is not _REAL_HTTP_TRANSPORT:
+        return httpx2.HTTPTransport(
+            http2=True,
+            retries=retries,
+            limits=httpx2.Limits(max_connections=4, max_keepalive_connections=2),
+            socket_options=[(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)],
+        )
+    key = (origin, retries)
+    evicted: httpx2.HTTPTransport | None = None
+    with _TRANSPORT_POOL_LOCK:
+        pooled = _TRANSPORT_POOL.get(key)
+        if pooled is None:
+            if len(_TRANSPORT_POOL) >= _MAX_POOLED_TRANSPORTS:
+                oldest_key = next(iter(_TRANSPORT_POOL))
+                evicted = _TRANSPORT_POOL.pop(oldest_key)
+            pooled = httpx2.HTTPTransport(
+                http2=True,
+                retries=retries,
+                limits=httpx2.Limits(max_connections=4, max_keepalive_connections=2),
+                socket_options=[(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)],
+            )
+            _TRANSPORT_POOL[key] = pooled
+    if evicted is not None:
+        with suppress(Exception):
+            evicted.close()
+    return BorrowedTransport(pooled)
 
 
 class API:
@@ -137,14 +189,8 @@ class API:
                     )
                 case unreachable:
                     assert_never(unreachable)
-        transport = self.transport or httpx2.HTTPTransport(
-            http2=True,
-            retries=2 if method == "GET" else 0,
-            limits=httpx2.Limits(max_connections=4, max_keepalive_connections=2),
-            socket_options=[(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)],
-        )
-        logging.getLogger("httpx2").setLevel(logging.WARNING)
-        logging.getLogger("httpcore2").setLevel(logging.WARNING)
+        retries = 2 if method == "GET" else 0
+        transport = self.transport or _pooled_transport(self.account.origin, retries)
         try:
             with (
                 httpx2.Client(

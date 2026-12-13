@@ -3,6 +3,7 @@ import data from '../../data.mjs';
 import { studyText, SECTION_HEADING, plainText } from '../shell/dom.mjs';
 // KaTeX's visible layer is aria-hidden (its MathML copy is spoken), yet it is what readers select.
 const excluded = 'button:not(.flashcard),input,textarea,select,svg:not(.katex *),.source-note,.lecture-thumb,.lecture-when,.lecture-coverage,[data-comment-ui],[hidden],[aria-hidden="true"]:not(.katex-html)';
+const excludedOrMathml = `${excluded},.katex-mathml`;
 export function annotate(element, unit, item, view, field) {
   const owner = item.origin || unit;
   Object.assign(element.dataset, { commentTarget: view, unitKey: owner.key, unitRevision: owner.revision, itemKey: item.key, field });
@@ -28,11 +29,18 @@ function after(text, at) {
   return text.slice(at, end);
 }
 function textIndex(material) {
-  const walker = document.createTreeWalker(material, NodeFilter.SHOW_TEXT);
+  if (material.closest(excludedOrMathml)) return { text: '', starts: [], ends: [], segments: [] };
+  // KaTeX's MathML copy is for screen readers; a quote holds the mathematics as seen.
+  const walker = document.createTreeWalker(material, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        return node.matches(excludedOrMathml) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
   const segments = []; let raw = '', current;
   while ((current = walker.nextNode())) {
-    // KaTeX's MathML copy is for screen readers; a quote holds the mathematics as seen.
-    if (current.parentElement.closest(excluded) || current.parentElement.closest('.katex-mathml')) continue;
     segments.push({ node: current, start: raw.length, end: raw.length + current.length }); raw += current.data;
   }
   let text = ''; const starts = [], ends = [];
@@ -51,7 +59,12 @@ export function selectedPassage(root, unit, given = null) {
   const element = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
   const material = element.closest('[data-comment-target]');
   if (!material || !root.contains(material) || !material.contains(range.endContainer)) return null;
-  if ([...material.querySelectorAll(excluded)].some(item => range.intersectsNode(item))) return null;
+  const common = range.commonAncestorContainer;
+  if (common.nodeType === Node.TEXT_NODE) {
+    if (common.parentElement?.closest(excluded)) return null;
+  } else if ([...material.querySelectorAll(excluded)].some(item => range.intersectsNode(item))) {
+    return null;
+  }
   const index = textIndex(material); let from = null, to = null;
   for (const segment of index.segments) {
     const start = range.startContainer === segment.node ? range.startOffset : range.comparePoint(segment.node, 0) >= 0 ? 0 : segment.node.length;

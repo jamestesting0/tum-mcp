@@ -6,6 +6,7 @@ and the course but write nothing; its answers are recorded as fresh.
 
 import json
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -266,9 +267,19 @@ def _record(root: Path, answers: dict, *, partial: bool = False) -> dict[str, Js
 def _ask(root: Path, prompt: str, host: str, command: str | None) -> dict:
     template = shlex.split(command) if command else HOSTS[host]
     argv = [part.replace("{prompt}", prompt) for part in template]
+    if not argv:
+        raise CampusError(Code.ACTION_REQUIRED, "The checker command cannot be empty.")
+    executable = shutil.which(argv[0]) or argv[0]
     try:
         done = subprocess.run(  # noqa: S603 - argv is a fixed host CLI or the caller's template
-            argv, cwd=root, capture_output=True, text=True, timeout=1800, check=False
+            [executable, *argv[1:]],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1800,
+            check=False,
         )
     except FileNotFoundError:
         raise CampusError(

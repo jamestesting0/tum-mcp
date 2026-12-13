@@ -2,12 +2,13 @@
 // findings an author must fix (a line through a node, labels that clash or sit on a foreign line,
 // text under 12 px, clipped text) and, when its authored block is given, whether the drawing
 // shows exactly the authored nodes, edges and labels.
-({ step = '', expected = {} } = {}) => {
+({ step = '', expected = {}, onlyId = null } = {}) => {
   const results = [];
   const rect = element => element.getBoundingClientRect();
   const area = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
   const shrink = (r, by) => ({ left: r.left + by, right: r.right - by, top: r.top + by, bottom: r.bottom - by });
   const inside = (p, r) => p[0] > r.left && p[0] < r.right && p[1] > r.top && p[1] < r.bottom;
+  const overlapsRect = (s, r) => s.maxX > r.left && s.minX < r.right && s.maxY > r.top && s.minY < r.bottom;
   const say = element => (element.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
   const textSize = text => {
     const content = text.querySelector('.graph-math-text') || text;
@@ -34,13 +35,19 @@
   // Points along a stroke in screen pixels, leaving out a few pixels at each end.
   const samples = (path, trim = 8) => {
     const ctm = path.getScreenCTM(), length = path.getTotalLength?.() || 0, points = [];
-    if (!ctm || !length) return points;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    if (!ctm || !length) return { points, minX, minY, maxX, maxY };
     const scale = Math.hypot(ctm.a, ctm.b) || 1, step = Math.max(1.5, length / 240);
     for (let at = trim / scale; at <= length - trim / scale; at += step) {
       const p = path.getPointAtLength(at);
-      points.push([ctm.a * p.x + ctm.c * p.y + ctm.e, ctm.b * p.x + ctm.d * p.y + ctm.f]);
+      const x = ctm.a * p.x + ctm.c * p.y + ctm.e, y = ctm.b * p.x + ctm.d * p.y + ctm.f;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      points.push([x, y]);
     }
-    return points;
+    return { points, minX, minY, maxX, maxY };
   };
   // The authored block a visual comes from: a lesson block, an exercise statement or step
   // block, the step's answer graph, or a block drawn in place by the check itself.
@@ -62,8 +69,10 @@
   const roots = [...document.querySelectorAll('main svg.graph, main svg.grid-figure, main .uml-region, main .plot-drawing > svg, main figure.figure > svg, main figure.figure > img, main figure.figure > .figure-frame > img, main .table-region')]
     .filter(root => root.getClientRects().length && !root.closest('details:not([open])'));
   for (const root of roots) {
+    const id = idOf(root);
+    if (onlyId != null && id !== onlyId) continue;
     const kind = root.matches('.uml-region') ? 'uml' : root.matches('svg.graph') ? 'diagram' : root.matches('svg.grid-figure') ? 'grid' : root.closest('.plot') ? 'plot' : root.matches('.table-region') ? 'table' : 'figure';
-    const id = idOf(root), container = root.closest('[data-visual-id], .reading-material, [data-block-index]') || root.parentElement;
+    const container = root.closest('[data-visual-id], .reading-material, [data-block-index]') || root.parentElement;
     container.dataset.visualShot = id;
     const heading = container.querySelector('h2, h3, legend') || root.closest('.step-body')?.querySelector('h2');
     const entry = { id, kind, title: heading ? say(heading) : '', findings: [], facts: {} };
@@ -92,12 +101,14 @@
     entry.facts.minTextPx = sizes.length ? Math.round(Math.min(...sizes) * 10) / 10 : null;
     if (sizes.length && Math.min(...sizes) < 11.9) add('tiny_text', `smallest text ${entry.facts.minTextPx} px`);
     // Text boxes overlapping each other; the lines inside one node or message belong together.
-    const boxes = texts.map(rect), owner = text => text.closest('[data-node], [data-node-key], .uml-participant, .uml-message');
+    const boxes = texts.map(rect);
+    const owners = texts.map(text => text.closest('[data-node], [data-node-key], .uml-participant, .uml-message'));
     for (let i = 0; i < texts.length; i++) {
-      if (boxes[i].left < frame.left - 1 || boxes[i].right > frame.right + 1 || boxes[i].top < frame.top - 1 || boxes[i].bottom > frame.bottom + 1) add('clipped_text', `"${say(texts[i])}" runs past the drawing's edge`);
+      const boxI = boxes[i], ownerI = owners[i];
+      if (boxI.left < frame.left - 1 || boxI.right > frame.right + 1 || boxI.top < frame.top - 1 || boxI.bottom > frame.bottom + 1) add('clipped_text', `"${say(texts[i])}" runs past the drawing's edge`);
       for (let j = i + 1; j < texts.length; j++) {
-        if (owner(texts[i]) && owner(texts[i]) === owner(texts[j])) continue;
-        if (area(boxes[i], boxes[j]) > 6) add('label_overlap', `"${say(texts[i])}" overlaps "${say(texts[j])}"`);
+        if (ownerI && ownerI === owners[j]) continue;
+        if (area(boxI, boxes[j]) > 6) add('label_overlap', `"${say(texts[i])}" overlaps "${say(texts[j])}"`);
       }
     }
     if (kind === 'plot') {
@@ -106,7 +117,7 @@
       for (const label of svg.querySelectorAll('text.plot-strong, text.plot-value')) {
         if (label.previousElementSibling?.matches('rect.plot-knockout')) continue;
         const r = shrink(rect(label), 1);
-        if (strokes.some(points => points.some(p => inside(p, r)))) add('label_on_line', `"${say(label)}" sits on a curve`);
+        if (strokes.some(s => overlapsRect(s, r) && s.points.some(p => inside(p, r)))) add('label_on_line', `"${say(label)}" sits on a curve`);
       }
       const block = expected[id]?.stage || expected[id];
       if (block && (block.notes || []).length !== svg.querySelectorAll('circle.plot-mark').length) add('fidelity', 'a marked point is missing');
@@ -117,18 +128,46 @@
       ? [...svg.querySelectorAll('g[data-node-key]')].map(group => ({ key: group.dataset.nodeKey, rect: rect(group.firstElementChild) }))
       : [...svg.querySelectorAll('g[data-node]')].map(group => ({ key: group.dataset.node, rect: rect(group.firstElementChild) }));
     const edges = kind === 'diagram'
-      ? [...svg.querySelectorAll('path.edge')].map(path => ({ key: path.dataset.edgeKey, ends: path.dataset.edgeKey.split('--'), points: samples(path) }))
-      : [...svg.querySelectorAll('.uml-edge path.uml-line')].map(path => ({ key: path.closest('[data-edge]').dataset.edge, ends: [], points: samples(path, 14) }));
+      ? [...svg.querySelectorAll('path.edge')].map(path => ({ key: path.dataset.edgeKey, ends: path.dataset.edgeKey.split('--'), ...samples(path) }))
+      : [...svg.querySelectorAll('.uml-edge path.uml-line')].map(path => ({ key: path.closest('[data-edge]').dataset.edge, ends: [], ...samples(path, 14) }));
     // An edge that runs through a node it does not connect.
     for (const edge of edges) for (const n of nodes) {
       if (edge.ends.includes(n.key)) continue;
-      const hits = edge.points.filter(p => inside(p, shrink(n.rect, 4))).length;
-      if (hits > 2 && (kind === 'diagram' || !edge.points.slice(0, 3).concat(edge.points.slice(-3)).some(p => inside(p, shrink(n.rect, -6))))) add('edge_through_node', `an edge crosses ${n.key}`);
+      const inner = shrink(n.rect, 4);
+      if (!overlapsRect(edge, inner)) continue;
+      let hits = 0;
+      for (const p of edge.points) if (inside(p, inner) && ++hits > 2) break;
+      if (hits > 2) {
+        let touchesEnd = false;
+        if (kind !== 'diagram') {
+          const outer = shrink(n.rect, -6);
+          const len = edge.points.length;
+          for (let k = 0; k < Math.min(3, len); k++) if (inside(edge.points[k], outer)) { touchesEnd = true; break; }
+          if (!touchesEnd) for (let k = Math.max(0, len - 3); k < len; k++) if (inside(edge.points[k], outer)) { touchesEnd = true; break; }
+        }
+        if (!touchesEnd) add('edge_through_node', `an edge crosses ${n.key}`);
+      }
     }
     // Two edges drawn on top of each other for a stretch read as one.
-    if (kind === 'diagram') for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) {
-      const shared = edges[i].points.filter(p => edges[j].points.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 2.5)).length;
-      if (shared > 12) add('coincident_edges', `${edges[i].key} runs along ${edges[j].key}`);
+    if (kind === 'diagram') for (let i = 0; i < edges.length; i++) {
+      const a = edges[i];
+      if (a.points.length <= 12) continue;
+      for (let j = i + 1; j < edges.length; j++) {
+        const b = edges[j];
+        if (!b.points.length || a.maxX + 2.5 < b.minX || b.maxX + 2.5 < a.minX || a.maxY + 2.5 < b.minY || b.maxY + 2.5 < a.minY) continue;
+        let shared = 0;
+        for (const p of a.points) {
+          const px = p[0], py = p[1];
+          if (px + 2.5 < b.minX || px - 2.5 > b.maxX || py + 2.5 < b.minY || py - 2.5 > b.maxY) continue;
+          let near = false;
+          for (const q of b.points) {
+            const dx = px - q[0], dy = py - q[1];
+            if (Math.abs(dx) < 2.5 && Math.abs(dy) < 2.5 && dx * dx + dy * dy < 6.25) { near = true; break; }
+          }
+          if (near && ++shared > 12) break;
+        }
+        if (shared > 12) add('coincident_edges', `${a.key} runs along ${b.key}`);
+      }
     }
     // Every arrowhead has a size; a zero-length one leaves a relation without its direction.
     const heads = kind === 'diagram' ? [...svg.querySelectorAll('path.arrow')] : [...svg.querySelectorAll('.uml-edge path:not(.uml-line)')];
@@ -137,7 +176,7 @@
     const labels = kind === 'diagram' ? [...svg.querySelectorAll('.edge-label')] : texts.filter(text => !text.closest('g[data-node], .uml-participant, .uml-message') && !text.previousElementSibling?.matches?.('rect.uml-knockout'));
     for (const label of labels) {
       const r = shrink(rect(label), 1);
-      if (edges.some(edge => edge.points.some(p => inside(p, r)))) add('label_on_line', `"${say(label)}" sits on a line`);
+      if (edges.some(edge => overlapsRect(edge, r) && edge.points.some(p => inside(p, r)))) add('label_on_line', `"${say(label)}" sits on a line`);
       if (nodes.some(n => area(r, n.rect) > 4)) add('label_on_node', `"${say(label)}" covers a node`);
     }
     // The picture shows what was authored: every node, edge, arrow and label, nothing more.

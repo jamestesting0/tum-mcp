@@ -104,8 +104,10 @@ def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
             return lines, f"exercises/set/{anchor.set_key}/exercise/{anchor.exercise_key}"
         case ExamAnchor():
             kind, _, key = anchor.item_key.partition(":")
-            document = read_document(root, "exam") or {}
-            item = keyed(document, key) or {}
+            item = _file(root, name) if kind in {"concept", "pattern", "mock"} else {}
+            if not item:
+                document = read_document(root, "exam") or {}
+                item = keyed(document, key) or {}
             lines = [f"workspace: Exam · {kind} {item.get('title', key)}"]
             if kind == "mock":
                 lines.append(

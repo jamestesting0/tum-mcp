@@ -1,7 +1,6 @@
 import data from '../../data.mjs';
 import { node, button, append } from './dom.mjs';
 import { renderFiles, fileIcon } from './files.mjs';
-import { askButton } from '../ask/ask.mjs';
 
 // A coding exercise as an editor: files, the code and the task side by side, as in the
 // Artemis online editor. Files and Task fold away and resize by their dividers; each
@@ -19,7 +18,7 @@ function write(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage blocked: this visit only */ }
 }
 
-export function editorWorkspace({ block, task, exerciseKey, stepLabel, notes, openStep }) {
+export function editorWorkspace({ block, task, exerciseKey, stepLabel, notes, openStep, initialFile }) {
   const prefs = read(prefsKey, {});
   const ide = node('div', 'ide');
   let size = 'wide', view = read(viewKey(exerciseKey), 'task');
@@ -29,7 +28,7 @@ export function editorWorkspace({ block, task, exerciseKey, stepLabel, notes, op
   const save = change => { Object.assign(prefs, change); write(prefsKey, prefs); };
 
   const project = renderFiles(block, {
-    exerciseKey,
+    exerciseKey, initialFile,
     treeWidth: prefs.treeWidth, treeOpen: false,
     onTreeWidth: width => save({ treeWidth: width }),
     onOpen: () => { if (size === 'narrow') setView('code'); },
@@ -63,7 +62,12 @@ export function editorWorkspace({ block, task, exerciseKey, stepLabel, notes, op
   }));
   bar.append(node('span', 'ide-spacer'), views, taskToggle);
   // The corner Ask agent button would cover this bar, so the bar carries its own.
-  const ask = askButton('ide-toggle ide-ask'); if (ask) bar.append(ask);
+  if (!data.hosted && !matchMedia('(pointer: coarse)').matches) {
+    import('../ask/ask.mjs').then(({ askButton }) => {
+      const ask = askButton('ide-toggle ide-ask');
+      if (ask) bar.append(ask);
+    }).catch(() => {});
+  }
 
   const code = append(node('div', 'ide-code'), project);
   const divider = node('div', 'ide-divider');
@@ -125,7 +129,11 @@ export function editorWorkspace({ block, task, exerciseKey, stepLabel, notes, op
     showStep();
     if (size !== 'narrow') setTask(taskWidth, false);
   }
-  new ResizeObserver(() => { if (ide.isConnected) layout(); }).observe(ide);
+  const resizeObserver = new ResizeObserver(() => {
+    if (!ide.isConnected) { resizeObserver.disconnect(); return; }
+    layout();
+  });
+  resizeObserver.observe(ide);
   task.addEventListener('study-activity-change', showStep);
   ide.ide = {
     // "Open in files" and Compare's solved file bring the code into view on narrow pages.

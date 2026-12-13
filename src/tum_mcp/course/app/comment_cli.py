@@ -37,18 +37,7 @@ def list_comments(
 
     result = read_comments(project)
     root = project.expanduser().resolve()
-    units = {item.key: item for item in read_content(root).units} if present(root, "study") else {}
-    content = read_exercises(root)
-    exercises = (
-        {item.key: item for group in content.sets for item in group.exercises} if content else {}
-    )
-    notes = read_lectures(root)
-    from tum_mcp.course.content.exam_data import exam_revisions, read_exam
-
-    exam = read_exam(root)
-    exam_items = exam_revisions(exam) if exam else {}
-    lectures = {item.key: item for item in notes.lectures} if notes else {}
-    chosen = []
+    filtered = []
     for item in result["comments"]:
         if status != "all" and item["status"] != status:
             continue
@@ -61,11 +50,39 @@ def list_comments(
             continue
         if view is not None and anchor["view"] != view:
             continue
+        filtered.append(item)
+    page = filtered[offset : offset + limit]
+    views = {item["anchor"]["view"] for item in page}
+    units = (
+        {item.key: item for item in read_content(root).units}
+        if views - {"lectures", "exam", "exercises"} and present(root, "study")
+        else {}
+    )
+    exercises = {}
+    if "exercises" in views and (content := read_exercises(root)):
+        exercises = {item.key: item for group in content.sets for item in group.exercises}
+    lectures = {}
+    if "lectures" in views and (notes := read_lectures(root)):
+        lectures = {item.key: item for item in notes.lectures}
+    exam_items: dict[str, str] = {}
+    if "exam" in views:
+        from tum_mcp.course.content.exam_data import exam_revisions, read_exam
+
+        if exam := read_exam(root):
+            exam_items = exam_revisions(exam)
+    unit_revs: dict[str, str] = {}
+    explore_revs: dict[tuple[str, str], str] = {}
+    exercise_revs: dict[str, str] = {}
+    chosen = []
+    for item in page:
+        anchor = item["anchor"]
         if anchor["view"] == "lectures":
             current = lectures.get(anchor["lecture_key"])
             revision = current.semantic_revision if current else None
             previous = anchor["semantic_revision"]
-            exists = current and any(item.key == anchor["section_key"] for item in current.entries)
+            exists = current and any(
+                entry.key == anchor["section_key"] for entry in current.entries
+            )
         elif anchor["view"] == "explore":
             owner = units.get(anchor["unit_key"])
             material = (
@@ -73,7 +90,13 @@ def list_comments(
                 if owner
                 else None
             )
-            revision = explore_revision(material) if material else None
+            if material is not None:
+                rev_key = (anchor["unit_key"], anchor["item_key"])
+                revision = explore_revs.get(rev_key)
+                if revision is None:
+                    revision = explore_revs[rev_key] = explore_revision(material)
+            else:
+                revision = None
             previous = anchor["semantic_revision"]
             exists = material and any(b.key == anchor["block_key"] for b in material.blocks)
         elif anchor["view"] == "exam":
@@ -82,12 +105,22 @@ def list_comments(
             exists = revision is not None
         elif anchor["view"] == "exercises":
             current = exercises.get(anchor["exercise_key"])
-            revision = exercise_revision(current) if current else None
+            if current is not None:
+                revision = exercise_revs.get(anchor["exercise_key"])
+                if revision is None:
+                    revision = exercise_revs[anchor["exercise_key"]] = exercise_revision(current)
+            else:
+                revision = None
             previous = anchor["exercise_revision"]
             exists = current is not None
         else:
             current = units.get(anchor["unit_key"])
-            revision = unit_revision(current) if current else None
+            if current is not None:
+                revision = unit_revs.get(anchor["unit_key"])
+                if revision is None:
+                    revision = unit_revs[anchor["unit_key"]] = unit_revision(current)
+            else:
+                revision = None
             previous = anchor["unit_revision"]
             exists = current is not None
         context = (
@@ -98,9 +131,9 @@ def list_comments(
             else "content_changed"
         )
         chosen.append(item | {"content_state": context})
-    result["comments"] = chosen[offset : offset + limit]
-    result["total"] = len(chosen)
-    result["next_offset"] = offset + limit if offset + limit < len(chosen) else None
+    result["comments"] = chosen
+    result["total"] = len(filtered)
+    result["next_offset"] = offset + limit if offset + limit < len(filtered) else None
     typer.echo(json.dumps(result, indent=2))
 
 

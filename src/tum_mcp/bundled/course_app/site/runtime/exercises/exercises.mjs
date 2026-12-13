@@ -18,10 +18,10 @@ let ordered = flat(sets);
 addEventListener('course-data', () => { sets = data.exercises?.sets || []; ordered = flat(sets); });
 export const exerciseLink = (group, exercise, step = '') => `#exercises/${group.key}/${exercise.key}${step ? `/${step}` : ''}`;
 // Only an upcoming deadline matters while studying; a passed one is left out.
+const dueDate = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 function due(group) {
   const time = group.due_at && new Date(group.due_at);
-  return time && time.getTime() > Date.now()
-    ? `Due ${new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(time)}` : '';
+  return time && time.getTime() > Date.now() ? `Due ${dueDate.format(time)}` : '';
 }
 // How a step's answer is reached: one sentence, or blocks such as a derivation or a walkthrough.
 function working(step) {
@@ -201,6 +201,7 @@ export function renderExercises(hash, state) {
 // One exercise with optional guided steps and a solution; Exam reuses it for past papers.
 export function exercisePage(exercise, options) {
   const { state, stepKey } = options;
+  const videoController = new AbortController();
   const root = node('div', 'exercise-workspace');
   const value = state.get(exercise);
   const requestedStep = stepKey || value.lastStep;
@@ -224,8 +225,11 @@ export function exercisePage(exercise, options) {
     header.append(practice);
   }
   root.append(header);
+  const projectBlock = exercise.statement.find(block => block.kind === 'files');
   // Under a "Question N" heading the statement's own block titles would only repeat it.
-  const statement = options.untitledStatement ? append(node('div', 'exam-stem'), ...exercise.statement.map(renderBlockBody)) : renderReading({ blocks: exercise.statement });
+  const statement = options.untitledStatement
+    ? append(node('div', 'exam-stem'), ...exercise.statement.map(block => renderBlockBody(block, { skipFiles: projectBlock })))
+    : renderReading({ blocks: exercise.statement }, { skipFiles: projectBlock });
   statement.id = 'exercise-question';
   [...statement.querySelectorAll(options.untitledStatement ? '.block-body' : '.reading-material')].forEach((element, index) => target(element, `statement:${index}`));
   const partSections = new Map(), cited = new Set(), parentLabels = [];
@@ -272,7 +276,6 @@ export function exercisePage(exercise, options) {
   }
   // A coding exercise's project leaves the statement for the editor workspace; comment anchors
   // were set above, so the other blocks keep their places.
-  const projectBlock = exercise.statement.find(block => block.kind === 'files');
   const shownProject = projectBlock && statement.querySelector('.project');
   if (shownProject) {
     // Untitled blocks after the project share its section, so only the project's own body
@@ -339,13 +342,16 @@ export function exercisePage(exercise, options) {
     navigation.append(append(node('p', 'small'), counter), prev, next);
     const body = node('div', 'step-body'); panel.append(navigation, body);
     arrowPaging(panel, prev, next, { active: opened });
+    let painted = false, lastTitle = null;
     function paint() {
+      painted = true;
       const step = steps[index], saved = value.steps[step.key];
       value.lastStep = step.key; body.replaceChildren();
       counter.textContent = `Step ${index + 1} of ${steps.length}`;
       prev.disabled = next.disabled = steps.length < 2;
       const title = target(studyText(`h${Math.min(6, guideLevel)}`, '', step.prompt), 'prompt', step.key);
       title.dataset.stepPrompt = '';
+      lastTitle = title;
       const citations = step.sources?.length ? step.sources : step.check?.graph?.sources || step.check?.plot?.sources || exercise.sources.map(item => item.key);
       body.append(append(node('div', 'section-heading'), title, sourcesNote(citations, data.sources, data.course.synthetic, step.prompt)));
       if (step.blocks?.length) {
@@ -358,15 +364,17 @@ export function exercisePage(exercise, options) {
       feedback.setAttribute('role', 'status'); feedback.setAttribute('aria-live', 'polite');
       let checked = saved.checked === saved.draft && saved.checked !== null;
       const check = step.check;
+      // Only a choice is checked; every other step, including one without a check, is compared.
+      const compares = !check || check.kind !== 'choice';
       const response = renderResponse(check, saved.draft, text => {
+        const wasCompared = saved.compared, wasChecked = checked;
         saved.draft = text.slice(0, 64000); saved.checked = null; checked = false; saved.compared = false;
-        state.save(exercise); update(); activityChanged();
+        state.save(exercise);
+        if (!compares || wasCompared || wasChecked) { update(); activityChanged(); }
       // In the workspace the step's own file is already open beside it.
       }, `exercise-${exercise.key}-${step.key}`, [...(step.code || []).map(ref => ref.path), ...(projectBlock && check?.file ? [check.file] : [])]);
       if (response.root.matches('.reading-material')) target(response.root, 'graph', step.key);
       for (const element of response.root.querySelectorAll('.reading-material')) target(element, 'graph', step.key);
-      // Only a choice is checked; every other step, including one without a check, is compared.
-      const compares = !check || check.kind !== 'choice';
       const primary = button('', event => {
         if (event.detail > 1) return;
         const result = response.validate();
@@ -428,19 +436,20 @@ export function exercisePage(exercise, options) {
       }
       update(); state.save(exercise); if (root.dataset.citations !== undefined) shareCitations(root, eyebrow); return title;
     }
-    return { part: group.part, reveal: () => {}, steps, panel, navigation, owns, opened, paint, get index() { return index; }, set index(value) { index = value; } };
+    return { part: group.part, reveal: () => {}, steps, panel, navigation, owns, opened, paint, ensurePainted: () => (painted ? lastTitle : paint()), get painted() { return painted; }, get title() { return lastTitle; }, get index() { return index; }, set index(value) { index = value; } };
   });
-  guides.forEach(guide => guide.paint());
-  // Painting every guide moves lastStep; it belongs to the step the student opened.
   const active = guides.find(guide => guide.owns(requestedStep)) || guides[0];
-  value.lastStep = active.steps[active.index].key;
-  state.save(exercise);
+  if (stepKey) active?.ensurePainted();
+  if (active) {
+    value.lastStep = active.steps[active.index].key;
+    state.save(exercise);
+  }
   root.append(help);
   let trim = null;
   // Guide and Solution share one pill and one panel per part; the open segment is remembered.
   const guideValue = guide => `guide:${guides.indexOf(guide)}`;
   function helpPill(own, solution, solutionOpen, saveSolution) {
-    const segments = own.map(guide => ({ value: guideValue(guide), label: own.length > 1 && guide.part ? `Guide ${guide.part}` : 'Guide', content: guide.panel }));
+    const segments = own.map(guide => ({ value: guideValue(guide), label: own.length > 1 && guide.part ? `Guide ${guide.part}` : 'Guide', content: () => { guide.ensurePainted(); return guide.panel; } }));
     if (solution) segments.push({ value: 'solution', label: 'Solution', content: solution });
     const openGuide = own.find(guide => guide.opened);
     const selected = solution && solutionOpen ? 'solution' : openGuide ? guideValue(openGuide) : null;
@@ -449,6 +458,7 @@ export function exercisePage(exercise, options) {
       value.helpOpen = Boolean(guide);
       if (guide) { value.lastStep = guide.steps[guide.index].key; usePager(guide.panel); }
       if (solution) saveSolution(chosen === 'solution');
+      if (chosen && root.dataset.citations !== undefined) shareCitations(root, eyebrow);
       state.save(exercise); activityChanged();
     };
     const pill = pillPanel('Help', segments, { selected, onChange: choose });
@@ -460,23 +470,34 @@ export function exercisePage(exercise, options) {
     exercise.parts.forEach((part, index) => {
       const saved = value.partSolutions[part], own = guides.filter(guide => guide.part === part);
       own.forEach(guide => placed.add(guide));
-      const answer = renderAnswers(exercise.solution, (element, field) => target(element, field), index, workspaceFiles);
+      const answer = () => renderAnswers(exercise.solution, (element, field) => target(element, field), index, workspaceFiles);
       partSections.get(part).append(append(node('div', 'exercise-part-help'), helpPill(own, answer, saved.open, opened => {
         saved.open = opened; saved.viewed ||= opened;
       })));
     });
     const loose = guides.filter(guide => !placed.has(guide));
     if (loose.length) help.append(helpPill(loose, null));
-    if (options.video) help.append(exerciseVideo(exercise, options.video));
+    if (options.video) help.append(exerciseVideo(exercise, options.video, null, videoController.signal));
   } else {
-    const solution = renderAnswers(exercise.solution, (element, field) => target(element, field), null, workspaceFiles);
-    if (options.afterSolution) solution.append(options.afterSolution);
-    help.append(helpPill(guides.filter(guide => guide.steps.length), solution, value.solutionOpen, opened => {
+    const solution = node('div', 'solution-answers');
+    let solutionBuilt = false;
+    function ensureSolution() {
+      if (solutionBuilt) return solution;
+      solutionBuilt = true;
+      const built = renderAnswers(exercise.solution, (element, field) => target(element, field), null, workspaceFiles);
+      const videoSlot = solution.querySelector(':scope > .video-slot');
+      const nodes = [...built.childNodes];
+      if (options.afterSolution) nodes.push(options.afterSolution);
+      if (videoSlot) videoSlot.before(...nodes);
+      else solution.append(...nodes);
+      return solution;
+    }
+    help.append(helpPill(guides.filter(guide => guide.steps.length), ensureSolution, value.solutionOpen, opened => {
       value.solutionOpen = opened; value.solutionViewed ||= opened;
     }));
     if (options.video) {
-      if (exercise.parts?.length > 1) help.append(exerciseVideo(exercise, options.video));
-      else exerciseVideo(exercise, options.video, solution);
+      if (exercise.parts?.length > 1) help.append(exerciseVideo(exercise, options.video, null, videoController.signal));
+      else exerciseVideo(exercise, options.video, solution, videoController.signal);
     }
   }
   if (exercise.transfer) {
@@ -519,13 +540,14 @@ export function exercisePage(exercise, options) {
     for (const list of notes.values()) list.sort((a, b) => a.first - b.first);
     // A link to the step already in the address changes nothing, so that step is shown directly.
     const openStep = key => { if (location.hash === options.link(key)) page.navigateStep(key); else location.hash = options.link(key); };
-    workspace = editorWorkspace({ block: projectBlock, task, exerciseKey: exercise.key, stepLabel, notes, openStep });
-    openStepFile(active.steps[active.index]);
+    const stepFile = active?.steps[active.index]?.check?.kind === 'self_check' ? active.steps[active.index].check.file : null;
+    workspace = editorWorkspace({ block: projectBlock, task, exerciseKey: exercise.key, stepLabel, notes, openStep, initialFile: stepFile });
   }
   const page = { root: workspace || task, workspace: Boolean(workspace),
     heading: stepKey ? active.panel.querySelector('[data-step-prompt]') : heading,
     // A guided past question is labelled and titled "Question N"; the header names it once.
     title: [...new Set([exercise.label, exercise.title])].join(' · '), current: exercise.key,
+    dispose() { trim?.(); videoController.abort(); },
     navigateStep(key) {
       const guide = guides.find(item => item.owns(key));
       if (!guide) return false;
@@ -534,8 +556,9 @@ export function exercisePage(exercise, options) {
       const previousTop = navigation.getBoundingClientRect().top;
       const scroller = root.closest('.ide-task') || (matchMedia('(max-width: 799px)').matches ? document.scrollingElement : root.closest('main'));
       trim?.(); root.style.paddingBottom = '0px';
+      const wasPainted = guide.painted;
       guide.index = nextIndex; guide.reveal();
-      const prompt = guide.paint();
+      const prompt = wasPainted ? guide.paint() : guide.title;
       openStepFile(guide.steps[nextIndex]);
       if (usingArrows) { if (document.activeElement.disabled) navigation.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }); }
       else focusHeading(prompt);

@@ -20,10 +20,12 @@ Scripts run isolated (`python -I`) in an empty folder with a time limit.
 
 import json
 import math
+import os
 import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TypedDict
 
@@ -302,11 +304,21 @@ def _comparison(value: JsonValue, output: KeyOutput) -> tuple[list[str], int, se
 
 def verify(root: Path, items: dict, only: str | None = None) -> list[dict[str, JsonValue]]:
     """Run answer keys for the supplied item inventory against current content."""
+    targets = [
+        (key, item)
+        for key, item in sorted(items.items())
+        if not ((only and key != only) or "answer-key" not in item.blocks)
+    ]
+    if not targets:
+        return []
+    if len(targets) == 1:
+        outputs = [run_key(root, targets[0][0])]
+    else:
+        workers = min(len(targets), os.cpu_count() or 4, 8)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outputs = list(pool.map(lambda target: run_key(root, target[0]), targets))
     results: list[dict[str, JsonValue]] = []
-    for key, item in sorted(items.items()):
-        if (only and key != only) or "answer-key" not in item.blocks:
-            continue
-        output = run_key(root, key)
+    for (key, item), output in zip(targets, outputs, strict=True):
         if "problem" in output:
             results.append(
                 {

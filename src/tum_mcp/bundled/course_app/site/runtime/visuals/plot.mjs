@@ -1,4 +1,4 @@
-import { node, studyText, append, svgNode, button, plainText } from '../shell/dom.mjs';
+import { node, studyText, append, svgNode, button, plainText, measureTextWidth } from '../shell/dom.mjs';
 
 // Plots keep one look: a framed area, a dotted grid, accent lines told apart by dash pattern,
 // and a legend below. The drawing is made at the width it is shown at (1 unit = 1 CSS pixel) and
@@ -6,12 +6,7 @@ import { node, studyText, append, svgNode, button, plainText } from '../shell/do
 export const plotNumber = value => value && (Math.abs(value) >= 10000 || Math.abs(value) < .001) ? value.toExponential(2).replace(/\.?0+e/, 'e') : Number(value.toPrecision(5)).toString();
 const DASH = ['none', '8 5', '2 4', '12 4 2 4', '4 3'];
 const TICK = 14, TITLE = 15;
-let measurer = null;
-function textWidth(text, size) {
-  measurer ||= document.createElement('canvas').getContext('2d');
-  measurer.font = `${size}px ${getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() || 'sans-serif'}`;
-  return measurer.measureText(text).width || text.length * size * 0.55;
-}
+const textWidth = (text, size) => measureTextWidth(text, size) || text.length * size * 0.55;
 // Tick labels: thousands grouped with a narrow space; a minus sign, not a hyphen.
 function tickText(value) {
   const text = Math.abs(value) >= 1000 && Number.isInteger(value) ? String(Math.abs(value)).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f') : String(Math.abs(Number(value.toPrecision(6))));
@@ -210,8 +205,9 @@ export function renderPlot(block) {
     const region = node('div', 'table-region plot-data');
     region.id = `plot-data-${uid}`; region.hidden = true; region.tabIndex = 0;
     region.setAttribute('role', 'region'); region.setAttribute('aria-label', 'Graph data');
-    region.append(dataTable(block, data));
+    let tableBuilt = false;
     const toggle = button('Data', () => {
+      if (!tableBuilt) { tableBuilt = true; region.append(dataTable(block, data)); }
       region.hidden = !region.hidden; toggle.setAttribute('aria-expanded', String(!region.hidden));
     }, 'plot-data-toggle');
     toggle.setAttribute('aria-expanded', 'false'); toggle.setAttribute('aria-controls', region.id);
@@ -220,14 +216,16 @@ export function renderPlot(block) {
   } else if (footer.childElementCount) root.append(footer);
   draw(600);
   let resizeFrame = 0;
-  new ResizeObserver(() => {
+  const resizeObserver = new ResizeObserver(() => {
+    if (!holder.isConnected) { resizeObserver.disconnect(); cancelAnimationFrame(resizeFrame); resizeFrame = 0; return; }
     // Redrawing changes the plot's intrinsic height and can resize its ancestors.
     resizeFrame ||= requestAnimationFrame(() => {
       resizeFrame = 0;
-      if (!holder.isConnected) return;
+      if (!holder.isConnected) { resizeObserver.disconnect(); return; }
       const width = Math.round(holder.clientWidth);
       if (width && Math.abs(width - drawnWidth) > 2) draw(width);
     });
-  }).observe(holder);
+  });
+  resizeObserver.observe(holder);
   return { root, graph, series, area, x: value => X(value), y: value => Y(value), onResize: listener => listeners.push(listener) };
 }

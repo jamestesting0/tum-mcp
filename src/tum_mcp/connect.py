@@ -2,7 +2,6 @@
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Final, assert_never
 from urllib.parse import urlsplit
 
@@ -19,11 +18,12 @@ from tum_mcp.moodle.browsers import BrowserChoice, BrowserSetupError, discover_b
 from tum_mcp.moodle.config import BASE_URL, Paths
 from tum_mcp.parsing import decode
 from tum_mcp.profile_session import login_context
+from tum_mcp.services import SIGN_IN_MINUTES as SIGN_IN_MINUTES
+from tum_mcp.services import ConnectionResult as ConnectionResult
 from tum_mcp.services import ServiceChoice
 from tum_mcp.settings import ARTEMIS, TUM_LIVE, ZULIP, Account, Provider, preferences, save_account
 from tum_mcp.transport import API, MAX_RESPONSE
 from tum_mcp.tum_live.wire import Identity as LiveIdentity
-from tum_mcp.tumonline.identity import AccountRef
 from tum_mcp.zulip.models import Identity as ZulipIdentity
 
 
@@ -41,16 +41,9 @@ def connect_artemis() -> Account:
     return connect_browser((Provider.ARTEMIS,))[0]
 
 
-SIGN_IN_MINUTES: Final = 10
 # Seconds after a saved profile has launched during which its restored TUMonline session
 # may answer the first refresh unexpectedly.
 SETTLE_SECONDS: Final = 30
-
-
-@dataclass(frozen=True, slots=True)
-class ConnectionResult:
-    service: ServiceChoice
-    account: Account | AccountRef | None = None
 
 
 SERVICE_ORIGINS: Final = {

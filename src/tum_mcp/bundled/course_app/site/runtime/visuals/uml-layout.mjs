@@ -2,16 +2,12 @@
 // vendored as elk.bundled.js and loaded only when a page shows one of these diagrams) and
 // drawn here in the app's theme. Authors give structure only; the order they list classes,
 // states and steps in is the order the layout keeps.
-import { svgNode } from '../shell/dom.mjs';
+import { svgNode, measureTextWidth } from '../shell/dom.mjs';
 
 const FONT = 14, SMALL = 13, LINE = 19, PAD = 10;
-let measurer = null, loading = null;
+let loading = null, elk = null;
 
-function width(text, size = FONT, weight = 400) {
-  measurer ||= document.createElement('canvas').getContext('2d');
-  measurer.font = `${weight} ${size}px ${getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() || 'sans-serif'}`;
-  return measurer.measureText(text).width || text.length * size * 0.56;
-}
+const width = (text, size = FONT, weight = 400) => measureTextWidth(text, size, weight) || text.length * size * 0.56;
 function text(x, y, value, { anchor = 'middle', className = '', italic = false, underline = false, bold = false } = {}) {
   const element = svgNode('text', { x, y, 'text-anchor': anchor, 'dominant-baseline': 'central', class: className });
   if (italic) element.setAttribute('font-style', 'italic');
@@ -238,7 +234,8 @@ async function run(ELK, block, nodes, edges, loose, tight) {
     edges: edges.map(e => ({ id: e.id, sources: [e.from], targets: [e.to], labels: loose.has(e.id) ? [] : e.labels,
       layoutOptions: { ...(e.priority ? { 'elk.layered.priority.direction': '10', 'elk.layered.priority.shortness': '10' } : {}), ...(loose.has(e.id) ? { 'elk.noLayout': 'true' } : {}) } })),
   };
-  return new ELK().layout(graph);
+  elk ||= new ELK();
+  return elk.layout(graph);
 }
 
 // Two subclasses of one parent that also know each other belong side by side, as UML
@@ -285,11 +282,13 @@ export async function layoutUml(block, room = () => Infinity) {
 async function layoutWith(ELK, block, tight) {
   const { nodes, edges } = model(block, tight);
   const loose = siblingRelations(block, edges);
-  let result = await run(ELK, block, nodes, edges, new Set(), tight), straight = null;
+  let result, straight = null;
   if (loose.size) {
-    const second = await run(ELK, block, nodes, edges, loose, tight);
-    straight = besideEachOther(second, edges, loose);
-    if (straight) result = second;
+    result = await run(ELK, block, nodes, edges, loose, tight);
+    straight = besideEachOther(result, edges, loose);
+    if (!straight) result = await run(ELK, block, nodes, edges, new Set(), tight);
+  } else {
+    result = await run(ELK, block, nodes, edges, new Set(), tight);
   }
   const placed = new Map(result.children.map(c => [c.id, c]));
   for (const n of nodes) Object.assign(n, { x: placed.get(n.id).x, y: placed.get(n.id).y });

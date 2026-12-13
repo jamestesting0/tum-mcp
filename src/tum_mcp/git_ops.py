@@ -11,6 +11,7 @@ from typing import Final
 from urllib.parse import urlsplit
 
 from tum_mcp.errors import CampusError, Code
+from tum_mcp.moodle.platforms import is_link
 from tum_mcp.settings import Account, config_dir, data_dir
 
 CONFIG: Final = (
@@ -71,7 +72,7 @@ def run_git(directory: Path, arguments: list[str], account: Account | None = Non
     if account:
         metadata = directory / ".git"
         if metadata.exists():
-            if not metadata.is_dir() or metadata.is_symlink() or (metadata / "config").is_symlink():
+            if not metadata.is_dir() or is_link(metadata) or is_link(metadata / "config"):
                 raise CampusError(Code.SCOPE_DENIED, "Git metadata must be local before access.")
             try:
                 inspection = subprocess.run(  # noqa: S603
@@ -89,6 +90,8 @@ def run_git(directory: Path, arguments: list[str], account: Account | None = Non
                     env=environment,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=10,
                     check=False,
                 )
@@ -120,6 +123,8 @@ def run_git(directory: Path, arguments: list[str], account: Account | None = Non
             env=environment,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
             check=False,
         )

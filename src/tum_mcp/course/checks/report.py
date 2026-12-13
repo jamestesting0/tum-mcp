@@ -52,6 +52,7 @@ from tum_mcp.course.project.paths import app_path
 from tum_mcp.course.project.store import load_state, private_path
 
 if TYPE_CHECKING:
+    from tum_mcp.course.checks.plans import Plan
     from tum_mcp.course.content.exam import ExamContent
     from tum_mcp.course.lecture.content import LectureContent
 
@@ -333,6 +334,38 @@ _GENERIC_WORDS = {
 }  # fmt: skip
 
 
+_TAG_RE = re.compile(r"<[^>]+>")
+_NON_ALPHA_SPACE = re.compile(r"[^a-z ]")
+_NON_ALPHA = re.compile(r"[^a-z]")
+_NON_ALNUM_SPACE = re.compile(r"[^a-z0-9 ]")
+
+
+def _find_unexplained(
+    formulas: list[str], known: set[str], spans: list[str], task: bool
+) -> list[str]:
+    if not formulas:
+        return []
+    sorted_known = sorted(known)
+    unique_spans = tuple(dict.fromkeys(spans))
+    checked: set[str] = set()
+    found: list[str] = []
+    for latex in formulas:
+        tokens = [match[0] for match in CANDIDATE_VARIABLE.finditer(latex)]
+        if sorted_known:
+            tokens += decorated_variants(latex, sorted_known)
+        if task:
+            plain = _SCRIPT_GROUP.sub(r"\1", _NOTATION_GROUP.sub(" ", latex))
+            tokens += [m[0] for m in _LONE_LETTER.finditer(plain) if m[0] not in _NOTATION_LETTERS]
+        for token in map(normalize_symbol, tokens):
+            if token in known or token in checked:
+                continue
+            checked.add(token)
+            if any(symbol_occurs(s, token) for s in unique_spans):
+                continue
+            found.append(token)
+    return found
+
+
 def unexplained_variables(context: JsonValue, task: bool = False) -> list[str]:
     """Greek, subscripted or decorated variables in a context's derivations and applied formulas
     that no meaning list and no inline mention in its text explains; in a task, lone letters
@@ -358,22 +391,11 @@ def unexplained_variables(context: JsonValue, task: bool = False) -> list[str]:
         elif isinstance(value, list):
             for item in value:
                 visit(item)
-        elif isinstance(value, str):
+        elif isinstance(value, str) and r"\(" in value:
             spans.extend(match[1] for match in INLINE_SPANS.finditer(value) if match[1])
 
     visit(context)
-    found: list[str] = []
-    for latex in formulas:
-        tokens = [match[0] for match in CANDIDATE_VARIABLE.finditer(latex)]
-        tokens += decorated_variants(latex, sorted(known))
-        if task:
-            plain = _SCRIPT_GROUP.sub(r"\1", _NOTATION_GROUP.sub(" ", latex))
-            tokens += [m[0] for m in _LONE_LETTER.finditer(plain) if m[0] not in _NOTATION_LETTERS]
-        for token in map(normalize_symbol, tokens):
-            if token in known or token in found or any(symbol_occurs(s, token) for s in spans):
-                continue
-            found.append(token)
-    return found
+    return _find_unexplained(formulas, known, spans, task)
 
 
 # A figure label that types mathematics instead of writing it as LaTeX: Greek, scripts, kets
@@ -393,7 +415,7 @@ def typed_math_labels(context: JsonValue) -> list[str]:
         if isinstance(value, dict):
             if value.get("kind") == "figure" and isinstance(value.get("svg"), str):
                 for raw in _LABEL_TEXT.findall(value["svg"]):
-                    label = re.sub(r"<[^>]+>", "", raw).strip()
+                    label = _TAG_RE.sub("", raw).strip()
                     if "\\(" not in label and _TYPED_MATH.search(label):
                         found.append(label)
             for item in value.values():
@@ -414,7 +436,7 @@ def generic_meanings(context: JsonValue) -> list[str]:
         if isinstance(value, dict):
             symbols = value.get("symbols")
             for item in symbols if isinstance(symbols, list) else ():
-                words = re.sub(r"[^a-z ]", " ", str(item.get("meaning", "")).lower()).split()
+                words = _NON_ALPHA_SPACE.sub(" ", str(item.get("meaning", "")).lower()).split()
                 if words and all(w in _GENERIC_WORDS or w in _FILLER_WORDS for w in words):
                     found.append(str(item.get("symbol")))
             for item in value.values():
@@ -435,10 +457,10 @@ def renamed_meanings(context: JsonValue) -> list[str]:
         if isinstance(value, dict):
             symbols = value.get("symbols")
             for item in symbols if isinstance(symbols, list) else ():
-                words = re.sub(r"[^a-z ]", " ", str(item.get("meaning", "")).lower()).split()
+                words = _NON_ALPHA_SPACE.sub(" ", str(item.get("meaning", "")).lower()).split()
                 said = "".join(word for word in words if word not in _FILLER_WORDS)
                 latex = symbol_latex(str(item.get("symbol", ""))).lower().replace("\\var", "")
-                name = re.sub(r"[^a-z]", "", latex)
+                name = _NON_ALPHA.sub("", latex)
                 if said and said == name:
                     found.append(str(item["symbol"]))
             for item in value.values():
@@ -451,13 +473,15 @@ def renamed_meanings(context: JsonValue) -> list[str]:
     return found
 
 
+def _echo_words(text: str) -> str:
+    cleaned = INLINE_SPANS.sub(" ", text) if "`" in text or r"\(" in text else text
+    return " ".join(_NON_ALNUM_SPACE.sub(" ", cleaned.lower()).split())
+
+
 def echoed_meanings(context: JsonValue) -> list[str]:
     """Meanings that the text beside their formula (an applied formula's text, a line's
     reason) already says."""
     found: list[str] = []
-
-    def words(text: str) -> str:
-        return " ".join(re.sub(r"[^a-z0-9 ]", " ", INLINE_SPANS.sub(" ", text).lower()).split())
 
     def visit(value: JsonValue) -> None:
         if isinstance(value, dict):
@@ -468,9 +492,9 @@ def echoed_meanings(context: JsonValue) -> list[str]:
                     for group in value.get("groups", [])
                     for line in group.get("lines", [])
                 ]
-                said = words(" ".join(beside))
+                said = _echo_words(" ".join(beside))
                 for item in symbols:
-                    meaning = words(str(item.get("meaning", "")))
+                    meaning = _echo_words(str(item.get("meaning", "")))
                     if len(meaning.split()) >= 3 and meaning in said:
                         found.append(str(item["symbol"]))
             for item in value.values():
@@ -493,8 +517,98 @@ def redeclared_meanings(context: JsonValue) -> list[str]:
 
 
 def variable_flags(item: str, context: JsonValue, task: bool = False) -> list[dict[str, JsonValue]]:
+    typed: list[str] = []
+    generic: list[str] = []
+    renamed: list[str] = []
+    echoed: list[str] = []
+    declared: list[dict[str, str]] = []
+    formulas: list[str] = []
+    spans: list[str] = []
+    known: set[str] = set()
+
+    def visit(value: JsonValue) -> None:
+        if isinstance(value, dict):
+            kind = value.get("kind")
+            svg = value.get("svg")
+            if kind == "figure" and isinstance(svg, str):
+                for raw in _LABEL_TEXT.findall(svg):
+                    label = _TAG_RE.sub("", raw).strip()
+                    if "\\(" not in label and _TYPED_MATH.search(label):
+                        typed.append(label)
+            is_derivation = kind == "derivation"
+            has_math = "math" in value
+            groups = value.get("groups")
+            if is_derivation and isinstance(groups, list):
+                for group in groups:
+                    if isinstance(group, dict) and isinstance(lines := group.get("lines"), list):
+                        for line in lines:
+                            if isinstance(line, dict) and isinstance(
+                                latex := line.get("latex"), str
+                            ):
+                                formulas.append(latex)
+            elif isinstance(math_list := value.get("math"), list):
+                formulas.extend(line for line in math_list if isinstance(line, str))
+            symbols = value.get("symbols")
+            if isinstance(symbols, list):
+                symbol_dicts = [entry for entry in symbols if isinstance(entry, dict)]
+                if symbol_dicts and (is_derivation or has_math):
+                    for entry in symbol_dicts:
+                        sym = str(entry["symbol"])
+                        declared.append({"symbol": sym, "meaning": str(entry.get("meaning", ""))})
+                        known.add(normalize_symbol(sym))
+                if "latex" in value:
+                    for entry in symbol_dicts:
+                        known.add(normalize_symbol(str(entry["symbol"])))
+                said: str | None = None
+                if is_derivation or has_math:
+                    beside = [str(value.get("text") or "")]
+                    if isinstance(groups, list):
+                        for group in groups:
+                            if isinstance(group, dict) and isinstance(
+                                lines := group.get("lines"), list
+                            ):
+                                for line in lines:
+                                    if isinstance(line, dict):
+                                        beside.append(str(line.get("reason") or ""))
+                    said = _echo_words(" ".join(beside))
+                for entry in symbol_dicts:
+                    raw_meaning = str(entry.get("meaning", ""))
+                    words = _NON_ALPHA_SPACE.sub(" ", raw_meaning.lower()).split()
+                    if words and all(w in _GENERIC_WORDS or w in _FILLER_WORDS for w in words):
+                        generic.append(str(entry.get("symbol")))
+                    said_name = "".join(word for word in words if word not in _FILLER_WORDS)
+                    latex_sym = (
+                        symbol_latex(str(entry.get("symbol", ""))).lower().replace("\\var", "")
+                    )
+                    name = _NON_ALPHA.sub("", latex_sym)
+                    if said_name and said_name == name:
+                        renamed.append(str(entry["symbol"]))
+                    if said is not None:
+                        meaning = _echo_words(raw_meaning)
+                        if len(meaning.split()) >= 3 and meaning in said:
+                            echoed.append(str(entry["symbol"]))
+            for key, child in value.items():
+                if key == "symbol":
+                    if not isinstance(child, str):
+                        visit(child)
+                else:
+                    visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+        elif isinstance(value, str) and r"\(" in value:
+            spans.extend(match[1] for match in INLINE_SPANS.finditer(value) if match[1])
+
+    visit(context)
+    seen: dict[tuple[str, str], int] = {}
+    for entry in declared:
+        key = (normalize_symbol(entry["symbol"]), " ".join(entry["meaning"].lower().split()))
+        seen[key] = seen.get(key, 0) + 1
+    repeated = [symbol for (symbol, _), count in seen.items() if count > 1]
+    missing = _find_unexplained(formulas, known, spans, task)
+
     flags: list[dict[str, JsonValue]] = []
-    if typed := typed_math_labels(context):
+    if typed:
         flags.append(
             {
                 "item": item,
@@ -504,7 +618,7 @@ def variable_flags(item: str, context: JsonValue, task: bool = False) -> list[di
                 "\\(|1\\rangle\\)) so the app typesets it like the text.",
             }
         )
-    if generic := generic_meanings(context):
+    if generic:
         flags.append(
             {
                 "item": item,
@@ -514,7 +628,7 @@ def variable_flags(item: str, context: JsonValue, task: bool = False) -> list[di
                 "variable per entry.",
             }
         )
-    if repeated := redeclared_meanings(context):
+    if repeated:
         flags.append(
             {
                 "item": item,
@@ -524,7 +638,7 @@ def variable_flags(item: str, context: JsonValue, task: bool = False) -> list[di
                 "this context.",
             }
         )
-    if missing := unexplained_variables(context, task):
+    if missing:
         flags.append(
             {
                 "item": item,
@@ -534,7 +648,7 @@ def variable_flags(item: str, context: JsonValue, task: bool = False) -> list[di
                 "stop to recall it (see the variables guide); leave obvious ones.",
             }
         )
-    if echoed := echoed_meanings(context):
+    if echoed:
         flags.append(
             {
                 "item": item,
@@ -543,7 +657,7 @@ def variable_flags(item: str, context: JsonValue, task: bool = False) -> list[di
                 f"such as {echoed[0]}. Keep the meaning on the formula and cut it from the text.",
             }
         )
-    if renamed := renamed_meanings(context):
+    if renamed:
         flags.append(
             {
                 "item": item,
@@ -1207,9 +1321,10 @@ def _prose_text_flags(value: JsonValue, item: str, flag: Flag, *, plain: bool = 
     tall: dict[str, list[str]] = {}
     copied: dict[str, list[str]] = {}
     marked: dict[str, list[str]] = {}
-    for owner, text in _prose(value, item, notation=True):
-        if found := _typed_math(text):
-            typed.setdefault(owner, []).append(found[0])
+    if plain:
+        for owner, text in _prose(value, item, notation=True):
+            if found := _typed_math(text):
+                typed.setdefault(owner, []).append(found[0])
     for owner, text in _prose(value, item):
         if bold := MARKDOWN_BOLD.search(CODE_OR_MATH.sub("", text)):
             marked.setdefault(owner, []).append(bold[0])
@@ -1369,11 +1484,12 @@ CODE_MARKERS = (
 )
 
 
-def programming_sources(root: Path | None) -> frozenset[str]:
+def programming_sources(root: Path | None, *, state: StudyState | None = None) -> frozenset[str]:
     """Source keys of programming exercises, whose parts are answered in code."""
-    if root is None or not private_path(root, "state.json").is_file():
-        return frozenset()
-    state = load_state(root)
+    if state is None:
+        if root is None or not private_path(root, "state.json").is_file():
+            return frozenset()
+        state = load_state(root)
     artemis = {binding.key for binding in state.course.bindings if binding.provider == "artemis"}
     return frozenset(
         item.resource.key
@@ -1528,24 +1644,35 @@ def item_block_flags(item: str, value: BaseModel) -> list[dict[str, JsonValue]]:
     return flags
 
 
-def exam_block_flags(exam: "ExamContent | None") -> list[dict[str, JsonValue]]:
+def exam_block_flags(
+    exam: "ExamContent | None",
+    *,
+    pattern_dumps: Mapping[str, dict] | None = None,
+) -> list[dict[str, JsonValue]]:
     """The shared checks on Exam patterns and forecast questions, which Study and Exercises get."""
     flags: list[dict[str, JsonValue]] = []
 
     def flag(location: str, kind: str, detail: str) -> None:
         flags.append({"item": location, "flag": kind, "detail": detail})
 
-    items: list[tuple[str, BaseModel]] = [
-        *((f"exam/pattern/{pattern.key}", pattern) for pattern in (exam.patterns if exam else ())),
+    items: list[tuple[str, BaseModel, dict | None]] = [
         *(
-            (f"exam/mock/{mock.key}/{question.key}", question)
+            (
+                f"exam/pattern/{pattern.key}",
+                pattern,
+                pattern_dumps.get(pattern.key) if pattern_dumps is not None else None,
+            )
+            for pattern in (exam.patterns if exam else ())
+        ),
+        *(
+            (f"exam/mock/{mock.key}/{question.key}", question, None)
             for mock in (exam.mocks if exam else ())
             for question in mock.questions
         ),
     ]
-    for item, value in items:
+    for item, value, pre_dumped in items:
         flags.extend(item_block_flags(item, value))
-        dumped = value.model_dump(mode="json")
+        dumped = pre_dumped if pre_dumped is not None else value.model_dump(mode="json")
         for path, text in _strings(dumped):
             for error in arithmetic_errors(text):
                 flag(f"{item}#{path}", "arithmetic", error)
@@ -1673,25 +1800,50 @@ def language_flags(
     content: StudyContent | None,
     exercises: ExerciseContent | None,
     exam: "ExamContent | None",
+    *,
+    unit_dumps: Mapping[str, dict] | None = None,
+    exercise_dumps: Mapping[tuple[str, str], dict] | None = None,
+    pattern_dumps: Mapping[str, dict] | None = None,
 ) -> list[dict[str, JsonValue]]:
     """Items written mostly in another language than their workspace's recorded language."""
-    items: list[tuple[str | None, str, BaseModel]] = [
-        *((languages.get("study"), unit.key, unit) for unit in (content.units if content else ())),
+    items: list[tuple[str | None, str, BaseModel, dict | None]] = [
         *(
-            (languages.get("exercises"), exercise.key, exercise)
+            (
+                languages.get("study"),
+                unit.key,
+                unit,
+                unit_dumps.get(unit.key) if unit_dumps is not None else None,
+            )
+            for unit in (content.units if content else ())
+        ),
+        *(
+            (
+                languages.get("exercises"),
+                exercise.key,
+                exercise,
+                exercise_dumps.get((group.key, exercise.key))
+                if exercise_dumps is not None
+                else None,
+            )
             for group in (exercises.sets if exercises else ())
             for exercise in group.exercises
         ),
         *(
-            (languages.get("exam"), f"exam/pattern/{pattern.key}", pattern)
+            (
+                languages.get("exam"),
+                f"exam/pattern/{pattern.key}",
+                pattern,
+                pattern_dumps.get(pattern.key) if pattern_dumps is not None else None,
+            )
             for pattern in (exam.patterns if exam else ())
         ),
     ]
     flags: list[dict[str, JsonValue]] = []
-    for language, item, value in items:
+    for language, item, value, pre_dumped in items:
         if language not in LANGUAGE_WORDS:
             continue
-        text = " ".join(part for _, part in _prose(value.model_dump(mode="json"), item))
+        dumped = pre_dumped if pre_dumped is not None else value.model_dump(mode="json")
+        text = " ".join(part for _, part in _prose(dumped, item))
         if other := foreign_language(text, language):
             flags.append(
                 {
@@ -1747,9 +1899,11 @@ def term_flags(terms: TermList, *workspaces: BaseModel | None) -> list[dict[str,
     """Listed terms the build would mark nowhere, usually because the text uses a spelling the
     list does not name."""
     marker = terms.marker()
+    if not marker.groups:
+        return []
     for workspace in workspaces:
         if workspace is not None:
-            marker.mark(workspace.model_dump(mode="json"))
+            marker.scan(workspace)
     return [
         {
             "item": "course",
@@ -1817,7 +1971,9 @@ def _cited(pages: str) -> set[int]:
     return set(span) if span else ({int(pages)} if pages.strip().isdigit() else set())
 
 
-def uncited_page_flags(root: Path, content: StudyContent, flag: Flag) -> None:
+def uncited_page_flags(
+    root: Path, content: StudyContent, flag: Flag, *, state: StudyState | None = None
+) -> None:
     """A long range of a required source's pages that no lesson cites; it may be a title or
     repeated slides, so a checker rules on it (`coverage.cited_pages`)."""
     from tum_mcp.course.ledger.preparation import read_preparation
@@ -1828,7 +1984,8 @@ def uncited_page_flags(root: Path, content: StudyContent, flag: Flag) -> None:
     scopes = sorted(folder.glob("*.json")) if folder.is_dir() else []
     if not scopes:
         return
-    hashes = {item.resource.key: item.sha256 for item in load_state(root).resources}
+    loaded_state = state if state is not None else load_state(root)
+    hashes = {item.resource.key: item.sha256 for item in loaded_state.resources}
 
     def whole(source: str) -> range | None:
         """A locator without pages covers the whole document, when its text is cached."""
@@ -1901,7 +2058,14 @@ def _exercise_prose(exercise: Exercise) -> Iterator[tuple[str, Iterator[str]]]:
 
 
 def quality_flags(
-    content: StudyContent | None, exercises: ExerciseContent | None, *, root: Path | None = None
+    content: StudyContent | None,
+    exercises: ExerciseContent | None,
+    *,
+    root: Path | None = None,
+    unit_dumps: Mapping[str, dict] | None = None,
+    exercise_dumps: Mapping[tuple[str, str], dict] | None = None,
+    plans: dict[str, "Plan | None"] | None = None,
+    state: StudyState | None = None,
 ) -> list[dict[str, JsonValue]]:
     """Measurable signs of hard-to-learn content; each is a prompt to review, not a rule."""
     flags: list[dict[str, JsonValue]] = []
@@ -1910,7 +2074,9 @@ def quality_flags(
         flags.append({"item": item, "flag": kind, "detail": detail})
 
     units = content.units if content else ()
-    programming = programming_sources(root) if exercises and exercises.sets else frozenset()
+    programming = (
+        programming_sources(root, state=state) if exercises and exercises.sets else frozenset()
+    )
     sizes = [len(unit.blocks) for unit in units]
     median = statistics.median(sizes) if sizes else 0
     if len(units) >= FLAT_OUTLINE_UNITS and not any(unit.path for unit in units):
@@ -1922,11 +2088,27 @@ def quality_flags(
         )
     seen_symbols: set[str] = set()
     seen_terms: set[str] = set()
+    dumped_units: dict[str, dict] = {}
+    dumped_exercises: dict[tuple[str, str], dict] = {}
     for unit in units:
-        if root is not None and (plan := read_plan(root, f"study/{unit.key}")) is not None:
-            flags.extend(example_state_flags(plan, unit.model_dump(mode="json")))
-        flags.extend(variable_flags(unit.key, unit.model_dump(mode="json")))
-        flags.extend(visual_state_flags(unit.key, unit.model_dump(mode="json")))
+        dumped_unit = (
+            unit_dumps[unit.key]
+            if unit_dumps is not None and unit.key in unit_dumps
+            else unit.model_dump(mode="json")
+        )
+        dumped_units[unit.key] = dumped_unit
+        if root is not None:
+            plan_key = f"study/{unit.key}"
+            if plans is not None:
+                if plan_key not in plans:
+                    plans[plan_key] = read_plan(root, plan_key)
+                plan = plans[plan_key]
+            else:
+                plan = read_plan(root, plan_key)
+            if plan is not None:
+                flags.extend(example_state_flags(plan, dumped_unit))
+        flags.extend(variable_flags(unit.key, dumped_unit))
+        flags.extend(visual_state_flags(unit.key, dumped_unit))
         opening, symbols, terms = _opening(unit.blocks, seen_symbols, seen_terms)
         if len(opening) >= OPENING_NEW_IDEAS:
             flag(
@@ -1939,9 +2121,11 @@ def quality_flags(
         seen_symbols |= symbols
         seen_terms |= terms
         drawings: dict[str, list[str]] = {}
-        for block in unit.blocks:
+        stage_by_index: dict[int, str] = {}
+        for index, block in enumerate(unit.blocks):
             if isinstance(block, WalkthroughBlock) and block.stage is not None:
                 drawn = _stage_content(block.stage)
+                stage_by_index[index] = drawn
                 drawings.setdefault(drawn, []).append(block.key or block.title or "untitled")
         for repeated in (keys for keys in drawings.values() if len(keys) > 1):
             flag(
@@ -1961,20 +2145,14 @@ def quality_flags(
                     "titled section it belongs to if the opening lacks context. A self-contained "
                     "opening whose purpose is already clear can stay.",
                 )
-        stages = [
-            block.stage
-            for block in unit.blocks
-            if isinstance(block, WalkthroughBlock) and block.stage is not None
-        ]
         for index, block in enumerate(unit.blocks):
             location = f"{unit.key}/{block.key or _name(block)}"
             previous = unit.blocks[index - 1] if index else None
             if (
-                isinstance(block, WalkthroughBlock)
-                and block.stage is not None
-                and isinstance(previous, WalkthroughBlock)
-                and previous.stage is not None
-                and _stage_content(block.stage) == _stage_content(previous.stage)
+                previous is not None
+                and index in stage_by_index
+                and (index - 1) in stage_by_index
+                and stage_by_index[index] == stage_by_index[index - 1]
             ):
                 flag(
                     location,
@@ -1987,10 +2165,12 @@ def quality_flags(
                     "such as a before/after contrast; judge the actual working, not the titles.",
                 )
             _trace_table_flag(location, block, flag)
-            if block.kind in MARKS and not (
-                isinstance(block, DiagramBlock) and len(block.frames) > 1
+            if (
+                drawings
+                and block.kind in MARKS
+                and not (isinstance(block, DiagramBlock) and len(block.frames) > 1)
             ):
-                if any(_stage_content(block) == _stage_content(stage) for stage in stages):
+                if _stage_content(block) in drawings:
                     flag(
                         location,
                         "duplicate_stage",
@@ -2055,7 +2235,7 @@ def quality_flags(
                 f"{len(unit.blocks)} sections against a course median of {median:g}; check "
                 "every outcome of its source is taught.",
             )
-        words = _words([block.model_dump(mode="json") for block in unit.blocks])
+        words = _words(dumped_unit["blocks"])
         if words < WORDS_PER_MINUTE * unit.minutes:
             flag(
                 unit.key,
@@ -2290,8 +2470,14 @@ def quality_flags(
                     {"item": exercise.key, "flag": "project_drift", "detail": problem}
                     for problem in drift(root, exercise)
                 )
-            flags.extend(variable_flags(exercise.key, exercise.model_dump(mode="json"), task=True))
-            flags.extend(visual_state_flags(exercise.key, exercise.model_dump(mode="json")))
+            dumped_ex = (
+                exercise_dumps[(group.key, exercise.key)]
+                if exercise_dumps is not None and (group.key, exercise.key) in exercise_dumps
+                else exercise.model_dump(mode="json")
+            )
+            dumped_exercises[(group.key, exercise.key)] = dumped_ex
+            flags.extend(variable_flags(exercise.key, dumped_ex, task=True))
+            flags.extend(visual_state_flags(exercise.key, dumped_ex))
             for part, pictured in _part_context(exercise):
                 if not pictured:
                     flag(
@@ -2460,22 +2646,41 @@ def quality_flags(
                         f"{targets} answers with {len(step.hints)} hint(s); add a hint that "
                         "works the first operation, or split the step.",
                     )
-    worded = [(unit.key, math_words(unit.model_dump(mode="json"))) for unit in units] + [
-        (exercise.key, math_words(exercise.model_dump(mode="json")))
+    worded = [(unit.key, math_words(dumped_units[unit.key])) for unit in units] + [
+        (exercise.key, math_words(dumped_exercises[(group.key, exercise.key)]))
         for group in (exercises.sets if exercises else ())
         for exercise in group.exercises
     ]
     flags.extend(math_word_flag(item, words) for item, words in worded if words)
-    for name, value in (
-        ("study", content.model_dump(mode="json") if content else None),
-        ("exercises", exercises.model_dump(mode="json") if exercises else None),
-    ):
+    study_dump = (
+        content.model_dump(mode="json", exclude={"units"})
+        | {"units": [dumped_units[unit.key] for unit in content.units]}
+        if content
+        else None
+    )
+    exercises_dump = (
+        exercises.model_dump(mode="json", exclude={"sets"})
+        | {
+            "sets": [
+                group.model_dump(mode="json", exclude={"exercises"})
+                | {
+                    "exercises": [
+                        dumped_exercises[(group.key, exercise.key)] for exercise in group.exercises
+                    ]
+                }
+                for group in exercises.sets
+            ]
+        }
+        if exercises
+        else None
+    )
+    for name, value in (("study", study_dump), ("exercises", exercises_dump)):
         for path, text in _strings(value):
             for error in arithmetic_errors(text):
                 flag(f"{name}:{path}", "arithmetic", error)
         _prose_text_flags(value, "", flag)
     if root is not None and content is not None:
-        uncited_page_flags(root, content, flag)
+        uncited_page_flags(root, content, flag, state=state)
     return flags
 
 
@@ -2494,7 +2699,7 @@ def _exemplar_sentences() -> frozenset[str]:
     return frozenset(
         sentence
         for name in names
-        for _, text in _prose(json.loads((folder / name).read_text()))
+        for _, text in _prose(json.loads((folder / name).read_text(encoding="utf-8")))
         for sentence in _long_sentences(text)
     )
 

@@ -179,3 +179,69 @@ def test_learner_grading_checks_calls_events_and_final_lines():
         "called study learner brief",
         "VERDICT=correct",
     }
+
+
+def test_tree_hashes_only_protected_paths_and_bootstrap_caches_index_table(tmp_path):
+    from skill_lab.memory_bench_agent import _bootstrap_indices, bootstrap, tree
+
+    for rel, body in (
+        ("app/study/unit.json", "u1"),
+        ("materials/slides.pdf", "pdf"),
+        ("AGENTS.md", "rules"),
+        (".tum-mcp/state.json", "{}"),
+        (".tum-mcp/cache/huge.bin", "cache"),
+        (".tum-mcp/notes/scratch.md", "note"),
+    ):
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body)
+
+    hashed = tree(tmp_path)
+    assert set(hashed) == {
+        "app/study/unit.json",
+        "materials/slides.pdf",
+        "AGENTS.md",
+        ".tum-mcp/state.json",
+    }
+
+    _bootstrap_indices.cache_clear()
+    first = bootstrap([0.5, 0.8, 1.0, 1.2])
+    second = bootstrap([0.6, 0.7, 0.9, 1.1])
+    assert first is not None and second is not None
+    assert _bootstrap_indices.cache_info().hits >= 1
+
+
+def test_metrics_accepts_in_memory_payloads_and_clone_tree_falls_back(tmp_path, monkeypatch):
+    from skill_lab import memory_bench
+
+    seed, links = "exam/concept/c", ["exercises/set/s/exercise/a"]
+    cases = {
+        "fill": [{"seed": seed, "purpose": "exercises", "direct": links, "selector": "s1"}],
+        "recall": [],
+        "impact": [],
+        "statements": [],
+        "written": [],
+        "cited": {},
+    }
+    packets = {"s1": {"items": [{"id": seed, "locators": []}, {"id": links[0], "locators": []}]}}
+    result = metrics(
+        tmp_path / "does-not-exist",
+        cases=cases,
+        packets=packets,
+        mutations=[],
+        samples=[0.25],
+    )
+    assert result["direct_fill_at_4"]["mean"] == 1.0
+    assert result["latency_seconds"]["median"] == 0.25
+
+    src = tmp_path / "src"
+    (src / "sub").mkdir(parents=True)
+    (src / "sub" / "a.txt").write_text("hello")
+    dst = tmp_path / "dst"
+
+    class Failed:
+        returncode = 1
+
+    monkeypatch.setattr(memory_bench.subprocess, "run", lambda *a, **kw: Failed())
+    memory_bench._clone_tree(src, dst)
+    assert (dst / "sub" / "a.txt").read_text() == "hello"

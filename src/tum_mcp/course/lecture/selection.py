@@ -322,7 +322,9 @@ def selection_item(root: Path, lecture: Lecture) -> ReviewItem:
     evidence: dict[str, JsonValue] = {"mode": "synthetic"}
     if not lecture.recording.synthetic:
         receipt = usable_receipt(root, lecture.recording.key)
-        passages = PASSAGES.validate_json(evidence_bytes(root, receipt.key, "transcript.json"))
+        passages = PASSAGES.validate_json(
+            evidence_bytes(root, receipt.key, "transcript.json", receipt=receipt)
+        )
         evidence = {
             "recording": receipt.key,
             "as_of": receipt.checked_at,

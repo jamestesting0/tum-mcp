@@ -104,3 +104,54 @@ def test_a_crop_names_one_listed_region_or_box(project: Path, change: dict, mess
     arguments = {"name": "boards", "regions": None, "box": None} | change
     with pytest.raises(CampusError, match=message):
         crop_figure(project, "slides", 1, **arguments)
+
+
+def test_spatial_merge_matches_transitive_closure_reference() -> None:
+    from tum_mcp.moodle.page_figures import _merge, _near
+
+    def naive_merge(boxes: list[list[float]], gap: float) -> list[list[float]]:
+        merged: list[list[float]] = []
+        for box in boxes:
+            box = list(box)
+            joined = True
+            while joined:
+                joined = False
+                for other in merged:
+                    if _near(box, other, gap):
+                        merged.remove(other)
+                        box = [
+                            min(box[0], other[0]),
+                            min(box[1], other[1]),
+                            max(box[2], other[2]),
+                            max(box[3], other[3]),
+                        ]
+                        joined = True
+                        break
+            merged.append(box)
+        return merged
+
+    def canonical(boxes: list[list[float]]) -> list[tuple[float, ...]]:
+        return sorted(tuple(round(v, 9) for v in box) for box in boxes)
+
+    # Transitive bbox bridge: A near B, merging A+B bridges to C (neither A nor B alone is near C).
+    bridge = [[0.0, 0.0, 0.1, 0.1], [0.11, 0.11, 0.2, 0.2], [0.0, 0.21, 0.05, 0.25]]
+    assert canonical(_merge(bridge, 0.015)) == canonical(naive_merge(bridge, 0.015))
+    assert len(_merge(bridge, 0.015)) == 1
+
+    state = 42
+
+    def unit() -> float:
+        nonlocal state
+        state = (1103515245 * state + 12345) & 0x7FFFFFFF
+        return state / 0x7FFFFFFF
+
+    for gap in (0.0, 0.015, 0.03):
+        for count in (10, 80, 140):
+            boxes = []
+            for _ in range(count):
+                x0 = unit() * 0.95
+                y0 = unit() * 0.95
+                w = 0.002 + unit() * (0.198 if unit() < 0.08 else 0.023)
+                h = 0.002 + unit() * (0.198 if unit() < 0.08 else 0.023)
+                boxes.append([x0, y0, min(1.0, x0 + w), min(1.0, y0 + h)])
+            assert canonical(_merge(boxes, gap)) == canonical(naive_merge(boxes, gap))

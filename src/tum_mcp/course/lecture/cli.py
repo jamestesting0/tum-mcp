@@ -302,7 +302,9 @@ def read_transcript(
     receipt = usable_receipt(root, recording)
     if start >= end:
         raise CampusError(Code.SCOPE_DENIED, "The evidence interval must have positive duration.")
-    passages = PASSAGES.validate_json(evidence_bytes(root, recording, "transcript.json"))
+    passages = PASSAGES.validate_json(
+        evidence_bytes(root, recording, "transcript.json", receipt=receipt)
+    )
     selected = [
         passage
         for passage in passages
@@ -347,7 +349,9 @@ def read_frames(
     receipt = usable_receipt(root, recording)
     if start >= end:
         raise CampusError(Code.SCOPE_DENIED, "The evidence interval must have positive duration.")
-    inventory = FrameInventory.model_validate_json(evidence_bytes(root, recording, "frames.json"))
+    inventory = FrameInventory.model_validate_json(
+        evidence_bytes(root, recording, "frames.json", receipt=receipt)
+    )
     values = [
         (item.approximate_s, "approximate_preview", "previews", item)
         for item in inventory.candidates
@@ -399,7 +403,9 @@ def stage_thumbnail(
 
     root = project.expanduser().resolve()
     receipt = usable_receipt(root, recording)
-    inventory = FrameInventory.model_validate_json(evidence_bytes(root, recording, "frames.json"))
+    inventory = FrameInventory.model_validate_json(
+        evidence_bytes(root, recording, "frames.json", receipt=receipt)
+    )
     near = [item for item in inventory.captured if abs(item.captured_at_s - at) <= 0.5]
     frame = next(
         (item for item in inventory.captured if item.requested_at_s == at),

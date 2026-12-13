@@ -1,5 +1,6 @@
 """Exact file and source identities for private, read-only media review."""
 
+from functools import cache
 from pathlib import Path
 from typing import Literal
 
@@ -30,6 +31,7 @@ def file_hash(
     return actual
 
 
+@cache
 def guidance_hash(modality: Literal["audio", "video"]) -> str:
     folder = Path(__file__).parents[2] / "bundled/skills" / f"{modality}-notes"
     files = [

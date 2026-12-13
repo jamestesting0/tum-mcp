@@ -1,3 +1,4 @@
+import data from '../../data.mjs';
 import { node, append, button } from '../shell/dom.mjs';
 import { cycleIndex, iconGlyph } from '../shell/navigation.mjs';
 
@@ -6,13 +7,17 @@ import { cycleIndex, iconGlyph } from '../shell/navigation.mjs';
 let videos = null;
 let index = null;
 function loadIndex() {
-  if (!index) index = fetch('videos/index.json', { cache: 'no-store', signal: AbortSignal.timeout(30000) })
-    .then(response => (response.ok ? response.json() : {}))
-    .catch(() => ({}))
-    .then(value => {
-      videos = { videos: value?.videos || {}, exercises: value?.exercises || {}, patterns: value?.patterns || {} };
-      return videos;
-    });
+  if (!index) {
+    const options = { signal: AbortSignal.timeout(30000) };
+    if (!data.hosted) options.cache = 'no-store';
+    index = fetch('videos/index.json', options)
+      .then(response => (response.ok ? response.json() : {}))
+      .catch(() => ({}))
+      .then(value => {
+        videos = { videos: value?.videos || {}, exercises: value?.exercises || {}, patterns: value?.patterns || {} };
+        return videos;
+      });
+  }
   return index;
 }
 
@@ -132,23 +137,29 @@ function seriesPanel(parts, unit, signal) {
 }
 
 // An Exam pattern's walkthrough; a changed pattern is reported by the index as sourceStale.
-export function patternVideo(pattern) {
+export function patternVideo(pattern, signal) {
+  if (signal?.aborted) return node('div', 'video-slot');
   const made = () => {
     const entry = videos.patterns[pattern.key];
-    return entry ? player(entry, { ...pattern, revision: entry.madeForRevision }, 'Video walkthrough').section : null;
+    return entry ? player(entry, { ...pattern, revision: entry.madeForRevision }, 'Video walkthrough', { signal }).section : null;
   };
   if (videos) return made() || node('div', 'video-slot');
   const slot = node('div', 'video-slot');
-  loadIndex().then(() => { const panel = made(); if (panel) slot.replaceWith(panel); else slot.remove(); });
+  loadIndex().then(() => {
+    if (signal?.aborted || !slot.isConnected) return;
+    const panel = made();
+    if (panel) slot.replaceWith(panel); else slot.remove();
+  });
   return slot;
 }
 
 // A walkthrough is mounted only inside an opened Solution, never into the Exam caller.
-export function exerciseVideo(exercise, identity, solution = null) {
+export function exerciseVideo(exercise, identity, solution = null, signal = undefined) {
   const slot = node('div', 'video-slot');
   // Inside an opened Solution the video joins its panel; on its own it gets a panel of its own.
   if (solution) (solution.querySelector(':scope > .disclosure-panel') || solution).append(slot);
   loadIndex().then(() => {
+    if (signal?.aborted) return;
     const entry = videos.exercises[identity];
     if (!entry) { slot.remove(); return; }
     const details = solution || node('details', 'disclosure exercise-disclosure');
@@ -160,12 +171,13 @@ export function exerciseVideo(exercise, identity, solution = null) {
     }
     let made = null;
     function toggle() {
+      if (signal?.aborted) return;
       if (details.open && !made) {
-        made = player(entry, { ...exercise, revision: exercise.videoRevision }, solution ? 'Video solution' : null).section;
+        made = player(entry, { ...exercise, revision: exercise.videoRevision }, solution ? 'Video solution' : null, { signal }).section;
         if (solution) slot.append(made); else details.append(append(node('div', 'disclosure-panel'), made));
-      } else if (!details.open && made) made.querySelector('video').pause();
+      } else if (!details.open && made) made.querySelector('video')?.pause();
     }
-    details.addEventListener('toggle', toggle);
+    details.addEventListener('toggle', toggle, { signal });
     toggle();
   });
   return slot;
@@ -309,6 +321,7 @@ function controlled(video, source, track, entry, signal, more) {
     for (const [index, [left, width]] of geometry.entries()) {
       const next = geometry[index + 1];
       if (!next || x < left + width + (next[0] - left - width) / 2) {
+        if (width <= 0) return 0;
         const { start, end } = chapters[index];
         return start + Math.min(1, Math.max(0, (x - left) / width)) * (end - start);
       }
@@ -336,11 +349,22 @@ function controlled(video, source, track, entry, signal, more) {
       if (titled) current.textContent = chapters[chapter].title;
     }
   }
-  function loop() { paint(); frame = video.paused ? 0 : requestAnimationFrame(loop); }
+  function loop() {
+    frame = 0;
+    if (video.paused || 'idle' in root.dataset) return;
+    paint();
+    frame = requestAnimationFrame(loop);
+  }
   function seekTo(seconds) { video.currentTime = Math.max(0, Math.min(length(), seconds)); paint(); }
+  function setIdle() {
+    if (video.paused || scrubbing) return;
+    root.dataset.idle = '';
+    cancelAnimationFrame(frame); frame = 0;
+  }
   function wake() {
     delete root.dataset.idle; clearTimeout(idle);
-    idle = setTimeout(() => { if (!video.paused && !scrubbing) root.dataset.idle = ''; }, 2500);
+    if (!video.paused && !frame) { paint(); frame = requestAnimationFrame(loop); }
+    idle = setTimeout(setIdle, 2500);
   }
   function setRate(rate, save) {
     video.defaultPlaybackRate = video.playbackRate = rate;
@@ -362,11 +386,11 @@ function controlled(video, source, track, entry, signal, more) {
 
   video.addEventListener('play', () => {
     root.dataset.started = ''; root.dataset.playing = ''; setControl(play, 'Pause', 'pause');
-    if (!frame) frame = requestAnimationFrame(loop);
     wake();
+    if (!frame) frame = requestAnimationFrame(loop);
   }, events);
   video.addEventListener('pause', () => { delete root.dataset.playing; delete root.dataset.waiting; setControl(play, 'Play', 'play'); wake(); paint(); }, events);
-  for (const name of ['timeupdate', 'seeked', 'durationchange']) video.addEventListener(name, () => { if (video.paused) paint(); }, events);
+  for (const name of ['timeupdate', 'seeked', 'durationchange']) video.addEventListener(name, () => { if (video.paused || 'idle' in root.dataset) paint(); }, events);
   video.addEventListener('waiting', () => { root.dataset.waiting = ''; }, events);
   for (const name of ['playing', 'canplay', 'seeked']) video.addEventListener(name, () => { delete root.dataset.waiting; }, events);
   source.addEventListener('error', showError, events);
@@ -388,11 +412,11 @@ function controlled(video, source, track, entry, signal, more) {
   let pointer = 'mouse';
   root.addEventListener('pointerdown', event => { pointer = event.pointerType; }, true);
   root.addEventListener('pointermove', event => { if (event.pointerType === 'mouse') wake(); });
-  root.addEventListener('pointerleave', () => { if (!video.paused && !scrubbing) root.dataset.idle = ''; });
+  root.addEventListener('pointerleave', setIdle);
   video.addEventListener('click', () => {
     if (pointer === 'mouse' || video.paused) toggle();
     else if ('idle' in root.dataset) wake();
-    else root.dataset.idle = '';
+    else setIdle();
   });
   video.addEventListener('dblclick', () => { if (pointer === 'mouse') fullscreen(); });
 

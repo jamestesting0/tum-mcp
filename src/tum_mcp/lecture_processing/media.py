@@ -50,6 +50,7 @@ class MediaCache:
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.root, self.client, self.limit = root, client, limit
         self.lock = threading.Lock()
+        self._key_locks: dict[str, threading.Lock] = {}
         self.protected: set[str] = set()
         self.reused = 0
         self.used = sum(
@@ -99,38 +100,40 @@ class MediaCache:
         key = ref.key
         with self.lock:
             self.protected.add(key)
-            previous = self._read(key)
+            key_lock = self._key_locks.setdefault(key, threading.Lock())
         path = confined(self.root, f"{key}.bin")
-        if previous is not None and not revalidate:
+        with key_lock:
+            previous = self._read(key)
+            if previous is not None and not revalidate:
+                with self.lock:
+                    self.reused += 1
+                return CachedMedia(path=path, entry=previous, reused=True, server_validated=False)
+            fetched = self.client.get(ref, previous)
+            if fetched.unchanged:
+                if previous is None:
+                    raise CampusError(
+                        Code.INVALID_RESPONSE, "Unchanged media lacks a verified cache entry."
+                    )
+                with self.lock:
+                    self.reused += 1
+                return CachedMedia(path=path, entry=previous, reused=True, server_validated=True)
+            entry = CacheEntry(
+                key=key,
+                sha256=hashlib.sha256(fetched.body).hexdigest(),
+                size=len(fetched.body),
+                etag=fetched.etag,
+                modified=fetched.modified,
+            )
             with self.lock:
-                self.reused += 1
-            return CachedMedia(path=path, entry=previous, reused=True, server_validated=False)
-        fetched = self.client.get(ref, previous)
-        if fetched.unchanged:
-            if previous is None:
-                raise CampusError(
-                    Code.INVALID_RESPONSE, "Unchanged media lacks a verified cache entry."
-                )
-            with self.lock:
-                self.reused += 1
-            return CachedMedia(path=path, entry=previous, reused=True, server_validated=True)
-        entry = CacheEntry(
-            key=key,
-            sha256=hashlib.sha256(fetched.body).hexdigest(),
-            size=len(fetched.body),
-            etag=fetched.etag,
-            modified=fetched.modified,
-        )
-        with self.lock:
-            old_size = path.stat().st_size if path.is_file() else 0
-            self._make_room(max(0, entry.size - old_size))
-            if previous is None or previous.sha256 != entry.sha256:
-                private_write(path, fetched.body)
-            private_write(confined(self.root, f"{key}.json"), entry.model_dump_json().encode())
-            self.used += entry.size - old_size
-            reused = previous is not None and previous.sha256 == entry.sha256
-            self.reused += int(reused)
-        return CachedMedia(path=path, entry=entry, reused=reused, server_validated=True)
+                old_size = path.stat().st_size if path.is_file() else 0
+                self._make_room(max(0, entry.size - old_size))
+                if previous is None or previous.sha256 != entry.sha256:
+                    private_write(path, fetched.body)
+                private_write(confined(self.root, f"{key}.json"), entry.model_dump_json().encode())
+                self.used += entry.size - old_size
+                reused = previous is not None and previous.sha256 == entry.sha256
+                self.reused += int(reused)
+            return CachedMedia(path=path, entry=entry, reused=reused, server_validated=True)
 
 
 def acquire(

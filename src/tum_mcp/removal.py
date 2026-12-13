@@ -12,7 +12,7 @@ from tum_mcp.moodle.browser_runtime import NODE_HASHES, NODE_VERSION
 from tum_mcp.moodle.browsers import is_wsl, windows_host, wsl_path
 from tum_mcp.moodle.config import private_write
 from tum_mcp.moodle.downloads import downloads_root
-from tum_mcp.moodle.platforms import data_root
+from tum_mcp.moodle.platforms import data_root, is_link
 from tum_mcp.runtime_leases import removal_marker, require_idle_runtimes
 from tum_mcp.settings import data_dir, data_path, preferences
 from tum_mcp.uninstall import uninstall_client
@@ -65,7 +65,7 @@ def _forget_local_credentials() -> None:
     policies = PolicyStore()
     with FileLock(str(policies.root / "connect.lock")):
         marker = policies.root / "login-generation"
-        if marker.is_symlink():
+        if is_link(marker):
             raise CampusError(Code.SCOPE_DENIED, "TUMonline login marker cannot be a symlink.")
         private_write(marker, uuid4().hex.encode())
         forget_profiles()
@@ -75,10 +75,10 @@ def _forget_local_credentials() -> None:
 def _forget_local_credentials_locked() -> None:
     root = data_path() / "credentials"
     local = root / "local"
-    if root.is_symlink() or local.is_symlink():
+    if is_link(root) or is_link(local):
         raise CampusError(Code.WORKSPACE_CONFLICT, "Symbolic credential directory preserved.")
     moodle = data_root().expanduser().resolve() / "local-session"
-    if moodle.is_symlink():
+    if is_link(moodle):
         raise CampusError(Code.WORKSPACE_CONFLICT, "Symbolic Moodle session directory preserved.")
     if local.is_dir():
         records = tuple(sorted(local.glob("*.enc")))
@@ -118,7 +118,7 @@ def _remove_windows_driver() -> None:
     if not executable.exists():
         return
     if (
-        executable.is_symlink()
+        is_link(executable)
         or hashlib.sha256(executable.read_bytes()).hexdigest() != NODE_HASHES[host.architecture][1]
     ):
         raise CampusError(

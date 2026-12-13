@@ -16,14 +16,19 @@ def show(value: object) -> None:
 
 
 def cmd_profile(args: argparse.Namespace) -> None:
-    from skill_lab import profiles
+    from skill_lab import profiles, runs
 
     selected = [args.host] if args.host else list(models.HOSTS)
     if args.action == "create":
         for host in selected:
             print(f"{host}: log in once with\n  {profiles.create(host)}")
-    else:
-        show([profiles.check(host) for host in selected])
+        return
+    with ThreadPoolExecutor(max_workers=len(selected) + 1) as pool:
+        campus_future = pool.submit(runs.campus_states)
+        host_futures = [pool.submit(profiles.check, host, campus={}) for host in selected]
+        campus = campus_future.result()
+        rows = [{**future.result(), "campus": dict(campus)} for future in host_futures]
+    show(rows)
 
 
 def cmd_models(args: argparse.Namespace) -> None:
@@ -131,7 +136,19 @@ def cmd_collect(args: argparse.Namespace) -> None:
     from skill_lab import collect
 
     targets = args.run or [run["id"] for run in rounds.runs_of(args.round)]
-    show([collect.collect_run(args.round, run, visuals=not args.no_visuals) for run in targets])
+    if len(targets) > 1 and len(set(targets)) == len(targets):
+        with ThreadPoolExecutor(max_workers=min(len(targets), 4)) as pool:
+            results = list(
+                pool.map(
+                    lambda run: collect.collect_run(args.round, run, visuals=not args.no_visuals),
+                    targets,
+                )
+            )
+    else:
+        results = [
+            collect.collect_run(args.round, run, visuals=not args.no_visuals) for run in targets
+        ]
+    show(results)
 
 
 def cmd_judge(args: argparse.Namespace) -> None:

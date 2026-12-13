@@ -194,3 +194,35 @@ def test_note_image_must_match_its_measured_prepared_frame(prepared: Prepared) -
     prepared.write_notes()
     with pytest.raises(CampusError, match="prepared recording capture"):
         build(prepared.root, publish=False)
+
+
+def test_verify_thumbnails_in_memory_observes_main_thread_and_skips_tempdirs(
+    prepared: Prepared, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+    import threading
+
+    from tum_mcp.course.lecture.data import read_lectures
+    from tum_mcp.course.lecture.thumbnails import verify_thumbnails
+
+    content = read_lectures(prepared.root)
+    assert content is not None
+    lecture = content.lectures[0]
+    assert len(lecture.images) >= 2
+
+    main_id = threading.get_ident()
+    observed: list[tuple[int, Path]] = []
+
+    def observer(path: Path, body: bytes | None) -> None:
+        observed.append((threading.get_ident(), path))
+
+    def forbid_tempdir(*args: object, **kwargs: object):
+        pytest.fail("verify_thumbnails must not create a TemporaryDirectory")
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", forbid_tempdir)
+    receipt = prepared.receipt()
+    verify_thumbnails(prepared.root, lecture, receipt=receipt, read_observer=observer)
+    assert observed and all(tid == main_id for tid, _ in observed)
+    # frames.json plus each unique original frame observed once (not receipt.json since passed).
+    names = [p.name for _, p in observed]
+    assert "frames.json" in names and "receipt.json" not in names

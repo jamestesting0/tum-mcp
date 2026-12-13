@@ -65,10 +65,15 @@ function explain(listing, stops, onStep) {
   // The gutter keeps a gap as tall as the card, so its numbers stay level with their lines.
   const gap = node('span', 'code-gutter-gap');
   const fit = () => {
+    if (!card.isConnected) return;
     const style = getComputedStyle(card);
     gap.style.height = `${card.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom)}px`;
   };
-  new ResizeObserver(fit).observe(card);
+  const fitObserver = new ResizeObserver(() => {
+    if (!listing.isConnected) { fitObserver.disconnect(); return; }
+    fit();
+  });
+  fitObserver.observe(card);
   let open = -1;
   function choose(index) {
     const before = stops[open];
@@ -152,8 +157,9 @@ export function renderFiles(block, ide = null) {
   }
   const root = node('div', 'project'); root.dataset.workspace = block.key;
   root.setAttribute('role', 'region'); root.setAttribute('aria-label', `Code workspace: ${block.description}`);
-  const start = block.open || block.files.find(file => file.editable)?.path || block.files[0].path;
-  let open = [start], active = start, marked = new Set(), chooseNote = null;
+  const defaultStart = block.open || block.files.find(file => file.editable)?.path || block.files[0].path;
+  const start = ide?.initialFile && files.has(ide.initialFile) ? ide.initialFile : defaultStart;
+  let open = start === defaultStart ? [defaultStart] : [defaultStart, start], active = start, marked = new Set(), chooseNote = null;
   const solved = new Set();
 
   // Folders first, then files, alphabetically; a single top folder chain stays open.
@@ -234,7 +240,13 @@ export function renderFiles(block, ide = null) {
     treeToggle.setAttribute('aria-label', open ? 'Hide files' : 'Show files'); treeToggle.title = open ? 'Hide files' : 'Show files';
   }
   const syncNarrow = () => setTree(!narrow.matches);
-  if (!ide) narrow.addEventListener('change', () => { if (root.isConnected) syncNarrow(); });
+  if (!ide) {
+    const onNarrow = () => {
+      if (!root.isConnected) { narrow.removeEventListener('change', onNarrow); return; }
+      syncNarrow();
+    };
+    narrow.addEventListener('change', onNarrow);
+  }
 
   function paintTabs() {
     tabs.replaceChildren();

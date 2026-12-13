@@ -32,9 +32,8 @@ browser_only = pytest.mark.skipif(
 
 
 @pytest.fixture
-def demo(tmp_path: Path) -> Path:
-    project = tmp_path / "demo"
-    assert CliRunner().invoke(app, ["study", "demo", str(project)]).exit_code == 0
+def demo(demo_project: Path) -> Path:
+    project = demo_project
     (project / "audio").mkdir()
     (project / "audio/voice.json").write_text(
         json.dumps(
@@ -473,6 +472,35 @@ def test_publish_refuses_a_track_off_the_loudness_target(
         audio_project.publish(demo, "01_structures", review)
     assert not (demo / "audio/manifest.json").exists()
     assert not (demo / "audio/tracks/01_structures.m4a").exists()
+
+
+def test_sources_and_publish_avoid_redundant_document_reloads(
+    demo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.app import build
+    from tum_mcp.course.media import video_runtime
+
+    study_reads = 0
+    original_read_content = build.read_content
+
+    def counting_read_content(root: Path):
+        nonlocal study_reads
+        study_reads += 1
+        return original_read_content(root)
+
+    monkeypatch.setattr(build, "read_content", counting_read_content)
+    found = audio_project.sources(demo)
+    assert len(found["study"]) >= 1
+    assert study_reads == 1
+
+    script(demo)
+    synthesize(demo)
+    review = demo / "audio/.build/review.md"
+    review.write_text("Checked.\n", encoding="utf-8")
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=1.0))
+    study_reads = 0
+    audio_project.publish(demo, "01_structures", review)
+    assert study_reads == 1
 
 
 @pytest.fixture

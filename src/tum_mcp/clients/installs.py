@@ -84,15 +84,24 @@ def load_receipt(client: str, host: ClientHost, home: Path) -> Installation | No
         ) from None
 
 
-def read_owned_file(path: Path, home: Path) -> bytes | None:
+def read_owned_file(
+    path: Path, home: Path, *, checked_dirs: set[Path] | None = None
+) -> bytes | None:
     relative = path.relative_to(home)
+    parts = relative.parts
     current = home
-    for part in relative.parts:
+    for part in parts[:-1]:
         current /= part
+        if checked_dirs is not None and current in checked_dirs:
+            continue
         if current.is_symlink() or current.is_junction():
             raise CampusError(
                 Code.WORKSPACE_CONFLICT, "A symbolic link in client paths was preserved."
             )
+        if checked_dirs is not None:
+            checked_dirs.add(current)
+    if parts and (path.is_symlink() or path.is_junction()):
+        raise CampusError(Code.WORKSPACE_CONFLICT, "A symbolic link in client paths was preserved.")
     if path.exists() and not path.is_file():
         raise CampusError(Code.WORKSPACE_CONFLICT, "A client file path is occupied by a directory.")
     return path.read_bytes() if path.is_file() else None
@@ -110,9 +119,10 @@ def managed_writes(
 ) -> tuple[Write, ...]:
     old = previous.files if previous else {}
     writes: list[Write] = []
+    checked_dirs: set[Path] = set()
     for name in sorted(set(old) | set(desired)):
         target = home / name
-        before = read_owned_file(target, home)
+        before = read_owned_file(target, home, checked_dirs=checked_dirs)
         after = desired.get(name)
         if before == after:
             continue

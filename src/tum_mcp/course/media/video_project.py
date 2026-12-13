@@ -160,13 +160,22 @@ def stored_storyboard(
     root: Path, stem: str
 ) -> tuple[Storyboard | ExerciseStoryboard | PatternStoryboard, bytes]:
     path = videos(root, f"storyboards/{stem}.json")
-    record = _read(path, StoryboardFile, limit=2 * 1024**2)
-    if record is None:
+    if not path.exists():
         raise CampusError(Code.ACTION_REQUIRED, f"Write videos/storyboards/{stem}.json first.")
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 2 * 1024**2:
+        raise CampusError(Code.WORKSPACE_CONFLICT, f"{path.name} needs local review.")
+    data = path.read_bytes()
+    try:
+        record = StoryboardFile.model_validate_json(data)
+    except ValidationError as error:
+        where = ", ".join(".".join(map(str, e["loc"])) for e in error.errors()[:5])
+        raise CampusError(
+            Code.INVALID_RESPONSE, f"Invalid {path.name} at: {where or 'document'}."
+        ) from None
     model = record.root
     if model.video != stem:
         raise CampusError(Code.WORKSPACE_CONFLICT, f"Storyboard video must be '{stem}'.")
-    return model, path.read_bytes()
+    return model, data
 
 
 def _planned(root: Path, stem: str) -> str:
@@ -321,12 +330,23 @@ def _earlier_lessons(root: Path, plan_: VideoPlan | None, stem: str) -> list:
     return earlier
 
 
-def check(root: Path, stem: str) -> StoryboardReport:
-    identity = _planned(root, stem)
+def _check_with_context(
+    root: Path, stem: str
+) -> tuple[
+    StoryboardReport,
+    Storyboard | ExerciseStoryboard | PatternStoryboard,
+    bytes,
+    VideoSources,
+    str,
+]:
+    plan_ = load_plan(root)
+    entry = next((item for item in plan_.videos if item.stem == stem), None) if plan_ else None
+    if entry is None:
+        raise CampusError(Code.ACTION_REQUIRED, f"'{stem}' is not a planned video; run plan.")
+    identity = source_key(entry)
     storyboard, story_bytes = stored_storyboard(root, stem)
     sources = read_sources(root)
     source = sources.get(identity)
-    plan_ = load_plan(root)
     if plan_ is not None and plan_.course_key != sources.course_key:
         raise CampusError(Code.SCOPE_DENIED, "Video plan belongs to another course.")
     match storyboard:
@@ -381,7 +401,11 @@ def check(root: Path, stem: str) -> StoryboardReport:
             path = work(root, stem, "transcript.txt")
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             private_write(path, transcript(storyboard).encode())
-    return report
+    return report, storyboard, story_bytes, sources, identity
+
+
+def check(root: Path, stem: str) -> StoryboardReport:
+    return _check_with_context(root, stem)[0]
 
 
 def _made_before(root: Path, stem: str, story_bytes: bytes) -> bool:
@@ -400,9 +424,7 @@ def _made_before(root: Path, stem: str, story_bytes: bytes) -> bool:
     return timing is not None and timing.policy == 1 and timing.storyboard_sha256 == digest
 
 
-def unit_locators(root: Path, unit_key: str) -> dict:
-    content, _ = _content(root)
-    unit = _unit(content, unit_key)
+def _unit_locators(unit: Unit) -> dict:
     items: list[dict] = [{"kind": "summary", "ref": "summary", "preview": unit.summary[:120]}]
     for index, block in enumerate(unit.blocks):
         items.append(
@@ -434,6 +456,11 @@ def unit_locators(root: Path, unit_key: str) -> dict:
         "locators": items,
         "formulas": formulas,
     }
+
+
+def unit_locators(root: Path, unit_key: str) -> dict:
+    content, _ = _content(root)
+    return _unit_locators(_unit(content, unit_key))
 
 
 def exercise_locators(root: Path, key: str) -> dict:
@@ -488,14 +515,13 @@ def pattern_locators(root: Path, key: str) -> dict:
 def _ready_storyboard(
     root: Path,
     stem: str,
-) -> tuple[Storyboard | ExerciseStoryboard, bytes, VideoSources]:
-    report = check(root, stem)
+) -> tuple[Storyboard | ExerciseStoryboard | PatternStoryboard, bytes, VideoSources]:
+    report, storyboard, data, sources, _ = _check_with_context(root, stem)
     if report.errors:
         raise CampusError(
             Code.INVALID_RESPONSE, "Fix the storyboard first: " + "; ".join(report.errors[:5])
         )
-    storyboard, data = stored_storyboard(root, stem)
-    return storyboard, data, read_sources(root)
+    return storyboard, data, sources
 
 
 def narration(root: Path, stem: str, profile: str) -> list[dict]:
@@ -574,13 +600,12 @@ def timing(
             if not result.get("ok"):
                 raise CampusError(Code.INVALID_RESPONSE, f"Measuring audio failed: {result}")
             measured = result["durations"]
+            beats_by_key = {beat.key: beat for beat in storyboard.beats()}
             problems = []
             for key, path in files.items():
                 seconds = float(measured[str(path)])
                 beat, index = key.split("/")
-                text = next(b for b in storyboard.beats() if b.key == beat).narration[
-                    int(index) - 1
-                ]
+                text = beats_by_key[beat].narration[int(index) - 1]
                 rate = len(text.split()) / seconds if seconds > 0 else float("inf")
                 low, high = WORDS_PER_SECOND_RANGE
                 if seconds <= 0.2 or (len(text.split()) >= 4 and not low <= rate <= high):
@@ -655,13 +680,23 @@ def timing_digest(timing: Timing) -> str:
     return sha256(timing.model_dump_json(exclude=exclude).encode())
 
 
-def load_timing(root: Path, stem: str, storyboard_bytes: bytes) -> Timing:
+def load_timing(
+    root: Path,
+    stem: str,
+    storyboard_bytes: bytes,
+    *,
+    storyboard: Storyboard | ExerciseStoryboard | PatternStoryboard | None = None,
+) -> Timing:
     value = _read(work(root, stem, "timing.json"), Timing)
     if value is None:
         raise CampusError(Code.ACTION_REQUIRED, "Run timing for this video first.")
     if value.storyboard_sha256 != sha256(storyboard_bytes):
         raise CampusError(Code.STALE_RESULT, "The storyboard changed; run timing again.")
-    rules = StoryboardFile.model_validate_json(storyboard_bytes).root.rules
+    rules = (
+        storyboard.rules
+        if storyboard is not None
+        else StoryboardFile.model_validate_json(storyboard_bytes).root.rules
+    )
     if value.policy != PACE[rules].policy:
         raise CampusError(
             Code.STALE_RESULT,
@@ -738,7 +773,7 @@ def render(
             + (f" ({'; '.join(runtime.commands)})" if runtime.commands else ""),
         )
     storyboard, story_bytes, sources = _ready_storyboard(root, stem)
-    timings = load_timing(root, stem, story_bytes)
+    timings = load_timing(root, stem, story_bytes, storyboard=storyboard)
     scene_path = videos(root, f"scenes/{stem}/chapters.py")
     if not scene_path.is_file() or scene_path.stat().st_size > 512 * 1024:
         raise CampusError(Code.ACTION_REQUIRED, f"Write videos/scenes/{stem}/chapters.py first.")
@@ -811,10 +846,19 @@ def render(
         )
 
 
+def _link_or_copy(source: Path, target: Path) -> None:
+    if target.exists() or target.is_symlink():
+        target.unlink()
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copyfile(source, target)
+
+
 def _render_run(
     root: Path,
     stem: str,
-    storyboard: Storyboard | ExerciseStoryboard,
+    storyboard: Storyboard | ExerciseStoryboard | PatternStoryboard,
     timings: Timing,
     source: str,
     report: LintReport,
@@ -866,7 +910,7 @@ def _render_run(
         target.parent.mkdir(exist_ok=True)
         if record.is_file() and video.is_file():
             cached = json.loads(record.read_text(encoding="utf-8"))
-            shutil.copyfile(video, target)
+            _link_or_copy(video, target)
             return {**cached, "cached": True}
         result = call_worker(
             {
@@ -882,7 +926,7 @@ def _render_run(
         )
         if result.get("ok") and target.is_file():
             cache.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(target, video)
+            _link_or_copy(target, video)
             kept = {k: result[k] for k in ("chapter", "ok", "frames", "duration", "layout")}
             kept["trace"] = result.get("trace", [])
             private_write(record, json.dumps(kept).encode())
@@ -1039,7 +1083,7 @@ def _display(root: Path, path: Path) -> str:
 def _stage_run(
     root: Path,
     folder: Path,
-    storyboard: Storyboard | ExerciseStoryboard,
+    storyboard: Storyboard | ExerciseStoryboard | PatternStoryboard,
     story_bytes: bytes,
     timings: Timing,
     style_bytes: bytes,
@@ -1077,7 +1121,7 @@ def _save_pending(folder: Path, value: dict) -> None:
 
 def _sheets(
     folder: Path,
-    storyboard: Storyboard | ExerciseStoryboard,
+    storyboard: Storyboard | ExerciseStoryboard | PatternStoryboard,
     timings: Timing,
     bounds: list[ChapterBound],
     executable: Path,
@@ -1085,7 +1129,8 @@ def _sheets(
 ) -> list[Path]:
     from tum_mcp.course.media.video_runtime import call_worker
 
-    output = []
+    specs: list[dict] = []
+    sheet_paths: list[Path] = []
     (folder / "sheets").mkdir(exist_ok=True)
     for chapter, bound in zip(storyboard.chapters, bounds, strict=True):
         beats = [beat for beat in timings.beats if beat.chapter == chapter.key]
@@ -1111,20 +1156,28 @@ def _sheets(
         for page, start in enumerate(range(0, len(samples), 12), 1):
             group = samples[start : start + 12]
             sheet = folder / "sheets" / f"{chapter.key}-{page:02d}.png"
-            result = call_worker(
+            specs.append(
                 {
-                    "action": "frames",
-                    "file": str(folder / "track.mp4"),
                     "times": [moment for moment, _ in group],
                     "labels": [label for _, label in group],
                     "output": str(sheet),
-                },
-                executable=executable,
-                timeout=600,
+                }
             )
-            if result.get("ok") and sheet.is_file():
-                output.append(sheet)
-    return output
+            sheet_paths.append(sheet)
+    if not specs:
+        return []
+    result = call_worker(
+        {
+            "action": "frames_batch",
+            "file": str(folder / "track.mp4"),
+            "sheets": specs,
+        },
+        executable=executable,
+        timeout=600,
+    )
+    if not result.get("ok"):
+        return []
+    return [sheet for sheet in sheet_paths if sheet.is_file()]
 
 
 def _check_run(
@@ -1207,7 +1260,7 @@ def pause_packet(root: Path, stem: str, run: str) -> dict:
     reviewer to check that every operation a working beat names is on screen. The other beats
     are there for the first-time viewer, who lost track at terms an overview or a definition
     used before they were taught."""
-    from tum_mcp.course.media.video_runtime import call_worker
+    from tum_mcp.course.media import video_runtime
     from tum_mcp.course.media.video_trace import FOCUS
 
     folder = _run_folder(root, stem, run)
@@ -1223,37 +1276,40 @@ def pause_packet(root: Path, stem: str, run: str) -> dict:
         shutil.rmtree(packet)
     packet.mkdir()
     lines = ["# Pause packet", "", PAUSE_BRIEF, ""]
-    sheets = 0
+    specs: list[dict] = []
     working_sentences: list[str] = []
     for beat in timing.beats:
         if not beat.cues:
             continue
         cues = beat.cues[:24]
-        result = call_worker(
+        specs.append(
             {
-                "action": "frames",
-                "file": str(track),
                 "times": [max(cue.start, cue.end - 0.1) for cue in cues],
                 "labels": [f"{beat.key} S{number}" for number in range(1, len(cues) + 1)],
                 "output": str(packet / f"{beat.key}.png"),
-            },
-            timeout=600,
+            }
         )
-        if not result.get("ok"):
-            raise CampusError(
-                Code.INVALID_RESPONSE, f"Frame extraction failed: {result.get('error')}"
-            )
-        sheets += 1
         working = kinds.get(beat.key) in FOCUS
         if working:
             working_sentences += [f"{beat.key} S{n}" for n in range(1, len(cues) + 1)]
         lines += [f"## {beat.key} ({beat.key}.png{', working' if working else ''})", ""]
         lines += [f"- S{number}: {cue.text}" for number, cue in enumerate(cues, 1)]
         lines.append("")
+    if specs:
+        executable = video_runtime.verified_executable()
+        result = video_runtime.call_worker(
+            {"action": "frames_batch", "file": str(track), "sheets": specs},
+            executable=executable,
+            timeout=600,
+        )
+        if not result.get("ok"):
+            raise CampusError(
+                Code.INVALID_RESPONSE, f"Frame extraction failed: {result.get('error')}"
+            )
     (packet / "items.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return {
         "packet": _display(root, packet),
-        "sheets": sheets,
+        "sheets": len(specs),
         "working_sentences": working_sentences,
         "brief": PAUSE_BRIEF,
     }
@@ -1341,8 +1397,8 @@ def fresh_review(
 
 
 def _current_inputs(root: Path, stem: str) -> dict[str, str]:
-    _, story_bytes = stored_storyboard(root, stem)
-    timings = load_timing(root, stem, story_bytes)
+    storyboard, story_bytes = stored_storyboard(root, stem)
+    timings = load_timing(root, stem, story_bytes, storyboard=storyboard)
     scene = videos(root, f"scenes/{stem}/chapters.py").read_bytes()
     return {
         "storyboard": sha256(story_bytes),
@@ -1469,9 +1525,13 @@ def publish(
             target = videos(root, relative)
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             staged = target.with_name(f".write-{secrets.token_hex(4)}")
-            shutil.copyfile(source, staged)
-            staged.chmod(0o600)
-            os.replace(staged, target)
+            try:
+                shutil.copyfile(source, staged)
+                staged.chmod(0o600)
+                os.replace(staged, target)
+            except BaseException:
+                staged.unlink(missing_ok=True)
+                raise
             files[name] = FileReceipt(
                 path=relative, sha256=_hash_file(target), size=target.stat().st_size
             )
@@ -1680,6 +1740,7 @@ def inspect(root: Path, *, stem: str | None = None, verify: bool = False) -> dic
             *((k, v) for k, v in parts.items() if k.partition("#")[0] == identity),
         ]
     }
+    current_style: str | None = None
     for identity, source in listed.items():
         entry = entries.get(identity)
         receipt = by_source.get(identity)
@@ -1701,7 +1762,12 @@ def inspect(root: Path, *, stem: str | None = None, verify: bool = False) -> dic
         if entry and entry.decision == "text-first":
             row["reason"] = entry.reason
         if name:
-            row.update(_video_state(root, name, source, receipts.get(name), verify))
+            published = receipts.get(name)
+            if published is not None and current_style is None:
+                current_style = sha256(staged_bytes(load_style(root)))
+            row.update(
+                _video_state(root, name, source, published, verify, current_style=current_style)
+            )
         (exercise_rows if source.exercise else rows).append(row)
     known = set(listed)
     orphans = sorted(
@@ -1743,6 +1809,8 @@ def _video_state(
     source: VideoSource,
     receipt: Receipt | ExerciseReceipt | PatternReceipt | None,
     verify: bool,
+    *,
+    current_style: str | None = None,
 ) -> dict:
     state: dict = {}
     path = videos(root, f"storyboards/{stem}.json")
@@ -1782,22 +1850,21 @@ def _video_state(
     else:
         state["timing"] = "missing"
     runs = work(root, stem, "runs")
-    state["runs"] = (
-        sorted(
-            (
+    run_rows: list[dict] = []
+    if runs.is_dir():
+        for folder in runs.iterdir():
+            if not folder.is_dir():
+                continue
+            pending = _pending(folder) or {}
+            run_rows.append(
                 {
                     "run": folder.name,
-                    "stage": (_pending(folder) or {}).get("stage", "unknown"),
-                    "quality": (_pending(folder) or {}).get("inputs", {}).get("quality"),
+                    "stage": pending.get("stage", "unknown"),
+                    "quality": (pending.get("inputs") or {}).get("quality"),
                 }
-                for folder in runs.iterdir()
-                if folder.is_dir()
-            ),
-            key=lambda item: item["run"],
-        )
-        if runs.is_dir()
-        else []
-    )
+            )
+        run_rows.sort(key=lambda item: item["run"])
+    state["runs"] = run_rows
     if receipt is None:
         state["published"] = "none"
         return state
@@ -1834,7 +1901,9 @@ def _video_state(
         state["published"] = "teaching_changed"
     elif source.stale or provenance_changed:
         state["published"] = "source_changed"
-    elif receipt.inputs["style"] != sha256(staged_bytes(load_style(root))):
+    elif receipt.inputs["style"] != (
+        current_style if current_style is not None else sha256(staged_bytes(load_style(root)))
+    ):
         state["published"] = "style_changed"
     elif receipt.made_for_revision != source.revision:
         state["published"] = "revision_changed_acknowledge_or_render"
@@ -1933,6 +2002,7 @@ def _write_documents(root: Path) -> None:
     coverage = ["# Coverage", ""]
     entries = {source_key(item): item for item in plan_.videos} if plan_ else {}
     by_source = {source_key(r): r for r in receipts.values()}
+    current_style: str | None = None
     for identity, source in inventory.items.items():
         entry = entries.get(identity)
         receipt = by_source.get(identity)
@@ -1944,7 +2014,11 @@ def _write_documents(root: Path) -> None:
         elif receipt is None:
             coverage.append(f"- {title}: planned as `{entry.stem}`, not yet published")
         else:
-            state = _video_state(root, receipt.stem, source, receipt, False)
+            if current_style is None:
+                current_style = sha256(staged_bytes(load_style(root)))
+            state = _video_state(
+                root, receipt.stem, source, receipt, False, current_style=current_style
+            )
             match receipt:
                 case Receipt():
                     covered = f"objectives in video: {', '.join(receipt.objectives)}"

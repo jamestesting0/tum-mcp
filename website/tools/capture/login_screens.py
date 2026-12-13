@@ -17,6 +17,7 @@ import subprocess
 import sys
 import termios
 import time
+from collections.abc import Callable
 
 import pyte
 
@@ -62,19 +63,28 @@ _ = fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", LINES, COLUMNS
 screens: dict[str, list[list[list[object]]]] = {}
 
 
-def read_for(seconds: float) -> None:
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        ready, _, _ = select.select([terminal], [], [], 0.05)
-        if not ready:
-            continue
-        try:
-            data = os.read(terminal, 65536)
-        except OSError:
+def read_until(predicate: Callable[[str], bool], timeout: float, settle: float = 0.25) -> None:
+    deadline = time.monotonic() + timeout
+    matched_at: float | None = None
+    while True:
+        now = time.monotonic()
+        target = min(deadline, matched_at + settle) if matched_at is not None else deadline
+        remaining = target - now
+        if remaining <= 0:
             return
-        if not data:
-            return
-        stream.feed(data)
+        ready, _, _ = select.select([terminal], [], [], min(0.05, remaining))
+        if ready:
+            try:
+                data = os.read(terminal, 65536)
+            except OSError:
+                return
+            if not data:
+                return
+            stream.feed(data)
+            if matched_at is not None:
+                matched_at = time.monotonic()
+        if matched_at is None and predicate("\n".join(screen.display)):
+            matched_at = time.monotonic()
 
 
 def record(name: str) -> None:
@@ -84,18 +94,41 @@ def record(name: str) -> None:
     ]
 
 
-def press(keys: str, seconds: float = 0.6) -> None:
+def press_until(
+    keys: str,
+    predicate: Callable[[str], bool],
+    timeout: float,
+    settle: float = 0.25,
+) -> None:
     _ = os.write(terminal, keys.encode())
-    read_for(seconds)
+    read_until(predicate, timeout=timeout, settle=settle)
 
 
-read_for(15)
-record("services")
-press(" ")
-record("services-selected")
-press("\r", 4)
-record("browser")
-press(ESCAPE, 3)
-record("cancelled")
+def has_browser_picker(text: str) -> bool:
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if "Choose browser" in line:
+            return any(" > " in row for row in lines[index + 1 :])
+    return False
+
+
+try:
+    read_until(
+        lambda text: "Choose services to sign in to" in text and "TUM-Live" in text,
+        timeout=25.0,
+    )
+    record("services")
+    press_until(" ", lambda text: "● " in text, timeout=5.0, settle=0.2)
+    record("services-selected")
+    press_until("\r", has_browser_picker, timeout=15.0)
+    record("browser")
+    press_until(ESCAPE, lambda text: "No browser was opened" in text, timeout=10.0)
+    record("cancelled")
+finally:
+    os.close(terminal)
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
 with open(OUT, "w", encoding="utf-8") as handle:
     json.dump(screens, handle)

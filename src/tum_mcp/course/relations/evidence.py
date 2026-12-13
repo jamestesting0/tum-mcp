@@ -1,10 +1,13 @@
 """Budgeted, request-local checks that an item's cited sources and lecture evidence are current."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
 from tum_mcp.course.content.study import SourceVersion
+from tum_mcp.course.lecture.content import Lecture
 from tum_mcp.course.lecture.data import stale_lectures
+from tum_mcp.course.lecture.evidence import Evidence
 from tum_mcp.course.project.store import confined
 from tum_mcp.course.relations.store import CourseInputs, Observation
 from tum_mcp.errors import CampusError, Code
@@ -34,6 +37,38 @@ class EvidenceChecks:
     lectures: dict[str, Validity] = field(default_factory=dict)
     payloads: set[str] = field(default_factory=set)
     exhausted: bool = False
+    _lectures_by_key: dict[str, Lecture] = field(default_factory=dict, init=False, repr=False)
+    _evidence_index: dict[str, tuple[int, Evidence]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _lecture_evidence_keys: dict[str, frozenset[str]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+
+    def __post_init__(self) -> None:
+        if content := self.inputs.lectures:
+            self._lectures_by_key = {item.key: item for item in content.lectures}
+            self._evidence_index = {
+                item.key: (idx, item) for idx, item in enumerate(content.evidence)
+            }
+            self._lecture_evidence_keys = {
+                item.key: frozenset(e for section in item.entries for e in section.evidence)
+                for item in content.lectures
+            }
+
+    def timed_records(self, keys: Iterable[str]) -> list[Evidence]:
+        """Look up timed evidence records by key in the lecture workspace's original order."""
+        found: list[tuple[int, Evidence]] = []
+        seen: set[str] = set()
+        for key in keys:
+            if key in seen:
+                continue
+            seen.add(key)
+            if (entry := self._evidence_index.get(key)) is not None:
+                found.append(entry)
+        if len(found) > 1:
+            found.sort(key=lambda pair: pair[0])
+        return [record for _, record in found]
 
     def source(self, version: SourceVersion) -> Validity:
         identity = (version.key, version.sha256)
@@ -72,9 +107,7 @@ class EvidenceChecks:
         if key in self.lectures:
             return self.lectures[key]
         content = self.inputs.lectures
-        lecture = (
-            next((item for item in content.lectures if item.key == key), None) if content else None
-        )
+        lecture = self._lectures_by_key.get(key) if content else None
         if content is None or lecture is None:
             return Validity("unknown", "lecture is missing")
         new_sources = {s.key for s in lecture.sources} - self.payloads
@@ -122,13 +155,14 @@ class EvidenceChecks:
         content = self.inputs.lectures
         if content is None:
             return Validity("unknown", "lecture workspace is missing")
-        lecture = next((item for item in content.lectures if item.key == lecture_key), None)
-        evidence = next((item for item in content.evidence if item.key == evidence_key), None)
+        lecture = self._lectures_by_key.get(lecture_key)
+        indexed = self._evidence_index.get(evidence_key)
+        evidence = indexed[1] if indexed is not None else None
         if lecture is None or evidence is None:
             return Validity("unknown", "timed evidence reference is missing")
         if evidence.interval is None or not evidence.reviewed or evidence.uncertainty:
             return Validity("stale", "timed evidence is unreviewed or uncertain")
-        if not any(evidence.key in section.evidence for section in lecture.entries):
+        if evidence.key not in self._lecture_evidence_keys[lecture.key]:
             return Validity("stale", "timed evidence belongs to a different lecture")
         if any(
             span.start_s < evidence.interval.end_s and evidence.interval.start_s < span.end_s
@@ -138,15 +172,10 @@ class EvidenceChecks:
         return self.lecture(lecture.key)
 
     def selection(self, key: str, keys: tuple[str, ...] | None = None) -> tuple[Validity, ...]:
-        content = self.inputs.lectures
-        lecture = (
-            next((item for item in content.lectures if item.key == key), None) if content else None
-        )
+        lecture = self._lectures_by_key.get(key)
         if lecture is None:
             return (Validity("unknown", "lecture is missing"),)
-        selected = (
-            keys if keys is not None else tuple({e for s in lecture.entries for e in s.evidence})
-        )
+        selected = keys if keys is not None else tuple(self._lecture_evidence_keys[key])
         if not selected:
             return (Validity("unknown", "no timed evidence for this lecture item"),)
         return tuple(self.timed(key, e) for e in sorted(selected))

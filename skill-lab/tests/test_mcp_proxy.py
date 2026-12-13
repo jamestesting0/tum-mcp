@@ -79,3 +79,15 @@ def test_destructive_tools_seen_in_a_list_are_refused_afterwards():
     assert json.loads(proxy.from_server(json.dumps(listed)))["result"]["tools"] == []
     assert proxy.from_client(request(2, "tools/call", "wipe")) is None
     assert json.loads(out.getvalue())["result"]["isError"] is True
+
+
+def test_from_server_skips_json_parsing_when_no_tools_list_is_pending(monkeypatch):
+    out = io.StringIO()
+    proxy = mcp_proxy.Proxy({"tum_logout"}, out)
+    payload = '{"jsonrpc":"2.0","id":99,"result":{"huge":"payload"}}'
+
+    def fail_loads(_text):
+        raise AssertionError("json.loads should not be called when list_ids is empty")
+
+    monkeypatch.setattr(mcp_proxy.json, "loads", fail_loads)
+    assert proxy.from_server(payload) == payload

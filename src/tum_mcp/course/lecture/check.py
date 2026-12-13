@@ -6,6 +6,8 @@ from pathlib import Path
 from pydantic import JsonValue
 
 from tum_mcp.course.lecture.content import LectureContent
+from tum_mcp.course.project.models import StudyState
+from tum_mcp.course.project.store import load_state
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.lecture_processing.intervals import merge_intervals
 from tum_mcp.lecture_processing.receipts import PASSAGES, evidence_bytes, usable_receipt
@@ -47,14 +49,17 @@ def check_highlights(
     reports: list[JsonValue] = []
     evidence = {item.key: item for item in content.evidence}
     errors = 0
+    state: StudyState | None = None
     for lecture in lectures:
         if lecture.recording.synthetic:
             reports.append({"key": lecture.key, "transcript": "synthetic"})
             continue
         try:
-            receipt = usable_receipt(root, lecture.recording.key)
+            if state is None:
+                state = load_state(root)
+            receipt = usable_receipt(root, lecture.recording.key, state=state)
             passages = PASSAGES.validate_json(
-                evidence_bytes(root, lecture.recording.key, "transcript.json")
+                evidence_bytes(root, lecture.recording.key, "transcript.json", receipt=receipt)
             )
         except CampusError:
             reports.append({"key": lecture.key, "transcript": "unavailable"})

@@ -14,6 +14,7 @@ from tum_mcp.credentials import Vault
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.git_ops import repository_url, run_git
 from tum_mcp.moodle.config import private_write
+from tum_mcp.moodle.platforms import is_link
 from tum_mcp.parsing import decode
 from tum_mcp.settings import Frozen, PositiveId, preferences
 
@@ -127,7 +128,7 @@ def workflow_status(path: Path) -> WorkspaceReceipt:
     if receipt.workspace.resolve() != path.resolve():
         raise CampusError(Code.WORKSPACE_CONFLICT, "Workflow receipt belongs to another directory.")
     git_directory = path / ".git"
-    if not git_directory.is_dir() or git_directory.is_symlink() or marker.is_symlink():
+    if not git_directory.is_dir() or is_link(git_directory) or is_link(marker):
         raise CampusError(
             Code.WORKSPACE_CONFLICT, "Workspace Git metadata or receipt is not local."
         )
@@ -141,7 +142,7 @@ def fingerprint(path: Path) -> str:
     names = run_git(path, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
     for name in sorted(set(names.split("\0")) - {"", ".tum-mcp-workspace.json"}):
         source = path / name
-        if source.is_symlink() or not source.resolve().is_relative_to(path.resolve()):
+        if is_link(source) or not source.resolve().is_relative_to(path.resolve()):
             raise CampusError(
                 Code.SCOPE_DENIED, "A tracked path is a symlink or escapes the workspace."
             )

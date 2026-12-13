@@ -1,6 +1,5 @@
 """Read Exam content, derive every statistic in code, and project it for the app."""
 
-import json
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -40,10 +39,10 @@ from tum_mcp.course.content.exam import (
 )
 from tum_mcp.course.content.exercises import ExerciseContent
 from tum_mcp.course.content.latex import inline_math
-from tum_mcp.course.content.store import locate, read_json
+from tum_mcp.course.content.store import file_digest, locate, read_document
 from tum_mcp.course.content.study import SourceVersion, StudyContent, compile_formulas, has_visual
 from tum_mcp.course.project.models import StudyState
-from tum_mcp.course.project.store import confined, digest
+from tum_mcp.course.project.store import confined
 from tum_mcp.errors import CampusError, Code
 
 # Ordering weights (sitting occurrence, points share, recent occurrence); missing parts
@@ -64,13 +63,12 @@ TARGETS = {
 
 
 def read_exam(root: Path) -> ExamContent | None:
-    body = read_json(root, "exam")
-    if body is None:
+    document = read_document(root, "exam")
+    if document is None:
         return None
     try:
-        return ExamContent.model_validate_json(body)
+        return ExamContent.model_validate(document)
     except ValidationError as error:
-        document = json.loads(body)
         problems = [
             locate("exam", document, item["loc"]) + ": " + item["msg"].removeprefix("Value error, ")
             for item in error.errors(include_input=False)
@@ -80,18 +78,30 @@ def read_exam(root: Path) -> ExamContent | None:
         ) from None
 
 
-def stale_exam(root: Path, state: StudyState, content: ExamContent) -> tuple[str, ...]:
+def stale_exam(
+    root: Path,
+    state: StudyState,
+    content: ExamContent,
+    *,
+    digests: dict[Path, str] | None = None,
+) -> tuple[str, ...]:
     """Items whose cited sources changed; only these need review before the next build."""
-    return tuple(stale_exam_sources(root, state, content))
+    return tuple(stale_exam_sources(root, state, content, digests=digests))
 
 
 def stale_exam_sources(
-    root: Path, state: StudyState, content: ExamContent, owners: set[str] | None = None
+    root: Path,
+    state: StudyState,
+    content: ExamContent,
+    owners: set[str] | None = None,
+    *,
+    digests: dict[Path, str] | None = None,
 ) -> dict[str, tuple[str, ...]]:
     """Find changed source keys by Exam record, optionally limited to displayed records."""
     if state.course.key != content.course_key:
         raise CampusError(Code.SCOPE_DENIED, "Exam belongs to a different course.")
     resources = {item.resource.key: item for item in state.resources}
+    seen = {} if digests is None else digests
     current: dict[tuple[str, str], bool] = {}
 
     def fresh(key: str, sha256: str) -> bool:
@@ -105,7 +115,7 @@ def stale_exam_sources(
                 and stored.sha256 == sha256
                 and path is not None
                 and path.is_file()
-                and digest(path.read_bytes()) == sha256
+                and file_digest(path, seen) == sha256
             )
         return current[(key, sha256)]
 
@@ -253,40 +263,46 @@ def exam_statistics(content: ExamContent) -> dict[str, JsonValue]:
     ]
     marked = bool(classified) and all(question.points is not None for question in classified)
     total_points = sum(question.points or 0 for question in classified) if marked else 0
+    seen_sittings_by_pattern: dict[str, set[str]] = defaultdict(set)
+    seen_variants_by_pattern: dict[str, int] = defaultdict(int)
+    points_by_pattern: dict[str, float] = defaultdict(float)
+    for sitting, variant in variants:
+        variant_patterns: set[str] = set()
+        for question in variant.questions:
+            if question.status != "classified":
+                continue
+            variant_patterns.update(question.patterns)
+            if question.patterns:
+                points_by_pattern[question.patterns[0]] += question.points or 0
+        for pat in variant_patterns:
+            seen_sittings_by_pattern[pat].add(sitting.key)
+            seen_variants_by_pattern[pat] += 1
+    instances_by_pattern: dict[str, list[dict[str, JsonValue]]] = defaultdict(list)
+    for sitting in content.sittings:
+        considered = sitting.relevance in CONSIDERED
+        for variant in sitting.variants:
+            for question in variant.questions:
+                if not question.patterns:
+                    continue
+                entry: dict[str, JsonValue] = {
+                    "question": question.key,
+                    "sitting": sitting.key,
+                    "paper": variant.key,
+                    "label": sitting.label,
+                    "variant": variant.label,
+                    "number": question.number,
+                    "points": question.points,
+                    "considered": considered,
+                    "stored": bool(question.statement),
+                }
+                for pat in question.patterns:
+                    instances_by_pattern[pat].append(dict(entry))
     patterns: dict[str, dict[str, JsonValue]] = {}
     for pattern in content.patterns:
-        seen_sittings, seen_variants, points = set(), 0, 0.0
-        for sitting, variant in variants:
-            members = [
-                question
-                for question in variant.questions
-                if question.status == "classified" and pattern.key in question.patterns
-            ]
-            if members:
-                seen_sittings.add(sitting.key)
-                seen_variants += 1
-                points += sum(
-                    question.points or 0
-                    for question in members
-                    if question.patterns[0] == pattern.key
-                )
-        instances = [
-            {
-                "question": question.key,
-                "sitting": sitting.key,
-                "paper": variant.key,
-                "label": sitting.label,
-                "variant": variant.label,
-                "number": question.number,
-                "points": question.points,
-                "considered": sitting.relevance in CONSIDERED,
-                "stored": bool(question.statement),
-            }
-            for sitting in content.sittings
-            for variant in sitting.variants
-            for question in variant.questions
-            if pattern.key in question.patterns
-        ]
+        seen_sittings = seen_sittings_by_pattern.get(pattern.key, set())
+        seen_variants = seen_variants_by_pattern.get(pattern.key, 0)
+        points = points_by_pattern.get(pattern.key, 0.0)
+        instances = instances_by_pattern.get(pattern.key, [])
         held = [item.held for item in sittings if item.key in seen_sittings]
         components = {
             "sittings": len(seen_sittings) / len(sittings) if sittings else None,
@@ -518,30 +534,26 @@ def exam_item_flags(content: ExamContent | None) -> list[dict[str, JsonValue]]:
     if content is None:
         return []
     texts: dict[str, list[str]] = {}
-    for pattern in content.patterns:
-        texts[f"exam/pattern/{pattern.key}"] = plain_math(pattern.model_dump(mode="json"))
-    for _, _, question in content.past_questions().values():
-        if question.patterns:
-            texts.setdefault(f"exam/pattern/{question.patterns[0]}", []).extend(
-                plain_math(question.model_dump(mode="json"))
-            )
-    for mock in content.mocks:
-        for question in mock.questions:
-            key = f"exam/mock/{mock.key}/{question.key}"
-            texts[key] = plain_math(question.model_dump(mode="json"))
     worded: dict[str, list[str]] = {}
+    pattern_dumps: dict[str, dict] = {}
     for pattern in content.patterns:
-        worded[f"exam/pattern/{pattern.key}"] = math_words(pattern.model_dump(mode="json"))
+        dumped = pattern.model_dump(mode="json")
+        pattern_dumps[pattern.key] = dumped
+        key = f"exam/pattern/{pattern.key}"
+        texts[key] = plain_math(dumped)
+        worded[key] = math_words(dumped)
     for _, _, question in content.past_questions().values():
         if question.patterns:
-            worded.setdefault(f"exam/pattern/{question.patterns[0]}", []).extend(
-                math_words(question.model_dump(mode="json"))
-            )
+            dumped = question.model_dump(mode="json")
+            key = f"exam/pattern/{question.patterns[0]}"
+            texts.setdefault(key, []).extend(plain_math(dumped))
+            worded.setdefault(key, []).extend(math_words(dumped))
     for mock in content.mocks:
         for question in mock.questions:
-            worded[f"exam/mock/{mock.key}/{question.key}"] = math_words(
-                question.model_dump(mode="json")
-            )
+            dumped = question.model_dump(mode="json")
+            key = f"exam/mock/{mock.key}/{question.key}"
+            texts[key] = plain_math(dumped)
+            worded[key] = math_words(dumped)
     # A wholly verbal workflow is fine: only a step that computes needs its formula.
     bare: list[dict[str, JsonValue]] = []
     bare += [
@@ -554,8 +566,7 @@ def exam_item_flags(content: ExamContent | None) -> list[dict[str, JsonValue]]:
             "'multiply and sum' are not a formula.",
         }
         for pattern in content.patterns
-        if pattern.workflow
-        and (lines := _unformulated(pattern.model_dump(mode="json")["workflow"]))
+        if pattern.workflow and (lines := _unformulated(pattern_dumps[pattern.key]["workflow"]))
     ]
     bare += [
         {
@@ -616,19 +627,85 @@ _SITUATION = re.compile(
 )
 
 
+def _concept_targets(
+    content: ExamContent, *, dumps: dict[str, dict] | None = None
+) -> list[dict[str, JsonValue]]:
+    """Report targets for cheatsheet concepts only, dumping each concept once."""
+    targets: list[dict[str, JsonValue]] = []
+
+    def flag(item: str, measure: str, value: JsonValue, target: JsonValue) -> None:
+        targets.append({"item": item, "measure": measure, "value": value, "target": target})
+
+    for concept in content.concepts:
+        dumped = concept.model_dump(mode="json")
+        if dumps is not None:
+            dumps[concept.key] = dumped
+        # A one-line fact is complete as it is; a method needs its steps, as details or as the
+        # workflow of the pattern it names.
+        if concept.kind in {"procedure", "algorithm"} and not (
+            concept.details or concept.workflow_from
+        ):
+            flag(f"concept:{concept.key}", "procedure entry without steps", concept.kind, [])
+        if renamed := renamed_meanings(dumped):
+            flag(f"concept:{concept.key}", "meanings that only rename", renamed[:5], [])
+        # The formula's spoken reading is plain words by design.
+        formula = dumped.get("formula")
+        without_plain = (
+            {**dumped, "formula": {k: v for k, v in formula.items() if k != "plain"}}
+            if isinstance(formula, dict)
+            else dumped
+        )
+        if typed := plain_math(without_plain):
+            flag(f"concept:{concept.key}", "plain mathematics", typed[:5], [])
+        if concept.formula and "".join(concept.formula.latex.split()) in {
+            "".join(span.split()).rstrip(".,;") for span in inline_math(concept.line)
+        }:
+            flag(f"concept:{concept.key}", "line repeats the formula", concept.line[:120], [])
+        # Paragraphs and points, and the captions and descriptions under tables and drawings.
+        texts: list[str] = []
+        for block in concept.details:
+            texts += [*getattr(block, "paragraphs", ()), *getattr(block, "points", ())]
+            for name in ("caption", "description", "explanation"):
+                if isinstance(text := getattr(block, name, None), str):
+                    texts.append(text)
+        if dense := [
+            text[:80]
+            for text in texts
+            if len(text.split()) > PARAGRAPH_WORDS or _sentences(text) > PARAGRAPH_SENTENCES
+        ]:
+            flag(f"concept:{concept.key}", "dense paragraph", dense[:3], [])
+        if legends := [
+            text[:80] for text in (concept.line, *texts) if len(PROSE_LEGEND.findall(text)) >= 2
+        ]:
+            flag(f"concept:{concept.key}", "variable meanings written as prose", legends[:3], [])
+        if concept.formula and (slashes := slash_quotients(concept.formula.latex)):
+            flag(f"concept:{concept.key}", "displayed quotient with a slash", slashes[:5], [])
+        if generic := generic_meanings(dumped):
+            flag(f"concept:{concept.key}", "meanings that say only 'given'", generic[:5], [])
+        if len(concept.line) > TARGETS["concept_line"]:
+            flag(
+                f"concept:{concept.key}",
+                "line characters",
+                len(concept.line),
+                TARGETS["concept_line"],
+            )
+    return targets
+
+
 def sheet_flags(content: ExamContent | None) -> list[dict[str, JsonValue]]:
     """The cheatsheet's report targets as review prompts on the cheatsheet item."""
     if content is None:
         return []
+    dumps: dict[str, dict] = {}
+    targets = _concept_targets(content, dumps=dumps)
     return [
         {"item": target["item"], "flag": SHEET_FLAGS[measure], "detail": target["value"]}
-        for target in exam_report(content)["targets"]
-        if str(target["item"]).startswith("concept:")
-        and (measure := str(target["measure"])) in SHEET_FLAGS
+        for target in targets
+        if (measure := str(target["measure"])) in SHEET_FLAGS
     ] + [
         flag
         for concept in content.concepts
-        for flag in visual_state_flags(f"concept:{concept.key}", concept.model_dump(mode="json"))
+        for flag in visual_state_flags(f"concept:{concept.key}", dumps[concept.key])
     ]
 
 
@@ -679,6 +756,17 @@ def practice_flags(content: ExamContent | None) -> list[dict[str, JsonValue]]:
     def line_identity(text: str) -> str:
         return " ".join(text.lower().split()).rstrip(".;:!?")
 
+    considered_by_pattern: dict[str, list[PastQuestion]] = defaultdict(list)
+    for sitting in content.sittings:
+        if sitting.relevance not in CONSIDERED:
+            continue
+        for variant in sitting.variants:
+            for question in variant.questions:
+                if question.status != "classified":
+                    continue
+                for pat in question.patterns:
+                    considered_by_pattern[pat].append(question)
+    question_dumps: dict[str, dict] = {}
     flags: list[dict[str, JsonValue]] = []
     for mock in content.mocks:
         for question in mock.questions:
@@ -726,27 +814,21 @@ def practice_flags(content: ExamContent | None) -> list[dict[str, JsonValue]]:
                         "keep help hidden for the initial attempt.",
                     }
                 )
-        for sitting, _, question in content.past_questions().values():
-            if (
-                sitting.relevance in CONSIDERED
-                and question.status == "classified"
-                and pattern.key in question.patterns
-            ):
-                flags.extend(
-                    visual_state_flags(
-                        f"exam/pattern/{pattern.key}", question.model_dump(mode="json")
-                    )
+        for question in considered_by_pattern.get(pattern.key, ()):
+            dumped = question_dumps.get(question.key)
+            if dumped is None:
+                dumped = question_dumps[question.key] = question.model_dump(mode="json")
+            flags.extend(visual_state_flags(f"exam/pattern/{pattern.key}", dumped))
+            if question.guidance is None:
+                flags.append(
+                    {
+                        "item": f"exam/pattern/{pattern.key}",
+                        "flag": "unguided_practice",
+                        "detail": f"Past question '{question.key}' has no prepared guidance. "
+                        "Write task-specific guidance.steps with prompts, hints and explained "
+                        "checks; a generic solve-the-question step is not a guide.",
+                    }
                 )
-                if question.guidance is None:
-                    flags.append(
-                        {
-                            "item": f"exam/pattern/{pattern.key}",
-                            "flag": "unguided_practice",
-                            "detail": f"Past question '{question.key}' has no prepared guidance. "
-                            "Write task-specific guidance.steps with prompts, hints and explained "
-                            "checks; a generic solve-the-question step is not a guide.",
-                        }
-                    )
     return flags
 
 
@@ -756,18 +838,30 @@ def meta_flags(content: ExamContent | None) -> list[dict[str, JsonValue]]:
 
     if content is None:
         return []
+    bad_labels_by_pattern: dict[str, set[str]] = defaultdict(set)
+    for sitting in content.sittings:
+        sitting_bad = (
+            sitting.label
+            if PROVENANCE.search(sitting.label) or META_REFERENCE.search(sitting.label)
+            else None
+        )
+        for variant in sitting.variants:
+            variant_bad = (
+                variant.label
+                if PROVENANCE.search(variant.label) or META_REFERENCE.search(variant.label)
+                else None
+            )
+            if sitting_bad is None and variant_bad is None:
+                continue
+            for question in variant.questions:
+                for pat in question.patterns:
+                    if sitting_bad is not None:
+                        bad_labels_by_pattern[pat].add(sitting_bad)
+                    if variant_bad is not None:
+                        bad_labels_by_pattern[pat].add(variant_bad)
     flags: list[dict[str, JsonValue]] = []
     for pattern in content.patterns:
-        labels = sorted(
-            {
-                label
-                for sitting in content.sittings
-                for variant in sitting.variants
-                if any(pattern.key in question.patterns for question in variant.questions)
-                for label in (sitting.label, variant.label)
-                if PROVENANCE.search(label) or META_REFERENCE.search(label)
-            }
-        )
+        labels = sorted(bad_labels_by_pattern.get(pattern.key, ()))
         if labels:
             flags.append(
                 {
@@ -793,55 +887,11 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
         concept for pattern in content.patterns if pattern.drill for concept in pattern.concepts
     }
     in_mocks = {concept for mock in content.mocks for q in mock.questions for concept in q.concepts}
-    targets: list[dict[str, JsonValue]] = []
+    targets = _concept_targets(content)
 
     def flag(item: str, measure: str, value: JsonValue, target: JsonValue) -> None:
         targets.append({"item": item, "measure": measure, "value": value, "target": target})
 
-    for concept in content.concepts:
-        # A one-line fact is complete as it is; a method needs its steps, as details or as the
-        # workflow of the pattern it names.
-        if concept.kind in {"procedure", "algorithm"} and not (
-            concept.details or concept.workflow_from
-        ):
-            flag(f"concept:{concept.key}", "procedure entry without steps", concept.kind, [])
-        if renamed := renamed_meanings(concept.model_dump(mode="json")):
-            flag(f"concept:{concept.key}", "meanings that only rename", renamed[:5], [])
-        # The formula's spoken reading is plain words by design.
-        if typed := plain_math(concept.model_dump(mode="json", exclude={"formula": {"plain"}})):
-            flag(f"concept:{concept.key}", "plain mathematics", typed[:5], [])
-        if concept.formula and "".join(concept.formula.latex.split()) in {
-            "".join(span.split()).rstrip(".,;") for span in inline_math(concept.line)
-        }:
-            flag(f"concept:{concept.key}", "line repeats the formula", concept.line[:120], [])
-        # Paragraphs and points, and the captions and descriptions under tables and drawings.
-        texts: list[str] = []
-        for block in concept.details:
-            texts += [*getattr(block, "paragraphs", ()), *getattr(block, "points", ())]
-            for name in ("caption", "description", "explanation"):
-                if isinstance(text := getattr(block, name, None), str):
-                    texts.append(text)
-        if dense := [
-            text[:80]
-            for text in texts
-            if len(text.split()) > PARAGRAPH_WORDS or _sentences(text) > PARAGRAPH_SENTENCES
-        ]:
-            flag(f"concept:{concept.key}", "dense paragraph", dense[:3], [])
-        if legends := [
-            text[:80] for text in (concept.line, *texts) if len(PROSE_LEGEND.findall(text)) >= 2
-        ]:
-            flag(f"concept:{concept.key}", "variable meanings written as prose", legends[:3], [])
-        if concept.formula and (slashes := slash_quotients(concept.formula.latex)):
-            flag(f"concept:{concept.key}", "displayed quotient with a slash", slashes[:5], [])
-        if generic := generic_meanings(concept.model_dump(mode="json")):
-            flag(f"concept:{concept.key}", "meanings that say only 'given'", generic[:5], [])
-        if len(concept.line) > TARGETS["concept_line"]:
-            flag(
-                f"concept:{concept.key}",
-                "line characters",
-                len(concept.line),
-                TARGETS["concept_line"],
-            )
     on_map = sum(concept.on_map for concept in content.concepts)
     if on_map > TARGETS["map_nodes"]:
         flag("map", "concepts on the map", on_map, TARGETS["map_nodes"])

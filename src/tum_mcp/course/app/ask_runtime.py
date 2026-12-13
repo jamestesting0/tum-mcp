@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from importlib.resources import files
 from pathlib import Path, PureWindowsPath
 from typing import Literal
@@ -25,6 +26,7 @@ from uuid import uuid4
 from tum_mcp import __version__
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
+from tum_mcp.services import close_process
 from tum_mcp.settings import data_dir
 
 Provider = Literal["claude", "codex", "cursor", "antigravity"]
@@ -71,18 +73,22 @@ def agent_dir() -> Path:
     return path
 
 
+_home_lock = threading.Lock()
+
+
 def home(name: str) -> Path:
     """An agent home: claude, codex, or codex-key for an OpenAI key beside a ChatGPT sign-in."""
     path = agent_dir() / name
     path.mkdir(mode=0o700, exist_ok=True)
     marker = path / "tum-mcp-skills"
-    if not marker.exists() or marker.read_text(encoding="utf-8") != __version__:
-        skills = path / "skills"
-        bundled = files("tum_mcp.bundled") / "skills"
-        for name in SKILLS:
-            shutil.rmtree(skills / name, ignore_errors=True)
-            shutil.copytree(Path(str(bundled / name)), skills / name)
-        marker.write_text(__version__, encoding="utf-8")
+    with _home_lock:
+        if not marker.exists() or marker.read_text(encoding="utf-8") != __version__:
+            skills = path / "skills"
+            bundled = files("tum_mcp.bundled") / "skills"
+            for skill in SKILLS:
+                shutil.rmtree(skills / skill, ignore_errors=True)
+                shutil.copytree(Path(str(bundled / skill)), skills / skill)
+            private_write(marker, __version__.encode())
     return path
 
 
@@ -203,6 +209,7 @@ CLAUDE_LIST = (
 )
 MODELS_FRESH = 6 * 3600  # seconds a model list is reused before Claude Code is asked again
 _claude_listed: tuple[float, list[dict]] | None = None
+_claude_models_lock = threading.Lock()
 
 
 def _fallback_models() -> list[dict]:
@@ -288,12 +295,18 @@ def _menu(models: list[dict]) -> list[dict]:
 def claude_models() -> list[dict]:
     global _claude_listed
     now = time.monotonic()
-    if _claude_listed and now < _claude_listed[0]:
+    cached = _claude_listed
+    if cached and now < cached[0]:
+        return cached[1]
+    with _claude_models_lock:
+        now = time.monotonic()
+        cached = _claude_listed
+        if cached and now < cached[0]:
+            return cached[1]
+        menu = _menu(_listed_models())
+        # A failed listing is retried after a minute rather than on every request.
+        _claude_listed = (now + (MODELS_FRESH if menu else 60), menu or _fallback_models())
         return _claude_listed[1]
-    menu = _menu(_listed_models())
-    # A failed listing is retried after a minute rather than on every request.
-    _claude_listed = (now + (MODELS_FRESH if menu else 60), menu or _fallback_models())
-    return _claude_listed[1]
 
 
 def options(provider: Provider, models: list[dict]) -> dict:
@@ -530,11 +543,7 @@ class ClaudeSession:
             self.process.terminate()
 
     def close(self) -> None:
-        try:
-            self.process.stdin.close()
-            self.process.wait(timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            self.process.terminate()
+        close_process(self.process, timeout=5.0)
 
 
 class ClaudeTurn:
@@ -596,6 +605,7 @@ class Codex:
         # The app-server answers on one queue, so two calls at once could take each other's
         # replies; one call at a time keeps every reply with its caller.
         self.calls = threading.Lock()
+        self._models_lock = threading.Lock()
         self.listed: tuple[float, list[dict]] | None = None
         self.runtime = Runtime(
             agent_dir(),
@@ -603,11 +613,15 @@ class Codex:
             listener=self._notify,
             timeout=60,
         )
-        self.call(
-            "initialize",
-            {"clientInfo": {"name": "tum-mcp-ask", "version": __version__}, "capabilities": {}},
-        )
-        self.runtime.send({"method": "initialized"})
+        try:
+            self.call(
+                "initialize",
+                {"clientInfo": {"name": "tum-mcp-ask", "version": __version__}, "capabilities": {}},
+            )
+            self.runtime.send({"method": "initialized"})
+        except BaseException:
+            self.runtime.close()
+            raise
         self.login: dict = {}
 
     def _notify(self, message: dict) -> None:
@@ -619,8 +633,8 @@ class Codex:
             self.login = params
             return
         thread = params.get("threadId")
-        if thread in self.queues:
-            self.queues[thread].put(message)
+        if isinstance(thread, str) and (q := self.queues.get(thread)) is not None:
+            q.put(message)
 
     def alive(self) -> bool:
         return self.runtime.process.poll() is None
@@ -651,27 +665,33 @@ class Codex:
 
     def models(self) -> list[dict]:
         # The catalog changes with Codex updates, not between messages, so it is asked rarely.
-        if self.listed and time.monotonic() < self.listed[0]:
-            return self.listed[1]
-        result = self.call("model/list", {})
-        models = current_models(
-            [
-                {
-                    "id": item["model"],
-                    "label": item["displayName"],
-                    "description": item["description"],
-                    "efforts": [
-                        option["reasoningEffort"] for option in item["supportedReasoningEfforts"]
-                    ],
-                    "effort": item["defaultReasoningEffort"],
-                    "default": item["isDefault"],
-                }
-                for item in result.get("data", [])
-                if not item["hidden"]
-            ]
-        )
-        self.listed = (time.monotonic() + MODELS_FRESH, models)
-        return models
+        listed = self.listed
+        if listed and time.monotonic() < listed[0]:
+            return listed[1]
+        with self._models_lock:
+            listed = self.listed
+            if listed and time.monotonic() < listed[0]:
+                return listed[1]
+            result = self.call("model/list", {})
+            models = current_models(
+                [
+                    {
+                        "id": item["model"],
+                        "label": item["displayName"],
+                        "description": item["description"],
+                        "efforts": [
+                            option["reasoningEffort"]
+                            for option in item["supportedReasoningEfforts"]
+                        ],
+                        "effort": item["defaultReasoningEffort"],
+                        "default": item["isDefault"],
+                    }
+                    for item in result.get("data", [])
+                    if not item["hidden"]
+                ]
+            )
+            self.listed = (time.monotonic() + MODELS_FRESH, models)
+            return models
 
     def start(self, root: Path, session: str | None) -> str:
         if session:
@@ -707,24 +727,28 @@ class CodexTurn:
         self.queue: queue.Queue = queue.Queue()
         codex.queues[self.session] = self.queue
         writable = [str(root / "app"), str(root / ".tum-mcp")]
-        result = codex.call(
-            "turn/start",
-            {
-                "threadId": self.session,
-                "input": [{"type": "text", "text": prompt}],
-                **({"model": model} if model else {}),
-                **({"effort": effort} if effort else {}),
-                "summary": "auto",
-                "sandboxPolicy": {
-                    "type": "workspaceWrite",
-                    "writableRoots": writable,
-                    "networkAccess": False,
-                    "excludeTmpdirEnvVar": False,
-                    "excludeSlashTmp": False,
+        try:
+            result = codex.call(
+                "turn/start",
+                {
+                    "threadId": self.session,
+                    "input": [{"type": "text", "text": prompt}],
+                    **({"model": model} if model else {}),
+                    **({"effort": effort} if effort else {}),
+                    "summary": "auto",
+                    "sandboxPolicy": {
+                        "type": "workspaceWrite",
+                        "writableRoots": writable,
+                        "networkAccess": False,
+                        "excludeTmpdirEnvVar": False,
+                        "excludeSlashTmp": False,
+                    },
                 },
-            },
-        )
-        self.turn = result["turn"]["id"]
+            )
+            self.turn = result["turn"]["id"]
+        except BaseException:
+            codex.queues.pop(self.session, None)
+            raise
 
     def events(self) -> Iterator[dict]:
         final, phases = "", {}
@@ -805,6 +829,7 @@ MODEL_LINE = re.compile(
     r"^(\S+)(?: - (.+?))?(?: \(((?:current|default)(?:, (?:current|default))*)\))?$"
 )
 _cursor_listed: dict[bool, tuple[float, list[dict]]] = {}
+_cursor_models_locks = {False: threading.Lock(), True: threading.Lock()}
 
 
 def _cursor() -> str:
@@ -999,22 +1024,27 @@ def cursor_models(key: bool = False) -> list[dict]:
     cached = _cursor_listed.get(key)
     if cached and now < cached[0]:
         return cached[1]
-    try:
-        result = subprocess.run(  # noqa: S603
-            [_cursor(), "models"],
-            env=_cursor_env(load_cursor_key() if key else None),
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=30,
-            check=False,
-        )
-        models = parse_cursor_models(result.stdout)
-    except (OSError, subprocess.SubprocessError):
-        models = []
-    _cursor_listed[key] = (now + (MODELS_FRESH if models else 60), models)
-    return models
+    with _cursor_models_locks[bool(key)]:
+        now = time.monotonic()
+        cached = _cursor_listed.get(key)
+        if cached and now < cached[0]:
+            return cached[1]
+        try:
+            result = subprocess.run(  # noqa: S603
+                [_cursor(), "models"],
+                env=_cursor_env(load_cursor_key() if key else None),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=30,
+                check=False,
+            )
+            models = parse_cursor_models(result.stdout)
+        except (OSError, subprocess.SubprocessError):
+            models = []
+        _cursor_listed[key] = (now + (MODELS_FRESH if models else 60), models)
+        return models
 
 
 class CursorTurn:
@@ -1052,73 +1082,87 @@ class CursorTurn:
             *(["--resume", session] if session else []),
         ]
         self.errors = tempfile.TemporaryFile()  # noqa: SIM115
-        self.process = subprocess.Popen(  # noqa: S603
-            command,
-            cwd=root,
-            env=_cursor_env(load_cursor_key() if key else None),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=self.errors,
-            text=True,
-            encoding="utf-8",
-        )
-        # The prompt goes in on stdin, safe from Windows argument quoting and length limits.
-        self.process.stdin.write(text)
-        self.process.stdin.close()
+        try:
+            self.process = subprocess.Popen(  # noqa: S603
+                command,
+                cwd=root,
+                env=_cursor_env(load_cursor_key() if key else None),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=self.errors,
+                text=True,
+                encoding="utf-8",
+            )
+            # The prompt goes in on stdin, safe from Windows argument quoting and length limits.
+            assert self.process.stdin is not None  # noqa: S101
+            self.process.stdin.write(text)
+            self.process.stdin.close()
+        except BaseException:
+            if hasattr(self, "process"):
+                close_process(self.process)
+            self.errors.close()
+            raise
 
     def events(self) -> Iterator[dict]:
         final, streamed, last = None, "", ""
         tools = {"readToolCall": "Read", "writeToolCall": "Write", "editToolCall": "Edit"}
-        for line in self.process.stdout:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            kind = event.get("type")
-            if kind == "system" and event.get("subtype") == "init":
-                self.session = event.get("session_id") or self.session
-            elif kind == "assistant" and "timestamp_ms" in event and "model_call_id" not in event:
-                # Only these events carry new text; Cursor repeats it in its flush events.
-                text = "".join(
-                    part.get("text", "")
-                    for part in event.get("message", {}).get("content", [])
-                    if part.get("type") == "text"
-                )
-                if text:
-                    streamed += text
-                    last += text
-                    yield {"type": "note", "text": text}
-            elif kind == "tool_call" and event.get("subtype") == "started":
-                # The answer is the message after the last tool call, as with Claude Code;
-                # Cursor's result joins every message, narration included.
-                last = ""
-                name, call = next(iter(event.get("tool_call", {}).items()), ("", {}))
-                args = call.get("args", {}) if isinstance(call, dict) else {}
-                detail = str(args.get("path") or args.get("command") or "")
-                if tools.get(name) in ("Edit", "Write") and args.get("path"):
-                    self.edited_paths.add(str(args["path"]))
-                yield {"type": "status", "text": status_line(tools.get(name, name), detail)}
-            elif kind == "result":
-                final = event
-        self.process.wait()
-        if final:
-            self.session = final.get("session_id") or self.session
-        if self.stopping:
-            yield {"type": "final", "text": streamed.strip() or "Stopped."}
-        elif final is None or final.get("is_error"):
-            self.errors.seek(0)
-            detail = (final or {}).get("result") or self.errors.read().decode(errors="replace")
-            yield {
-                "type": "error",
-                "text": (detail.strip() or "Cursor stopped without an answer.")[-500:],
-            }
-        else:
-            yield {"type": "final", "text": last.strip() or final.get("result", "")}
-        self.errors.close()
+        try:
+            assert self.process.stdout is not None  # noqa: S101
+            for line in self.process.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                kind = event.get("type")
+                if kind == "system" and event.get("subtype") == "init":
+                    self.session = event.get("session_id") or self.session
+                elif (
+                    kind == "assistant" and "timestamp_ms" in event and "model_call_id" not in event
+                ):
+                    # Only these events carry new text; Cursor repeats it in its flush events.
+                    text = "".join(
+                        part.get("text", "")
+                        for part in event.get("message", {}).get("content", [])
+                        if part.get("type") == "text"
+                    )
+                    if text:
+                        streamed += text
+                        last += text
+                        yield {"type": "note", "text": text}
+                elif kind == "tool_call" and event.get("subtype") == "started":
+                    # The answer is the message after the last tool call, as with Claude Code;
+                    # Cursor's result joins every message, narration included.
+                    last = ""
+                    name, call = next(iter(event.get("tool_call", {}).items()), ("", {}))
+                    args = call.get("args", {}) if isinstance(call, dict) else {}
+                    detail = str(args.get("path") or args.get("command") or "")
+                    if tools.get(name) in ("Edit", "Write") and args.get("path"):
+                        self.edited_paths.add(str(args["path"]))
+                    yield {"type": "status", "text": status_line(tools.get(name, name), detail)}
+                elif kind == "result":
+                    final = event
+            self.process.wait()
+            if final:
+                self.session = final.get("session_id") or self.session
+            if self.stopping:
+                yield {"type": "final", "text": streamed.strip() or "Stopped."}
+            elif final is None or final.get("is_error"):
+                self.errors.seek(0)
+                detail = (final or {}).get("result") or self.errors.read().decode(errors="replace")
+                yield {
+                    "type": "error",
+                    "text": (detail.strip() or "Cursor stopped without an answer.")[-500:],
+                }
+            else:
+                yield {"type": "final", "text": last.strip() or final.get("result", "")}
+        finally:
+            close_process(self.process)
+            self.errors.close()
 
     def interrupt(self) -> None:
         self.stopping = True
-        self.process.terminate()
+        with suppress(OSError):
+            self.process.terminate()
 
 
 def stream(events: Iterator[dict]) -> Iterator[dict]:

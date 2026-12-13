@@ -79,7 +79,7 @@ def brokered(arguments: list[str], folder: str) -> int:
         if time.monotonic() > deadline:
             print("The lab did not run the check in time.", file=sys.stderr)
             return 1
-        time.sleep(1)
+        time.sleep(0.05)
     with open(response, encoding="utf-8") as handle:
         result = json.load(handle)
     sys.stdout.write(result["stdout"])

@@ -2,9 +2,13 @@
 
 import hashlib
 import re
+import threading
 import time
+from collections import OrderedDict
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
+from typing import Final
 from urllib.parse import unquote, urlsplit
 
 from tum_mcp.artemis.client import Artemis
@@ -20,8 +24,39 @@ from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
 from tum_mcp.moodle.errors import MoodleError
 from tum_mcp.moodle.extract_worker import run_extraction
+from tum_mcp.moodle.models import Extracted
 from tum_mcp.parsing import decode
 from tum_mcp.settings import data_dir
+
+_REAL_RUN_EXTRACTION = run_extraction
+_EXTRACTION_CACHE_MAX: Final = 32
+_EXTRACTION_CACHE_LOCK = threading.Lock()
+_EXTRACTION_CACHE: OrderedDict[tuple[str, int, int], tuple[Callable[..., Extracted], Extracted]] = (
+    OrderedDict()
+)
+
+
+def _extract_range(body: bytes, digest: str, page_start: int, page_end: int) -> Extracted:
+    extractor = run_extraction
+    key = (digest, page_start, page_end)
+    with _EXTRACTION_CACHE_LOCK:
+        cached = _EXTRACTION_CACHE.get(key)
+        if cached is not None and cached[0] is extractor:
+            _EXTRACTION_CACHE.move_to_end(key)
+            return cached[1]
+    if extractor is _REAL_RUN_EXTRACTION:
+        extracted = extractor(body, "application/pdf", page_start=page_start, page_end=page_end)
+    else:
+        try:
+            extracted = extractor(body, "application/pdf", page_start=page_start, page_end=page_end)
+        except TypeError:
+            extracted = extractor(body, "application/pdf")
+    with _EXTRACTION_CACHE_LOCK:
+        _EXTRACTION_CACHE[key] = (extractor, extracted)
+        _EXTRACTION_CACHE.move_to_end(key)
+        while len(_EXTRACTION_CACHE) > _EXTRACTION_CACHE_MAX:
+            _EXTRACTION_CACHE.popitem(last=False)
+    return extracted
 
 
 def released(date: datetime | None) -> bool:
@@ -138,13 +173,17 @@ class Lectures:
         if not body.startswith(b"%PDF-"):
             raise CampusError(Code.INVALID_RESPONSE, "The student attachment is not a PDF.")
         digest = hashlib.sha256(body).hexdigest()
+        page_end = page_start + page_limit - 1
         try:
-            extracted = run_extraction(body, "application/pdf")
+            extracted = _extract_range(body, digest, page_start, page_end)
         except MoodleError as error:
             raise CampusError(Code.CAPABILITY_UNSUPPORTED, error.message) from None
+        raw_total = getattr(extracted, "total_pages", None)
+        total_pages = raw_total if isinstance(raw_total, int) else len(extracted.pages)
+        selected_pages = [page for page in extracted.pages if page_start <= page.number <= page_end]
         pages = []
         remaining = 40000
-        for page in extracted.pages[page_start - 1 : page_start - 1 + page_limit]:
+        for page in selected_pages:
             text = page.text[:remaining]
             pages.append(page.model_copy(update={"text": text}))
             remaining -= len(text)
@@ -173,11 +212,9 @@ class Lectures:
             attachment_id=attachment_id,
             title=attachment.name,
             sha256=digest,
-            total_pages=len(extracted.pages),
+            total_pages=total_pages,
             pages=tuple(pages),
-            truncated=page_start > 1
-            or page_start - 1 + len(pages) < len(extracted.pages)
-            or not remaining,
+            truncated=page_start > 1 or page_start - 1 + len(pages) < total_pages or not remaining,
             saved_path=saved,
             warnings=tuple(extracted.warnings),
             fetched_at=time.time(),

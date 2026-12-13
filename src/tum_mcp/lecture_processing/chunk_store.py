@@ -126,7 +126,7 @@ def process_chunk(
             "validate",
             CampusError(Code.SCOPE_DENIED, "Recognition chunk crosses excluded recording time."),
         )
-    if audio.is_symlink() or audio.stat().st_size > 320 * 1024**2:
+    if audio.is_symlink() or audio.is_junction() or audio.stat().st_size > 320 * 1024**2:
         raise StagedError(
             "decode",
             CampusError(Code.INVALID_RESPONSE, "Recognition requires bounded private PCM."),

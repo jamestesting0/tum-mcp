@@ -38,12 +38,8 @@ def switch_workspace(page: Page, name: str) -> None:
     )
 
 
-@pytest.fixture
-def exercise_url(exercise_project: Path) -> Iterator[str]:
-    build(exercise_project, publish=False)
-    with PreviewServer(
-        ("127.0.0.1", 0), partial(Handler, directory=str(exercise_project / "app"))
-    ) as server:
+def _serve_app(root: Path) -> Iterator[str]:
+    with PreviewServer(("127.0.0.1", 0), partial(Handler, directory=str(root / "app"))) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -54,9 +50,27 @@ def exercise_url(exercise_project: Path) -> Iterator[str]:
             assert not thread.is_alive()
 
 
+@pytest.fixture(scope="module")
+def readonly_exercise_url(built_exercise_project: Path) -> Iterator[str]:
+    """Read-only server for tests that never write files, comments, or Ask state."""
+    yield from _serve_app(built_exercise_project)
+
+
+@pytest.fixture(scope="module")
+def readonly_responses_url(built_exercise_responses_project: Path) -> Iterator[str]:
+    """Read-only server for responses-variant tests that never mutate course files."""
+    yield from _serve_app(built_exercise_responses_project)
+
+
+@pytest.fixture
+def exercise_url(exercise_project: Path) -> Iterator[str]:
+    """Private server over an already-built per-test copy for mutating tests."""
+    yield from _serve_app(exercise_project)
+
+
 @pytest.mark.parametrize("width", [390, 1440])
 def test_optional_guidance_and_workspace_round_trip(
-    course_browser: Browser, exercise_url: str, width: int, tmp_path: Path
+    course_browser: Browser, readonly_exercise_url: str, width: int, tmp_path: Path
 ) -> None:
     # Given a generated combined course, in an isolated browser context.
     context = course_browser.new_context(viewport={"width": width, "height": 900})
@@ -64,7 +78,7 @@ def test_optional_guidance_and_workspace_round_trip(
         page = context.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(exercise_url)
+        page.goto(readonly_exercise_url)
         # When working independently, then requesting only the help that is useful.
         switch_workspace(page, "Exercises")
         page.get_by_role("heading", name="Exercises", exact=True).wait_for()
@@ -114,13 +128,13 @@ def test_optional_guidance_and_workspace_round_trip(
 
 
 def test_repeat_clicks_and_reload_keep_one_comparison(
-    course_browser: Browser, exercise_url: str
+    course_browser: Browser, readonly_exercise_url: str
 ) -> None:
     # Given a numeric step that the student works out on paper.
     context = course_browser.new_context()
     try:
         page = context.new_page()
-        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation/candidate")
+        page.goto(readonly_exercise_url + "#exercises/sheet-1/sample-relaxation/candidate")
         prompt = page.get_by_role("heading", name="What is the cost through A?", exact=True)
         # When Compare is activated twice, it compares once and does not advance.
         page.get_by_role("button", name="Compare", exact=True).dblclick()
@@ -135,13 +149,13 @@ def test_repeat_clicks_and_reload_keep_one_comparison(
 
 
 def test_paper_only_review_and_direct_solution_do_not_require_a_form(
-    course_browser: Browser, exercise_url: str
+    course_browser: Browser, readonly_exercise_url: str
 ) -> None:
     # Given a proof exercise whose student may work entirely on paper.
     context = course_browser.new_context(viewport={"width": 390, "height": 900})
     try:
         page = context.new_page()
-        page.goto(exercise_url + "#exercises/sheet-1/sample-minimum-proof")
+        page.goto(readonly_exercise_url + "#exercises/sheet-1/sample-minimum-proof")
         # When opening the solution directly and comparing the guided step.
         expect(page.get_by_role("button", name="Mark reviewed", exact=True)).to_have_count(0)
         page.locator(".reading").get_by_text("Solution", exact=True).click()
@@ -287,7 +301,7 @@ def _deletes(page) -> list[str]:
 
 
 def test_blocked_storage_keeps_the_current_session_usable(
-    course_browser: Browser, exercise_url: str
+    course_browser: Browser, readonly_exercise_url: str
 ) -> None:
     context = course_browser.new_context()
     try:
@@ -295,7 +309,7 @@ def test_blocked_storage_keeps_the_current_session_usable(
             throw new DOMException('Synthetic quota', 'QuotaExceededError');
         };""")
         page = context.new_page()
-        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation/candidate")
+        page.goto(readonly_exercise_url + "#exercises/sheet-1/sample-relaxation/candidate")
         page.get_by_role("button", name="Compare", exact=True).click()
         expect(page.get_by_role("heading", name="Answer", exact=True)).to_be_visible()
         expect(page.get_by_text("Progress cannot be saved", exact=False)).to_be_visible()
@@ -307,13 +321,13 @@ def test_blocked_storage_keeps_the_current_session_usable(
 
 
 def test_missing_course_data_offers_recovery_instead_of_loading_forever(
-    course_browser: Browser, exercise_url: str
+    course_browser: Browser, readonly_exercise_url: str
 ) -> None:
     context = course_browser.new_context()
     try:
         page = context.new_page()
         page.route("**/data.mjs", lambda route: route.abort())
-        page.goto(exercise_url)
+        page.goto(readonly_exercise_url)
         expect(page.get_by_role("heading", name="Course unavailable", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="Reload course", exact=True)).to_be_visible()
     finally:
@@ -352,7 +366,7 @@ def test_static_exercises_under_a_project_prefix(
 ) -> None:
     if exercise_only:
         (content_file(exercise_project, "study")).unlink()
-    build(exercise_project, publish=False)
+        build(exercise_project, publish=False)
     host = tmp_path / "host"
     site = host / "course"
     site.mkdir(parents=True)
@@ -413,9 +427,8 @@ def test_static_exercises_under_a_project_prefix(
             assert not thread.is_alive()
 
 
-@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
 def test_table_math_code_and_graph_work_survives_edits_reload_and_navigation(
-    course_browser: Browser, exercise_url: str, exercise_project: Path
+    course_browser: Browser, readonly_responses_url: str
 ) -> None:
     # Each new response contract gets one behavioral journey, rather than a viewport matrix.
     context = course_browser.new_context(viewport={"width": 390, "height": 844})
@@ -423,7 +436,7 @@ def test_table_math_code_and_graph_work_survives_edits_reload_and_navigation(
         page = context.new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        route = exercise_url + "#exercises/responses/response-controls/"
+        route = readonly_responses_url + "#exercises/responses/response-controls/"
         page.goto(route + "table")
         # The table is filled in on paper: answer cells stay empty, nothing is typed.
         expect(page.locator(".answer-table td.blank-cell")).to_have_count(2)
@@ -478,12 +491,12 @@ def test_table_math_code_and_graph_work_survives_edits_reload_and_navigation(
 
 
 def test_workspace_picker_is_single_keyboard_operable_and_pinned(
-    course_browser: Browser, exercise_url: str
+    course_browser: Browser, readonly_exercise_url: str
 ) -> None:
     context = course_browser.new_context(viewport={"width": 1440, "height": 600})
     try:
         page = context.new_page()
-        page.goto(exercise_url)
+        page.goto(readonly_exercise_url)
         trigger = page.locator(".workspace-trigger")
         expect(trigger).to_have_count(1)
         assert page.locator("main .workspace-picker").count() == 0
@@ -514,17 +527,16 @@ def test_workspace_picker_is_single_keyboard_operable_and_pinned(
         context.close()
 
 
-@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
 @pytest.mark.parametrize("width", [390, 1440])
 def test_line_graph_tap_keyboard_coordinates_and_saved_comparison(
-    course_browser: Browser, exercise_url: str, width: int
+    course_browser: Browser, readonly_responses_url: str, width: int
 ) -> None:
     context = course_browser.new_context(viewport={"width": width, "height": 844}, has_touch=True)
     try:
         page = context.new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(exercise_url + "#exercises/responses/response-controls/plot")
+        page.goto(readonly_responses_url + "#exercises/responses/response-controls/plot")
         left, middle, right = [page.get_by_label(f"y at x = {x}", exact=True) for x in (-1, 0, 1)]
         left.fill("0")
         right.fill("2")
@@ -558,12 +570,12 @@ def test_line_graph_tap_keyboard_coordinates_and_saved_comparison(
 
 
 def test_section_references_are_compact_reachable_and_dismissible(
-    course_browser: Browser, exercise_url: str
+    course_browser: Browser, readonly_exercise_url: str
 ) -> None:
     context = course_browser.new_context(viewport={"width": 320, "height": 568})
     try:
         page = context.new_page()
-        page.goto(exercise_url + "#weighted/content")
+        page.goto(readonly_exercise_url + "#weighted/content")
         # Every section cites the same source, so the page cites it once beside its eyebrow.
         expect(page.locator(".read-section .citation:visible")).to_have_count(0)
         note = page.locator(".page-citation")
@@ -590,14 +602,13 @@ def test_section_references_are_compact_reachable_and_dismissible(
 
 
 @pytest.mark.parametrize("width", [390, 1440])
-@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
 def test_step_arrows_keep_the_same_control_focus_and_alignment(
-    course_browser: Browser, exercise_url: str, width: int
+    course_browser: Browser, readonly_responses_url: str, width: int
 ) -> None:
     context = course_browser.new_context(viewport={"width": width, "height": 844})
     try:
         page = context.new_page()
-        page.goto(exercise_url + "#exercises/responses/response-controls/code")
+        page.goto(readonly_responses_url + "#exercises/responses/response-controls/code")
         editor = page.get_by_label("Your code (Python)", exact=True)
         editor.fill("def add(a, b):\n    return a + b\n")
         previous = page.get_by_role("button", name="Previous step", exact=True)
@@ -1081,14 +1092,14 @@ def test_guides_follow_their_parts_and_keep_nested_context(
 
 
 def test_local_preview_opens_only_inventory_files(
-    exercise_project: Path, exercise_url: str
+    built_exercise_project: Path, readonly_exercise_url: str
 ) -> None:
     from http.client import HTTPConnection
 
     from tum_mcp.course.project.store import load_state
 
-    stored = next(item.path for item in load_state(exercise_project).resources if item.path)
-    host = exercise_url.removeprefix("http://").rstrip("/")
+    stored = next(item.path for item in load_state(built_exercise_project).resources if item.path)
+    host = readonly_exercise_url.removeprefix("http://").rstrip("/")
 
     def fetch(path: str) -> int:
         connection = HTTPConnection(host, timeout=5)
@@ -1141,12 +1152,12 @@ def test_outline_names_only_categories_that_add_information(
 
 @pytest.mark.parametrize("width", [390, 1440])
 def test_study_overview_row_opens_from_the_status_area(
-    course_browser: Browser, exercise_url: str, width: int
+    course_browser: Browser, readonly_exercise_url: str, width: int
 ) -> None:
     # Given a built course overview with a progress label outside the topic text.
     with course_browser.new_context(viewport={"width": width, "height": 900}) as context:
         page = context.new_page()
-        page.goto(exercise_url + "#home")
+        page.goto(readonly_exercise_url + "#home")
         row = page.locator(".topic-row").first
         link = row.get_by_role("link")
         destination = link.get_attribute("href")
@@ -1160,7 +1171,7 @@ def test_study_overview_row_opens_from_the_status_area(
         assert link.evaluate("el => getComputedStyle(el).backgroundColor") != "rgba(0, 0, 0, 0)"
         page.mouse.click(x, y)
         # Then the same destination opens as clicking the title itself.
-        expect(page).to_have_url(exercise_url + destination)
+        expect(page).to_have_url(readonly_exercise_url + destination)
 
 
 @pytest.mark.parametrize("prepared", [False, True])
@@ -1400,12 +1411,11 @@ def test_exercises_with_the_same_project_and_path_keep_separate_drafts(
         expect(editor).to_have_value("second draft")
 
 
-@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
 def test_unsaved_project_draft_survives_navigation_and_warns_the_student(
-    course_browser: Browser, exercise_url: str
+    course_browser: Browser, readonly_responses_url: str
 ) -> None:
     with course_browser.new_page() as page:
-        url = exercise_url + "#exercises/responses/project-files/write"
+        url = readonly_responses_url + "#exercises/responses/project-files/write"
         page.goto(url)
         editor = page.get_by_label("Edit src/Counter.java", exact=True)
         _install_legacy_counter_draft(page)
@@ -1420,7 +1430,7 @@ def test_unsaved_project_draft_survives_navigation_and_warns_the_student(
             };
         }""")
         editor.fill("keep this edit")
-        page.goto(exercise_url + "#exercises")
+        page.goto(readonly_responses_url + "#exercises")
         expect(editor).to_have_count(0)
         page.goto(url)
         expect(editor).to_have_value("keep this edit")
@@ -1432,9 +1442,8 @@ def test_unsaved_project_draft_survives_navigation_and_warns_the_student(
         expect(editor).to_have_value("storage available again")
 
 
-@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
 def test_project_files_open_referenced_lines_and_keep_edits(
-    course_browser: Browser, exercise_url: str
+    course_browser: Browser, readonly_responses_url: str
 ) -> None:
     # A coding exercise is an editor workspace; legacy model answers still compare.
     context = course_browser.new_context(viewport={"width": 1280, "height": 900})
@@ -1442,7 +1451,7 @@ def test_project_files_open_referenced_lines_and_keep_edits(
         page = context.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(exercise_url + "#exercises/responses/project-files/read")
+        page.goto(readonly_responses_url + "#exercises/responses/project-files/read")
         project = page.locator(".ide .project")
         expect(project.locator(".project-tab-item.active")).to_have_text("Counter.java")
         expect(project.locator(".tok-keyword").first).to_be_visible()
@@ -1471,7 +1480,7 @@ def test_project_files_open_referenced_lines_and_keep_edits(
         expect(project.locator(".project-tab-item.active")).to_have_text("Main.java")
         expect(project.locator(".code-line.marked")).to_have_count(3)
         assert page.evaluate("document.querySelector('.ide-task').scrollTop >= 0")
-        page.goto(exercise_url + "#exercises/responses/project-files/write")
+        page.goto(readonly_responses_url + "#exercises/responses/project-files/write")
         # The writing step opens its own file, so no separate open button appears.
         expect(page.get_by_role("button", name="Open Counter.java")).to_have_count(0)
         editor = page.get_by_label("Edit src/Counter.java", exact=True)
@@ -1500,13 +1509,12 @@ SOLVED_COUNTER = (
 )
 
 
-@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
 def test_coding_workspace_hides_ask_launcher_until_panel_closes(
-    course_browser: Browser, exercise_url: str
+    course_browser: Browser, readonly_responses_url: str
 ) -> None:
     with course_browser.new_page(viewport={"width": 1280, "height": 900}) as page:
         _ = page.route("**/_study/agent/status", lambda route: route.fulfill(json={}))
-        _ = page.goto(exercise_url + "#exercises/responses/project-files/write")
+        _ = page.goto(readonly_responses_url + "#exercises/responses/project-files/write")
         launcher = page.locator(".ide").get_by_role("button", name="Ask agent", exact=True)
         launcher.click()
         panel = page.get_by_role("dialog", name="Ask agent")
@@ -1719,15 +1727,10 @@ def test_solved_files_compare_and_the_workspace_layout_is_remembered(
         context.close()
 
 
-def test_demo_walkthrough_and_state_diagram(course_browser: Browser, tmp_path: Path) -> None:
-    from typer.testing import CliRunner
-
-    from tum_mcp.cli import app
-
-    root = tmp_path / "demo"
-    result = CliRunner().invoke(app, ["study", "demo", str(root)])
-    assert result.exit_code == 0, result.output
-    with PreviewServer(("127.0.0.1", 0), partial(Handler, directory=str(root / "app"))) as server:
+def test_demo_walkthrough_and_state_diagram(course_browser: Browser, built_demo: Path) -> None:
+    with PreviewServer(
+        ("127.0.0.1", 0), partial(Handler, directory=str(built_demo / "app"))
+    ) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         context = course_browser.new_context()
@@ -1770,18 +1773,17 @@ def test_demo_walkthrough_and_state_diagram(course_browser: Browser, tmp_path: P
             thread.join(timeout=3)
 
 
-@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
 def test_steps_never_leave_empty_space_to_scroll_into(
-    course_browser: Browser, exercise_url: str
+    course_browser: Browser, readonly_responses_url: str
 ) -> None:
     context = course_browser.new_context(viewport={"width": 1280, "height": 745})
     try:
         page = context.new_page()
-        page.goto(exercise_url + "#exercises/responses/response-controls/choice")
+        page.goto(readonly_responses_url + "#exercises/responses/response-controls/choice")
         page.get_by_role("button", name="Check").wait_for()
         # Hidden labels far down the reading pane must not make the whole page scroll.
         assert page.evaluate("document.scrollingElement.scrollHeight <= innerHeight")
-        page.goto(exercise_url + "#exercises/responses/response-controls/number")
+        page.goto(readonly_responses_url + "#exercises/responses/response-controls/number")
         workspace, padding = page.locator(".exercise-workspace"), "0px"
         # Arrow on until a shorter step needs padding to hold the arrows in place.
         for _ in range(9):

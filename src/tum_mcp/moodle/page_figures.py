@@ -4,6 +4,7 @@ Boxes are page fractions `[x0, y0, x1, y1]` with the origin at the top left.
 """
 
 import io
+import math
 from typing import Final
 
 import pypdfium2
@@ -42,26 +43,155 @@ def _near(first: Box, second: Box, gap: float) -> bool:
     )
 
 
+def _find(parent: list[int], index: int) -> int:
+    while parent[index] != index:
+        parent[index] = parent[parent[index]]
+        index = parent[index]
+    return index
+
+
+def _union_roots(parent: list[int], first: int, second: int) -> None:
+    root_a, root_b = _find(parent, first), _find(parent, second)
+    if root_a != root_b:
+        parent[root_b] = root_a
+
+
 def _merge(boxes: list[Box], gap: float) -> list[Box]:
-    merged: list[Box] = []
-    for box in boxes:
-        box = list(box)
-        joined = True
-        while joined:
-            joined = False
-            for other in merged:
-                if _near(box, other, gap):
-                    merged.remove(other)
-                    box = [
-                        min(box[0], other[0]),
-                        min(box[1], other[1]),
-                        max(box[2], other[2]),
-                        max(box[3], other[3]),
-                    ]
-                    joined = True
-                    break
-        merged.append(box)
-    return merged
+    if len(boxes) <= 1:
+        return [list(box) for box in boxes]
+    current = [list(box) for box in boxes]
+    axis_offsets = ((1, 0), (2, 0), (0, 1), (0, 2))
+    diag_offsets = (
+        (1, 1),
+        (1, -1),
+        (2, 1),
+        (2, -1),
+        (1, 2),
+        (1, -2),
+        (2, 2),
+        (2, -2),
+    )
+    while len(current) > 1:
+        n = len(current)
+        parent = list(range(n))
+
+        if gap <= 0.0 or n <= 64:
+            order = sorted(range(n), key=lambda idx: current[idx][0])
+            for pos, i in enumerate(order):
+                bi = current[i]
+                limit_x = bi[2] + gap
+                yi0, yi1 = bi[1], bi[3]
+                for pos2 in range(pos + 1, n):
+                    j = order[pos2]
+                    bj = current[j]
+                    if bj[0] > limit_x:
+                        break
+                    if (
+                        _find(parent, i) != _find(parent, j)
+                        and yi0 <= bj[3] + gap
+                        and bj[1] <= yi1 + gap
+                    ):
+                        _union_roots(parent, i, j)
+        else:
+            # Cell side < gap guarantees every pair overlapping the same cell is within `gap`,
+            # while any `_near` pair lies within at most 2 cells in each axis.
+            cell = gap * 0.99
+            inv_cell = 1.0 / cell
+            grid: dict[tuple[int, int], list[int]] = {}
+            cell_bounds: dict[tuple[int, int], Box] = {}
+            large: list[int] = []
+            for idx, box in enumerate(current):
+                cx0 = math.floor(box[0] * inv_cell)
+                cx1 = math.floor(box[2] * inv_cell)
+                cy0 = math.floor(box[1] * inv_cell)
+                cy1 = math.floor(box[3] * inv_cell)
+                if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 64:
+                    large.append(idx)
+                    continue
+                for cx in range(cx0, cx1 + 1):
+                    for cy in range(cy0, cy1 + 1):
+                        key = (cx, cy)
+                        bucket = grid.get(key)
+                        if bucket is None:
+                            grid[key] = [idx]
+                            cell_bounds[key] = [box[0], box[1], box[2], box[3]]
+                        else:
+                            _union_roots(parent, bucket[0], idx)
+                            bucket.append(idx)
+                            bounds = cell_bounds[key]
+                            if box[0] < bounds[0]:
+                                bounds[0] = box[0]
+                            if box[1] < bounds[1]:
+                                bounds[1] = box[1]
+                            if box[2] > bounds[2]:
+                                bounds[2] = box[2]
+                            if box[3] > bounds[3]:
+                                bounds[3] = box[3]
+            for (cx, cy), bucket in grid.items():
+                rep_a = bucket[0]
+                bounds_a = cell_bounds[(cx, cy)]
+                for dx, dy in axis_offsets:
+                    other = grid.get((cx + dx, cy + dy))
+                    if other is None:
+                        continue
+                    rep_b = other[0]
+                    if _find(parent, rep_a) == _find(parent, rep_b):
+                        continue
+                    bounds_b = cell_bounds[(cx + dx, cy + dy)]
+                    if dx > 0:
+                        if bounds_a[2] + gap >= bounds_b[0]:
+                            _union_roots(parent, rep_a, rep_b)
+                    elif bounds_a[3] + gap >= bounds_b[1]:
+                        _union_roots(parent, rep_a, rep_b)
+                for dx, dy in diag_offsets:
+                    other = grid.get((cx + dx, cy + dy))
+                    if other is None:
+                        continue
+                    rep_b = other[0]
+                    if _find(parent, rep_a) == _find(parent, rep_b):
+                        continue
+                    bounds_b = cell_bounds[(cx + dx, cy + dy)]
+                    if not _near(bounds_a, bounds_b, gap):
+                        continue
+                    min_x_b = bounds_b[0] - gap
+                    max_x_a = bounds_a[2] + gap
+                    cand_a = [i for i in bucket if current[i][2] >= min_x_b]
+                    cand_b = [j for j in other if current[j][0] <= max_x_a]
+                    matched = False
+                    for i in cand_a:
+                        bi = current[i]
+                        for j in cand_b:
+                            if _near(bi, current[j], gap):
+                                _union_roots(parent, rep_a, rep_b)
+                                matched = True
+                                break
+                        if matched:
+                            break
+            for idx in large:
+                bi = current[idx]
+                for other_idx, bj in enumerate(current):
+                    if _find(parent, idx) != _find(parent, other_idx) and _near(bi, bj, gap):
+                        _union_roots(parent, idx, other_idx)
+
+        groups: dict[int, Box] = {}
+        for idx, box in enumerate(current):
+            root = _find(parent, idx)
+            existing = groups.get(root)
+            if existing is None:
+                groups[root] = [box[0], box[1], box[2], box[3]]
+            else:
+                if box[0] < existing[0]:
+                    existing[0] = box[0]
+                if box[1] < existing[1]:
+                    existing[1] = box[1]
+                if box[2] > existing[2]:
+                    existing[2] = box[2]
+                if box[3] > existing[3]:
+                    existing[3] = box[3]
+        if len(groups) == n:
+            break
+        current = list(groups.values())
+    return current
 
 
 def _union(first: Box, second: Box) -> Box:
@@ -201,5 +331,5 @@ def crop(body: bytes, number: int, box: Box) -> bytes:
             )
         )
     output = io.BytesIO()
-    image.save(output, format="PNG", optimize=True)
+    image.save(output, format="PNG")
     return output.getvalue()

@@ -34,6 +34,7 @@ jobs:
         with:
           version: '0.12.5'
           download-from-astral-mirror: false
+          enable-cache: true
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '22.22.2'
@@ -65,6 +66,8 @@ jobs:
           tar -xJf /tmp/tum-node.tar.xz -C /opt/tum-ci-node --strip-components=1
           export PATH="/opt/tum-ci-node/bin:$PATH"
           export TUM_MCP_STUDY_BROWSER_JOURNEYS=primary
+          export UV_CACHE_DIR=/tmp/tum-ci-uv-cache
+          export UV_PYTHON_INSTALL_DIR=/tmp/tum-ci-uv-python
           npm run test:consumer
           npm run test:upgrade
           npm run test:package-lifecycle

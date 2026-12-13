@@ -3,6 +3,7 @@ import os
 import re
 import struct
 import sys
+from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
 from threading import Thread
@@ -41,35 +42,42 @@ TREE_WALKTHROUGH = """async () => {
 }"""
 
 
-def test_tree_walkthrough_keeps_the_lecture_shape_reveals_nodes_and_writes_values(
-    course_browser: Browser, project: Path
-) -> None:
+@pytest.fixture(scope="module")
+def readonly_study_url(built_project: Path) -> Iterator[str]:
+    """Read-only server backed by the session-built course for non-mutating browser tests."""
     from tum_mcp.course.app.preview import Handler, PreviewServer
 
     with PreviewServer(
-        ("127.0.0.1", 0), partial(Handler, directory=str(project / "app"))
+        ("127.0.0.1", 0), partial(Handler, directory=str(built_project / "app"))
     ) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-                page = context.new_page()
-                page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-                page.locator("[data-block-index]").first.wait_for()
-                page.evaluate(TREE_WALKTHROUGH)
-                hidden = page.locator('[data-node-key="o"]')
-                expect(hidden).to_have_attribute("visibility", "hidden")
-                expect(page.locator('[data-node-key="a"] .node-value')).to_have_text("f = 3")
-                page.get_by_role("button", name="Next step", exact=True).click()
-                expect(hidden).to_have_attribute("visibility", "visible")
-                expect(page.locator('[data-node-key="o"] .node-value')).to_contain_text("f")
-                boxes = page.evaluate("""() => Object.fromEntries(
-                    [...document.querySelectorAll('[data-node-key]')]
-                    .map(group => { const box = group.getBBox(); return [group.dataset.nodeKey,
-                        [box.x, box.y, box.x + box.width, box.y + box.height]]; }))""")
+            yield f"http://127.0.0.1:{server.server_port}/"
         finally:
             server.shutdown()
             worker.join(timeout=3)
+            assert not worker.is_alive()
+
+
+def test_tree_walkthrough_keeps_the_lecture_shape_reveals_nodes_and_writes_values(
+    course_browser: Browser, readonly_study_url: str
+) -> None:
+    with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        page.evaluate(TREE_WALKTHROUGH)
+        hidden = page.locator('[data-node-key="o"]')
+        expect(hidden).to_have_attribute("visibility", "hidden")
+        expect(page.locator('[data-node-key="a"] .node-value')).to_have_text("f = 3")
+        page.get_by_role("button", name="Next step", exact=True).click()
+        expect(hidden).to_have_attribute("visibility", "visible")
+        expect(page.locator('[data-node-key="o"] .node-value')).to_contain_text("f")
+        boxes = page.evaluate("""() => Object.fromEntries(
+            [...document.querySelectorAll('[data-node-key]')]
+            .map(group => { const box = group.getBBox(); return [group.dataset.nodeKey,
+                [box.x, box.y, box.x + box.width, box.y + box.height]]; }))""")
     centre = {key: (box[0] + box[2]) / 2 for key, box in boxes.items()}
     middle = {key: (box[1] + box[3]) / 2 for key, box in boxes.items()}
     levels = ["a", "bc", "defg", "hijklmno"]
@@ -95,222 +103,198 @@ def test_tree_walkthrough_keeps_the_lecture_shape_reveals_nodes_and_writes_value
 @pytest.mark.parametrize("contents", ["open", "closed"])
 @pytest.mark.parametrize("valued", [False, True])
 def test_wide_tree_fits_available_reading_space(
-    course_browser: Browser, project: Path, width: int, contents: str, valued: bool
+    course_browser: Browser, readonly_study_url: str, width: int, contents: str, valued: bool
 ) -> None:
-    from tum_mcp.course.app.preview import Handler, PreviewServer
+    with course_browser.new_context(viewport={"width": width, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        page.evaluate(
+            """async ({contents, valued}) => {
+              const { renderWalkthrough } =
+                await import('./runtime/reading/walkthrough.mjs');
+              const reading = document.querySelector('.reading');
+              reading.parentElement.classList.add('has-contents');
+              document.documentElement.dataset.contents = contents;
+              const nodes = Array.from({length: 15}, (_, i) =>
+                ({key: String(i), label: `City ${i}`, shape: 'box'}));
+              const edges = nodes.slice(1).map((item, i) =>
+                ({start: String(Math.floor(i / 2)), end: item.key}));
+              const step = {action: 'Expand', why: 'Continue.', active: ['0'],
+                visited: [], frontier: ['1'], edges: [], state: []};
+              if (valued) step.node_values = Object.fromEntries(
+                nodes.map(item => [item.key, '2 + 3 = 5']));
+              const block = {stage: {kind:'diagram', layout:'tree',
+                description:'Tree', nodes, edges}, steps:[step]};
+              const smallBlock = {stage: {...block.stage,
+                nodes: nodes.slice(0, 3), edges: edges.slice(0, 2)},
+                steps: [{...step, active: [], frontier: []}]};
+              const small = renderWalkthrough(smallBlock, () => null);
+              small.id = 'small-test-tree';
+              const wide = renderWalkthrough(block, () => null);
+              wide.id = 'wide-test-tree';
+              // An unopened example tab: drawn while hidden, then shown.
+              const later = document.createElement('div');
+              later.hidden = true;
+              later.append(renderWalkthrough(smallBlock, () => null));
+              later.id = 'later-test-tree';
+              reading.append(small, wide, later);
+              await new Promise(resolve =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            }""",
+            {"contents": contents, "valued": valued},
+        )
+        graph = page.locator("#wide-test-tree .graph-region")
+        metrics = graph.evaluate("""region => {
+          const r = region.getBoundingClientRect();
+          const card = (region.closest('.surface') || region).getBoundingClientRect();
+          const main = document.querySelector('main').getBoundingClientRect();
+          const outline = document.querySelector('.page-outline');
+          const o = outline && outline.getClientRects().length
+            ? outline.getBoundingClientRect() : null;
+          const nodes = [...region.querySelectorAll('[data-node-key]')]
+            .map(n => n.getBoundingClientRect());
+          return {scroll: region.scrollWidth - region.clientWidth,
+            inside: nodes.every(n => n.left >= r.left - 1 && n.right <= r.right + 1 &&
+              n.left >= card.left && n.right <= card.right &&
+              n.left >= main.left && n.right <= main.right &&
+              (!o || n.right <= o.left + 1)),
+            natural: Number(region.querySelector('svg').dataset.naturalWidth)};
+        }""")
+        assert metrics["natural"] > 850
+        assert metrics["scroll"] <= 1 and metrics["inside"], metrics
+        expect(page.locator("#wide-test-tree .walk-legend-item")).to_have_count(3)
+        expect(page.locator("#small-test-tree .walk-legend")).to_have_count(0)
+        assert page.locator("#small-test-tree .graph-region").evaluate(
+            "region => !region.style.width && !region.style.marginLeft"
+        )
+        shown = page.locator("#later-test-tree").evaluate("""async later => {
+          const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+          await frame();
+          later.hidden = false;
+          for (let i = 0; i < 3; i += 1) await frame();
+          const region = later.querySelector('.graph-region');
+          const box = region.closest('.surface') || region;
+          return {width: box.style.width, margin: box.style.marginLeft};
+        }""")
+        assert shown == {"width": "", "margin": ""}, shown
+        if width == 1440 and contents == "open" and valued:
+            from tum_mcp.course.app.visuals import _shoot
 
-    with PreviewServer(
-        ("127.0.0.1", 0), partial(Handler, directory=str(project / "app"))
-    ) as server:
-        worker = Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        try:
-            with course_browser.new_context(viewport={"width": width, "height": 900}) as context:
-                page = context.new_page()
-                page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-                page.locator("[data-block-index]").first.wait_for()
-                page.evaluate(
-                    """async ({contents, valued}) => {
-                      const { renderWalkthrough } =
-                        await import('./runtime/reading/walkthrough.mjs');
-                      const reading = document.querySelector('.reading');
-                      reading.parentElement.classList.add('has-contents');
-                      document.documentElement.dataset.contents = contents;
-                      const nodes = Array.from({length: 15}, (_, i) =>
-                        ({key: String(i), label: `City ${i}`, shape: 'box'}));
-                      const edges = nodes.slice(1).map((item, i) =>
-                        ({start: String(Math.floor(i / 2)), end: item.key}));
-                      const step = {action: 'Expand', why: 'Continue.', active: ['0'],
-                        visited: [], frontier: ['1'], edges: [], state: []};
-                      if (valued) step.node_values = Object.fromEntries(
-                        nodes.map(item => [item.key, '2 + 3 = 5']));
-                      const block = {stage: {kind:'diagram', layout:'tree',
-                        description:'Tree', nodes, edges}, steps:[step]};
-                      const smallBlock = {stage: {...block.stage,
-                        nodes: nodes.slice(0, 3), edges: edges.slice(0, 2)},
-                        steps: [{...step, active: [], frontier: []}]};
-                      const small = renderWalkthrough(smallBlock, () => null);
-                      small.id = 'small-test-tree';
-                      const wide = renderWalkthrough(block, () => null);
-                      wide.id = 'wide-test-tree';
-                      // An unopened example tab: drawn while hidden, then shown.
-                      const later = document.createElement('div');
-                      later.hidden = true;
-                      later.append(renderWalkthrough(smallBlock, () => null));
-                      later.id = 'later-test-tree';
-                      reading.append(small, wide, later);
-                      await new Promise(resolve =>
-                        requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                    }""",
-                    {"contents": contents, "valued": valued},
-                )
-                graph = page.locator("#wide-test-tree .graph-region")
-                metrics = graph.evaluate("""region => {
-                  const r = region.getBoundingClientRect();
-                  const card = (region.closest('.surface') || region).getBoundingClientRect();
-                  const main = document.querySelector('main').getBoundingClientRect();
-                  const outline = document.querySelector('.page-outline');
-                  const o = outline && outline.getClientRects().length
-                    ? outline.getBoundingClientRect() : null;
-                  const nodes = [...region.querySelectorAll('[data-node-key]')]
-                    .map(n => n.getBoundingClientRect());
-                  return {scroll: region.scrollWidth - region.clientWidth,
-                    inside: nodes.every(n => n.left >= r.left - 1 && n.right <= r.right + 1 &&
-                      n.left >= card.left && n.right <= card.right &&
-                      n.left >= main.left && n.right <= main.right &&
-                      (!o || n.right <= o.left + 1)),
-                    natural: Number(region.querySelector('svg').dataset.naturalWidth)};
-                }""")
-                assert metrics["natural"] > 850
-                assert metrics["scroll"] <= 1 and metrics["inside"], metrics
-                expect(page.locator("#wide-test-tree .walk-legend-item")).to_have_count(3)
-                expect(page.locator("#small-test-tree .walk-legend")).to_have_count(0)
-                assert page.locator("#small-test-tree .graph-region").evaluate(
-                    "region => !region.style.width && !region.style.marginLeft"
-                )
-                shown = page.locator("#later-test-tree").evaluate("""async later => {
-                  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
-                  await frame();
-                  later.hidden = false;
-                  for (let i = 0; i < 3; i += 1) await frame();
-                  const region = later.querySelector('.graph-region');
-                  const box = region.closest('.surface') || region;
-                  return {width: box.style.width, margin: box.style.marginLeft};
-                }""")
-                assert shown == {"width": "", "margin": ""}, shown
-                if width == 1440 and contents == "open" and valued:
-                    from tum_mcp.course.app.visuals import _shoot
-
-                    shot = _shoot(page, "#wide-test-tree", width)
-                    assert shot is not None
-                    assert struct.unpack(">I", shot[16:20])[0] >= metrics["natural"] * 12 / 14
-                    page.set_viewport_size({"width": 1560, "height": 900})
-                    page.evaluate("""async () => {
-                      document.documentElement.dataset.contents = 'closed';
-                      await new Promise(done =>
-                        requestAnimationFrame(() => requestAnimationFrame(done)));
-                    }""")
-                    reading = page.locator("main .reading")
-                    reading_width = reading.evaluate("el => el.offsetWidth")
-                    page.evaluate("""async () => {
-                      const { openPanel } = await import('./runtime/shell/reference-panel.mjs');
-                      openPanel({ eyebrow: 'Study', title: 'Graph reference',
-                        body: document.createElement('p'),
-                        more: {label: 'Open in Study', href: '#bfs/content'} },
-                        document.querySelector('.reading'));
-                    }""")
-                    panel = page.get_by_role("dialog", name="Graph reference")
-                    expect(panel).to_be_visible()
-                    assert reading.evaluate("el => el.offsetWidth") == reading_width
-                    graph_fits = """() => {
-                      const region = document.querySelector('#wide-test-tree .graph-region');
-                      const panel = document.querySelector('dialog.reference-panel[open]');
-                      return region.getBoundingClientRect().right <=
-                        panel.getBoundingClientRect().left + 1;
-                    }"""
-                    page.wait_for_function(graph_fits, timeout=5000)
-                    divider = panel.get_by_role("separator", name="Resize reference")
-                    divider.focus()
-                    for _ in range(7):
-                        page.keyboard.press("ArrowLeft")
-                    assert panel.evaluate("el => el.offsetWidth") == 552
-                    assert reading.evaluate("el => el.offsetWidth") == reading_width
-                    page.wait_for_function(graph_fits, timeout=5000)
-        finally:
-            server.shutdown()
-            worker.join(timeout=3)
+            shot = _shoot(page, "#wide-test-tree", width)
+            assert shot is not None
+            assert struct.unpack(">I", shot[16:20])[0] >= metrics["natural"] * 12 / 14
+            page.set_viewport_size({"width": 1560, "height": 900})
+            page.evaluate("""async () => {
+              document.documentElement.dataset.contents = 'closed';
+              await new Promise(done =>
+                requestAnimationFrame(() => requestAnimationFrame(done)));
+            }""")
+            reading = page.locator("main .reading")
+            reading_width = reading.evaluate("el => el.offsetWidth")
+            page.evaluate("""async () => {
+              const { openPanel } = await import('./runtime/shell/reference-panel.mjs');
+              openPanel({ eyebrow: 'Study', title: 'Graph reference',
+                body: document.createElement('p'),
+                more: {label: 'Open in Study', href: '#bfs/content'} },
+                document.querySelector('.reading'));
+            }""")
+            panel = page.get_by_role("dialog", name="Graph reference")
+            expect(panel).to_be_visible()
+            assert reading.evaluate("el => el.offsetWidth") == reading_width
+            graph_fits = """() => {
+              const region = document.querySelector('#wide-test-tree .graph-region');
+              const panel = document.querySelector('dialog.reference-panel[open]');
+              return region.getBoundingClientRect().right <=
+                panel.getBoundingClientRect().left + 1;
+            }"""
+            page.wait_for_function(graph_fits, timeout=5000)
+            divider = panel.get_by_role("separator", name="Resize reference")
+            divider.focus()
+            for _ in range(7):
+                page.keyboard.press("ArrowLeft")
+            assert panel.evaluate("el => el.offsetWidth") == 552
+            assert reading.evaluate("el => el.offsetWidth") == reading_width
+            page.wait_for_function(graph_fits, timeout=5000)
 
 
 def test_walkthrough_marks_only_the_traversed_direction(
-    course_browser: Browser, project: Path
+    course_browser: Browser, readonly_study_url: str
 ) -> None:
-    from tum_mcp.course.app.preview import Handler, PreviewServer
-
-    with PreviewServer(
-        ("127.0.0.1", 0), partial(Handler, directory=str(project / "app"))
-    ) as server:
-        worker = Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        try:
-            with course_browser.new_context() as context:
-                page = context.new_page()
-                page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-                page.locator("[data-block-index]").first.wait_for()
-                page.evaluate("""async () => {
-                    const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
-                    const step = (start, end) => ({ action: `Move ${start} to ${end}`,
-                        why: 'Follow this directed edge.', active: [end], visited: [start],
-                        frontier: [], edges: [{start, end}], state: [] });
-                    const block = { label: 'Forward', stage: {kind: 'diagram',
-                        description: 'Two directed links.',
-                        nodes: [{key: 's', label: 'S', row: 0, col: 0},
-                                {key: 'g', label: 'G', row: 0, col: 1}],
-                        edges: [{start: 's', end: 'g', directed: true},
-                                {start: 'g', end: 's', directed: true}]},
-                        steps: [step('s', 'g'), step('g', 's')],
-                        variant: { label: 'Reverse', steps: [step('g', 's'), step('s', 'g')] } };
-                    const walk = renderWalkthrough(block, () => null);
-                    document.querySelector('main').replaceChildren(walk);
-                }""")
-                forward = page.locator('[data-edge-key="s--g"]')
-                reverse = page.locator('[data-edge-key="g--s"]')
-                expect(forward).to_have_class("edge active")
-                legend = page.locator(".walk-legend")
-                expect(legend.locator(".walk-legend-item")).to_have_count(2)
-                expect(legend.locator(".active")).to_have_count(1)
-                expect(legend.locator(".visited")).to_have_count(1)
-                expect(reverse).to_have_class("edge")
-                previous = page.get_by_role("button", name="Previous step", exact=True)
-                expect(previous).to_be_enabled()
-                previous.click()
-                expect(reverse).to_have_class("edge active")
-                page.get_by_role("button", name="Next step", exact=True).click()
-                expect(forward).to_have_class("edge active")
-                page.get_by_role("button", name="Next step", exact=True).click()
-                expect(forward).to_have_class("edge")
-                expect(reverse).to_have_class("edge active")
-                page.get_by_role("button", name="Reverse", exact=True).click()
-                expect(forward).to_have_class("edge active")
-                expect(reverse).to_have_class("edge")
-                page.evaluate("""async () => {
-                    const { renderBlockBody } = await import('./runtime/reading/reading.mjs');
-                    const frame = (key, caption) => ({ active: [key], visited: [],
-                        frontier: [], edges: [], state: [], caption });
-                    const blocks = [
-                        {kind: 'diagram', description: 'Two states.',
-                         nodes: [{key:'a',label:'A',row:0,col:0},
-                                 {key:'b',label:'B',row:0,col:1}], edges: [],
-                         frames: [frame('a','First state'),frame('b','Second state')]},
-                        {kind: 'code', language: 'python', code: 'x = 1\\nx = 2',
-                         walkthrough: [{lines:'1',note:'Set one.'},{lines:'2',note:'Set two.'}]},
-                        {kind:'derivation', walkthrough:true, symbols:[], groups:[{lines:[
-                            {latex:'1+1=2',reason:'Add.'}, {latex:'2+1=3',reason:'Add one.'}
-                        ]}]}
-                    ];
-                    document.querySelector('main').append(...blocks.map(renderBlockBody));
-                }""")
-                for selector in (
-                    ".surface.diagram",
-                    ".code-walkthrough",
-                    ".derivation.walkthrough",
-                ):
-                    stepper = page.locator(selector)
-                    count = stepper.locator(".diagram-controls .small, .code-walk-count")
-                    previous = stepper.get_by_role(
-                        "button", name=re.compile("Previous (step|stop)")
-                    )
-                    following = stepper.get_by_role("button", name=re.compile("Next (step|stop)"))
-                    previous.click()
-                    expect(count).to_contain_text("Step 2 of 2")
-                    following.click()
-                    expect(count).to_contain_text("Step 1 of 2")
-                    page.keyboard.press("ArrowLeft")
-                    expect(count).to_contain_text("Step 2 of 2")
-                    page.keyboard.press("ArrowRight")
-                    expect(count).to_contain_text("Step 1 of 2")
-        finally:
-            server.shutdown()
-            worker.join(timeout=3)
+    with course_browser.new_context() as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        page.evaluate("""async () => {
+            const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+            const step = (start, end) => ({ action: `Move ${start} to ${end}`,
+                why: 'Follow this directed edge.', active: [end], visited: [start],
+                frontier: [], edges: [{start, end}], state: [] });
+            const block = { label: 'Forward', stage: {kind: 'diagram',
+                description: 'Two directed links.',
+                nodes: [{key: 's', label: 'S', row: 0, col: 0},
+                        {key: 'g', label: 'G', row: 0, col: 1}],
+                edges: [{start: 's', end: 'g', directed: true},
+                        {start: 'g', end: 's', directed: true}]},
+                steps: [step('s', 'g'), step('g', 's')],
+                variant: { label: 'Reverse', steps: [step('g', 's'), step('s', 'g')] } };
+            const walk = renderWalkthrough(block, () => null);
+            document.querySelector('main').replaceChildren(walk);
+        }""")
+        forward = page.locator('[data-edge-key="s--g"]')
+        reverse = page.locator('[data-edge-key="g--s"]')
+        expect(forward).to_have_class("edge active")
+        legend = page.locator(".walk-legend")
+        expect(legend.locator(".walk-legend-item")).to_have_count(2)
+        expect(legend.locator(".active")).to_have_count(1)
+        expect(legend.locator(".visited")).to_have_count(1)
+        expect(reverse).to_have_class("edge")
+        previous = page.get_by_role("button", name="Previous step", exact=True)
+        expect(previous).to_be_enabled()
+        previous.click()
+        expect(reverse).to_have_class("edge active")
+        page.get_by_role("button", name="Next step", exact=True).click()
+        expect(forward).to_have_class("edge active")
+        page.get_by_role("button", name="Next step", exact=True).click()
+        expect(forward).to_have_class("edge")
+        expect(reverse).to_have_class("edge active")
+        page.get_by_role("button", name="Reverse", exact=True).click()
+        expect(forward).to_have_class("edge active")
+        expect(reverse).to_have_class("edge")
+        page.evaluate("""async () => {
+            const { renderBlockBody } = await import('./runtime/reading/reading.mjs');
+            const frame = (key, caption) => ({ active: [key], visited: [],
+                frontier: [], edges: [], state: [], caption });
+            const blocks = [
+                {kind: 'diagram', description: 'Two states.',
+                 nodes: [{key:'a',label:'A',row:0,col:0},
+                         {key:'b',label:'B',row:0,col:1}], edges: [],
+                 frames: [frame('a','First state'),frame('b','Second state')]},
+                {kind: 'code', language: 'python', code: 'x = 1\\nx = 2',
+                 walkthrough: [{lines:'1',note:'Set one.'},{lines:'2',note:'Set two.'}]},
+                {kind:'derivation', walkthrough:true, symbols:[], groups:[{lines:[
+                    {latex:'1+1=2',reason:'Add.'}, {latex:'2+1=3',reason:'Add one.'}
+                ]}]}
+            ];
+            document.querySelector('main').append(...blocks.map(renderBlockBody));
+        }""")
+        for selector in (
+            ".surface.diagram",
+            ".code-walkthrough",
+            ".derivation.walkthrough",
+        ):
+            stepper = page.locator(selector)
+            count = stepper.locator(".diagram-controls .small, .code-walk-count")
+            previous = stepper.get_by_role("button", name=re.compile("Previous (step|stop)"))
+            following = stepper.get_by_role("button", name=re.compile("Next (step|stop)"))
+            previous.click()
+            expect(count).to_contain_text("Step 2 of 2")
+            following.click()
+            expect(count).to_contain_text("Step 1 of 2")
+            page.keyboard.press("ArrowLeft")
+            expect(count).to_contain_text("Step 2 of 2")
+            page.keyboard.press("ArrowRight")
+            expect(count).to_contain_text("Step 1 of 2")
 
 
 def test_local_browser_preserves_defaults_and_disables_windows_port_randomization(
@@ -437,10 +421,8 @@ def test_a_visual_hidden_at_a_width_is_skipped_without_waiting(course_browser: B
 
 
 def test_a_tree_without_a_reveal_order_keeps_unreached_nodes_faint(
-    course_browser: Browser, project: Path
+    course_browser: Browser, readonly_study_url: str
 ) -> None:
-    from tum_mcp.course.app.preview import Handler, PreviewServer
-
     faint = TREE_WALKTHROUGH.replace("visible_nodes: shown, ", "")
     faint = faint.replace(
         "document.querySelector('main').replaceChildren",
@@ -448,149 +430,114 @@ def test_a_tree_without_a_reveal_order_keeps_unreached_nodes_faint(
         "steps: structuredClone(block.steps)}; block.contrast = 'Independent restart.'; "
         "document.querySelector('main').replaceChildren",
     )
-    with PreviewServer(
-        ("127.0.0.1", 0), partial(Handler, directory=str(project / "app"))
-    ) as server:
-        worker = Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        try:
-            with course_browser.new_context() as context:
-                page = context.new_page()
-                page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-                page.locator("[data-block-index]").first.wait_for()
-                page.evaluate(faint)
-                leaf, root = (
-                    page.locator('[data-node-key="o"]'),
-                    page.locator('[data-node-key="a"]'),
-                )
-                expect(leaf).to_have_attribute("visibility", "visible")
-                expect(leaf).to_have_class(re.compile(r"\bunreached\b"))
-                expect(
-                    page.locator(".walk-legend").get_by_text("Not reached yet", exact=True)
-                ).to_be_visible()
-                expect(root).not_to_have_class(re.compile(r"\bunreached\b"))
-                page.get_by_role("button", name="Next step", exact=True).click()
-                expect(leaf).not_to_have_class(re.compile(r"\bunreached\b"))
-                page.get_by_role("button", name="Previous step", exact=True).click()
-                page.get_by_role("button", name="Second run", exact=True).click()
-                expect(leaf).to_have_class(re.compile(r"\bunreached\b"))
-        finally:
-            server.shutdown()
-            worker.join(timeout=3)
+    with course_browser.new_context() as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        page.evaluate(faint)
+        leaf, root = (
+            page.locator('[data-node-key="o"]'),
+            page.locator('[data-node-key="a"]'),
+        )
+        expect(leaf).to_have_attribute("visibility", "visible")
+        expect(leaf).to_have_class(re.compile(r"\bunreached\b"))
+        expect(
+            page.locator(".walk-legend").get_by_text("Not reached yet", exact=True)
+        ).to_be_visible()
+        expect(root).not_to_have_class(re.compile(r"\bunreached\b"))
+        page.get_by_role("button", name="Next step", exact=True).click()
+        expect(leaf).not_to_have_class(re.compile(r"\bunreached\b"))
+        page.get_by_role("button", name="Previous step", exact=True).click()
+        page.get_by_role("button", name="Second run", exact=True).click()
+        expect(leaf).to_have_class(re.compile(r"\bunreached\b"))
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_cutoff_and_discarded_nodes_are_reached_and_legend_respects_state_precedence(
-    course_browser: Browser, project: Path, theme: str
+    course_browser: Browser, readonly_study_url: str, tmp_path: Path, theme: str
 ) -> None:
-    from tum_mcp.course.app.preview import Handler, PreviewServer
-
-    with PreviewServer(
-        ("127.0.0.1", 0), partial(Handler, directory=str(project / "app"))
-    ) as server:
-        worker = Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        try:
-            with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-                page = context.new_page()
-                page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-                page.locator("[data-block-index]").first.wait_for()
-                page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-                page.evaluate("""async () => {
-                  const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
-                  const nodes = 'abcdef'.split('').map(key => ({key, label: key.toUpperCase()}));
-                  const edges = 'bcdef'.split('').map(end => ({start:'a', end, directed:true}));
-                  const step = (active, frontier, cutoff, visited, discarded) =>
-                    ({action:'Discard E after its repeated-state test.',
-                      why:'E repeats a reached state. C stops at the depth limit.',
-                      active, frontier, cutoff, visited, discarded, edges:[], state:[]});
-                  const block = {stage:{kind:'diagram', layout:'tree',
-                    description:'Tree', nodes, edges},
-                    steps:[step(['a','c','e'], ['b','c','e'], ['c'],
-                                ['b','c','d','e'], ['e']),
-                           step(['a'], [], [], ['d'], [])]};
-                  document.querySelector('main').replaceChildren(
-                    renderWalkthrough(block, () => null));
-                }""")
-                legend = page.locator(".walk-legend")
-                expect(legend.get_by_text("Cut off", exact=True)).to_be_visible()
-                expect(legend.get_by_text("Discarded", exact=True)).to_be_visible()
-                states = [
-                    ("a", "active"),
-                    ("b", "frontier"),
-                    ("c", "cutoff"),
-                    ("d", "visited"),
-                    ("e", "discarded"),
-                ]
-                for key, state in states:
-                    element = page.locator(f'[data-node-key="{key}"]')
-                    expect(element).to_have_class(re.compile(rf"\b{state}\b"))
-                    for other in {"active", "frontier", "cutoff", "visited", "discarded"} - {state}:
-                        expect(element).not_to_have_class(re.compile(rf"\b{other}\b"))
-                expect(page.locator('[data-node-key="f"]')).to_have_class(
-                    re.compile(r"\bunreached\b")
-                )
-                expect(page.locator('[data-node-key="c"]')).not_to_have_class(
-                    re.compile(r"\bunreached\b")
-                )
-                expect(page.locator('[data-node-key="e"]')).not_to_have_class(
-                    re.compile(r"\bunreached\b")
-                )
-                page.screenshot(path=str(project.parent / f"discarded-graph-{theme}.png"))
-                page.get_by_role("button", name="Next step", exact=True).click()
-                expect(page.locator('[data-node-key="e"]')).not_to_have_class(
-                    re.compile(r"\b(discarded|unreached)\b")
-                )
-                expect(page.locator('[data-node-key="c"]')).not_to_have_class(
-                    re.compile(r"\bunreached\b")
-                )
-                page.evaluate(TREE_WALKTHROUGH)
-                expect(
-                    page.locator(".walk-legend").get_by_text("Cut off", exact=True)
-                ).to_have_count(0)
-                expect(
-                    page.locator(".walk-legend").get_by_text("Discarded", exact=True)
-                ).to_have_count(0)
-                # Explicitly shown nodes without a semantic mark still have a visible style.
-                page.evaluate("""async () => {
-                  const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
-                  const first = {action:'Inspect the input.', why:'No node has been selected.',
-                    active:[], frontier:[], visited:[], edges:[], state:[],
-                    visible_nodes:['a','b']};
-                  const last = {...first, action:'Select A.', active:['a']};
-                  document.querySelector('main').replaceChildren(renderWalkthrough({
-                    stage:{kind:'diagram', description:'A pair.', nodes:[
-                      {key:'a',label:'A'}, {key:'b',label:'B'}], edges:[]},
-                    steps:[first,last]}, () => null));
-                }""")
-                expect(
-                    page.locator(".walk-legend").get_by_text("No current role", exact=True)
-                ).to_be_visible()
-        finally:
-            server.shutdown()
-            worker.join(timeout=3)
+    with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+        page.evaluate("""async () => {
+          const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+          const nodes = 'abcdef'.split('').map(key => ({key, label: key.toUpperCase()}));
+          const edges = 'bcdef'.split('').map(end => ({start:'a', end, directed:true}));
+          const step = (active, frontier, cutoff, visited, discarded) =>
+            ({action:'Discard E after its repeated-state test.',
+              why:'E repeats a reached state. C stops at the depth limit.',
+              active, frontier, cutoff, visited, discarded, edges:[], state:[]});
+          const block = {stage:{kind:'diagram', layout:'tree',
+            description:'Tree', nodes, edges},
+            steps:[step(['a','c','e'], ['b','c','e'], ['c'],
+                        ['b','c','d','e'], ['e']),
+                   step(['a'], [], [], ['d'], [])]};
+          document.querySelector('main').replaceChildren(
+            renderWalkthrough(block, () => null));
+        }""")
+        legend = page.locator(".walk-legend")
+        expect(legend.get_by_text("Cut off", exact=True)).to_be_visible()
+        expect(legend.get_by_text("Discarded", exact=True)).to_be_visible()
+        states = [
+            ("a", "active"),
+            ("b", "frontier"),
+            ("c", "cutoff"),
+            ("d", "visited"),
+            ("e", "discarded"),
+        ]
+        for key, state in states:
+            element = page.locator(f'[data-node-key="{key}"]')
+            expect(element).to_have_class(re.compile(rf"\b{state}\b"))
+            for other in {"active", "frontier", "cutoff", "visited", "discarded"} - {state}:
+                expect(element).not_to_have_class(re.compile(rf"\b{other}\b"))
+        expect(page.locator('[data-node-key="f"]')).to_have_class(re.compile(r"\bunreached\b"))
+        expect(page.locator('[data-node-key="c"]')).not_to_have_class(re.compile(r"\bunreached\b"))
+        expect(page.locator('[data-node-key="e"]')).not_to_have_class(re.compile(r"\bunreached\b"))
+        page.screenshot(path=str(tmp_path / f"discarded-graph-{theme}.png"))
+        page.get_by_role("button", name="Next step", exact=True).click()
+        expect(page.locator('[data-node-key="e"]')).not_to_have_class(
+            re.compile(r"\b(discarded|unreached)\b")
+        )
+        expect(page.locator('[data-node-key="c"]')).not_to_have_class(re.compile(r"\bunreached\b"))
+        page.evaluate(TREE_WALKTHROUGH)
+        expect(page.locator(".walk-legend").get_by_text("Cut off", exact=True)).to_have_count(0)
+        expect(page.locator(".walk-legend").get_by_text("Discarded", exact=True)).to_have_count(0)
+        # Explicitly shown nodes without a semantic mark still have a visible style.
+        page.evaluate("""async () => {
+          const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+          const first = {action:'Inspect the input.', why:'No node has been selected.',
+            active:[], frontier:[], visited:[], edges:[], state:[],
+            visible_nodes:['a','b']};
+          const last = {...first, action:'Select A.', active:['a']};
+          document.querySelector('main').replaceChildren(renderWalkthrough({
+            stage:{kind:'diagram', description:'A pair.', nodes:[
+              {key:'a',label:'A'}, {key:'b',label:'B'}], edges:[]},
+            steps:[first,last]}, () => null));
+        }""")
+        expect(
+            page.locator(".walk-legend").get_by_text("No current role", exact=True)
+        ).to_be_visible()
 
 
-def test_search_ignores_discarded_node_keys(course_browser: Browser, project: Path) -> None:
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context() as context:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-            page.locator("[data-block-index]").first.wait_for()
-            matches = page.evaluate("""async () => {
-                const { default: data } = await import('./data.mjs');
-                const block = data.units[0].blocks[0];
-                block.discarded = ['discardednodeidentifier'];
-                block.paragraphs = ['Searchable explanationword.'];
-                const { search } = await import('./runtime/shell/search.mjs');
-                return [search('discardednodeidentifier').length,
-                        search('explanationword').length];
-            }""")
-            assert matches == [0, 1]
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
+def test_search_ignores_discarded_node_keys(
+    course_browser: Browser, readonly_study_url: str
+) -> None:
+    with course_browser.new_context() as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        matches = page.evaluate("""async () => {
+            const { default: data } = await import('./data.mjs');
+            const block = data.units[0].blocks[0];
+            block.discarded = ['discardednodeidentifier'];
+            block.paragraphs = ['Searchable explanationword.'];
+            const { search } = await import('./runtime/shell/search.mjs');
+            return [search('discardednodeidentifier').length,
+                    search('explanationword').length];
+        }""")
+        assert matches == [0, 1]
 
 
 LONG_WALK = """async ({ count, long }) => {
@@ -619,148 +566,133 @@ def _serve(project: Path):
 
 
 def test_a_long_walkthrough_keeps_one_row_of_adjacent_controls_and_jumps(
-    course_browser: Browser, project: Path
+    course_browser: Browser, readonly_study_url: str
 ) -> None:
-    server, worker = _serve(project)
-    try:
-        for width in (1440, 390):
-            with course_browser.new_context(viewport={"width": width, "height": 800}) as context:
-                page = context.new_page()
-                page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-                page.locator("[data-block-index]").first.wait_for()
-                page.evaluate(LONG_WALK, {"count": 60, "long": False})
-                controls = page.locator(".walk-controls")
-                expect(controls.locator(".walk-dot")).to_have_count(0)
-                boxes = page.evaluate(
-                    """() => ['Previous step', 'Next step', 'All steps', 'jump'].map(name => {
-                        const button = [...document.querySelectorAll('.walk-controls button')]
-                            .find(item => name === 'jump' ? item.matches('.walk-jump')
-                                : (item.getAttribute('aria-label') || item.textContent) === name);
-                        const box = button.getBoundingClientRect();
-                        return { top: box.top, bottom: box.bottom,
-                            left: box.left, right: box.right };
-                    })"""
-                )
-                previous, following, whole, position = boxes
-                assert max(box["top"] for box in boxes) < min(box["bottom"] for box in boxes)
-                assert 0 <= position["left"] - previous["right"] <= 8
-                assert 0 <= following["left"] - position["right"] <= 8
-                assert whole["right"] <= width
-                jump = controls.locator(".walk-jump")
-                expect(jump.locator(".walk-jump-count")).to_have_text("Step 1 of 60")
-                expect(jump.locator(".walk-jump-group")).to_have_text("Limit 0")
-                jump.click()
-                page.locator(".walk-menu-group").nth(2).click()
-                expect(jump.locator(".walk-jump-count")).to_have_text("Step 41 of 60")
-                expect(jump).to_be_focused()
-                jump.click()
-                expect(page.locator('.walk-menu-step[aria-current="step"]')).to_be_focused()
-                page.keyboard.press("ArrowDown")
-                page.keyboard.press("Enter")
-                expect(jump.locator(".walk-jump-count")).to_have_text("Step 42 of 60")
-                jump.click()
-                page.keyboard.press("Escape")
-                expect(page.locator(".walk-menu")).to_be_hidden()
-                page.keyboard.press("ArrowRight")
-                expect(jump.locator(".walk-jump-count")).to_have_text("Step 43 of 60")
-                page.keyboard.press("ArrowLeft")
-                expect(jump.locator(".walk-jump-count")).to_have_text("Step 42 of 60")
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
+    for width in (1440, 390):
+        with course_browser.new_context(viewport={"width": width, "height": 800}) as context:
+            page = context.new_page()
+            page.goto(readonly_study_url + "#bfs/content")
+            page.locator("[data-block-index]").first.wait_for()
+            page.evaluate(LONG_WALK, {"count": 60, "long": False})
+            controls = page.locator(".walk-controls")
+            expect(controls.locator(".walk-dot")).to_have_count(0)
+            boxes = page.evaluate(
+                """() => ['Previous step', 'Next step', 'All steps', 'jump'].map(name => {
+                    const button = [...document.querySelectorAll('.walk-controls button')]
+                        .find(item => name === 'jump' ? item.matches('.walk-jump')
+                            : (item.getAttribute('aria-label') || item.textContent) === name);
+                    const box = button.getBoundingClientRect();
+                    return { top: box.top, bottom: box.bottom,
+                        left: box.left, right: box.right };
+                })"""
+            )
+            previous, following, whole, position = boxes
+            assert max(box["top"] for box in boxes) < min(box["bottom"] for box in boxes)
+            assert 0 <= position["left"] - previous["right"] <= 8
+            assert 0 <= following["left"] - position["right"] <= 8
+            assert whole["right"] <= width
+            jump = controls.locator(".walk-jump")
+            expect(jump.locator(".walk-jump-count")).to_have_text("Step 1 of 60")
+            expect(jump.locator(".walk-jump-group")).to_have_text("Limit 0")
+            jump.click()
+            page.locator(".walk-menu-group").nth(2).click()
+            expect(jump.locator(".walk-jump-count")).to_have_text("Step 41 of 60")
+            expect(jump).to_be_focused()
+            jump.click()
+            expect(page.locator('.walk-menu-step[aria-current="step"]')).to_be_focused()
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+            expect(jump.locator(".walk-jump-count")).to_have_text("Step 42 of 60")
+            jump.click()
+            page.keyboard.press("Escape")
+            expect(page.locator(".walk-menu")).to_be_hidden()
+            page.keyboard.press("ArrowRight")
+            expect(jump.locator(".walk-jump-count")).to_have_text("Step 43 of 60")
+            page.keyboard.press("ArrowLeft")
+            expect(jump.locator(".walk-jump-count")).to_have_text("Step 42 of 60")
 
 
 def test_stepping_a_long_explanation_keeps_the_page_still(
-    course_browser: Browser, project: Path
+    course_browser: Browser, readonly_study_url: str
 ) -> None:
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": 1280, "height": 700}) as context:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-            page.locator("[data-block-index]").first.wait_for()
-            page.evaluate(LONG_WALK, {"count": 26, "long": True})
-            centre = "item => item.scrollIntoView({block: 'center'})"
-            page.locator(".walk-controls").evaluate(centre)
-            place = """() => [
-                Math.round(document.scrollingElement.scrollTop
-                    + document.querySelector('main').scrollTop),
-                Math.round(document.querySelector('.walk-controls').getBoundingClientRect().top)]"""
-            before = page.evaluate(place)
-            assert 0 < before[1] < 700, "the controls sit in view under the picture"
-            following = page.get_by_role("button", name="Next step", exact=True)
-            for number in range(2, 6):
-                following.click()
-                expect(page.locator(".walk-jump-count")).to_have_text(f"Step {number} of 26")
-                assert page.evaluate(place) == before
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
+    with course_browser.new_context(viewport={"width": 1280, "height": 700}) as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        page.evaluate(LONG_WALK, {"count": 26, "long": True})
+        centre = "item => item.scrollIntoView({block: 'center'})"
+        page.locator(".walk-controls").evaluate(centre)
+        place = """() => [
+            Math.round(document.scrollingElement.scrollTop
+                + document.querySelector('main').scrollTop),
+            Math.round(document.querySelector('.walk-controls').getBoundingClientRect().top)]"""
+        before = page.evaluate(place)
+        assert 0 < before[1] < 700, "the controls sit in view under the picture"
+        following = page.get_by_role("button", name="Next step", exact=True)
+        for number in range(2, 6):
+            following.click()
+            expect(page.locator(".walk-jump-count")).to_have_text(f"Step {number} of 26")
+            assert page.evaluate(place) == before
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_a_grid_stage_marks_cells_draws_moves_and_keeps_written_values(
-    course_browser: Browser, project: Path, theme: str
+    course_browser: Browser, readonly_study_url: str, tmp_path: Path, theme: str
 ) -> None:
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-            page.locator("[data-block-index]").first.wait_for()
-            page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-            page.evaluate("""async () => {
-                const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
-                const at = (grid, cell, mark) => ({ grid, cell, mark });
-                const stage = { kind: 'grid', description: 'Start and goal.', grids: [
-                    { key: 'start', label: 'Start', cells: [['1', ''], ['', '2']],
-                      row_labels: ['0', '1'], col_labels: ['0', '1'] },
-                    { key: 'goal', label: 'Goal', cells: [['', '1'], ['2', '']],
-                      shaded: ['2:2'] }] };
-                const steps = [
-                    { action: 'Tile 1.', why: 'One column right.', state: [],
-                      grid_marks: [at('start', '1:1', 'active'), at('goal', '1:2', 'active')],
-                      grid_arrows: [{ start: { grid: 'start', cell: '1:1' },
-                        end: { grid: 'goal', cell: '1:2' }, label: '0 + 1' }] },
-                    { action: 'Tile 2.', why: 'One row down, one left.', state: [],
-                      grid_marks: [at('start', '1:1', 'visited'), at('start', '2:2', 'active'),
-                        at('goal', '1:1', 'discarded'), at('goal', '1:1', 'frontier')],
-                      grid_values: [{ grid: 'start', cell: '1:2', value: '1' }],
-                      grid_arrows: [{ start: { grid: 'start', cell: '2:2' },
-                        end: { grid: 'start', cell: '1:1' } }] },
-                    { action: 'Done.', why: 'Written values stay.', state: [], grid_marks: [] }];
-                const walk = renderWalkthrough({ stage, steps }, () => null);
-                document.querySelector('main').replaceChildren(walk);
-            }""")
-            cell = lambda key: page.locator(f'[data-cell="{key}"]')  # noqa: E731
-            expect(cell("start:1:1")).to_have_class("grid-cell active")
-            expect(cell("goal:1:2")).to_have_class("grid-cell active")
-            expect(page.locator(".grid-arrow")).to_have_count(1)
-            expect(page.locator(".grid-arrow-label")).to_have_text("0 + 1")
-            expect(page.locator(".walk-legend .walk-legend-item")).to_have_text(
-                ["Current", "Discarded", "Done", "Shaded", "No current role"]
-            )
-            page.get_by_role("button", name="Next step", exact=True).click()
-            expect(cell("start:1:1")).to_have_class("grid-cell visited")
-            expect(cell("start:2:2")).to_have_class("grid-cell active")
-            expect(cell("goal:1:2")).to_have_class("grid-cell")
-            expect(cell("goal:1:1")).to_have_class("grid-cell discarded")
-            page.screenshot(path=str(project.parent / f"discarded-grid-{theme}.png"))
-            elbow = re.compile(r"^M\S+ \S+L\S+ \S+L")
-            expect(page.locator(".grid-arrow")).to_have_attribute("d", elbow)
-            expect(page.locator(".grid-arrow-label")).to_have_count(0)
-            value = page.locator(".grid-value").nth(1)
-            expect(value).to_have_text("1")
-            page.get_by_role("button", name="Next step", exact=True).click()
-            expect(page.locator(".grid-arrow")).to_have_count(0)
-            expect(cell("goal:1:1")).to_have_class("grid-cell")
-            expect(value).to_have_text("1")
-            page.get_by_role("button", name="Previous step", exact=True).click()
-            page.get_by_role("button", name="Previous step", exact=True).click()
-            expect(value).to_have_text("")
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
+    with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+        page.evaluate("""async () => {
+            const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+            const at = (grid, cell, mark) => ({ grid, cell, mark });
+            const stage = { kind: 'grid', description: 'Start and goal.', grids: [
+                { key: 'start', label: 'Start', cells: [['1', ''], ['', '2']],
+                  row_labels: ['0', '1'], col_labels: ['0', '1'] },
+                { key: 'goal', label: 'Goal', cells: [['', '1'], ['2', '']],
+                  shaded: ['2:2'] }] };
+            const steps = [
+                { action: 'Tile 1.', why: 'One column right.', state: [],
+                  grid_marks: [at('start', '1:1', 'active'), at('goal', '1:2', 'active')],
+                  grid_arrows: [{ start: { grid: 'start', cell: '1:1' },
+                    end: { grid: 'goal', cell: '1:2' }, label: '0 + 1' }] },
+                { action: 'Tile 2.', why: 'One row down, one left.', state: [],
+                  grid_marks: [at('start', '1:1', 'visited'), at('start', '2:2', 'active'),
+                    at('goal', '1:1', 'discarded'), at('goal', '1:1', 'frontier')],
+                  grid_values: [{ grid: 'start', cell: '1:2', value: '1' }],
+                  grid_arrows: [{ start: { grid: 'start', cell: '2:2' },
+                    end: { grid: 'start', cell: '1:1' } }] },
+                { action: 'Done.', why: 'Written values stay.', state: [], grid_marks: [] }];
+            const walk = renderWalkthrough({ stage, steps }, () => null);
+            document.querySelector('main').replaceChildren(walk);
+        }""")
+        cell = lambda key: page.locator(f'[data-cell="{key}"]')  # noqa: E731
+        expect(cell("start:1:1")).to_have_class("grid-cell active")
+        expect(cell("goal:1:2")).to_have_class("grid-cell active")
+        expect(page.locator(".grid-arrow")).to_have_count(1)
+        expect(page.locator(".grid-arrow-label")).to_have_text("0 + 1")
+        expect(page.locator(".walk-legend .walk-legend-item")).to_have_text(
+            ["Current", "Discarded", "Done", "Shaded", "No current role"]
+        )
+        page.get_by_role("button", name="Next step", exact=True).click()
+        expect(cell("start:1:1")).to_have_class("grid-cell visited")
+        expect(cell("start:2:2")).to_have_class("grid-cell active")
+        expect(cell("goal:1:2")).to_have_class("grid-cell")
+        expect(cell("goal:1:1")).to_have_class("grid-cell discarded")
+        page.screenshot(path=str(tmp_path / f"discarded-grid-{theme}.png"))
+        elbow = re.compile(r"^M\S+ \S+L\S+ \S+L")
+        expect(page.locator(".grid-arrow")).to_have_attribute("d", elbow)
+        expect(page.locator(".grid-arrow-label")).to_have_count(0)
+        value = page.locator(".grid-value").nth(1)
+        expect(value).to_have_text("1")
+        page.get_by_role("button", name="Next step", exact=True).click()
+        expect(page.locator(".grid-arrow")).to_have_count(0)
+        expect(cell("goal:1:1")).to_have_class("grid-cell")
+        expect(value).to_have_text("1")
+        page.get_by_role("button", name="Previous step", exact=True).click()
+        page.get_by_role("button", name="Previous step", exact=True).click()
+        expect(value).to_have_text("")
 
 
 GRID_CLEARANCE = """() => {
@@ -796,43 +728,38 @@ GRID_CLEARANCE = """() => {
 
 @pytest.mark.parametrize("width", [1440, 390])
 def test_grid_arrows_and_labels_never_cover_a_cell_value(
-    course_browser: Browser, project: Path, width: int
+    course_browser: Browser, readonly_study_url: str, width: int
 ) -> None:
     scenarios = json.loads(
         (Path(__file__).parents[1] / "fixtures/grid_scenarios.json").read_bytes()
     )
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": width, "height": 900}) as context:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-            page.locator("[data-block-index]").first.wait_for()
+    with course_browser.new_context(viewport={"width": width, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        page.evaluate(
+            """async block => {
+                const { renderBlockBody } = await import('./runtime/reading/reading.mjs');
+                document.querySelector('main').replaceChildren(renderBlockBody(block));
+            }""",
+            scenarios["static"],
+        )
+        expect(page.locator(".grid-arrow")).to_have_count(1)
+        assert page.evaluate(GRID_CLEARANCE) == []
+        for block in scenarios["walkthroughs"]:
             page.evaluate(
                 """async block => {
-                    const { renderBlockBody } = await import('./runtime/reading/reading.mjs');
-                    document.querySelector('main').replaceChildren(renderBlockBody(block));
+                    const { renderWalkthrough } =
+                        await import('./runtime/reading/walkthrough.mjs');
+                    const walk = renderWalkthrough(block, () => null);
+                    document.querySelector('main').replaceChildren(walk);
                 }""",
-                scenarios["static"],
+                block,
             )
-            expect(page.locator(".grid-arrow")).to_have_count(1)
-            assert page.evaluate(GRID_CLEARANCE) == []
-            for block in scenarios["walkthroughs"]:
-                page.evaluate(
-                    """async block => {
-                        const { renderWalkthrough } =
-                            await import('./runtime/reading/walkthrough.mjs');
-                        const walk = renderWalkthrough(block, () => null);
-                        document.querySelector('main').replaceChildren(walk);
-                    }""",
-                    block,
-                )
-                following = page.get_by_role("button", name="Next step", exact=True)
-                for number in range(len(block["steps"])):
-                    assert page.evaluate(GRID_CLEARANCE) == [], (block["key"], number + 1)
-                    following.click()
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
+            following = page.get_by_role("button", name="Next step", exact=True)
+            for number in range(len(block["steps"])):
+                assert page.evaluate(GRID_CLEARANCE) == [], (block["key"], number + 1)
+                following.click()
 
 
 def _rebuild_with_blocks(project: Path, blocks: list[dict]) -> None:
@@ -963,107 +890,97 @@ def test_the_outline_shows_a_heading_with_math_once(course_browser: Browser, pro
 
 
 def test_a_tree_node_whose_value_repeats_its_label_shows_it_once(
-    course_browser: Browser, project: Path
+    course_browser: Browser, readonly_study_url: str
 ) -> None:
     # U4a: the RtS Bratley tree's root read "start start": its value repeated its label.
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#bfs/content")
-            page.locator("[data-block-index]").first.wait_for()
-            page.evaluate(
-                """async () => {
-                    const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
-                    const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
-                        nodes: [{ key: 'r', label: 'start' }, { key: 'a', label: 'T1' }],
-                        edges: [{ start: 'r', end: 'a', directed: true }] };
-                    const step = { action: 'Expand the root.', why: 'It is first.',
-                        active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
-                        node_values: { r: 'start', a: 'f = 2' } };
-                    const walk = renderWalkthrough({ stage, steps: [step] }, () => null);
-                    document.querySelector('main').replaceChildren(walk);
-                }"""
-            )
-            expect(page.locator('[data-node-key="a"] .node-value')).to_have_text("f = 2")
-            expect(page.locator('[data-node-key="r"] .node-value')).to_have_count(0)
-            expect(page.locator('[data-node-key="r"]')).to_have_text("start")
-            # Gate review: a value that changes is shown at every step, also where it equals
-            # the label, as 0.29.1 shows it; a node labelled 0 counts 1, then 0.
-            page.evaluate(
-                """async () => {
-                    const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
-                    const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
-                        nodes: [{ key: 'r', label: '0' }, { key: 'a', label: 'T1' }],
-                        edges: [{ start: 'r', end: 'a', directed: true }] };
-                    const step = values => ({ action: 'Count.', why: 'Each visit counts.',
-                        active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
-                        node_values: values });
-                    const walk = renderWalkthrough({ stage, steps: [step({ r: '1' }),
-                        step({ r: '0' })] }, () => null);
-                    document.querySelector('main').replaceChildren(walk);
-                }"""
-            )
-            expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("1")
-            page.get_by_role("button", name="Next step", exact=True).click()
-            expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("0")
-            # A value set from step 2 that equals the label is shown there.
-            page.evaluate(
-                """async () => {
-                    const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
-                    const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
-                        nodes: [{ key: 'r', label: 'A' }, { key: 'a', label: 'T1' }],
-                        edges: [{ start: 'r', end: 'a', directed: true }] };
-                    const step = values => ({ action: 'Assign.', why: 'It is set now.',
-                        active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
-                        node_values: values });
-                    const walk = renderWalkthrough({ stage, steps: [step({}),
-                        step({ r: 'A' })] }, () => null);
-                    document.querySelector('main').replaceChildren(walk);
-                }"""
-            )
-            expect(page.locator('[data-node-key="r"] .node-value')).to_have_count(0)
-            page.get_by_role("button", name="Next step", exact=True).click()
-            expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("A")
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
+    with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        page.evaluate(
+            """async () => {
+                const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+                const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
+                    nodes: [{ key: 'r', label: 'start' }, { key: 'a', label: 'T1' }],
+                    edges: [{ start: 'r', end: 'a', directed: true }] };
+                const step = { action: 'Expand the root.', why: 'It is first.',
+                    active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
+                    node_values: { r: 'start', a: 'f = 2' } };
+                const walk = renderWalkthrough({ stage, steps: [step] }, () => null);
+                document.querySelector('main').replaceChildren(walk);
+            }"""
+        )
+        expect(page.locator('[data-node-key="a"] .node-value')).to_have_text("f = 2")
+        expect(page.locator('[data-node-key="r"] .node-value')).to_have_count(0)
+        expect(page.locator('[data-node-key="r"]')).to_have_text("start")
+        # Gate review: a value that changes is shown at every step, also where it equals
+        # the label, as 0.29.1 shows it; a node labelled 0 counts 1, then 0.
+        page.evaluate(
+            """async () => {
+                const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+                const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
+                    nodes: [{ key: 'r', label: '0' }, { key: 'a', label: 'T1' }],
+                    edges: [{ start: 'r', end: 'a', directed: true }] };
+                const step = values => ({ action: 'Count.', why: 'Each visit counts.',
+                    active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
+                    node_values: values });
+                const walk = renderWalkthrough({ stage, steps: [step({ r: '1' }),
+                    step({ r: '0' })] }, () => null);
+                document.querySelector('main').replaceChildren(walk);
+            }"""
+        )
+        expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("1")
+        page.get_by_role("button", name="Next step", exact=True).click()
+        expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("0")
+        # A value set from step 2 that equals the label is shown there.
+        page.evaluate(
+            """async () => {
+                const { renderWalkthrough } = await import('./runtime/reading/walkthrough.mjs');
+                const stage = { kind: 'diagram', layout: 'tree', description: 'A tree.',
+                    nodes: [{ key: 'r', label: 'A' }, { key: 'a', label: 'T1' }],
+                    edges: [{ start: 'r', end: 'a', directed: true }] };
+                const step = values => ({ action: 'Assign.', why: 'It is set now.',
+                    active: ['r'], frontier: ['a'], visited: [], edges: [], state: [],
+                    node_values: values });
+                const walk = renderWalkthrough({ stage, steps: [step({}),
+                    step({ r: 'A' })] }, () => null);
+                document.querySelector('main').replaceChildren(walk);
+            }"""
+        )
+        expect(page.locator('[data-node-key="r"] .node-value')).to_have_count(0)
+        page.get_by_role("button", name="Next step", exact=True).click()
+        expect(page.locator('[data-node-key="r"] .node-value')).to_have_text("A")
 
 
 def test_progress_survives_another_tab_navigating_answering_and_resetting(
-    course_browser: Browser, project: Path
+    course_browser: Browser, readonly_study_url: str
 ) -> None:
-    server, worker = _serve(project)
-    url = f"http://127.0.0.1:{server.server_port}/"
-    try:
-        with course_browser.new_context() as context:
-            a, b = context.new_page(), context.new_page()
-            a.goto(url + "#graphs/practice")
-            b.goto(url + "#bfs/content")
-            expect(b.locator(".reading-material").first).to_be_visible()
-            a.get_by_role("radio", name="6", exact=True).check()
-            a.get_by_role("button", name="Check", exact=True).click()
-            b.goto(url + "#bfs/flashcards")
-            b.locator(".flashcard").click()
-            b.locator('[data-card-action="again"]').click()
-            a.goto(url + "#home")
-            a.reload()
-            expect(a.get_by_role("link", name="Review 2 items")).to_be_visible()
-            b.goto(url + "#graphs/practice")
-            b.get_by_role("radio", name="6", exact=True).check()
-            b.get_by_role("button", name="Check", exact=True).click()
-            expect(b.get_by_role("radio", name="6 Your answer", exact=True)).to_be_disabled()
-            a.get_by_role("button", name="Reset progress").click()
-            a.get_by_role("button", name="Reset", exact=True).click()
-            expect(a.locator(".home-actions a")).to_have_count(1)
-            expect(b.get_by_role("radio", name="6", exact=True)).to_be_enabled()
-            b.goto(url + "#graphs/content")
-            expect(b.locator(".reading-material").first).to_be_visible()
-            a.reload()
-            expect(a.locator(".home-actions a")).to_have_count(1)
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
+    url = readonly_study_url
+    with course_browser.new_context() as context:
+        a, b = context.new_page(), context.new_page()
+        a.goto(url + "#graphs/practice")
+        b.goto(url + "#bfs/content")
+        expect(b.locator(".reading-material").first).to_be_visible()
+        a.get_by_role("radio", name="6", exact=True).check()
+        a.get_by_role("button", name="Check", exact=True).click()
+        b.goto(url + "#bfs/flashcards")
+        b.locator(".flashcard").click()
+        b.locator('[data-card-action="again"]').click()
+        a.goto(url + "#home")
+        a.reload()
+        expect(a.get_by_role("link", name="Review 2 items")).to_be_visible()
+        b.goto(url + "#graphs/practice")
+        b.get_by_role("radio", name="6", exact=True).check()
+        b.get_by_role("button", name="Check", exact=True).click()
+        expect(b.get_by_role("radio", name="6 Your answer", exact=True)).to_be_disabled()
+        a.get_by_role("button", name="Reset progress").click()
+        a.get_by_role("button", name="Reset", exact=True).click()
+        expect(a.locator(".home-actions a")).to_have_count(1)
+        expect(b.get_by_role("radio", name="6", exact=True)).to_be_enabled()
+        b.goto(url + "#graphs/content")
+        expect(b.locator(".reading-material").first).to_be_visible()
+        a.reload()
+        expect(a.locator(".home-actions a")).to_have_count(1)
 
 
 def test_practice_radio_names_include_the_maths_in_chromium(
@@ -1096,30 +1013,27 @@ def test_practice_radio_names_include_the_maths_in_chromium(
         worker.join(timeout=3)
 
 
-def test_resume_returns_to_revision_practice(course_browser: Browser, project: Path) -> None:
-    server, worker = _serve(project)
-    url = f"http://127.0.0.1:{server.server_port}/"
-    try:
-        with course_browser.new_page() as page:
-            page.goto(url + "#home")
-            page.evaluate("""async () => {
-                const { course, units } = (await import('./data.mjs')).default;
-                const unit = units[0];
-                const key = [unit.key, unit.revision, unit.questions[0].key].join(':');
-                localStorage.setItem(`study-space:${course.identity}:progress:v1`,
-                    JSON.stringify({ questions: { [key]: false } }));
-            }""")
-            page.reload()
-            page.get_by_role("link", name="Review 1 item").click()
-            expect(page.locator(".practice-question")).to_be_visible()
-            page.goto(url + "#home")
-            page.reload()
-            page.locator(".home-actions .resume").click()
-            expect(page.locator(".practice-question")).to_be_visible()
-            expect(page.get_by_role("radio", name=re.compile("To review"))).to_be_checked()
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
+def test_resume_returns_to_revision_practice(
+    course_browser: Browser, readonly_study_url: str
+) -> None:
+    url = readonly_study_url
+    with course_browser.new_page() as page:
+        page.goto(url + "#home")
+        page.evaluate("""async () => {
+            const { course, units } = (await import('./data.mjs')).default;
+            const unit = units[0];
+            const key = [unit.key, unit.revision, unit.questions[0].key].join(':');
+            localStorage.setItem(`study-space:${course.identity}:progress:v1`,
+                JSON.stringify({ questions: { [key]: false } }));
+        }""")
+        page.reload()
+        page.get_by_role("link", name="Review 1 item").click()
+        expect(page.locator(".practice-question")).to_be_visible()
+        page.goto(url + "#home")
+        page.reload()
+        page.locator(".home-actions .resume").click()
+        expect(page.locator(".practice-question")).to_be_visible()
+        expect(page.get_by_role("radio", name=re.compile("To review"))).to_be_checked()
 
 
 def test_a_numeric_practice_question_checks_the_entered_value(
@@ -1223,35 +1137,30 @@ def test_a_negative_numeric_answer_can_be_typed_and_a_decimal_comma_is_explained
 
 
 def test_a_numeric_answer_of_zero_accepts_only_a_typed_zero(
-    course_browser: Browser, project: Path
+    course_browser: Browser, readonly_study_url: str
 ) -> None:
     # Gate review: "1e-325" is too small for a double and read as 0, and 9007199254740993 rounds
     # to 9007199254740992, so each was marked right; the typed digits must be the answer's.
-    server, worker = _serve(project)
-    try:
-        with course_browser.new_context() as context:
-            page = context.new_page()
-            page.goto(f"http://127.0.0.1:{server.server_port}/#graphs/content")
-            page.locator("[data-block-index]").first.wait_for()
-            judged = page.evaluate(
-                """async typed => {
-                const { valueRight } = await import('./runtime/study/question-review.mjs');
-                return [...typed.map(value => valueRight({ answer: 0 }, value)),
-                    valueRight({ answer: 9007199254740992 }, '9007199254740993'),
-                    valueRight({ answer: 9007199254740992 }, '9.007199254740992e15'),
-                    valueRight({ answer: 0.1 }, '0.10'),
-                    valueRight({ answer: 0.1 }, '0.10000000000000001'),
-                    valueRight({ answer: '4e-324' }, '4e-324'),
-                    valueRight({ answer: '4e-324' }, '5e-324'),
-                    valueRight({ answer: '1152921504606846976' }, '1152921504606846976'),
-                    valueRight({ answer: '1152921504606846976' }, '1152921504606847000'),
-                    valueRight({ answer: '1e-9007199254740992' }, '1e-9007199254740993')];
-            }""",
-                ["0", "0.000", "-0", "0e5", "1e-325", "0.1"],
-            )
-    finally:
-        server.shutdown()
-        worker.join(timeout=3)
+    with course_browser.new_context() as context:
+        page = context.new_page()
+        page.goto(readonly_study_url + "#graphs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        judged = page.evaluate(
+            """async typed => {
+            const { valueRight } = await import('./runtime/study/question-review.mjs');
+            return [...typed.map(value => valueRight({ answer: 0 }, value)),
+                valueRight({ answer: 9007199254740992 }, '9007199254740993'),
+                valueRight({ answer: 9007199254740992 }, '9.007199254740992e15'),
+                valueRight({ answer: 0.1 }, '0.10'),
+                valueRight({ answer: 0.1 }, '0.10000000000000001'),
+                valueRight({ answer: '4e-324' }, '4e-324'),
+                valueRight({ answer: '4e-324' }, '5e-324'),
+                valueRight({ answer: '1152921504606846976' }, '1152921504606846976'),
+                valueRight({ answer: '1152921504606846976' }, '1152921504606847000'),
+                valueRight({ answer: '1e-9007199254740992' }, '1e-9007199254740993')];
+        }""",
+            ["0", "0.000", "-0", "0e5", "1e-325", "0.1"],
+        )
     assert judged == [
         *(True, True, True, True, False, False, False, True, True, False),
         *(True, False, True, False, False),

@@ -18,12 +18,14 @@ def file_id(url: str) -> str:
     return "file:" + hashlib.sha256(url.encode()).hexdigest()[:24]
 
 
-def materials_from_html(html: str, course_id: int) -> list[Material]:
-    soup = BeautifulSoup(html, "html.parser")
+def materials_from_html(html: str | BeautifulSoup, course_id: int) -> list[Material]:
+    soup = html if isinstance(html, BeautifulSoup) else BeautifulSoup(html, "html.parser")
+    for hidden in soup.select("script, style, .accesshide, .sr-only, .visually-hidden"):
+        hidden.decompose()
     materials: dict[str, Material] = {}
     for section in soup.select("li.section, section.section"):
         heading = section.select_one(".sectionname, h2, h3")
-        title = text_of(heading) if heading else ""
+        title = heading.get_text(" ", strip=True) if heading else ""
         for activity in section.select(".activity"):
             anchor = next(
                 (
@@ -35,17 +37,19 @@ def materials_from_html(html: str, course_id: int) -> list[Material]:
             )
             if anchor is None:
                 label = activity.select_one(".contentwithoutlink, .activity-altcontent")
-                if label and text_of(label):
-                    identity = f"section:{course_id}:{activity.get('id', file_id(str(label)))}"
-                    materials[identity] = Material(
-                        id=identity,
-                        course_id=course_id,
-                        title=title or "Course information",
-                        kind="label",
-                        url=f"{BASE_URL}/course/view.php?id={course_id}",
-                        section=title,
-                        inline_text=text_of(label),
-                    )
+                if label:
+                    label_text = label.get_text(" ", strip=True)
+                    if label_text:
+                        identity = f"section:{course_id}:{activity.get('id', file_id(str(label)))}"
+                        materials[identity] = Material(
+                            id=identity,
+                            course_id=course_id,
+                            title=title or "Course information",
+                            kind="label",
+                            url=f"{BASE_URL}/course/view.php?id={course_id}",
+                            section=title,
+                            inline_text=label_text,
+                        )
                 continue
             url = urljoin(BASE_URL, str(anchor["href"]))
             parts = urlsplit(url)
@@ -56,7 +60,7 @@ def materials_from_html(html: str, course_id: int) -> list[Material]:
                 material = Material(
                     id=f"module:{identity}",
                     course_id=course_id,
-                    title=text_of(name),
+                    title=name.get_text(" ", strip=True),
                     kind=module[1],
                     url=url,
                     section=title,
@@ -65,8 +69,8 @@ def materials_from_html(html: str, course_id: int) -> list[Material]:
     return list(materials.values())
 
 
-def files_from_html(html: str, parent: Material) -> list[Material]:
-    soup = BeautifulSoup(html, "html.parser")
+def files_from_html(html: str | Tag, parent: Material) -> list[Material]:
+    soup = html if isinstance(html, Tag) else BeautifulSoup(html, "html.parser")
     files: dict[str, Material] = {}
     for anchor in soup.select('a[href*="/pluginfile.php/"]'):
         url = urljoin(BASE_URL, str(anchor["href"]))
@@ -85,8 +89,8 @@ def files_from_html(html: str, parent: Material) -> list[Material]:
     return list(files.values())
 
 
-def linked_pages_from_html(html: str, parent: Material) -> list[Material]:
-    soup = BeautifulSoup(html, "html.parser")
+def linked_pages_from_html(html: str | Tag, parent: Material) -> list[Material]:
+    soup = html if isinstance(html, Tag) else BeautifulSoup(html, "html.parser")
     pages: dict[str, Material] = {}
     for anchor in soup.select('a[href*="/mod/book/view.php"], a[href*="/mod/wiki/view.php"]'):
         url = urljoin(BASE_URL, str(anchor["href"]))
@@ -106,8 +110,8 @@ def linked_pages_from_html(html: str, parent: Material) -> list[Material]:
     return list(pages.values())
 
 
-def discussions_from_html(html: str, forum: Material) -> list[Material]:
-    soup = BeautifulSoup(html, "html.parser")
+def discussions_from_html(html: str | Tag, forum: Material) -> list[Material]:
+    soup = html if isinstance(html, Tag) else BeautifulSoup(html, "html.parser")
     discussions: dict[str, Material] = {}
     for anchor in soup.select('a[href*="/mod/forum/discuss.php"]'):
         url = urljoin(BASE_URL, str(anchor["href"]))
@@ -126,8 +130,8 @@ def discussions_from_html(html: str, forum: Material) -> list[Material]:
     return list(discussions.values())
 
 
-def main_text(html: str) -> str:
-    soup = BeautifulSoup(html, "html.parser")
+def main_text(html: str | BeautifulSoup) -> str:
+    soup = html if isinstance(html, BeautifulSoup) else BeautifulSoup(html, "html.parser")
     content = soup.select_one('[role="main"], #region-main') or soup
     for element in content.select("nav, .activity-navigation, .tertiary-navigation"):
         element.decompose()

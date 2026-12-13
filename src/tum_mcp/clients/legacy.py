@@ -34,7 +34,7 @@ def managed_python(value: str) -> Path | None:
         if runtime.resolve() != runtime or not path.is_file():
             return None
         marker = runtime / ".tum-mcp-ready"
-        if marker.is_symlink() or marker.read_text() != identity:
+        if marker.is_symlink() or marker.read_text(encoding="utf-8") != identity:
             return None
     except (OSError, ValueError):
         return None

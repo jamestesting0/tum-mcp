@@ -3,19 +3,14 @@
 import os
 import sys
 from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, assert_never
 
 from tum_mcp.moodle.browsers import BrowserSetupError, is_wsl, windows_host, wsl_path
 from tum_mcp.moodle.downloads import downloads_root
 from tum_mcp.moodle.platforms import data_root
+from tum_mcp.services import ClientHost as ClientHost
 from tum_mcp.settings import config_path, data_path
-
-
-class ClientHost(StrEnum):
-    LOCAL = "local"
-    WINDOWS = "windows"
 
 
 class StdioEntry(TypedDict):

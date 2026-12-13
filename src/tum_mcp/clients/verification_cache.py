@@ -50,6 +50,29 @@ def path_for(receipt: Installation) -> Path:
     )
 
 
+def _claude_config_fingerprint(raw: bytes, home: Path) -> bytes:
+    """Hash only MCP-relevant keys in ~/.claude.json so session telemetry does not bust caches."""
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return raw
+    if not isinstance(data, dict):
+        return raw
+    projected: dict[str, object] = {
+        key: value for key, value in data.items() if "mcp" in key.lower()
+    }
+    projects = data.get("projects")
+    if isinstance(projects, dict):
+        entry = projects.get(str(home))
+        if isinstance(entry, dict):
+            project_mcp = {key: value for key, value in entry.items() if "mcp" in key.lower()}
+            if project_mcp:
+                projected["__home_project_mcp__"] = project_mcp
+        elif entry is not None:
+            return raw
+    return json.dumps(projected, sort_keys=True, separators=(",", ":")).encode()
+
+
 def fingerprint(receipt: Installation) -> str:
     home, name = receipt.home, receipt.client
     digest = hashlib.sha256(receipt.model_dump_json().encode())
@@ -68,7 +91,9 @@ def fingerprint(receipt: Installation) -> str:
         and not key.upper().startswith("CLAUDE_CODE_MESSAGING_")
     }
     digest.update(json.dumps(environment, sort_keys=True).encode())
-    paths = {client_config_path(name, home, host=receipt.host), home / hook_config.PATHS[name]}
+    config_file = client_config_path(name, home, host=receipt.host)
+    claude_config = config_file if name == "claude" else None
+    paths = {config_file, home / hook_config.PATHS[name]}
     if name == "codex":
         paths.update({home / ".codex/config.toml", home / ".agents/plugins/marketplace.json"})
         paths.update((home / ".codex/config.d").glob("*.toml"))
@@ -76,7 +101,11 @@ def fingerprint(receipt: Installation) -> str:
         paths.add(home / ".cursor/cli-config.json")
     for path in sorted(paths):
         digest.update(str(path).encode())
-        digest.update(path.read_bytes() if path.is_file() else b"missing")
+        if not path.is_file():
+            digest.update(b"missing")
+        else:
+            raw = path.read_bytes()
+            digest.update(_claude_config_fingerprint(raw, home) if path == claude_config else raw)
     executables = {sys.executable, str(receipt.server["command"])}
     native = {"codex": "codex", "claude": "claude", "cursor": "cursor-agent"}.get(name)
     if native:

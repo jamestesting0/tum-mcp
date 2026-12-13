@@ -127,9 +127,12 @@ def _reconcile(
             raise CampusError(Code.SCOPE_DENIED, "A resource key belongs to another binding.")
         data, suffix = payload(resource, path)
         prior_path = prior.path if prior else None
+        previous_data: bytes | None = None
+        previous_digest: str | None = None
         if prior is not None and prior_path is not None:
             previous_data = read_bytes(confined(root, prior_path))
-            edited = previous_data is None or digest(previous_data) != prior.sha256
+            previous_digest = digest(previous_data) if previous_data is not None else None
+            edited = previous_data is None or previous_digest != prior.sha256
             if edited and (previous_data is None or previous_data != data):
                 conflicts.append(resource.key)
                 current.append(prior.model_copy(update={"status": "local_edit"}))
@@ -142,31 +145,39 @@ def _reconcile(
             and prior.resource.kind == resource.kind
         ):
             relative = prior.path
-        before = read_bytes(confined(root, relative))
+        if prior is not None and prior_path is not None and relative == prior_path:
+            before = previous_data
+            before_digest = previous_digest
+        else:
+            before = read_bytes(confined(root, relative))
+            before_digest = None
         clean = resource.model_copy(update={"text": None, "source_file": None})
-        if (
-            before is not None
-            and (prior is None or prior.sha256 != digest(before))
-            and before != data
-        ):
-            conflicts.append(resource.key)
-            current.append(
-                ResourceState(
-                    resource=clean,
-                    path=relative,
-                    sha256=prior.sha256 if prior else None,
-                    status="local_edit",
+        if before is not None and before != data:
+            if before_digest is None:
+                before_digest = digest(before)
+            if prior is None or prior.sha256 != before_digest:
+                conflicts.append(resource.key)
+                current.append(
+                    ResourceState(
+                        resource=clean,
+                        path=relative,
+                        sha256=prior.sha256 if prior else None,
+                        status="local_edit",
+                    )
                 )
-            )
-            continue
+                continue
         if data is not None:
-            writes.append(Write(relative, before, data))
-            imported += data != before
+            if data != before:
+                writes.append(Write(relative, before, data))
+                imported += 1
+                data_digest = digest(data)
+            else:
+                data_digest = before_digest if before_digest is not None else digest(data)
             current.append(
                 ResourceState(
                     resource=clean,
                     path=relative,
-                    sha256=digest(data),
+                    sha256=data_digest,
                     status="current",
                 )
             )

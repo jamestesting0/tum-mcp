@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from tum_mcp.moodle.config import Paths, private_write
 from tum_mcp.moodle.errors import ErrorCode, MoodleError
-from tum_mcp.moodle.platforms import System, system
+from tum_mcp.moodle.platforms import System, is_link, system
 from tum_mcp.moodle.secret_files import local_cipher, secure_directory
 
 KEYCHAIN_SERVICE: Final = "tum-moodle-integration"
@@ -112,7 +112,10 @@ class SessionStore:
 
     def generation(self) -> str:
         path = self.file("generation")
-        return path.read_text().strip() if path.exists() else ""
+        try:
+            return path.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            return ""
 
     def begin_login(self) -> str:
         with self.lock:
@@ -124,7 +127,7 @@ class SessionStore:
     def load(self) -> Session:
         with self.lock:
             path = self.file("session.enc")
-            if path.is_symlink():
+            if is_link(path):
                 raise MoodleError(ErrorCode.SETUP_REQUIRED, "Session record cannot be a symlink.")
             if not path.exists():
                 raise MoodleError(
@@ -169,11 +172,9 @@ class SessionStore:
 
     def progress(self) -> LoginProgress | None:
         path = self.file("login.json")
-        if not path.exists():
-            return None
         try:
             return LoginProgress.model_validate_json(path.read_bytes())
-        except (json.JSONDecodeError, ValidationError):
+        except (OSError, json.JSONDecodeError, ValidationError):
             return None
 
     def set_progress(self, progress: LoginProgress) -> None:

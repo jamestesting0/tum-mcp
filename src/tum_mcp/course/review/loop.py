@@ -9,16 +9,15 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Container
+from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import Field, JsonValue, ValidationError
 
-from tum_mcp.course.app.browser_evidence import current_sheets
 from tum_mcp.course.checks.plans import plan_problems, read_plan
 from tum_mcp.course.checks.preparation import PreparedScope, Readiness, assess
 from tum_mcp.course.project.store import (
@@ -49,11 +48,24 @@ from tum_mcp.course.review.models import (
     RULED_FLAGS,
     VisualReview,
     _flagged_items,
-    quoted,
+    _plain,
 )
 from tum_mcp.course.sources.digests import definition_flags
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.settings import Frozen
+
+if TYPE_CHECKING:
+    from tum_mcp.course.app.browser_evidence import BrowserBuild, BrowserReceipt
+    from tum_mcp.course.checks.links import Linkable
+    from tum_mcp.course.checks.plans import CoverageReader, NeedTargets, Plan
+    from tum_mcp.course.content.exam import ExamContent
+    from tum_mcp.course.content.exercises import ExerciseContent
+    from tum_mcp.course.content.study import StudyContent
+    from tum_mcp.course.content.terms import TermList
+    from tum_mcp.course.lecture.content import LectureContent
+    from tum_mcp.course.ledger.coverage import CoverageLedger
+    from tum_mcp.course.media.inventory import MediaInventory
+    from tum_mcp.course.project.models import StudyState
 
 DEFAULT_ROUNDS: Final = 1
 MAX_ROUNDS: Final = 20
@@ -151,6 +163,13 @@ def _state_write(root: Path, state: LoopState) -> Write:
     return Write(name, read_bytes(confined(root, name)), state.model_dump_json(indent=2).encode())
 
 
+class _UnsetType:
+    pass
+
+
+_UNSET = _UnsetType()
+
+
 @dataclass
 class Context:
     root: Path
@@ -164,11 +183,214 @@ class Context:
     answer_keys: list[dict[str, JsonValue]] = field(default_factory=list)
     preparation: Readiness | None = None
     pending_packets: dict[str, list[str]] = field(default_factory=dict)
+    # Request-local preloaded models and lazy caches (never shared across CLI calls).
+    state: "StudyState | None" = None
+    content: "StudyContent | None" = None
+    exercises: "ExerciseContent | None" = None
+    exam: "ExamContent | None" = None
+    lectures: "LectureContent | None" = None
+    ledger: "CoverageLedger | None" = None
+    terms: "TermList | None" = None
+    models_loaded: bool = False
+    file_digests: dict[Path, str] = field(default_factory=dict)
+    plans: dict[str, "Plan | None"] = field(default_factory=dict)
+    unit_dumps: dict[str, dict] = field(default_factory=dict)
+    exercise_dumps: dict[tuple[str, str], dict] = field(default_factory=dict)
+    pattern_dumps: dict[str, dict] = field(default_factory=dict)
+    _loaded_models: set[str] = field(default_factory=set, repr=False)
+    _data_bytes: bytes | None = field(default=None, repr=False)
+    _built_matches_data: bool | None = field(default=None, repr=False)
+    _browser_id: "BrowserBuild | None" = field(default=None, repr=False)
+    _browser_id_loaded: bool = field(default=False, repr=False)
+    _browser_receipt: "BrowserReceipt | None" = field(default=None, repr=False)
+    _browser_receipt_loaded: bool = field(default=False, repr=False)
+    _stale_units: frozenset[str] | None = field(default=None, repr=False)
+    _stale_exercises: frozenset[str] | None = field(default=None, repr=False)
+    _stale_lectures: frozenset[str] | None = field(default=None, repr=False)
+    _undecided: "list[Linkable] | None" = field(default=None, repr=False)
+    _need_targets: "NeedTargets | None" = field(default=None, repr=False)
+    _coverage_reader: "CoverageReader | None" = field(default=None, repr=False)
 
     def record(self, key: str) -> ItemRecord:
         if key not in self.records:
             self.records[key] = read_record(self.root, key)
         return self.records[key]
+
+    def get_state(self) -> "StudyState":
+        if self.state is None:
+            self.state = load_state(self.root)
+        return self.state
+
+    def get_content(self) -> "StudyContent | None":
+        if not self.models_loaded and "content" not in self._loaded_models:
+            from tum_mcp.course.app.build import read_content
+            from tum_mcp.course.content.store import present
+
+            self.content = read_content(self.root) if present(self.root, "study") else None
+            self._loaded_models.add("content")
+        return self.content
+
+    def get_exercises(self) -> "ExerciseContent | None":
+        if not self.models_loaded and "exercises" not in self._loaded_models:
+            from tum_mcp.course.content.exercise_data import read_exercises
+
+            self.exercises = read_exercises(self.root)
+            self._loaded_models.add("exercises")
+        return self.exercises
+
+    def get_exam(self) -> "ExamContent | None":
+        if not self.models_loaded and "exam" not in self._loaded_models:
+            from tum_mcp.course.content.exam_data import read_exam
+
+            self.exam = read_exam(self.root)
+            self._loaded_models.add("exam")
+        return self.exam
+
+    def get_lectures(self) -> "LectureContent | None":
+        if not self.models_loaded and "lectures" not in self._loaded_models:
+            from tum_mcp.course.lecture.data import read_lectures
+
+            self.lectures = read_lectures(self.root)
+            self._loaded_models.add("lectures")
+        return self.lectures
+
+    def get_ledger(self) -> "CoverageLedger | None":
+        if not self.models_loaded and "ledger" not in self._loaded_models:
+            from tum_mcp.course.ledger.coverage import read_ledger
+
+            self.ledger = read_ledger(self.root)
+            self._loaded_models.add("ledger")
+        return self.ledger
+
+    def plan(self, key: str) -> "Plan | None":
+        if key not in self.plans:
+            from tum_mcp.course.checks import plans as plan_store
+
+            self.plans[key] = plan_store.read_plan(self.root, key)
+        return self.plans[key]
+
+    def current_data_bytes(self) -> bytes:
+        if self._data_bytes is None:
+            from tum_mcp.course.app.build import current_data
+
+            self._data_bytes = current_data(
+                self.root,
+                state=self.get_state(),
+                content=self.get_content(),
+                exercises=self.get_exercises(),
+                lectures=self.get_lectures(),
+                exam=self.get_exam(),
+            )
+        return self._data_bytes
+
+    def built_matches_data(self) -> bool:
+        if self._built_matches_data is None:
+            disk = read_bytes(confined(self.root, "app/data.mjs"))
+            self._built_matches_data = disk is not None and disk == self.current_data_bytes()
+        return self._built_matches_data
+
+    def browser_receipt(self) -> "BrowserReceipt | None":
+        if not self._browser_receipt_loaded:
+            from tum_mcp.course.app.browser_evidence import read_receipt
+
+            self._browser_receipt = read_receipt(self.root)
+            self._browser_receipt_loaded = True
+        return self._browser_receipt
+
+    def stale_units(self) -> frozenset[str]:
+        if self._stale_units is None:
+            content = self.get_content()
+            if content is None:
+                self._stale_units = frozenset()
+            else:
+                from tum_mcp.course.app.build import stale_units
+
+                self._stale_units = frozenset(
+                    stale_units(self.root, self.get_state(), content, digests=self.file_digests)
+                )
+        return self._stale_units
+
+    def stale_exercises(self) -> frozenset[str]:
+        if self._stale_exercises is None:
+            exercises = self.get_exercises()
+            if exercises is None:
+                self._stale_exercises = frozenset()
+            else:
+                from tum_mcp.course.content.exercise_data import stale_exercises
+
+                self._stale_exercises = frozenset(
+                    stale_exercises(
+                        self.root, self.get_state(), exercises, digests=self.file_digests
+                    )
+                )
+        return self._stale_exercises
+
+    def stale_lectures(self) -> frozenset[str]:
+        if self._stale_lectures is None:
+            lectures = self.get_lectures()
+            if lectures is None:
+                self._stale_lectures = frozenset()
+            else:
+                from tum_mcp.course.lecture.data import stale_lectures
+
+                self._stale_lectures = frozenset(
+                    stale_lectures(self.root, self.get_state(), lectures)
+                )
+        return self._stale_lectures
+
+    def undecided_links(self) -> "list[Linkable]":
+        if self._undecided is None:
+            from tum_mcp.course.checks.links import undecided
+
+            self._undecided = undecided(
+                self.root,
+                self.get_content(),
+                self.get_exercises(),
+                self.get_exam(),
+                self.get_lectures(),
+            )
+        return self._undecided
+
+    def need_targets(self) -> "NeedTargets":
+        if self._need_targets is None:
+            from tum_mcp.course.checks.plans import need_targets
+
+            self._need_targets = need_targets(
+                self.root, content=self.get_content(), has_content=True
+            )
+        return self._need_targets
+
+    def coverage_reader(self) -> "CoverageReader":
+        if self._coverage_reader is None:
+            from tum_mcp.course.checks.plans import coverage_reader
+
+            self._coverage_reader = coverage_reader(self.root)
+        return self._coverage_reader
+
+    def current_sheets(self) -> dict[str, dict[str, list[str]]]:
+        from tum_mcp.course.app.browser_evidence import build_files, pictured
+
+        receipt = self.browser_receipt()
+        if receipt is None or not receipt.captures:
+            return {}
+        try:
+            if not self.built_matches_data():
+                return {}
+            built_pair = (
+                (self._browser_id.build, self._browser_id.managed)
+                if self._browser_id_loaded and self._browser_id is not None
+                else build_files(self.root)
+            )
+            if built_pair != (receipt.identity.build, receipt.identity.managed):
+                return {}
+        except CampusError:
+            return {}
+        sheets: dict[str, dict[str, list[str]]] = {}
+        for key, paths in receipt.captures.items():
+            if pictured(key) and receipt.evidence(self.root, key):
+                _, width, item = key.split("/", 2)
+                sheets.setdefault(item, {})[width] = list(paths)
+        return sheets
 
 
 def load(
@@ -178,6 +400,25 @@ def load(
     answer_scope: tuple[str, ...] | None = None,
     batch_dependencies: bool = False,
     answer_workspaces: tuple[str, ...] = (),
+    include_flags: bool = True,
+    include_course_map: bool = True,
+    include_media: bool = True,
+    run_answers: bool = True,
+    state: "StudyState | None" = None,
+    content: "StudyContent | None | _UnsetType" = _UNSET,
+    exercises: "ExerciseContent | None | _UnsetType" = _UNSET,
+    exam: "ExamContent | None | _UnsetType" = _UNSET,
+    lectures: "LectureContent | None | _UnsetType" = _UNSET,
+    ledger: "CoverageLedger | None | _UnsetType" = _UNSET,
+    terms: "TermList | None" = None,
+    media_inventory: "MediaInventory | None" = None,
+    course_structure: dict[str, JsonValue] | None = None,
+    items: dict[str, ReviewItem] | None = None,
+    plans: dict[str, "Plan | None"] | None = None,
+    unit_dumps: dict[str, dict] | None = None,
+    exercise_dumps: dict[tuple[str, str], dict] | None = None,
+    pattern_dumps: dict[str, dict] | None = None,
+    precomputed_flags: Mapping[str, list[dict[str, JsonValue]]] | None = None,
 ) -> Context:
     from tum_mcp.course.app.build import read_content
     from tum_mcp.course.app.visuals import visual_ids
@@ -208,157 +449,305 @@ def load(
     from tum_mcp.course.ledger.coverage import read_ledger
     from tum_mcp.course.ledger.coverage import sheet_flags as coverage_flags
     from tum_mcp.course.media.inventory import discover
-    from tum_mcp.course.project.context import (
-        handbook_problem,
-        student_and_course_language,
-        workspace_languages,
-    )
+    from tum_mcp.course.project.context import handbook_context
     from tum_mcp.course.project.store import load_state
     from tum_mcp.course.review.media import media_report, read_media_reviews
 
     root = root.expanduser().resolve()
-    state = load_state(root)
-    content = read_content(root) if present(root, "study") else None
-    exercises = read_exercises(root)
-    exam = read_exam(root)
-    lectures = read_lectures(root)
-    ledger = read_ledger(root)
-    items = collect(
-        root, content=content, exercises=exercises, exam=exam, lectures=lectures, ledger=ledger
+    loaded_state = load_state(root) if state is None else state
+    loaded_content = (
+        (read_content(root) if present(root, "study") else None)
+        if isinstance(content, _UnsetType)
+        else content
     )
-    media = discover(root, state, content)
-    links: list[dict[str, JsonValue]] = []
-    if items:
-        structure = course_map(
-            content, exercises, exam, lectures, ledger=ledger, media=media.structure
-        )
-        items["course"] = course_item(structure, str(structure["revision"]))
-        # Every exercise, cheatsheet entry, note and unit links each existing workspace or
-        # records why none fits; an open decision holds that item's gate.
-        from tum_mcp.course.checks.links import undecided
+    loaded_exercises = read_exercises(root) if isinstance(exercises, _UnsetType) else exercises
+    loaded_exam = read_exam(root) if isinstance(exam, _UnsetType) else exam
+    loaded_lectures = read_lectures(root) if isinstance(lectures, _UnsetType) else lectures
+    loaded_ledger = read_ledger(root) if isinstance(ledger, _UnsetType) else ledger
+    loaded_terms = read_terms(root) if terms is None else terms
+    plan_cache: dict[str, Plan | None] = {} if plans is None else plans
+    shared_units: dict[str, dict] = {} if unit_dumps is None else unit_dumps
+    shared_exercises: dict[tuple[str, str], dict] = {} if exercise_dumps is None else exercise_dumps
+    shared_patterns: dict[str, dict] = {} if pattern_dumps is None else pattern_dumps
 
-        links = [
-            {
-                "item": pair.item,
-                "flag": "undecided_link",
-                "detail": f"No {pair.target} link and no recorded reason; run tum-mcp study "
-                "links to see candidates, then link it or record why none fits.",
-            }
-            for pair in undecided(root, content, exercises, exam, lectures)
-        ]
-    flags = [
-        *quality_flags(content, exercises, root=root),
-        *exam_block_flags(exam),
-        *lecture_flags(lectures),
-        *language_flags(workspace_languages(root), content, exercises, exam),
-        *term_flags(read_terms(root), content, exercises, exam, lectures),
-        *missing_pair_flags(
-            read_terms(root),
-            workspace_languages(root),
-            student_and_course_language(root),
-            {
-                "study": content is not None,
-                "exercises": exercises is not None,
-                "exam": exam is not None,
-                "lectures": lectures is not None,
-            },
-        ),
-        *handbook_flags(handbook_problem(root)),
-        *links,
-        *(forward_terms(content) if content else ()),
-        *sheet_flags(exam),
-        *exam_item_flags(exam),
-        *meta_flags(exam),
-        *practice_flags(exam),
-        *retrieval_flags(exam, content),
-        *citation_flags(
+    if items is None:
+        loaded_items = collect(
             root,
-            state,
-            {
-                **{
-                    unit.key: unit.model_dump(mode="json")
-                    for unit in (content.units if content else ())
-                },
-                **{
-                    exercise.key: exercise.model_dump(mode="json")
-                    for group in (exercises.sets if exercises else ())
-                    for exercise in group.exercises
-                },
-                **{
-                    f"exam/pattern/{pattern.key}": pattern.model_dump(mode="json")
-                    for pattern in (exam.patterns if exam else ())
-                },
-                **{
-                    f"concept:{concept.key}": concept.model_dump(mode="json")
-                    for concept in (exam.concepts if exam else ())
-                },
-            },
-        ),
-        *coverage_flags(state, ledger, exam),
-        *definition_flags(root, state, content, exam),
-        *(
-            {
-                "item": "course",
-                "flag": "unreplayable_paper",
-                "detail": f"Past paper {variant.key} of {sitting.key} has no stored "
-                "statement and solution, so students cannot practise it.",
-            }
-            for sitting in (exam.sittings if exam else ())
-            for variant in sitting.variants
-            if not variant.replayable
-        ),
-    ]
-    # An answer key that disagrees with its item is a correctness defect the gate holds on.
-    if answer_item is not None:
-        answer_scope = (resolve_item(items, answer_item),)
-    elif answer_workspaces:
-        answer_scope = _workspace_scope(items, answer_workspaces)
-    if answer_scope is None:
-        checked = items
-    else:
-        scope = set(answer_scope).intersection(items)
-        if batch_dependencies:
-            from tum_mcp.course.review.models import SHEET
-
-            if SHEET in items and any(key.startswith("exam/pattern/") for key in scope):
-                scope.add(SHEET)
-            if "course" in items and len({key.split("/")[0] for key in answer_scope}) > 1:
-                scope.add("course")
-            lectures = tuple(f"{key}/" for key in scope if key.startswith("lecture/"))
-            scope.update(key for key in items if key.startswith(lectures))
-        checked = {key: items[key] for key in scope}
-    answer_keys = verify(root, checked)
-    flags += [
-        {"item": result["item"], "flag": "answer_key", "detail": "; ".join(result["problems"])}
-        for result in answer_keys
-        if not result["passed"]
-    ]
-    context = Context(root, items, flags, visual_ids(content, exercises), answer_keys=answer_keys)
-    if (loop_state := read_state(root)) and loop_state.rounds:
-        for packet_id in loop_state.rounds[-1].pending_packets:
-            packet = json.loads(
-                confined(
-                    root, private_name(Path("."), f"review/packets/{packet_id}.json")
-                ).read_bytes()
-            )
-            for entry in packet["items"]:
-                context.pending_packets.setdefault(entry["item"], []).append(packet_id)
-    # A flag on a nested location (a step, a drill item) belongs to the item its key prefixes.
-    nested = sorted(items, key=len, reverse=True)
-    for flag in flags:
-        source = str(flag["item"])
-        owner = next((key for key in nested if source.startswith((f"{key}/", f"{key}#"))), None)
-        targets = (
-            [source]
-            if source == "course" or source in items
-            else [owner]
-            if owner
-            else _flagged_items(source, content, exercises)
+            content=loaded_content,
+            exercises=loaded_exercises,
+            exam=loaded_exam,
+            lectures=loaded_lectures,
+            ledger=loaded_ledger,
+            terms=loaded_terms,
+            plans=plan_cache,
+            unit_dumps=shared_units,
+            exercise_dumps=shared_exercises,
+            pattern_dumps=shared_patterns,
         )
-        for target in targets:
-            context.flags_by_item.setdefault(target, []).append(flag)
-    context.media = media_report(root, media, read_media_reviews(root))
-    context.media_passed = bool(context.media["passed"])
+    else:
+        loaded_items = dict(items)
+
+    need_media_discovery = include_media or (
+        include_course_map and bool(loaded_items) and course_structure is None
+    )
+    media = (
+        media_inventory
+        if media_inventory is not None
+        else (discover(root, loaded_state, loaded_content) if need_media_discovery else None)
+    )
+    structure: dict[str, JsonValue] | None = None
+    if include_course_map and loaded_items:
+        structure = (
+            course_structure
+            if course_structure is not None
+            else course_map(
+                loaded_content,
+                loaded_exercises,
+                loaded_exam,
+                loaded_lectures,
+                ledger=loaded_ledger,
+                media=media.structure if media is not None else None,
+            )
+        )
+        loaded_items["course"] = course_item(structure, str(structure["revision"]))
+
+    undecided_pairs: list[Linkable] | None = None
+    flags: list[dict[str, JsonValue]] = []
+    if include_flags:
+        links: list[dict[str, JsonValue]] = []
+        if loaded_items:
+            # Every exercise, cheatsheet entry, note and unit links each existing workspace or
+            # records why none fits; an open decision holds that item's gate.
+            from tum_mcp.course.checks.links import undecided
+
+            undecided_pairs = undecided(
+                root, loaded_content, loaded_exercises, loaded_exam, loaded_lectures
+            )
+            links = [
+                {
+                    "item": pair.item,
+                    "flag": "undecided_link",
+                    "detail": f"No {pair.target} link and no recorded reason; run tum-mcp study "
+                    "links to see candidates, then link it or record why none fits.",
+                }
+                for pair in undecided_pairs
+            ]
+        pre = precomputed_flags or {}
+        if {"language", "missing_pair", "handbook"} <= pre.keys():
+            languages = None
+            student_course_lang = None
+            handbook_err = None
+        else:
+            languages, student_course_lang, handbook_err = handbook_context(root)
+        if structure is not None and isinstance(
+            structure_flags_list := structure.get("flags"), list
+        ):
+            forward = [
+                flag
+                for flag in structure_flags_list
+                if isinstance(flag, dict) and flag.get("flag") == "forward_term"
+            ]
+        else:
+            forward = forward_terms(loaded_content) if loaded_content else []
+        flags = [
+            *(
+                pre["quality"]
+                if "quality" in pre
+                else quality_flags(
+                    loaded_content,
+                    loaded_exercises,
+                    root=root,
+                    unit_dumps=shared_units,
+                    exercise_dumps=shared_exercises,
+                    plans=plan_cache,
+                    state=loaded_state,
+                )
+            ),
+            *(
+                pre["exam_block"]
+                if "exam_block" in pre
+                else exam_block_flags(loaded_exam, pattern_dumps=shared_patterns)
+            ),
+            *(pre["lecture"] if "lecture" in pre else lecture_flags(loaded_lectures)),
+            *(
+                pre["language"]
+                if "language" in pre
+                else language_flags(
+                    languages or {},
+                    loaded_content,
+                    loaded_exercises,
+                    loaded_exam,
+                    unit_dumps=shared_units,
+                    exercise_dumps=shared_exercises,
+                    pattern_dumps=shared_patterns,
+                )
+            ),
+            *(
+                pre["term"]
+                if "term" in pre
+                else term_flags(
+                    loaded_terms, loaded_content, loaded_exercises, loaded_exam, loaded_lectures
+                )
+            ),
+            *(
+                pre["missing_pair"]
+                if "missing_pair" in pre
+                else missing_pair_flags(
+                    loaded_terms,
+                    languages or {},
+                    student_course_lang or (None, None),
+                    {
+                        "study": loaded_content is not None,
+                        "exercises": loaded_exercises is not None,
+                        "exam": loaded_exam is not None,
+                        "lectures": loaded_lectures is not None,
+                    },
+                )
+            ),
+            *(pre["handbook"] if "handbook" in pre else handbook_flags(handbook_err)),
+            *links,
+            *forward,
+            *(pre["sheet"] if "sheet" in pre else sheet_flags(loaded_exam)),
+            *(pre["exam_item"] if "exam_item" in pre else exam_item_flags(loaded_exam)),
+            *(pre["meta"] if "meta" in pre else meta_flags(loaded_exam)),
+            *practice_flags(loaded_exam),
+            *retrieval_flags(loaded_exam, loaded_content),
+            *citation_flags(
+                root,
+                loaded_state,
+                {
+                    **{
+                        unit.key: (
+                            shared_units[unit.key]
+                            if unit.key in shared_units
+                            else unit.model_dump(mode="json")
+                        )
+                        for unit in (loaded_content.units if loaded_content else ())
+                    },
+                    **{
+                        exercise.key: (
+                            shared_exercises[(group.key, exercise.key)]
+                            if (group.key, exercise.key) in shared_exercises
+                            else exercise.model_dump(mode="json")
+                        )
+                        for group in (loaded_exercises.sets if loaded_exercises else ())
+                        for exercise in group.exercises
+                    },
+                    **{
+                        f"exam/pattern/{pattern.key}": (
+                            shared_patterns[pattern.key]
+                            if pattern.key in shared_patterns
+                            else pattern.model_dump(mode="json")
+                        )
+                        for pattern in (loaded_exam.patterns if loaded_exam else ())
+                    },
+                    **{
+                        f"concept:{concept.key}": concept.model_dump(mode="json")
+                        for concept in (loaded_exam.concepts if loaded_exam else ())
+                    },
+                },
+            ),
+            *coverage_flags(loaded_state, loaded_ledger, loaded_exam),
+            *definition_flags(root, loaded_state, loaded_content, loaded_exam),
+            *(
+                {
+                    "item": "course",
+                    "flag": "unreplayable_paper",
+                    "detail": f"Past paper {variant.key} of {sitting.key} has no stored "
+                    "statement and solution, so students cannot practise it.",
+                }
+                for sitting in (loaded_exam.sittings if loaded_exam else ())
+                for variant in sitting.variants
+                if not variant.replayable
+            ),
+        ]
+
+    # An answer key that disagrees with its item is a correctness defect the gate holds on.
+    answer_keys: list[dict[str, JsonValue]] = []
+    if run_answers:
+        if answer_item is not None:
+            answer_scope = (resolve_item(loaded_items, answer_item),)
+        elif answer_workspaces:
+            answer_scope = _workspace_scope(loaded_items, answer_workspaces)
+        if answer_scope is None:
+            checked = loaded_items
+        else:
+            scope = set(answer_scope).intersection(loaded_items)
+            if batch_dependencies:
+                from tum_mcp.course.review.models import SHEET
+
+                if SHEET in loaded_items and any(key.startswith("exam/pattern/") for key in scope):
+                    scope.add(SHEET)
+                if (
+                    "course" in loaded_items
+                    and len({key.split("/")[0] for key in answer_scope}) > 1
+                ):
+                    scope.add("course")
+                lecture_prefixes = tuple(f"{key}/" for key in scope if key.startswith("lecture/"))
+                scope.update(key for key in loaded_items if key.startswith(lecture_prefixes))
+            checked = {key: loaded_items[key] for key in scope}
+        answer_keys = verify(root, checked)
+        if include_flags:
+            flags += [
+                {
+                    "item": result["item"],
+                    "flag": "answer_key",
+                    "detail": "; ".join(result["problems"]),
+                }
+                for result in answer_keys
+                if not result["passed"]
+            ]
+
+    context = Context(
+        root,
+        loaded_items,
+        flags,
+        visual_ids(loaded_content, loaded_exercises) if include_flags else {},
+        answer_keys=answer_keys,
+        state=loaded_state,
+        content=loaded_content,
+        exercises=loaded_exercises,
+        exam=loaded_exam,
+        lectures=loaded_lectures,
+        ledger=loaded_ledger,
+        terms=loaded_terms,
+        models_loaded=True,
+        plans=plan_cache,
+        unit_dumps=shared_units,
+        exercise_dumps=shared_exercises,
+        pattern_dumps=shared_patterns,
+        _undecided=undecided_pairs,
+    )
+    if include_flags:
+        if (loop_state := read_state(root)) and loop_state.rounds:
+            for packet_id in loop_state.rounds[-1].pending_packets:
+                packet = json.loads(
+                    confined(
+                        root, private_name(Path("."), f"review/packets/{packet_id}.json")
+                    ).read_bytes()
+                )
+                for entry in packet["items"]:
+                    context.pending_packets.setdefault(entry["item"], []).append(packet_id)
+        # A flag on a nested location (a step, a drill item) belongs to the item its key prefixes.
+        nested: list[str] | None = None
+        for flag in flags:
+            source = str(flag["item"])
+            if source == "course" or source in loaded_items:
+                targets = [source]
+            else:
+                if nested is None:
+                    nested = sorted(loaded_items, key=len, reverse=True)
+                owner = next(
+                    (key for key in nested if source.startswith((f"{key}/", f"{key}#"))), None
+                )
+                targets = (
+                    [owner] if owner else _flagged_items(source, loaded_content, loaded_exercises)
+                )
+            for target in targets:
+                context.flags_by_item.setdefault(target, []).append(flag)
+    if include_media and media is not None:
+        context.media = media_report(root, media, read_media_reviews(root))
+        context.media_passed = bool(context.media["passed"])
     return context
 
 
@@ -465,7 +854,9 @@ def publication_problems(context: Context, state: LoopState) -> dict[str, list[s
         name = state.batch.identifier
         if read_bytes(
             private_path(context.root, f"batches/{name}.json")
-        ) is None or state.batch_contract != contract(context.root, name, state.batch_sources):
+        ) is None or state.batch_contract != contract(
+            context.root, name, state.batch_sources, context=context
+        ):
             return {key: ["Reviewed request changed."] for key in state.scope}
     _ = _bind_preparation(context, state)
     return gate(context, state.scope)
@@ -515,7 +906,12 @@ def start(
     binding = (existing.batch or existing.preparation) if existing else None
     if existing and binding and existing.status == "running":
         if (batch if existing.batch else preparation) == binding.identifier:
-            context = load(root, answer_scope=existing.scope)
+            context = load(
+                root,
+                answer_scope=existing.scope,
+                include_course_map="course" in existing.scope,
+                include_media=False,
+            )
             if reading := _bind_preparation(context, existing):
                 _require_ready(reading)
                 return existing
@@ -543,7 +939,14 @@ def start(
         state = LoopState(budget=budget, scope=tuple(readiness.items), preparation=readiness.scope)
         apply(root, (_state_write(root, state),))
         return state
-    context = load(root, answer_workspaces=workspaces)
+    context = load(
+        root,
+        answer_workspaces=workspaces,
+        include_course_map=(
+            not workspaces or "course" in workspaces or (ad_hoc and len(workspaces) > 1)
+        ),
+        include_media=False,
+    )
     scope = _workspace_scope(context.items, workspaces)
     if not scope:
         raise CampusError(Code.ACTION_REQUIRED, "Nothing to review: prepare content first.")
@@ -563,9 +966,9 @@ def start(
             state = state.model_copy(
                 update={
                     "batch": reading.scope,
-                    "batch_contract": contract(context.root, reading.identifier),
+                    "batch_contract": contract(context.root, reading.identifier, context=context),
                     "batch_sources": tuple(
-                        entry.resource.key for entry in load_state(context.root).resources
+                        entry.resource.key for entry in context.get_state().resources
                     ),
                 }
             )
@@ -576,9 +979,11 @@ def start(
 CONCEPT_CHECK = "intuition.concepts_instanced"
 
 
-def _concepts(root: Path, item: ReviewItem) -> list[dict[str, JsonValue]]:
+def _concepts(
+    root: Path, item: ReviewItem, *, plan: "Plan | None | _UnsetType" = _UNSET
+) -> list[dict[str, JsonValue]]:
     """Keep selected examples beside the actual block that is meant to teach each one."""
-    plan = read_plan(root, item.key)
+    loaded_plan = read_plan(root, item.key) if isinstance(plan, _UnsetType) else plan
     return [
         {"name": c.name, "kind": c.kind, "instance": c.instance, "blocks": list(c.blocks)}
         | (
@@ -596,7 +1001,7 @@ def _concepts(root: Path, item: ReviewItem) -> list[dict[str, JsonValue]]:
             if c.example
             else {}
         )
-        for c in (plan.concepts if plan else ())
+        for c in (loaded_plan.concepts if loaded_plan else ())
     ]
 
 
@@ -650,12 +1055,15 @@ def _cited(value: object, found: set[str]) -> set[str]:
     return found
 
 
-def _digest_reader(root: Path) -> Callable[[str], dict[str, JsonValue]]:
+def _digest_reader(
+    root: Path, *, state: "StudyState | None" = None
+) -> Callable[[str], dict[str, JsonValue]]:
     """Read and classify each source once per packet build."""
     from tum_mcp.course.project.store import load_state
     from tum_mcp.course.sources.digests import digest_evidence, read_digest
 
-    items = {item.resource.key: item for item in load_state(root).resources}
+    loaded_state = load_state(root) if state is None else state
+    items = {item.resource.key: item for item in loaded_state.resources}
 
     @cache
     def lookup(key: str) -> dict[str, JsonValue]:
@@ -676,7 +1084,13 @@ def _digests(
     return [read(key) for key in sorted(_cited(value, set()))]
 
 
-def _page_evidence(root: Path, value: dict) -> list[dict[str, JsonValue]]:
+def _page_evidence(
+    root: Path,
+    value: dict,
+    *,
+    state: "StudyState | None" = None,
+    source_cache: dict[str, tuple[Path, bytes, str]] | None = None,
+) -> list[dict[str, JsonValue]]:
     from tum_mcp.course.sources.text import page_images
 
     cited: dict[str, set[int]] = {}
@@ -701,6 +1115,8 @@ def _page_evidence(root: Path, value: dict) -> list[dict[str, JsonValue]]:
                 visit(child)
 
     visit(value)
+    loaded_state = state if state is not None else (load_state(root) if cited else None)
+    cache_map: dict[str, tuple[Path, bytes, str]] = {} if source_cache is None else source_cache
     results = []
     for key, pages in cited.items():
         cached: dict[str, str] = {}
@@ -709,12 +1125,24 @@ def _page_evidence(root: Path, value: dict) -> list[dict[str, JsonValue]]:
         for offset in range(0, len(ordered), 12):
             batch = ordered[offset : offset + 12]
             try:
-                cached.update({str(n): path for n, path in page_images(root, key, batch).items()})
+                cached.update(
+                    {
+                        str(n): path
+                        for n, path in page_images(
+                            root, key, batch, loaded_state, source_cache=cache_map
+                        ).items()
+                    }
+                )
             except (CampusError, OSError, ValueError) as error:
                 for number in batch:
                     try:
                         cached.update(
-                            {str(n): path for n, path in page_images(root, key, [number]).items()}
+                            {
+                                str(n): path
+                                for n, path in page_images(
+                                    root, key, [number], loaded_state, source_cache=cache_map
+                                ).items()
+                            }
                         )
                     except (CampusError, OSError, ValueError) as page_error:
                         failed[str(number)] = str(page_error or error)
@@ -758,7 +1186,12 @@ def next_round(root: Path) -> dict[str, JsonValue]:
         raise CampusError(Code.ACTION_REQUIRED, "Close the current round first.")
     if state.round >= state.budget:
         raise CampusError(Code.ACTION_REQUIRED, "The round budget is spent; extend it to go on.")
-    context = load(root, answer_scope=state.scope)
+    context = load(
+        root,
+        answer_scope=state.scope,
+        include_course_map="course" in state.scope,
+        include_media=False,
+    )
     _bind_preparation(context, state)
     if context.preparation:
         _require_ready(context.preparation)
@@ -798,7 +1231,12 @@ def verify_round(root: Path) -> dict[str, JsonValue]:
     state = read_state(root)
     if state is None or not state.rounds or state.rounds[-1].closed is not None:
         raise CampusError(Code.ACTION_REQUIRED, "Open a round with tum-mcp review next first.")
-    context = load(root, answer_scope=state.scope)
+    context = load(
+        root,
+        answer_scope=state.scope,
+        include_course_map="course" in state.scope,
+        include_media=False,
+    )
     log = state.rounds[-1]
     passes = max(log.verify_passes, int(log.verified))
     if passes >= 2:
@@ -901,8 +1339,10 @@ def _packets(
     fresh_nonce: str = "",
     full_items: Container[str] = (),
 ) -> tuple[list[str], list[Write]]:
-    sheets = current_sheets(context.root) if context.visuals else {}
-    read_digest = _digest_reader(context.root)
+    sheets = context.current_sheets() if context.visuals else {}
+    study_state = context.get_state()
+    read_digest = _digest_reader(context.root, state=study_state)
+    source_cache: dict[str, tuple[Path, bytes, str]] = {}
     groups: dict[str, list[dict[str, JsonValue]]] = {}
     writes: list[Write] = []
     for key in state.scope:
@@ -977,9 +1417,11 @@ def _packets(
                     (entry for entry in context.answer_keys if entry["item"] == key), None
                 ),
                 "digests": _digests(context.root, item.value, read_digest),
-                "source_pages": _page_evidence(context.root, item.value),
+                "source_pages": _page_evidence(
+                    context.root, item.value, state=study_state, source_cache=source_cache
+                ),
                 **_study_context(context, item),
-                "concepts": _concepts(context.root, item),
+                "concepts": _concepts(context.root, item, plan=context.plan(item.key)),
                 "blocks": sorted(item.blocks),
                 # As in 0.29.1, which checkers and their scripts read; the same passages are
                 # also in a text file, one per line, for a checker that pages and searches.
@@ -1180,10 +1622,6 @@ ANSWER_FORMAT: dict[str, JsonValue] = {
 }
 
 
-def _at(passages: list[tuple[str, str]], location: str) -> list[tuple[str, str]]:
-    return [(path, text) for path, text in passages if path == location]
-
-
 def _block(item: ReviewItem, location: str) -> str:
     head = location.split(".", 1)[0]
     if "[" in head:
@@ -1245,7 +1683,12 @@ def record(
         raise CampusError(Code.ACTION_REQUIRED, "Open a round with tum-mcp review next first.")
     if state.rounds[-1].fresh_request and provenance != "fresh":
         raise CampusError(Code.ACTION_REQUIRED, "This requested round needs a fresh checker.")
-    context = load(root, answer_scope=state.scope)
+    context = load(
+        root,
+        answer_scope=state.scope,
+        include_course_map="course" in state.scope,
+        include_media=False,
+    )
     _bind_preparation(context, state)
     if context.preparation:
         _require_ready(context.preparation)
@@ -1391,6 +1834,14 @@ def _record_item(
     key = item.key
     record = context.record(key)
     passages = item.passages()
+    plain_passages = [(path, _plain(text)) for path, text in passages]
+    by_path: dict[str, list[str]] = {}
+    for path, plain_text in plain_passages:
+        by_path.setdefault(path, []).append(plain_text)
+
+    def _quote_wanted(quote: str) -> str:
+        return _plain(quote).strip(" .\"'“”‘’…")
+
     checks = {check.id: check for check in registry.judged(item.profile)}
     verdicts = dict(record.checks)
     findings = list(record.findings)
@@ -1427,8 +1878,9 @@ def _record_item(
             and link in asked["needs"]
             and answer.get("checks", {}).get(link, {}).get("verdict") == "fail"
         ]
-        if not quoted(quote, _at(passages, location)):
-            matches = [path for path, text in passages if quoted(quote, [(path, text)])]
+        wanted = _quote_wanted(quote)
+        if not (wanted and any(wanted in text for text in by_path.get(location, ()))):
+            matches = [path for path, text in plain_passages if wanted and wanted in text]
             if len(matches) != 1:
                 problem(
                     "finding",
@@ -1562,8 +2014,11 @@ def _record_item(
                     )
                     continue
             location = str(given.get("location", ""))
+            wanted_check = _quote_wanted(str(given.get("quote", "")))
             if not (
-                given.get("reason") and quoted(str(given.get("quote", "")), _at(passages, location))
+                given.get("reason")
+                and wanted_check
+                and any(wanted_check in text for text in by_path.get(location, ()))
             ):
                 problem(
                     "check",
@@ -1641,20 +2096,23 @@ def _record_item(
             ) from error
     resolved = 0
     verifying = {finding["id"] for finding in asked["verify"]}
-    for check in verify_answers(answer):
-        target = next((f for f in findings if f.id == check["finding"]), None)
-        if target is None or target.id not in verifying:
+    finding_index = {f.id: idx for idx, f in enumerate(findings)}
+    verified_entries = verify_answers(answer)
+    for check in verified_entries:
+        index = finding_index.get(check["finding"])
+        target = findings[index] if index is not None else None
+        if target is None or index is None or target.id not in verifying:
             problem(
                 "verify",
                 str(check["finding"]),
                 f"{key}: {check['finding']} was not asked to be verified.",
             )
             continue
-        index = findings.index(target)
         if check.get("resolved") is True:
             # Verifying reads the new passage: a fix that removes the finding but reads badly
             # is not resolved.
-            if not quoted(str(check.get("quote", "")), passages):
+            wanted_verify = _quote_wanted(str(check.get("quote", "")))
+            if not (wanted_verify and any(wanted_verify in text for _, text in plain_passages)):
                 problem(
                     "verify",
                     target.id,
@@ -1685,7 +2143,7 @@ def _record_item(
             findings[index] = target.model_copy(
                 update={"status": "reopened", "reopens": target.reopens + 1}
             )
-    asked_verify = verifying - {item["finding"] for item in verify_answers(answer)}
+    asked_verify = verifying - {item["finding"] for item in verified_entries}
     for finding in sorted(asked_verify):
         problem("verify", finding, f"{key}: {finding} was not verified.")
     rulings = dict(record.rulings)
@@ -1790,7 +2248,13 @@ def change(
     """Mark a finding fixed (only after its passage changed), rejected or kept, with reasons."""
     if action == "fixed":
         return fix_many(root, key, (finding_id,), block)[0]
-    context = load(root)
+    context = load(
+        root,
+        include_flags=False,
+        include_media=False,
+        run_answers=False,
+        include_course_map=(key == "course"),
+    )
     record, index, finding = _finding(context, key, finding_id)
     if finding.status not in LIVE:
         raise CampusError(Code.ACTION_REQUIRED, f"{finding_id} is {finding.status}, not open.")
@@ -1810,7 +2274,13 @@ def change(
 
 
 def fix_many(root: Path, key: str, ids: tuple[str, ...], block: str | None = None) -> list[Finding]:
-    context = load(root)
+    context = load(
+        root,
+        include_flags=False,
+        include_media=False,
+        run_answers=False,
+        include_course_map=(key == "course"),
+    )
     selected = [_finding(context, key, finding_id) for finding_id in ids]
     if len(set(ids)) != len(ids):
         raise CampusError(Code.ACTION_REQUIRED, "Name each finding only once.")
@@ -1839,7 +2309,13 @@ def fix_many(root: Path, key: str, ids: tuple[str, ...], block: str | None = Non
 def resolve(
     root: Path, key: str, check_id: str, verdict: Literal["pass", "fail"], reason: str
 ) -> None:
-    context = load(root)
+    context = load(
+        root,
+        include_flags=False,
+        include_media=False,
+        run_answers=False,
+        include_course_map=(key == "course"),
+    )
     item = context.items.get(key)
     check = registry.checks().get(check_id)
     record = context.record(key) if item else None
@@ -1909,7 +2385,7 @@ def item_gate(context: Context, key: str) -> list[str]:
     if not _visuals_current(context, key, record):
         problems.append("visuals not scored for the current content")
     # The plan's links and kind defaults are code checks: a broken one holds the item.
-    if (plan := read_plan(context.root, key)) is not None:
+    if (plan := context.plan(key)) is not None:
         problems.extend(f"plan: {p}" for p in plan_problems(plan, item.value, None))
     for flag_key in ruled_flags(context, key):
         ruling = record.rulings.get(flag_key)
@@ -1953,7 +2429,12 @@ def close_round(root: Path, *, incomplete: bool = False) -> dict[str, JsonValue]
             f"The round still has unanswered packets ({', '.join(pending)}). "
             "Record them, or use --incomplete to end the round with these gaps.",
         )
-    context = load(root, answer_scope=state.scope)
+    context = load(
+        root,
+        answer_scope=state.scope,
+        include_course_map="course" in state.scope,
+        include_media=True,
+    )
     _bind_preparation(context, state)
     number = state.round
     blocked = {key: problems for key, problems in gate(context, state.scope).items() if problems}
@@ -2198,7 +2679,12 @@ def status(root: Path) -> dict[str, JsonValue]:
     state = read_state(root)
     if state is None:
         return {"loop": None, "next": "tum-mcp review start PROJECT"}
-    context = load(root, answer_scope=state.scope)
+    context = load(
+        root,
+        answer_scope=state.scope,
+        include_course_map="course" in state.scope,
+        include_media=True,
+    )
     card = scorecard(context, state)
     open_round = bool(state.rounds) and state.rounds[-1].closed is None
     pending = list(state.rounds[-1].pending_packets) if open_round else []
@@ -2284,16 +2770,16 @@ def extend(root: Path, rounds: int) -> LoopState:
     return updated
 
 
-def review_overview(root: Path) -> dict[str, JsonValue]:
+def review_overview(root: Path, *, context: Context | None = None) -> dict[str, JsonValue]:
     """The review state for the course report: the loop, or every item when none runs."""
-    context = load(root)
-    state = read_state(context.root) or LoopState(budget=1, scope=tuple(context.items))
-    card = scorecard(context, state)
+    loaded = load(root) if context is None else context
+    state = read_state(loaded.root) or LoopState(budget=1, scope=tuple(loaded.items))
+    card = scorecard(loaded, state)
     return {key: card[key] for key in ("gate", "status", "round", "budget", "verified")} | {
         "below_bar": card["below_bar"],
         "open_findings_by_check": card["open_findings_by_check"],
         "needs_your_eye": card["needs_your_eye"],
         "items_by_provenance": card["items_by_provenance"],
-        "course": {"blocks": context.items["course"].blocks} if "course" in context.items else None,
-        "media": context.media,
+        "course": {"blocks": loaded.items["course"].blocks} if "course" in loaded.items else None,
+        "media": loaded.media,
     }

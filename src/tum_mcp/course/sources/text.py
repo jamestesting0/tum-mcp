@@ -118,11 +118,31 @@ def cached_record(root: Path, sha256: str) -> TextRecord | None:
     return record if record.extractor == EXTRACTOR and record.sha256 == sha256 else None
 
 
-def document_text(root: Path, key: str, state: StudyState | None = None) -> TextRecord:
+def _verified_material(
+    root: Path,
+    state: StudyState,
+    key: str,
+    source_cache: dict[str, tuple[Path, bytes, str]] | None = None,
+) -> tuple[Path, bytes, str]:
+    if source_cache is not None and key in source_cache:
+        return source_cache[key]
+    loaded = material_bytes(root, state, key)
+    if source_cache is not None:
+        source_cache[key] = loaded
+    return loaded
+
+
+def document_text(
+    root: Path,
+    key: str,
+    state: StudyState | None = None,
+    *,
+    source_cache: dict[str, tuple[Path, bytes, str]] | None = None,
+) -> TextRecord:
     """Return a material's page text, extracting it at most once per content hash."""
     root = root.expanduser().resolve()
     state = state or load_state(root)
-    path, body, sha256 = material_bytes(root, state, key)
+    path, body, sha256 = _verified_material(root, state, key, source_cache)
     cached = cached_record(root, sha256)
     if cached is not None:
         return cached
@@ -134,13 +154,18 @@ def document_text(root: Path, key: str, state: StudyState | None = None) -> Text
 
 
 def page_images(
-    root: Path, key: str, numbers: list[int], state: StudyState | None = None
+    root: Path,
+    key: str,
+    numbers: list[int],
+    state: StudyState | None = None,
+    *,
+    source_cache: dict[str, tuple[Path, bytes, str]] | None = None,
 ) -> dict[int, str]:
     """Project-relative PNGs of PDF pages, rendered once per content hash."""
     from tum_mcp.moodle.extract_worker import render_pdf_pages
 
     root = root.expanduser().resolve()
-    _, body, sha256 = material_bytes(root, state or load_state(root), key)
+    _, body, sha256 = _verified_material(root, state or load_state(root), key, source_cache)
     if not body.startswith(b"%PDF-"):
         raise CampusError(
             Code.CAPABILITY_UNSUPPORTED, "Page images exist for PDFs; open the original file."

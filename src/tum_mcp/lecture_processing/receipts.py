@@ -115,7 +115,12 @@ def read_receipt(
     read_observer: ReadObserver | None = None,
 ) -> Receipt:
     path = recording_dir(root, key) / "receipt.json"
-    if not path.is_file() or path.is_symlink() or path.stat().st_size > 1024**2:
+    if (
+        not path.is_file()
+        or path.is_symlink()
+        or path.is_junction()
+        or path.stat().st_size > 1024**2
+    ):
         raise CampusError(
             Code.ACTION_REQUIRED, "Prepare this selected recording before reading evidence."
         )
@@ -149,9 +154,13 @@ def read_receipt(
 
 
 def usable_receipt(
-    root: Path, key: str, *, read_observer: ReadObserver | None = None
+    root: Path,
+    key: str,
+    *,
+    state: StudyState | None = None,
+    read_observer: ReadObserver | None = None,
 ) -> PreparedReceipt:
-    receipt = read_receipt(root, key, read_observer=read_observer)
+    receipt = read_receipt(root, key, state=state, read_observer=read_observer)
     if isinstance(receipt, InvalidReceipt):
         raise CampusError(Code.CAPABILITY_UNSUPPORTED, f"Recording invalid: {receipt.reason}.")
     require_current_receipt(root, receipt, read_observer=read_observer)
@@ -176,16 +185,23 @@ def evidence_bytes(
     key: str,
     name: Literal["transcript.json", "frames.json"],
     *,
+    state: StudyState | None = None,
+    receipt: PreparedReceipt | None = None,
     read_observer: ReadObserver | None = None,
 ) -> bytes:
-    receipt = usable_receipt(root, key, read_observer=read_observer)
+    if receipt is not None:
+        if receipt.key != key:
+            raise CampusError(Code.SCOPE_DENIED, "Recording receipt identity changed.")
+        resolved = receipt
+    else:
+        resolved = usable_receipt(root, key, state=state, read_observer=read_observer)
     path = private_path(root, f"lectures/{key}/{name}")
     if not path.is_file() or path.stat().st_size > 16 * 1024**2:
         raise CampusError(Code.INVALID_RESPONSE, "Cached lecture evidence is missing or oversized.")
     payload = path.read_bytes()
     if read_observer is not None:
         read_observer(path, payload)
-    expected = receipt.transcript_sha256 if name == "transcript.json" else receipt.frames_sha256
+    expected = resolved.transcript_sha256 if name == "transcript.json" else resolved.frames_sha256
     if digest(payload) != expected:
         raise CampusError(
             Code.STALE_RESULT, "Cached lecture evidence changed; prepare or reconcile it first."

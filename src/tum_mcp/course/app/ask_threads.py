@@ -1,6 +1,7 @@
 """Ask agent chats: one private file per chat, the newest 50 per course."""
 
 import json
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
@@ -16,6 +17,9 @@ from tum_mcp.moodle.config import private_write
 
 KEEP = 50
 Text = Annotated[str, Field(max_length=40000)]
+_SUMMARY_LOCK = threading.Lock()
+_SUMMARY_CACHE: dict[tuple[Path, int, int, int], tuple[datetime, dict]] = {}
+_SUMMARY_MAX = 512
 
 
 class Change(BaseModel):
@@ -119,8 +123,10 @@ def save(root: Path, chat: Chat) -> Chat:
     chat = chat.model_copy(update={"updated": datetime.now(UTC)})
     with _lock(root):
         private_write(_path(root, chat.id), chat.model_dump_json(indent=1).encode())
-        for old in _summaries(root)[KEEP:]:
-            _path(root, UUID(old["id"])).unlink(missing_ok=True)
+        paths = list(_folder(root).glob("*.json"))
+        if len(paths) > KEEP:
+            for old in _summaries(root, paths)[KEEP:]:
+                _path(root, UUID(old["id"])).unlink(missing_ok=True)
     return chat
 
 
@@ -133,18 +139,43 @@ def delete(root: Path, chat: UUID) -> None:
         _path(root, chat).unlink(missing_ok=True)
 
 
-def _summaries(root: Path) -> list[dict]:
-    chats = [chat for path in _folder(root).glob("*.json") if (chat := _load(path))]
-    chats.sort(key=lambda chat: chat.updated, reverse=True)
-    return [
+def _summary(path: Path) -> tuple[datetime, dict] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    key = (path, info.st_mtime_ns, info.st_size, info.st_ino)
+    with _SUMMARY_LOCK:
+        cached = _SUMMARY_CACHE.get(key)
+    if cached is not None:
+        return cached[0], dict(cached[1])
+    chat = _load(path)
+    if chat is None:
+        return None
+    entry = (
+        chat.updated,
         {
             "id": str(chat.id),
             "title": chat.title,
             "place": chat.place,
             "updated": chat.updated.isoformat(),
-        }
-        for chat in chats
+        },
+    )
+    with _SUMMARY_LOCK:
+        if len(_SUMMARY_CACHE) >= _SUMMARY_MAX:
+            _SUMMARY_CACHE.clear()
+        _SUMMARY_CACHE[key] = entry
+    return entry[0], dict(entry[1])
+
+
+def _summaries(root: Path, paths: list[Path] | None = None) -> list[dict]:
+    entries = [
+        entry
+        for path in (paths if paths is not None else _folder(root).glob("*.json"))
+        if (entry := _summary(path)) is not None
     ]
+    entries.sort(key=lambda item: item[0], reverse=True)
+    return [item[1] for item in entries]
 
 
 def listing(root: Path) -> list[dict]:

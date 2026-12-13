@@ -14,12 +14,15 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 // the tour drives it and keeps keyboard focus on the page; once engaged, it is theirs.
 export function createAppEmbed({ documentText, stage, onEngage }) {
   const frame = h('iframe.app-frame', { title: 'Graph Search study app, live', tabindex: '-1', loading: 'eager' });
-  const guide = createGuide({ topInset: () => {
-    if (!loaded) return 0;
-    const doc = win().document;
-    return doc.querySelector('.ask-panel:modal .ask-head')?.getBoundingClientRect().bottom
-      ?? viewOf(doc.scrollingElement).top;
-  } });
+  const guide = createGuide({
+    topInset: () => {
+      if (!loaded) return 0;
+      const doc = win().document;
+      return doc.querySelector('.ask-panel:modal .ask-head')?.getBoundingClientRect().bottom
+        ?? viewOf(doc.scrollingElement).top;
+    },
+    getDocument: () => (loaded ? win()?.document ?? null : null),
+  });
   const shield = h('button.app-shield', { type: 'button', 'aria-label': 'Use the study app' });
   const resume = h('button.resume', { type: 'button' }, stroke('arrow', 16), h('span', { text: 'Resume tour' }));
   const element = h('div.app-slot', {}, frame, guide.element, shield, resume);
@@ -96,8 +99,9 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
   function viewOf(box) {
     const doc = win().document;
     if (box !== doc.scrollingElement) return { top: box.getBoundingClientRect().top, height: box.clientHeight };
-    const bar = doc.querySelector('.sidebar')?.getBoundingClientRect();
-    const top = bar && bar.top <= 1 && bar.height < win().innerHeight / 3 && win().getComputedStyle(doc.querySelector('.sidebar')).position === 'sticky' ? bar.bottom : 0;
+    const sidebar = doc.querySelector('.sidebar');
+    const bar = sidebar?.getBoundingClientRect();
+    const top = bar && bar.top <= 1 && bar.height < win().innerHeight / 3 && win().getComputedStyle(sidebar).position === 'sticky' ? bar.bottom : 0;
     return { top, height: win().innerHeight - top };
   }
 
@@ -192,18 +196,31 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
   function rowAt(line, view, box) {
     const doc = win().document;
     const scope = box === doc.scrollingElement ? doc.querySelector('main') ?? doc.body : box;
-    const crosses = rect => rect.top < line - 1 && rect.bottom > line + 1 && rect.height < view.height * 0.3;
+    const maxHeight = view.height * 0.3;
+    const crosses = rect => rect.top < line - 1 && rect.bottom > line + 1 && rect.height < maxHeight;
     let row = null;
     const consider = rect => { if (crosses(rect) && (!row || rect.height > row.height)) row = rect; };
-    for (const element of scope.querySelectorAll('*')) consider(element.getBoundingClientRect());
-    const texts = doc.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
     const range = doc.createRange();
-    for (let text = texts.nextNode(); text; text = texts.nextNode()) {
-      const parent = text.parentElement.getBoundingClientRect();
-      if (parent.top > line || parent.bottom < line || !text.data.trim()) continue;
-      range.selectNodeContents(text);
-      for (const rect of range.getClientRects()) consider(rect);
-    }
+    const inspectTexts = element => {
+      for (let node = element.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType !== 3 || !node.data.trim()) continue;
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) consider(rect);
+      }
+    };
+    const walk = element => {
+      if (element.hasAttribute('hidden')) return;
+      const rect = element.getBoundingClientRect();
+      // Only prune when rect.height > 0 so zero-height / display: contents wrappers are never skipped.
+      if (rect.height > 0 && (rect.bottom < line - 1 || rect.top > line + 1)) return;
+      consider(rect);
+      if (element.matches('svg, .katex, math')) return;
+      if (rect.top <= line && rect.bottom >= line) inspectTexts(element);
+      for (let child = element.firstElementChild; child; child = child.nextElementSibling) walk(child);
+    };
+    const scopeRect = scope.getBoundingClientRect();
+    if (scopeRect.top <= line && scopeRect.bottom >= line) inspectTexts(scope);
+    for (let child = scope.firstElementChild; child; child = child.nextElementSibling) walk(child);
     return row;
   }
 
@@ -243,7 +260,7 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
       }
       const composer = item.closest('.ask-panel')?.querySelector('.ask-composer');
       const composerBox = composer?.getBoundingClientRect();
-      return { rect, captionBox: composer?.contains(item) ? composerBox : rect, captionLimit: composerBox?.top };
+      return { rect, captionBox: composer?.contains(item) ? composerBox : rect, captionLimit: composerBox?.top, element: item };
     };
   }
 
@@ -701,8 +718,8 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     get engaged() { return engaged; },
     // The beat that has finished playing, for the player's clock to wait on.
     get shown() { return applied ? { key: applied.base.split('|')[0], beat: applied.beat } : null; },
-    suspend() { suspended = true; },
-    resume() { suspended = false; drive(); },
+    suspend() { suspended = true; guide.pause(); },
+    resume() { suspended = false; guide.resume(); drive(); },
     disengage,
   };
 }

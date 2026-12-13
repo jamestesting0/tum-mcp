@@ -1,7 +1,6 @@
 """Refresh a TUMonline session and verify its identity without exposing credentials."""
 
 import logging
-import socket
 from collections.abc import Callable, Mapping
 from typing import Final, Protocol
 
@@ -13,6 +12,7 @@ from tum_mcp.moodle.auth import Cookie, Session
 from tum_mcp.moodle.http_client import cookie_jar
 from tum_mcp.settings import Frozen
 from tum_mcp.tumonline.identity import AccountRef, account_for_subject
+from tum_mcp.tumonline.transport import campus_transport
 
 ORIGIN: Final = "https://campus.tum.de"
 REFRESH: Final = "/tumonline/ee/rest/auth/token/refresh"
@@ -117,12 +117,7 @@ def resume_session[T](
     if not cookies or any(c.domain.lstrip(".") != "campus.tum.de" or not c.secure for c in cookies):
         raise CampusError(Code.SCOPE_DENIED, "TUMonline service cookies are invalid.")
     session = Session(generation="", cookies=list(cookies), verified_at=0)
-    backend = transport or httpx2.HTTPTransport(
-        http2=True,
-        retries=0,
-        limits=httpx2.Limits(max_connections=2, max_keepalive_connections=1),
-        socket_options=[(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)],
-    )
+    backend = campus_transport(transport)
     # HTTP transport and HTTP/2 compression debug logs include raw headers.
     for name in ("httpx2", "httpcore2.http11", "httpcore2.http2", "hpack.hpack", "hpack.table"):
         logger = logging.getLogger(name)

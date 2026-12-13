@@ -14,17 +14,42 @@ def changed_problems(root: Path) -> dict[str, list[str]]:
     from tum_mcp.course.review import loop
     from tum_mcp.course.review.models import COURSE_WIDE_FLAGS, INVARIANT_FLAGS
 
-    context = loop.load(root)
+    light = loop.load(
+        root,
+        include_flags=False,
+        include_course_map=False,
+        include_media=False,
+        run_answers=False,
+    )
     path = private_path(root, INDEX)
     body = read_bytes(path)
     before: dict[str, str] = json.loads(body) if body else {}
-    now = {key: digest(item.value) for key, item in context.items.items() if key != "course"}
+    now = {key: digest(item.value) for key, item in light.items.items() if key != "course"}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(now, indent=2, sort_keys=True), encoding="utf-8")
+    changed = tuple(key for key, value in now.items() if before.get(key) != value)
+    if not changed:
+        return {}
+    context = loop.load(
+        root,
+        answer_scope=changed,
+        include_course_map=False,
+        include_media=False,
+        state=light.state,
+        content=light.content,
+        exercises=light.exercises,
+        exam=light.exam,
+        lectures=light.lectures,
+        ledger=light.ledger,
+        terms=light.terms,
+        items=light.items,
+        plans=light.plans,
+        unit_dumps=light.unit_dumps,
+        exercise_dumps=light.exercise_dumps,
+        pattern_dumps=light.pattern_dumps,
+    )
     problems: dict[str, list[str]] = {}
-    for key, value in now.items():
-        if before.get(key) == value:
-            continue
+    for key in changed:
         found = [
             f"{flag['flag']}: {flag['detail']}"
             for flag in context.flags_by_item.get(key, [])

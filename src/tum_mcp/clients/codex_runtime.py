@@ -14,6 +14,7 @@ from pathlib import Path
 from tum_mcp.clients.hosts import ClientHost
 from tum_mcp.clients.installs import load_receipt, read_owned_file
 from tum_mcp.errors import CampusError, Code
+from tum_mcp.services import close_process
 
 
 class Runtime:
@@ -52,10 +53,13 @@ class Runtime:
         )
         self.messages: queue.Queue = queue.Queue()
         self.sequence = 0
-        threading.Thread(target=self._read, daemon=True).start()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
 
     def _read(self) -> None:
         try:
+            if self.process.stdout is None:
+                return
             for line in self.process.stdout:
                 message = json.loads(line)
                 if self.listener is not None and "method" in message:
@@ -67,14 +71,21 @@ class Runtime:
         finally:
             self.messages.put(None)
 
+    def _write_locked(self, message: dict) -> None:
+        if self.process.stdin is None:
+            raise OSError("Codex stdin is closed.")
+        self.process.stdin.write(json.dumps(message) + "\n")
+        self.process.stdin.flush()
+
     def send(self, message: dict) -> None:
         with self.lock:
-            self.process.stdin.write(json.dumps(message) + "\n")
-            self.process.stdin.flush()
+            self._write_locked(message)
 
     def call(self, method: str, params: dict) -> dict:
-        self.sequence += 1
-        self.send({"id": self.sequence, "method": method, "params": params})
+        with self.lock:
+            self.sequence += 1
+            request_id = self.sequence
+            self._write_locked({"id": request_id, "method": method, "params": params})
         deadline = time.monotonic() + self.timeout
         while True:
             try:
@@ -87,7 +98,7 @@ class Runtime:
                 raise CampusError(
                     Code.ACTION_REQUIRED, "Codex registration verification stopped unexpectedly."
                 )
-            if message.get("id") != self.sequence:
+            if message.get("id") != request_id:
                 continue
             if "error" in message:
                 raise CampusError(
@@ -97,14 +108,7 @@ class Runtime:
             return message["result"]
 
     def close(self) -> None:
-        self.process.terminate()
-        try:
-            self.process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
-        self.process.stdin.close()
-        self.process.stdout.close()
+        close_process(self.process, reader=self.reader)
 
 
 def verify(home: Path, host: ClientHost, *, install: bool = False) -> str:
@@ -183,20 +187,23 @@ def verify(home: Path, host: ClientHost, *, install: bool = False) -> str:
                     Code.ACTION_REQUIRED,
                     "Codex returned an unsupported hook identity; review the TUM hooks in /hooks.",
                 )
-            runtime.call(
-                "config/batchWrite",
-                {
-                    "edits": [
-                        {
-                            "keyPath": "hooks.state",
-                            "value": {h["key"]: {"trusted_hash": h["currentHash"]} for h in hooks},
-                            "mergeStrategy": "upsert",
-                        }
-                    ],
-                    "reloadUserConfig": True,
-                },
-            )
-            hooks = listing()
+            if any(h["trustStatus"] != "trusted" for h in hooks):
+                runtime.call(
+                    "config/batchWrite",
+                    {
+                        "edits": [
+                            {
+                                "keyPath": "hooks.state",
+                                "value": {
+                                    h["key"]: {"trusted_hash": h["currentHash"]} for h in hooks
+                                },
+                                "mergeStrategy": "upsert",
+                            }
+                        ],
+                        "reloadUserConfig": True,
+                    },
+                )
+                hooks = listing()
         if any(h["trustStatus"] != "trusted" for h in hooks):
             raise CampusError(
                 Code.ACTION_REQUIRED,

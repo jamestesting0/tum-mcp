@@ -197,3 +197,39 @@ def test_requested_credential_cleanup_cannot_select_an_individual_extension(
     result = runner.invoke(app, ["uninstall", "--forget-credentials"])
     assert result.exit_code == 20
     assert lecture_enabled() and audio_notes_enabled()
+
+
+def test_main_fast_paths_skip_typer_for_version_and_canonical_hooks(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    from tum_mcp import __version__
+
+    probe = (
+        "import io, json, sys\n"
+        "from tum_mcp import __main__\n"
+        "sys.stdin = io.StringIO(json.dumps("
+        "{'session_id': 's', 'cwd': sys.argv[1], 'hook_event_name': 'Stop'}))\n"
+        "__main__._dispatch(['version'])\n"
+        "__main__._dispatch(['--version'])\n"
+        "__main__._dispatch(['study', 'task', 'hook', '--host', 'claude', '--event', 'Stop'])\n"
+        "assert 'typer' not in sys.modules, 'fast paths imported typer'\n"
+        "assert 'tum_mcp.cli' not in sys.modules, 'fast paths imported tum_mcp.cli'\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", "-c", probe, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = done.stdout.splitlines()
+    assert lines[:2] == [__version__, __version__]
+    assert json.loads(lines[2]) == {}
+
+    fallback = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", "-m", "tum_mcp", "study", "task", "hook", "--help"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "tum-mcp study task hook" in fallback.stdout

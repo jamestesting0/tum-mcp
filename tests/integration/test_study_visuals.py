@@ -3,25 +3,88 @@ it measured, and catches the broken layouts of review-course's calibration galle
 
 import json
 import os
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import pytest
 from documents import content_file
-from playwright.sync_api import Page
+from playwright.sync_api import Browser, Page, sync_playwright
 from typer.testing import CliRunner
 
 from tum_mcp.cli import app
+from tum_mcp.course.app import visuals as visuals_module
 from tum_mcp.course.app.browser_evidence import read_receipt
 from tum_mcp.course.app.build import build, read_content
 from tum_mcp.course.app.visuals import _visits, app_revision, report_path, visual_ids
 from tum_mcp.course.content.exercises import ExerciseContent
 from tum_mcp.course.review.models import revision
+from tum_mcp.moodle.browser_runtime import browser_driver, launch_loopback_browser
+from tum_mcp.moodle.browsers import BrowserChoice
 
 CORPUS = Path(__file__).parents[1] / "fixtures/visual-corpus.json"
 browser = pytest.mark.skipif(
     os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1",
     reason="Owned browser checks require TUM_MCP_BROWSER_INTEGRATION=1.",
 )
+# Keep one live cold-launch test un-patched so browser_driver + launch_loopback_browser
+# stay covered through visuals._open_browser.
+COLD_LAUNCH_TESTS = frozenset({"test_math_graph_labels_are_measured_as_painted_math"})
+
+
+class _VisualsBrowser:
+    """Lazily share one Chromium process across visuals tests; close before any cold launch."""
+
+    def __init__(self) -> None:
+        self._stack: ExitStack | None = None
+        self._browser: Browser | None = None
+
+    def get(self, choice: BrowserChoice) -> Browser:
+        if self._browser is None:
+            stack = ExitStack()
+            try:
+                stack.enter_context(browser_driver(choice))
+                playwright = stack.enter_context(sync_playwright())
+                launched = launch_loopback_browser(playwright.chromium, choice)
+                stack.callback(launched.close)
+            except BaseException:
+                stack.close()
+                raise
+            self._stack = stack
+            self._browser = launched
+        return self._browser
+
+    def close(self) -> None:
+        if self._stack is not None:
+            self._stack.close()
+            self._stack = None
+            self._browser = None
+
+
+@pytest.fixture(scope="module")
+def _visuals_browser() -> Iterator[_VisualsBrowser]:
+    shared = _VisualsBrowser()
+    try:
+        yield shared
+    finally:
+        shared.close()
+
+
+@pytest.fixture(autouse=True)
+def _reuse_visuals_browser(
+    _visuals_browser: _VisualsBrowser,
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if request.node.originalname in COLD_LAUNCH_TESTS:
+        _visuals_browser.close()
+        return
+
+    @contextmanager
+    def reuse_browser(choice: BrowserChoice) -> Iterator[Browser]:
+        yield _visuals_browser.get(choice)
+
+    monkeypatch.setattr(visuals_module, "_open_browser", reuse_browser)
 
 
 def invoke(*args: str) -> dict:
@@ -42,6 +105,24 @@ def add_corpus(project: Path) -> None:
     content["units"].append(json.loads(CORPUS.read_bytes()))
     path.write_text(json.dumps(content), encoding="utf-8")
     build(project, publish=False)
+
+
+@browser
+def test_math_graph_labels_are_measured_as_painted_math(project: Path) -> None:
+    path = content_file(project, "study")
+    content = json.loads(path.read_bytes())
+    unit = json.loads(CORPUS.read_bytes())
+    graph = next(block for block in unit["blocks"] if block["kind"] == "diagram")
+    graph["nodes"][0]["label"] = r"Cloudy \(X_{1}\)"
+    graph["edges"][0]["label"] = r"\(X<Y\)"
+    unit["blocks"] = [graph]
+    content["units"].append(unit)
+    path.write_text(json.dumps(content), encoding="utf-8")
+    build(project, publish=False)
+
+    result = invoke("visuals", str(project), "--unit", unit["key"], "--phone", "--json")
+
+    assert result["passed"], result["defects"]
 
 
 @browser
@@ -131,24 +212,6 @@ def test_formula_layout_rejects_clipped_tiny_and_scrolling_math_in_revealed_cont
     for width in ("phone", "narrow", "desktop"):
         assert receipt.states[f"interact/{width}/#graphs/content"] is False
         assert receipt.states[f"interact/{width}/{guide}"] is False
-
-
-@browser
-def test_math_graph_labels_are_measured_as_painted_math(project: Path) -> None:
-    path = content_file(project, "study")
-    content = json.loads(path.read_bytes())
-    unit = json.loads(CORPUS.read_bytes())
-    graph = next(block for block in unit["blocks"] if block["kind"] == "diagram")
-    graph["nodes"][0]["label"] = r"Cloudy \(X_{1}\)"
-    graph["edges"][0]["label"] = r"\(X<Y\)"
-    unit["blocks"] = [graph]
-    content["units"].append(unit)
-    path.write_text(json.dumps(content), encoding="utf-8")
-    build(project, publish=False)
-
-    result = invoke("visuals", str(project), "--unit", unit["key"], "--phone", "--json")
-
-    assert result["passed"], result["defects"]
 
 
 def test_answer_visuals_are_listed_and_injected() -> None:
@@ -313,12 +376,11 @@ def test_an_untitled_exam_visual_is_drawn_under_its_key() -> None:
 
 @browser
 def test_walkthrough_stages_are_measured_without_losing_their_authored_geometry(
-    tmp_path: Path,
+    demo_project: Path,
 ) -> None:
     # A real trial crashed by comparing its painted graph to the walkthrough wrapper,
     # which has no nodes or edges; plot marks live in the stage as well.
-    project = tmp_path / "demo"
-    assert CliRunner().invoke(app, ["study", "demo", str(project)]).exit_code == 0
+    project = demo_project
     invoke("visuals", str(project), "--unit", "components", "--json")
     content = read_content(project)
     unit = next(unit for unit in content.units if unit.key == "components")
@@ -338,12 +400,11 @@ def test_walkthrough_stages_are_measured_without_losing_their_authored_geometry(
 @browser
 @pytest.mark.parametrize("long", [False, True], ids=["dots", "jump-menu"])
 def test_walkthrough_last_steps_are_measured_and_captured(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, long: bool
+    demo_project: Path, monkeypatch: pytest.MonkeyPatch, long: bool
 ) -> None:
     from tum_mcp.course.app import visuals
 
-    project = tmp_path / "demo"
-    assert CliRunner().invoke(app, ["study", "demo", str(project)]).exit_code == 0
+    project = demo_project
     if long:
         path = content_file(project, "study")
         content = json.loads(path.read_bytes())
@@ -441,10 +502,9 @@ def test_grid_walkthroughs_receive_first_and_last_step_captures(
 
 
 @browser
-def test_every_stepper_pill_and_search_on_the_demo_responds(tmp_path: Path) -> None:
+def test_every_stepper_pill_and_search_on_the_demo_responds(demo_project: Path) -> None:
     # Given the component demo, which shows every stepper, pill and the search.
-    project = tmp_path / "demo"
-    assert CliRunner().invoke(app, ["study", "demo", str(project)]).exit_code == 0
+    project = demo_project
     # When the smoke uses each control as a student would.
     result = invoke("visuals", str(project), "--interact", "--json")
     # Then every control responds, with no script errors.

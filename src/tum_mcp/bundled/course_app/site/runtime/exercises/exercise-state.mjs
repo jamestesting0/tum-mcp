@@ -5,7 +5,7 @@ const object = value => value && typeof value === 'object' && !Array.isArray(val
 const text = value => typeof value === 'string' ? value.slice(0, 64000) : '';
 
 export function exerciseState(read, write, prefix = exercisePrefix) {
-  const cache = new Map();
+  const cache = new Map(), latestWritten = new Map();
   function get(exercise) {
     const key = `${prefix}${exercise.key}:${exercise.revision}`;
     if (!cache.has(key)) {
@@ -32,11 +32,19 @@ export function exerciseState(read, write, prefix = exercisePrefix) {
   }
   function save(exercise) {
     const value = get(exercise);
-    const latest = read(`${prefix}${exercise.key}:latest`, null);
-    if (typeof latest === 'string' && latest !== exercise.revision && /^[a-f0-9]{64}$/.test(latest))
-      write(`${prefix}${exercise.key}:previous`, latest);
+    const latestKey = `${prefix}${exercise.key}:latest`;
+    const known = latestWritten.get(latestKey) === exercise.revision;
+    let latest = exercise.revision;
+    if (!known) {
+      latest = read(latestKey, null);
+      if (typeof latest === 'string' && latest !== exercise.revision && /^[a-f0-9]{64}$/.test(latest))
+        write(`${prefix}${exercise.key}:previous`, latest);
+    }
     write(value.key, value);
-    if (latest !== exercise.revision) write(`${prefix}${exercise.key}:latest`, exercise.revision);
+    if (!known) {
+      if (latest !== exercise.revision) write(latestKey, exercise.revision);
+      latestWritten.set(latestKey, exercise.revision);
+    }
   }
   function attempt(exercise, step, correct = null) {
     const value = get(exercise), state = value.steps[step.key];
@@ -46,5 +54,5 @@ export function exerciseState(read, write, prefix = exercisePrefix) {
     if (!Object.keys(state.first).length) state.first = summary;
     state.latest = summary;
   }
-  return { get, save, attempt, clear: () => cache.clear() };
+  return { get, save, attempt, clear: () => { cache.clear(); latestWritten.clear(); } };
 }

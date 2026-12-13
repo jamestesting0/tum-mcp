@@ -114,3 +114,41 @@ test('uninstall validates scope and flags before package removal', () => {
     assert.doesNotMatch(result.stderr, /not set up yet|npm installation/);
   }
 });
+
+test('canonical launcher help and version avoid spawning Python even when configured', {
+  skip: process.platform === 'win32' && 'Uses POSIX shebang stub for fake python.',
+}, () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tum-mcp-help-fast-')));
+  try {
+    const identity = runtimeIdentity();
+    const generation = 'env-fixture';
+    const control = join(root, 'runtimes', identity);
+    const runtime = join(control, generation);
+    const python = join(runtime, 'bin', 'python');
+    const invoked = join(root, 'python-invoked');
+    mkdirSync(dirname(python), { recursive: true });
+    writeFileSync(join(control, 'current.json'), JSON.stringify({ schema: 2, identity, generation, python }));
+    writeFileSync(join(runtime, '.tum-mcp-ready'), identity);
+    writeFileSync(python, `#!/usr/bin/env node
+const { writeFileSync } = require('node:fs');
+writeFileSync(${JSON.stringify(invoked)}, JSON.stringify(process.argv.slice(2)));
+console.log('PYTHON_HELP:' + process.argv.slice(2).join(' '));
+`, { mode: 0o700 });
+    const env = { ...process.env, TUM_MCP_DATA_DIR: root, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}` };
+    for (const args of [
+      [], ['--help'], ['-h'], ['--version'], ['version'],
+      ['setup', '--help'], ['install', '--help'], ['update', '--help'],
+      ['update', '--local', '--help'], ['uninstall', '--help'], ['uninstall', '--all', '--help'],
+    ]) {
+      const result = spawnSync(process.execPath, [launcher, ...args], { encoding: 'utf8', env });
+      assert.equal(result.status, 0, `${args.join(' ')}: ${result.stderr}`);
+      assert.ok(!existsSync(invoked), `${args.join(' ')} unexpectedly spawned Python`);
+    }
+    const doctorHelp = spawnSync(process.execPath, [launcher, 'doctor', '--help'], { encoding: 'utf8', env });
+    assert.equal(doctorHelp.status, 0, doctorHelp.stderr);
+    assert.match(doctorHelp.stdout, /PYTHON_HELP:-I -m tum_mcp doctor --help/);
+    assert.ok(existsSync(invoked));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -73,17 +73,71 @@ def project(tmp_path: Path, built_project: Path) -> Path:
     return Path(shutil.copytree(built_project, tmp_path / "Course space Ω"))
 
 
+def _build_demo(
+    tmp_path_factory: pytest.TempPathFactory,
+    *,
+    name: str,
+    flags: tuple[str, ...] = (),
+    video_notes: bool = False,
+) -> Path:
+    base = tmp_path_factory.mktemp(name)
+    config = base / "config"
+    config.mkdir()
+    if video_notes:
+        (config / "extensions.json").write_text(
+            '{"schema_version":1,"video_notes":true}', encoding="utf-8"
+        )
+    root = base / "demo"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TUM_MCP_CONFIG_DIR", str(config))
+        mp.setenv("TUM_MCP_DATA_DIR", str(base / "data"))
+        mp.setenv("TUM_MOODLE_DATA_DIR", str(base / "moodle"))
+        mp.setenv("TUM_MOODLE_DOWNLOAD_DIR", str(base / "downloads"))
+        result = CliRunner().invoke(app, ["study", "demo", str(root), *flags])
+    assert result.exit_code == 0, result.output or repr(result.exception)
+    return root
+
+
+@pytest.fixture(scope="session")
+def built_demo(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build the component-template demo once; mutating tests copy it."""
+    return _build_demo(tmp_path_factory, name="study-demo")
+
+
 @pytest.fixture
-def exercise_project(project: Path, request: pytest.FixtureRequest) -> Path:
-    """Reuse one source-bound exercise fixture across build and browser scenarios."""
-    from tum_mcp.course.app.build import read_content
+def demo_project(tmp_path: Path, built_demo: Path) -> Path:
+    return Path(shutil.copytree(built_demo, tmp_path / "demo"))
+
+
+@pytest.fixture(scope="session")
+def built_demo_videos(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build the video-enabled component demo once using an isolated config dir."""
+    return _build_demo(
+        tmp_path_factory,
+        name="study-demo-videos",
+        flags=("--videos",),
+        video_notes=True,
+    )
+
+
+def _build_exercise_project(
+    tmp_path_factory: pytest.TempPathFactory,
+    built_project: Path,
+    *,
+    name: str,
+) -> Path:
+    from tum_mcp.course.app.build import build, read_content
     from tum_mcp.course.project.store import load_state
 
-    content = read_content(project)
+    root = Path(
+        shutil.copytree(
+            built_project, tmp_path_factory.mktemp(f"exercise-{name}") / "Course space Ω"
+        )
+    )
+    content = read_content(root)
     source = next(unit for unit in content.units if unit.key == "weighted").sources[0]
-    name = "exercise-responses" if getattr(request, "param", None) == "responses" else "exercises"
     payload = json.loads((Path(__file__).parents[1] / f"fixtures/{name}.json").read_bytes())
-    payload["course_key"] = load_state(project).course.key
+    payload["course_key"] = load_state(root).course.key
     for exercise in payload["sets"][0]["exercises"]:
         exercise["sources"] = [source.model_dump(mode="json")]
         for block in (
@@ -98,5 +152,32 @@ def exercise_project(project: Path, request: pytest.FixtureRequest) -> Path:
                 step["check"]["plot"]["sources"] = [source.key]
             if step.get("check", {}).get("kind") == "graph":
                 step["check"]["graph"]["sources"] = [source.key]
-    (content_file(project, "exercises")).write_text(json.dumps(payload))
-    return project
+    (content_file(root, "exercises")).write_text(json.dumps(payload))
+    build(root, publish=False)
+    return root
+
+
+@pytest.fixture(scope="session")
+def built_exercise_project(tmp_path_factory: pytest.TempPathFactory, built_project: Path) -> Path:
+    """Build the default source-bound exercise fixture once; mutating tests copy it."""
+    return _build_exercise_project(tmp_path_factory, built_project, name="exercises")
+
+
+@pytest.fixture(scope="session")
+def built_exercise_responses_project(
+    tmp_path_factory: pytest.TempPathFactory, built_project: Path
+) -> Path:
+    """Build the responses exercise fixture once; mutating tests copy it."""
+    return _build_exercise_project(tmp_path_factory, built_project, name="exercise-responses")
+
+
+@pytest.fixture
+def exercise_project(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    """Reuse one source-bound exercise fixture across build and browser scenarios."""
+    fixture_name = (
+        "built_exercise_responses_project"
+        if getattr(request, "param", None) == "responses"
+        else "built_exercise_project"
+    )
+    source = request.getfixturevalue(fixture_name)
+    return Path(shutil.copytree(source, tmp_path / "Course space Ω"))

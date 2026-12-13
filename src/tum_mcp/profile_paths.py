@@ -4,6 +4,7 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 from tum_mcp.moodle.browsers import BrowserChoice, BrowserSetupError, windows_host, wsl_path
+from tum_mcp.moodle.platforms import is_link
 from tum_mcp.moodle.secret_files import _secure_windows_path, secure_directory
 from tum_mcp.settings import data_path
 
@@ -41,10 +42,23 @@ def windows_driver_path(path: str) -> str:
     return "//?/" + value
 
 
+def _has_managed_link(path: Path) -> bool:
+    if is_link(path):
+        return True
+    if "browser-profiles" not in path.parts:
+        return False
+    for ancestor in path.parents:
+        if is_link(ancestor):
+            return True
+        if ancestor.name == "browser-profiles":
+            return ancestor.parent.name == "TUMMCP" and is_link(ancestor.parent)
+    return False
+
+
 def protect_directory(browser: BrowserChoice, path: Path) -> None:
+    if _has_managed_link(path):
+        raise BrowserSetupError("Saved browser directory cannot be a symbolic link.")
     if browser.windows_host:
-        if path.is_symlink():
-            raise BrowserSetupError("Saved browser directory cannot be a symbolic link.")
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         _secure_windows_path(Path(launch_path(browser, path)))
     else:
@@ -56,8 +70,9 @@ def profile_root(browser: BrowserChoice) -> Path:
     if profile is None:
         raise BrowserSetupError("Choose a saved profile first.")
     source = local_path(browser, profile.root)
+    managed = managed_root(browser)
     root = source.resolve()
-    expected = managed_root(browser).resolve() / profile.id
-    if source.is_symlink() or root != expected:
+    expected = managed.resolve() / profile.id
+    if is_link(source) or _has_managed_link(managed) or root != expected:
         raise BrowserSetupError("Profile ownership changed; browser data was preserved.")
     return root

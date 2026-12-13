@@ -4,6 +4,7 @@ Agents edit a unit, problem, entry or lecture in its own small file; every reade
 the same document the models validate, so nothing else needs to know the layout.
 """
 
+import hashlib
 import json
 import shutil
 from collections.abc import Callable
@@ -76,13 +77,28 @@ def locate(workspace: str, document: dict, loc: tuple) -> str:
     return f"{name} at {'.'.join(map(str, parts)) or 'top level'}"
 
 
+def _reject_constant(value: str) -> None:
+    raise ValueError(f"Unsupported JSON constant: {value}")
+
+
 def _load(name: str, body: bytes) -> dict:
     try:
-        value = json.loads(body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        value = json.loads(body, parse_constant=_reject_constant)
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
         raise CampusError(Code.INVALID_RESPONSE, f"{name} is not valid JSON.") from None
     if not isinstance(value, dict):
         raise CampusError(Code.INVALID_RESPONSE, f"{name} must hold one JSON object.")
+    return value
+
+
+def file_digest(path: Path, cache: dict[Path, str] | None = None) -> str:
+    """Stream a file's SHA-256 hex digest, reusing a per-call cache when given."""
+    if cache is not None and (cached := cache.get(path)) is not None:
+        return cached
+    with path.open("rb") as handle:
+        value = hashlib.file_digest(handle, "sha256").hexdigest()
+    if cache is not None:
+        cache[path] = value
     return value
 
 

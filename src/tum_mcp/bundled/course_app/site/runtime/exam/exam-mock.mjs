@@ -50,15 +50,20 @@ export function renderPaper(paper) {
     section.append(append(node('div', 'section-heading'), node('h2', '', title), sourcesNote(cited, data.sources, data.course.synthetic, title)));
     section.append(statementBody(question.statement, (element, index) => annotateExam(element, questionItem(paper, question), paper.revision, `${question.key}:statement:${index}`)));
     if (question.parts?.length) section.append(append(node('ol', 'exam-parts'), ...question.parts.map(text => studyText('li', '', text))));
-    const body = append(node('div'), renderAnswers(question.solution));
-    if (question.marking?.length) {
-      body.append(node('p', 'small exam-marking-label', question.marking_basis === 'official' ? 'Official marking' : 'Where the marks are'),
-        append(node('ul', 'exam-marking'), ...question.marking.map(item => studyText('li', '', `${item.text} (${item.points})`))));
-    }
-    // Recall waits behind the solution: recognising the pattern is what the paper practises.
-    const recall = examRecall(question.concepts || [], question.patterns || []);
-    if (recall) body.append(recall);
-    section.append(pillPanel('Solution', [{ value: 'solution', label: 'Solution', content: body }]).element);
+    const solutionBody = () => {
+      const body = append(node('div'), renderAnswers(question.solution));
+      if (question.marking?.length) {
+        body.append(node('p', 'small exam-marking-label', question.marking_basis === 'official' ? 'Official marking' : 'Where the marks are'),
+          append(node('ul', 'exam-marking'), ...question.marking.map(item => studyText('li', '', `${item.text} (${item.points})`))));
+      }
+      // Recall waits behind the solution: recognising the pattern is what the paper practises.
+      const recall = examRecall(question.concepts || [], question.patterns || []);
+      if (recall) body.append(recall);
+      return body;
+    };
+    section.append(pillPanel('Solution', [{ value: 'solution', label: 'Solution', content: solutionBody }], {
+      onChange: chosen => { if (chosen && root.dataset.citations !== undefined) shareCitations(root, eyebrow); },
+    }).element);
     root.append(section);
   }
   shareCitations(root, eyebrow);

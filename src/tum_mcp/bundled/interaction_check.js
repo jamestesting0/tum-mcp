@@ -75,7 +75,8 @@ async ({ query, study, exercise, lectureRoute, firstLecture, previewOnly }) => {
   const guideMath = mathText(steps || null);
 
   function layoutOf(element, cache) {
-    if (cache.has(element)) return cache.get(element);
+    let layout = cache.get(element);
+    if (layout) return layout;
     const style = getComputedStyle(element), box = element.getBoundingClientRect();
     // An SVG foreignObject has a viewport in screen coordinates, but no HTML client box.
     const svg = element.localName === 'foreignObject';
@@ -83,10 +84,20 @@ async ({ query, study, exercise, lectureRoute, firstLecture, previewOnly }) => {
     const scaleY = element.offsetHeight ? box.height / element.offsetHeight : 1;
     const left = box.left + (element.clientLeft || 0) * scaleX;
     const top = box.top + (element.clientTop || 0) * scaleY;
-    const layout = { box, left, top, scaleX, scaleY, fontSize: parseFloat(style.fontSize),
-      width: svg ? box.width : element.clientWidth * scaleX,
-      height: svg ? box.height : element.clientHeight * scaleY,
-      overflowX: svg ? 'clip' : style.overflowX, overflowY: svg ? 'clip' : style.overflowY };
+    const clientWidth = svg ? 0 : element.clientWidth;
+    const clientHeight = svg ? 0 : element.clientHeight;
+    const overflowX = svg ? 'clip' : style.overflowX;
+    const overflowY = svg ? 'clip' : style.overflowY;
+    layout = {
+      box, left, top, scaleX, scaleY, svg, fontSize: parseFloat(style.fontSize),
+      width: svg ? box.width : clientWidth * scaleX,
+      height: svg ? box.height : clientHeight * scaleY,
+      overflowX, overflowY, clientWidth, clientHeight,
+      scrollWidth: overflowX === 'visible' ? 0 : element.scrollWidth,
+      scrollLeft: overflowX === 'visible' ? 0 : element.scrollLeft,
+      scrollHeight: overflowY === 'visible' ? 0 : element.scrollHeight,
+      scrollTop: overflowY === 'visible' ? 0 : element.scrollTop,
+    };
     cache.set(element, layout);
     return layout;
   }
@@ -102,37 +113,50 @@ async ({ query, study, exercise, lectureRoute, firstLecture, previewOnly }) => {
       || formula.closest('td, th')?.closest('.table-region');
     const floor = mathSizeFloor(formula, rem);
     const width = layoutOf(formula, cache).box.width;
+    const viewportWidth = document.documentElement.clientWidth;
     for (const mark of marks) {
       const layout = layoutOf(mark, cache);
-      const box = layout.box.toJSON();
       const size = layout.fontSize * scale;
       if (size < floor - .1) return { reason: `is too small (${size.toFixed(1)} px, minimum ${floor.toFixed(1)} px)`, width };
+      let boxLeft = layout.box.left, boxRight = layout.box.right;
+      let boxTop = layout.box.top, boxBottom = layout.box.bottom;
+      let own = true;
       for (let node = mark; node && node !== document.body; node = node.parentElement) {
         const region = layoutOf(node, cache);
-        const own = formula.contains(node);
-        for (const [axis, start, end, size, position, extent, offset, scale] of [
-          ['X', 'left', 'right', 'width', 'scrollLeft', 'scrollWidth', 'clientWidth', region.scaleX],
-          ['Y', 'top', 'bottom', 'height', 'scrollTop', 'scrollHeight', 'clientHeight', region.scaleY],
-        ]) {
-          const mode = region['overflow' + axis];
-          if (mode === 'visible' || (!node[offset] && !node[extent] && node.localName !== 'foreignObject')) continue;
-          const scrolling = scrolls(mode, node[extent], node[offset]);
+        const modeX = region.overflowX;
+        if (modeX !== 'visible' && (region.clientWidth || region.scrollWidth || region.svg)) {
+          const scrolling = scrolls(modeX, region.scrollWidth, region.clientWidth);
           if (own && scrolling) return { reason: 'has its own scrollbar', width: region.width };
-          const shift = scrolling ? node[position] * scale : 0;
-          const span = scrolling ? node[extent] * scale : region[size];
-          const min = region[start] - shift;
-          if (box[start] < min - 2 || box[end] > min + span + 2) return { reason: 'is clipped', width: region.width };
-          if (axis === 'X' && scrolling && node !== scrollOwner && box[end] > min + region.width + 2)
+          const shift = scrolling ? region.scrollLeft * region.scaleX : 0;
+          const span = scrolling ? region.scrollWidth * region.scaleX : region.width;
+          const min = region.left - shift;
+          if (boxLeft < min - 2 || boxRight > min + span + 2) return { reason: 'is clipped', width: region.width };
+          if (scrolling && node !== scrollOwner && boxRight > min + region.width + 2)
             return { reason: 'requires horizontal scrolling outside its table or diagram', width: region.width };
           if (scrolling) {
-            const length = Math.min(box[end] - box[start], region[size]);
-            box[start] = Math.max(region[start], Math.min(box[start], region[start] + region[size] - length));
-            box[end] = box[start] + length;
+            const length = Math.min(boxRight - boxLeft, region.width);
+            boxLeft = Math.max(region.left, Math.min(boxLeft, region.left + region.width - length));
+            boxRight = boxLeft + length;
           }
         }
+        const modeY = region.overflowY;
+        if (modeY !== 'visible' && (region.clientHeight || region.scrollHeight || region.svg)) {
+          const scrolling = scrolls(modeY, region.scrollHeight, region.clientHeight);
+          if (own && scrolling) return { reason: 'has its own scrollbar', width: region.width };
+          const shift = scrolling ? region.scrollTop * region.scaleY : 0;
+          const span = scrolling ? region.scrollHeight * region.scaleY : region.height;
+          const min = region.top - shift;
+          if (boxTop < min - 2 || boxBottom > min + span + 2) return { reason: 'is clipped', width: region.width };
+          if (scrolling) {
+            const length = Math.min(boxBottom - boxTop, region.height);
+            boxTop = Math.max(region.top, Math.min(boxTop, region.top + region.height - length));
+            boxBottom = boxTop + length;
+          }
+        }
+        if (node === formula) own = false;
       }
-      if (box.left < -2 || box.right > document.documentElement.clientWidth + 2)
-        return { reason: 'extends beyond the reading viewport', width: document.documentElement.clientWidth };
+      if (boxLeft < -2 || boxRight > viewportWidth + 2)
+        return { reason: 'extends beyond the reading viewport', width: viewportWidth };
     }
     return null;
   }

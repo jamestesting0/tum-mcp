@@ -94,19 +94,33 @@ export function createSignin() {
       h('span.sg-nav', {}, stroke('back', 16), stroke('forward', 16), stroke('reload', 15)),
       h('span.sg-omnibox', {}, stroke('lock', 12), address), h('span.sg-menu', { text: '⋮' }), progress),
     content);
-  const parts = name => content.querySelector(`[data-sg="${name}"]`);
-  const user = login.querySelector('[data-sg="user"]');
-  const password = login.querySelector('[data-sg="password"]');
+  const controls = Object.fromEntries(['tum', 'user', 'password', 'login'].map(name => [name, content.querySelector(`[data-sg="${name}"]`)]));
+  const user = controls.user;
+  const password = controls.password;
+  const userValue = user.querySelector('.idp-value');
+  const passwordValue = password.querySelector('.idp-value');
+  const spots = new Map();
+  const clearSpots = () => spots.clear();
+  new ResizeObserver(clearSpots).observe(content);
+  addEventListener('resize', clearSpots);
+  document.fonts?.ready.then(clearSpots);
 
   // A control's centre in the content's own (unscaled) coordinates; both pages stay laid out.
   function spot(name) {
-    if (name === 'start') return { x: content.offsetWidth * 0.62, y: content.offsetHeight * 0.36 };
-    const box = content.getBoundingClientRect();
-    const rect = parts(name).getBoundingClientRect();
-    const scale = box.width / content.offsetWidth || 1;
-    const width = rect.width / scale;
-    const inset = name === 'user' || name === 'password' ? Math.min(width / 2, 48) : width / 2;
-    return { x: (rect.left - box.left) / scale + inset, y: (rect.top - box.top) / scale + rect.height / scale / 2 };
+    if (spots.has(name)) return spots.get(name);
+    let point;
+    if (name === 'start') {
+      point = { x: content.offsetWidth * 0.62, y: content.offsetHeight * 0.36 };
+    } else {
+      const box = content.getBoundingClientRect();
+      const rect = controls[name].getBoundingClientRect();
+      const scale = box.width / content.offsetWidth || 1;
+      const width = rect.width / scale;
+      const inset = name === 'user' || name === 'password' ? Math.min(width / 2, 48) : width / 2;
+      point = { x: (rect.left - box.left) / scale + inset, y: (rect.top - box.top) / scale + rect.height / scale / 2 };
+    }
+    if (content.offsetWidth > 0 && content.offsetHeight > 0) spots.set(name, point);
+    return point;
   }
 
   function pointAt(p) {
@@ -126,8 +140,10 @@ export function createSignin() {
     moodle.classList.toggle('is-shown', !onLogin);
     login.classList.toggle('is-shown', onLogin);
     // After LOGIN the sign-in page stays while Moodle loads; the CLI closes the window once Moodle's session is set.
-    address.textContent = onLogin ? 'login.tum.de/idp/profile/SAML2/Redirect/SSO' : 'www.moodle.tum.de';
-    title.textContent = onLogin ? 'TUM Shibboleth IdP - Login' : 'Home | TUM';
+    const nextAddress = onLogin ? 'login.tum.de/idp/profile/SAML2/Redirect/SSO' : 'www.moodle.tum.de';
+    if (address.textContent !== nextAddress) address.textContent = nextAddress;
+    const nextTitle = onLogin ? 'TUM Shibboleth IdP - Login' : 'Home | TUM';
+    if (title.textContent !== nextTitle) title.textContent = nextTitle;
     const loading = p < FIRST_LOAD[1] ? within(p, FIRST_LOAD) : p >= LOGIN_LOAD[0] && p < LOGIN_LOAD[1] ? within(p, LOGIN_LOAD) : p >= SENT ? within(p, [SENT, CLOSE - 0.01]) : 0;
     progress.style.transform = `scaleX(${loading})`;
     progress.style.opacity = loading > 0 && loading < 1 ? '1' : '0';
@@ -135,9 +151,9 @@ export function createSignin() {
     moodle.classList.toggle('is-blank', p < FIRST_LOAD[1] * 0.7);
 
     const typedUser = USERNAME.slice(0, Math.round(USERNAME.length * within(p, TYPE_USER)));
-    const dots = Math.round(PASSWORD_LENGTH * within(p, TYPE_PASSWORD));
-    user.querySelector('.idp-value').textContent = typedUser;
-    password.querySelector('.idp-value').textContent = '•'.repeat(dots);
+    const nextDots = '•'.repeat(Math.round(PASSWORD_LENGTH * within(p, TYPE_PASSWORD)));
+    if (userValue.textContent !== typedUser) userValue.textContent = typedUser;
+    if (passwordValue.textContent !== nextDots) passwordValue.textContent = nextDots;
     user.classList.toggle('is-filled', typedUser.length > 0);
     user.classList.toggle('is-focused', p >= 0.348 && p < 0.518);
     password.classList.toggle('is-focused', p >= 0.518 && p < 0.732);
@@ -148,7 +164,7 @@ export function createSignin() {
     const press = PRESSES.find(item => p >= item.at && p < item.at + PRESS * 2);
     const k = press ? (p - press.at) / (PRESS * 2) : 1;
     pointer.classList.toggle('is-pressing', Boolean(press) && k < 0.5);
-    for (const name of ['tum', 'login']) parts(name).classList.toggle('is-pressed', press?.target === name && k < 0.6);
+    for (const name of ['tum', 'login']) controls[name].classList.toggle('is-pressed', press?.target === name && k < 0.6);
     ripple.style.opacity = press ? String(1 - k) : '0';
     ripple.style.transform = `translate(${x}px, ${y}px) scale(${0.3 + k * 0.9})`;
     pointer.style.opacity = p < PATH[0].at ? '0' : p > SENT + 0.04 ? String(clamp(1 - (p - SENT - 0.04) / 0.04)) : '1';

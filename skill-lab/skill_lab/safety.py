@@ -137,21 +137,29 @@ def sensitive_strings(value: object) -> set[str]:
     return found
 
 
-def scrub(value: object, secrets: list[str]) -> object:
+def _scrub_pattern(value: object, pattern: re.Pattern[str]) -> object:
     if isinstance(value, str):
-        for secret in secrets:
-            value = value.replace(secret, "[redacted]")
-        return value
+        return pattern.sub("[redacted]", value)
     if isinstance(value, dict):
-        return {key: scrub(item, secrets) for key, item in value.items()}
+        return {key: _scrub_pattern(item, pattern) for key, item in value.items()}
     if isinstance(value, list):
-        return [scrub(item, secrets) for item in value]
+        return [_scrub_pattern(item, pattern) for item in value]
     return value
 
 
+def scrub(value: object, secrets: list[str]) -> object:
+    non_empty = [secret for secret in secrets if secret]
+    if not non_empty:
+        return value
+    return _scrub_pattern(value, re.compile("|".join(re.escape(s) for s in non_empty)))
+
+
 def scrub_echoes(events: list[dict], found: set[str]) -> list[dict]:
-    secrets = sorted(found, key=len, reverse=True)
-    return [scrub(event, secrets) for event in events] if secrets else events
+    secrets = sorted((secret for secret in found if secret), key=len, reverse=True)
+    if not secrets:
+        return events
+    pattern = re.compile("|".join(re.escape(secret) for secret in secrets))
+    return [_scrub_pattern(event, pattern) for event in events]
 
 
 def redact_claude(events: list[dict]) -> list[dict]:
@@ -196,12 +204,33 @@ def credential_hits(text: str) -> list[str]:
     return [pattern.pattern for pattern in CREDENTIAL_PATTERNS if pattern.search(text)]
 
 
+BINARY_SUFFIXES = frozenset(
+    {
+        ".pdf",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".zip",
+        ".mp4",
+        ".m4a",
+        ".wav",
+        ".woff2",
+        ".ttf",
+        ".pyc",
+    }
+)
+
+
 def scan_tree(root: Path, *, limit_bytes: int = 2_000_000) -> list[str]:
     hits: list[str] = []
     for path in sorted(root.rglob("*")):
-        if not path.is_file() or path.stat().st_size > limit_bytes:
-            continue
-        if path.suffix.lower() in {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".zip"}:
+        if (
+            path.suffix.lower() in BINARY_SUFFIXES
+            or not path.is_file()
+            or path.stat().st_size > limit_bytes
+        ):
             continue
         found = credential_hits(path.read_text(encoding="utf-8", errors="ignore"))
         hits.extend(f"{path.relative_to(root)}: {pattern}" for pattern in found)

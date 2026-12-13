@@ -10,9 +10,7 @@ from threading import Thread
 
 import pytest
 from playwright.sync_api import Browser, Route, expect
-from typer.testing import CliRunner
 
-from tum_mcp.cli import app
 from tum_mcp.course.app.preview import Handler, PreviewServer
 
 pytestmark = pytest.mark.skipif(
@@ -71,12 +69,11 @@ GAPS = """() => {
 }"""
 
 
-@pytest.fixture
-def example_url(tmp_path: Path) -> Iterator[str]:
-    root = tmp_path / "example"
-    result = CliRunner().invoke(app, ["study", "demo", str(root)])
-    assert result.exit_code == 0, result.output
-    with PreviewServer(("127.0.0.1", 0), partial(Handler, directory=str(root / "app"))) as server:
+@pytest.fixture(scope="module")
+def example_url(built_demo: Path) -> Iterator[str]:
+    with PreviewServer(
+        ("127.0.0.1", 0), partial(Handler, directory=str(built_demo / "app"))
+    ) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

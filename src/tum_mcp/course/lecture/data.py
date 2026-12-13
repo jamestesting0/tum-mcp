@@ -8,7 +8,7 @@ from tum_mcp.course.content.store import read_json
 from tum_mcp.course.lecture.content import LectureContent
 from tum_mcp.course.lecture.thumbnails import verify_thumbnails
 from tum_mcp.course.project.models import StudyState
-from tum_mcp.course.project.store import ReadObserver, confined, digest
+from tum_mcp.course.project.store import ReadObserver, confined, digest, load_state
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.lecture_processing.receipts import (
     InvalidReceipt,
@@ -95,7 +95,9 @@ def stale_lectures(
                 )
         if not lecture.recording.synthetic:
             try:
-                receipt = usable_receipt(root, lecture.recording.key, read_observer=read_observer)
+                receipt = usable_receipt(
+                    root, lecture.recording.key, state=state, read_observer=read_observer
+                )
             except CampusError as error:
                 if error.code == Code.SCOPE_DENIED:
                     raise
@@ -112,20 +114,28 @@ def stale_lectures(
                 or (lecture.coverage.status == "complete" and receipt.status != "prepared")
             ):
                 stale.add(lecture.key)
-            verify_thumbnails(root, lecture, read_observer=read_observer)
+            verify_thumbnails(
+                root, lecture, state=state, receipt=receipt, read_observer=read_observer
+            )
     return tuple(sorted(stale))
 
 
-def render_lectures(root: Path, content: LectureContent) -> dict[str, JsonValue]:
+def render_lectures(
+    root: Path, content: LectureContent, *, state: StudyState | None = None
+) -> dict[str, JsonValue]:
     value = content.model_dump(mode="json")
     evidence = {item.key: item for item in content.evidence}
+    loaded_state = state
     for lecture, rendered in zip(content.lectures, value["lectures"], strict=True):
         rendered["revision"] = lecture.semantic_revision
-        rendered["evidence_as_of"] = (
-            lecture.checked_at
-            if lecture.recording.synthetic
-            else usable_receipt(root, lecture.recording.key).checked_at
-        )
+        if lecture.recording.synthetic:
+            rendered["evidence_as_of"] = lecture.checked_at
+        else:
+            if loaded_state is None:
+                loaded_state = load_state(root)
+            rendered["evidence_as_of"] = usable_receipt(
+                root, lecture.recording.key, state=loaded_state
+            ).checked_at
         rendered["source_link"] = watch_link(lecture.recording, 0).removesuffix("?t=0")
         for chapter, body in zip(lecture.chapters, rendered["chapters"], strict=True):
             body["url"] = watch_link(lecture.recording, chapter.interval.start_s)
@@ -143,8 +153,11 @@ def render_lectures(root: Path, content: LectureContent) -> dict[str, JsonValue]
     return value
 
 
-def lecture_health(root: Path, content: LectureContent) -> tuple[dict[str, JsonValue], ...]:
+def lecture_health(
+    root: Path, content: LectureContent, *, state: StudyState | None = None
+) -> tuple[dict[str, JsonValue], ...]:
     result: list[dict[str, JsonValue]] = []
+    loaded_state = state
     for lecture in content.lectures:
         if lecture.recording.synthetic:
             result.append(
@@ -152,7 +165,9 @@ def lecture_health(root: Path, content: LectureContent) -> tuple[dict[str, JsonV
             )
             continue
         try:
-            receipt = read_receipt(root, lecture.recording.key)
+            if loaded_state is None:
+                loaded_state = load_state(root)
+            receipt = read_receipt(root, lecture.recording.key, state=loaded_state)
             result.append(
                 {
                     "key": lecture.key,

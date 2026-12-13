@@ -170,3 +170,48 @@ def test_known_past_course_search_skips_enrollment_discovery(moodle_site: Moodle
     assert result["coverage"].keys() == {"1"}
     assert moodle_site.course_reads == [1]
     assert moodle_site.inventory_reads == 0
+
+
+def test_read_uses_conditional_etag_304_without_reextracting(
+    moodle_site: MoodleSite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx2
+
+    from tum_mcp.moodle import http_client
+    from tum_mcp.moodle import service as service_module
+
+    service = Service()
+    resource = next(item for item in service.materials(1) if item.kind == "resource")
+    if_none_matches: list[str] = []
+
+    def respond_with_etag(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/mod/resource/view.php":
+            tag = request.headers.get("if-none-match", "")
+            if_none_matches.append(tag)
+            if tag == '"res-v1"':
+                return httpx2.Response(304, headers={"ETag": '"res-v1"'})
+            return httpx2.Response(
+                200,
+                content=b"Past semester lecture on scheduling.",
+                headers={"Content-Type": "text/plain", "ETag": '"res-v1"'},
+            )
+        return moodle_site.respond(request)
+
+    real_client = http_client._REAL_HTTPX_CLIENT
+    monkeypatch.setattr(
+        httpx2,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx2.MockTransport(respond_with_etag), **kwargs),
+    )
+    _, first, first_ts = service.read(resource.id)
+    assert "scheduling" in first.pages[0].text
+    monkeypatch.setattr(
+        service_module,
+        "run_extraction",
+        lambda *a, **kw: pytest.fail("304 Not Modified must not re-extract"),
+    )
+    _, second, second_ts = service.read(resource.id)
+    _, third, third_ts = service.read(resource.id)
+    assert second == first and third == first
+    assert second_ts <= first_ts and third_ts == second_ts
+    assert if_none_matches == ["", '"res-v1"', '"res-v1"']

@@ -181,3 +181,16 @@ def test_catch_up_checkpoint_contains_no_message_text_and_rechecks_server_access
     )
     with pytest.raises(CampusError, match="SCOPE_DENIED"):
         get_checkpoint(Zulip(revoked), 42)
+
+
+def test_zulip_html_parser_matches_text_extraction_and_strips_script_style() -> None:
+    from tum_mcp.zulip import client as zulip_client
+
+    assert not hasattr(zulip_client, "BeautifulSoup")
+    sample = (
+        "<p>Hello &amp; <b>world</b>!</p>"
+        "<script>alert(1)</script><style>.x{color:red}</style>"
+        "<p>Line 1<br/>Line 2 &lt;3&gt;</p>"
+    )
+    assert zulip_client._html_to_text(sample) == "Hello &\nworld\n!\nLine 1\nLine 2 <3>"
+    assert zulip_client._html_to_text("  Plain text only  ") == "Plain text only"

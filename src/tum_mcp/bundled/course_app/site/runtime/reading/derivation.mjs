@@ -1,5 +1,5 @@
 import { node, studyText, append, plainText } from '../shell/dom.mjs';
-import { fitMath } from './math-fit.mjs';
+import { fitMath, fitMathElements } from './math-fit.mjs';
 import { formulaParts, splitRelation, texElement } from './mathml.mjs';
 import { withMeanings } from './symbols.mjs';
 import { iconButton, arrowPaging, cycleIndex } from '../shell/navigation.mjs';
@@ -10,20 +10,59 @@ const fitted = cell => { fitMath(cell); return cell; };
 // walkthrough steps included, fits beside them at full size; then the lines align on their
 // relation. Otherwise each line and its reason are centred rows. Decided per width, so the
 // working never runs past its section.
-function place(list, force) {
-  const width = list.clientWidth;
-  if (!width || (!force && list.dataset.width === String(width))) return;
-  list.dataset.width = String(width);
-  const hidden = [...list.children].filter(item => item.hidden);
-  hidden.forEach(item => { item.hidden = false; });
-  list.querySelectorAll('.derivation-left, .derivation-right').forEach(cell => { cell.style.fontSize = ''; });
-  list.classList.add('beside');
-  const fits = width >= 30 * parseFloat(getComputedStyle(list).fontSize) && list.scrollWidth <= width + 1;
-  list.classList.toggle('beside', fits);
-  hidden.forEach(item => { item.hidden = true; });
+const placedLists = new Set();
+let fontsQueued = false;
+
+function placeAll(lists, force = false) {
+  const pending = [];
+  for (const list of lists) {
+    if (!list.isConnected) { placer.unobserve(list); placedLists.delete(list); continue; }
+    const width = list.clientWidth;
+    if (!width || (!force && list.dataset.width === String(width))) continue;
+    pending.push({ list, width, hidden: [...list.children].filter(item => item.hidden) });
+  }
+  if (!pending.length) return;
+  for (const item of pending) {
+    item.list.dataset.width = String(item.width);
+    for (const child of item.hidden) child.hidden = false;
+    for (const cell of item.list.querySelectorAll('.derivation-left, .derivation-right')) {
+      if (cell.style.fontSize) cell.style.fontSize = '';
+    }
+    item.list.classList.add('beside');
+  }
+  for (const item of pending) {
+    item.fits = item.width >= 30 * parseFloat(getComputedStyle(item.list).fontSize) && item.list.scrollWidth <= item.width + 1;
+  }
+  const refit = [];
+  for (const item of pending) {
+    item.list.classList.toggle('beside', item.fits);
+    for (const child of item.hidden) child.hidden = true;
+    if (!item.fits) refit.push(...item.list.querySelectorAll('.derivation-left, .derivation-right'));
+  }
+  if (refit.length) fitMathElements(refit);
 }
+
+function scheduleFontsPlace() {
+  if (fontsQueued || document.fonts?.status !== 'loading') return;
+  fontsQueued = true;
+  document.fonts.ready.then(() => {
+    fontsQueued = false;
+    const lists = [...placedLists];
+    placedLists.clear();
+    placeAll(lists, true);
+  });
+}
+
 const placer = new ResizeObserver(entries => {
-  for (const { target } of entries) { place(target); document.fonts?.ready.then(() => place(target, true)); }
+  const targets = [];
+  const loading = document.fonts?.status === 'loading';
+  for (const { target } of entries) {
+    if (!target.isConnected) { placer.unobserve(target); placedLists.delete(target); continue; }
+    targets.push(target);
+    if (loading) placedLists.add(target);
+  }
+  if (targets.length) placeAll(targets, false);
+  if (placedLists.size) scheduleFontsPlace();
 });
 
 function line(entry, symbols, seen) {

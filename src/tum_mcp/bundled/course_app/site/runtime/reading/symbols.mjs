@@ -10,6 +10,7 @@ let count = 0;
 
 function close() {
   if (!open) return;
+  cancelAnimationFrame(frame); frame = 0;
   open.bubble.remove(); open.anchor?.removeAttribute('data-open');
   open = null;
 }
@@ -17,8 +18,10 @@ document.addEventListener('pointerdown', event => { if (open && !open.host.conta
 // The bubble follows its formula while the page scrolls and closes once the formula is gone.
 let frame = 0;
 function follow() {
+  if (!open) return;
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(() => {
+    frame = 0;
     if (!open) return;
     const place = (open.anchor || open.host).getBoundingClientRect();
     if (place.bottom < 0 || place.top > innerHeight) close(); else position(open.bubble, place);
@@ -34,8 +37,12 @@ function position(bubble, place) {
   bubble.style.top = `${below + bubble.offsetHeight > innerHeight - 8 && above > 8 ? above : below}px`;
 }
 
+const spokenCache = new Map();
 function spoken(symbol) {
-  return texElement(symbolLatex(symbol))?.querySelector('.katex-mathml')?.textContent.trim() || symbol;
+  if (globalThis.katex && spokenCache.has(symbol)) return spokenCache.get(symbol);
+  const value = texElement(symbolLatex(symbol))?.querySelector('.katex-mathml')?.textContent.trim() || symbol;
+  if (globalThis.katex) spokenCache.set(symbol, value);
+  return value;
 }
 
 function show(host, items, anchor) {

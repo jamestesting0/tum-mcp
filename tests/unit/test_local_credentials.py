@@ -86,3 +86,37 @@ def test_local_key_symlink_is_rejected_without_reading_target(tmp_path: Path) ->
     with pytest.raises(MoodleError, match="symlink"):
         local_cipher(tmp_path, create=True)
     assert target.read_bytes() == b"do-not-read"
+
+
+def test_windows_acl_cache_reapplies_after_file_recreation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from tum_mcp.moodle import secret_files
+
+    calls: list[str] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        env = kwargs["env"]
+        assert isinstance(env, dict)
+        calls.append(env["TUM_MCP_PRIVATE_DIRECTORY"])
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(secret_files.shutil, "which", lambda name: "powershell.exe")
+    monkeypatch.setattr(secret_files.subprocess, "run", fake_run)
+    secret_files._secure_windows_path.cache_clear()
+
+    key = tmp_path / "session.key"
+    key.write_bytes(b"first")
+    secret_files._secure_windows_path(key)
+    secret_files._secure_windows_path(key)
+    assert len(calls) == 1
+
+    # Hold another file at a different inode before recreating so inode/ctime changes reliably.
+    key.unlink()
+    spacer = tmp_path / "spacer"
+    spacer.write_bytes(b"occupy-inode")
+    key.write_bytes(b"second")
+    secret_files._secure_windows_path(key)
+    assert len(calls) == 2

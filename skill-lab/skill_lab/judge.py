@@ -5,6 +5,8 @@ import json
 import random
 import re
 import shutil
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from skill_lab import LabError, hosts, models, paths, rounds
@@ -180,6 +182,13 @@ def unblind(verdict: dict, ids: dict[str, str], names: dict[str, str]) -> dict:
     }
 
 
+def _run_judges(judges: list[ModelSpec], runner: Callable[[ModelSpec], dict]) -> list[dict]:
+    if len(judges) > 1 and len({spec.host for spec in judges}) == len(judges):
+        with ThreadPoolExecutor(max_workers=len(judges)) as pool:
+            return list(pool.map(runner, judges))
+    return [runner(spec) for spec in judges]
+
+
 def judge_pair(
     round_id: str,
     left_variant: str,
@@ -228,8 +237,8 @@ def judge_pair(
         "relative root preserved. Availability does not establish that the author read a file.\n"
     )
     timeout = int(config["budget"]["turn_timeout_min"]) * 60
-    sessions = []
-    for spec in judges:
+
+    def run_judge(spec: ModelSpec) -> dict:
         home = paths.profile_home(spec.host)
         environment = hosts.clean_environment({}, home, None, spec.host)
         result = hosts.run_turn(
@@ -254,7 +263,9 @@ def judge_pair(
                 entry["verdict"] = unblind(parse_verdict(result.text), ids, names)
             except (LabError, ValueError) as error:
                 entry["error"] = str(error)
-        sessions.append(entry)
+        return entry
+
+    sessions = _run_judges(judges, run_judge)
     winners = [s["verdict"]["overall"] for s in sessions if "verdict" in s]
     outcome = {
         "pair": pair_id,
@@ -321,8 +332,8 @@ def review_run(round_id: str, run_id: str, *, judges: list[ModelSpec] | None = N
     prompt = prompt.replace("{dimensions}", ", ".join(DIMENSIONS))
     prompt += "\nThe sources directory contains available materials. Reads are unverified.\n"
     timeout = int(config["budget"]["turn_timeout_min"]) * 60
-    sessions = []
-    for spec in judges:
+
+    def run_reviewer(spec: ModelSpec) -> dict:
         result = hosts.run_turn(
             spec,
             prompt,
@@ -345,7 +356,9 @@ def review_run(round_id: str, run_id: str, *, judges: list[ModelSpec] | None = N
                 entry["review"] = parse_review(result.text)
             except (LabError, ValueError) as error:
                 entry["error"] = str(error)
-        sessions.append(entry)
+        return entry
+
+    sessions = _run_judges(judges, run_reviewer)
     outcome = {"review": run_id, "author": run["author"], "sessions": sessions}
     (directory / "result.json").write_text(json.dumps(outcome, indent=2), encoding="utf-8")
     return outcome

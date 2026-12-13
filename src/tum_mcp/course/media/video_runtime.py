@@ -6,7 +6,9 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 from filelock import FileLock, Timeout
@@ -210,17 +212,43 @@ def summary() -> str:
     return "Render runtime installs on first use (about 320 MB)."
 
 
-def expected_versions() -> dict[str, str]:
+@lru_cache(maxsize=16)
+def _expected_versions_for(
+    path: Path,
+    lock_digest: str,
+    _system: str,
+    _machine: str,
+    _platform: str,
+) -> tuple[tuple[str, str], ...]:
+    del lock_digest, _system, _machine, _platform
     environment = {"python_version": "3.13", "python_full_version": "3.13.0"}
     result: dict[str, str] = {}
-    for line in lock_path().read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if not line or line[0].isspace() or line.startswith("#"):
             continue
         requirement = Requirement(line.rstrip(" \\"))
         marker = requirement.marker
         if marker is None or Marker(str(marker)).evaluate(environment):
             result[canonicalize_name(requirement.name)] = next(iter(requirement.specifier)).version
-    return result
+    return tuple(result.items())
+
+
+def expected_versions() -> dict[str, str]:
+    path = lock_path()
+    lock_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return dict(
+        _expected_versions_for(
+            path, lock_digest, platform.system(), platform.machine(), sys.platform
+        )
+    )
+
+
+def _uv_installer_extra() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() in {"UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"} and value
+    }
 
 
 def _environment(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -272,8 +300,9 @@ def status() -> RuntimeStatus:
     ok, why = supported()
     missing, commands = prerequisites() if ok else ((), ())
     installed = False
-    if ok and python_path().is_file():
-        versions = _versions(python_path())
+    python = python_path()
+    if ok and python.is_file():
+        versions = _versions(python)
         installed = bool(versions) and all(
             versions.get(name) == version for name, version in expected_versions().items()
         )
@@ -310,8 +339,9 @@ def install() -> RuntimeStatus:
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         with FileLock(str(destination) + ".lock", timeout=1):
-            if status().installed:
-                return status()
+            locked_status = status()
+            if locked_status.installed:
+                return locked_status
             if destination.exists():
                 raise CampusError(
                     Code.WORKSPACE_CONFLICT,
@@ -330,7 +360,8 @@ def install() -> RuntimeStatus:
 
 
 def _install_into(uv: str, candidate: Path, scratch: Path) -> None:
-    base = _environment()
+    uv_extra = _uv_installer_extra()
+    base = _environment(uv_extra)
     _run(
         (uv, "--no-config", "venv", "--python", "3.13", "--relocatable", str(candidate)),
         timeout=300,
@@ -358,6 +389,7 @@ def _install_into(uv: str, candidate: Path, scratch: Path) -> None:
     folder = "Scripts" if platform.system() == "Windows" else "bin"
     suffix = ".exe" if platform.system() == "Windows" else ""
     builder = {
+        **uv_extra,
         "PKG_CONFIG": str(candidate / folder / f"pkg-config{suffix}"),
         "PKG_CONFIG_PATH": os.pathsep.join(pkg_config_path()),
     }
@@ -379,6 +411,16 @@ def _install_into(uv: str, candidate: Path, scratch: Path) -> None:
         )
 
 
+def verified_executable() -> Path | None:
+    if getattr(call_worker, "__module__", None) != __name__:
+        return None
+    if not status().installed:
+        raise CampusError(
+            Code.ACTION_REQUIRED, "Install the render runtime: tum-mcp video-notes runtime install"
+        )
+    return python_path()
+
+
 def call_worker(
     request: dict,
     *,
@@ -394,7 +436,7 @@ def call_worker(
     try:
         # Fixed runtime interpreter and bundled worker; only validated request data is passed.
         completed = subprocess.run(  # noqa: S603
-            (str(python), "-I", str(BUNDLE / "worker.py")),
+            (str(python), "-I", "-X", "utf8", str(BUNDLE / "worker.py")),
             input=json.dumps(request).encode(),
             capture_output=True,
             timeout=timeout,

@@ -6,7 +6,9 @@ import { iconGlyph, nextStep } from '../shell/navigation.mjs';
 let tracks = [], playlistName = '';
 export async function loadAudio() {
   try {
-    const response = await fetch('audio/index.json', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+    const options = { signal: AbortSignal.timeout(10000) };
+    if (!data.hosted) options.cache = 'no-store';
+    const response = await fetch('audio/index.json', options);
     const value = response.ok ? await response.json() : null;
     if (Array.isArray(value?.tracks)) tracks = value.tracks;
     // The preview names the download in its header; a static host needs the name here.
@@ -39,6 +41,8 @@ function updated(track) { const entry = state.tracks[track.stem]; return Boolean
 const rates = [1, 1.25, 1.5, 1.75, 2, 0.75];
 const player = new Audio(); player.preload = 'metadata';
 let current = null, frame = 0, savedAt = 0, dock = null, view = null;
+let savedRate = readJson(prefsKey).rate;
+addEventListener('storage', event => { if (event.key === prefsKey) savedRate = readJson(prefsKey).rate; });
 
 function chapterIndex(track, time) {
   let index = 0;
@@ -52,27 +56,53 @@ function remember(done = false) {
   state.tracks[current.stem] = { time: done ? 0 : Math.floor(player.currentTime), revision: current.revision, done: done || Boolean(heard(current)?.done && !player.currentTime) };
   state.last = current.stem; saveState(); savedAt = Date.now();
 }
-function load(track) {
-  if (track === current) return;
+let pendingSeek = null;
+function cancelPendingSeek() {
+  pendingSeek?.abort();
+  pendingSeek = null;
+}
+function seekOnMetadata(target) {
+  cancelPendingSeek();
+  pendingSeek = new AbortController();
+  player.addEventListener('loadedmetadata', () => {
+    pendingSeek = null;
+    player.currentTime = target;
+    paint();
+  }, { once: true, signal: pendingSeek.signal });
+}
+function load(track, at) {
+  if (track === current) {
+    if (at !== undefined) {
+      cancelPendingSeek();
+      if (player.readyState) { player.currentTime = at; paint(); }
+      else seekOnMetadata(at);
+    }
+    return;
+  }
+  cancelPendingSeek();
   if (current) remember();
   current = track; state.last = track.stem; state.closed = false; saveState();
   player.src = track.track;
-  const entry = heard(track), rate = readJson(prefsKey).rate;
-  player.defaultPlaybackRate = player.playbackRate = rates.includes(rate) ? rate : 1;
+  savedRate = readJson(prefsKey).rate;
+  const entry = heard(track);
+  player.defaultPlaybackRate = player.playbackRate = rates.includes(savedRate) ? savedRate : 1;
   // Resume a few seconds back, so the sentence the student stopped in starts again.
-  if (entry && !entry.done && entry.time > 5) player.addEventListener('loadedmetadata', () => { player.currentTime = entry.time - 3; paint(); }, { once: true });
-  session(); paint();
+  const target = at !== undefined ? at : (entry && !entry.done && entry.time > 5 ? entry.time - 3 : undefined);
+  if (target !== undefined) seekOnMetadata(target);
+  session(); paint(); syncDock();
 }
 function play(track, at) {
-  load(track);
-  if (at !== undefined) {
-    if (player.readyState) player.currentTime = at;
-    else player.addEventListener('loadedmetadata', () => { player.currentTime = at; }, { once: true });
-  }
+  load(track, at);
   player.play().catch(() => {});
 }
 const toggle = track => (track === current && !player.paused ? player.pause() : play(track));
-function seek(seconds) { if (!current) return; player.currentTime = Math.max(0, Math.min(current.duration, seconds)); paint(); }
+function seek(seconds) {
+  if (!current) return;
+  cancelPendingSeek();
+  const target = Math.max(0, Math.min(current.duration, seconds));
+  if (player.readyState) { player.currentTime = target; paint(); }
+  else seekOnMetadata(target);
+}
 function chapterJump(step) {
   if (!current) return;
   const index = chapterIndex(current, player.currentTime);
@@ -81,6 +111,7 @@ function chapterJump(step) {
   seek(current.chapters[Math.max(0, Math.min(current.chapters.length - 1, target))]?.start || 0);
 }
 function setRate(rate) {
+  savedRate = rate;
   player.defaultPlaybackRate = player.playbackRate = rate;
   try { localStorage.setItem(prefsKey, JSON.stringify({ ...readJson(prefsKey), rate })); } catch { /* lasts for this page */ }
   paint();
@@ -100,12 +131,13 @@ function session() {
 }
 let sessionChapter = -1;
 function paint() {
+  let activeChapter = 0;
   if (current) {
-    const index = chapterIndex(current, player.currentTime);
-    if (index !== sessionChapter) { sessionChapter = index; session(); }
+    activeChapter = current.chapters.length ? chapterIndex(current, player.currentTime) : 0;
+    if (activeChapter !== sessionChapter) { sessionChapter = activeChapter; session(); }
     if (Date.now() - savedAt > 5000 && !player.paused) remember();
   }
-  dock?.paint(); if (view?.root.isConnected) view.paint(); else view = null;
+  dock?.paint(activeChapter); if (view?.root.isConnected) view.paint(activeChapter); else view = null;
 }
 function loop() { paint(); frame = player.paused ? 0 : requestAnimationFrame(loop); }
 player.addEventListener('play', () => { if (!frame) frame = requestAnimationFrame(loop); paint(); });
@@ -152,6 +184,7 @@ function seekBar(track, onSeek) {
     for (const [index, segment] of segments.entries()) {
       const next = segments[index + 1], left = segment.offsetLeft, width = segment.offsetWidth;
       if (!next || x < left + width + (next.offsetLeft - left - width) / 2) {
+        if (width <= 0) return 0;
         const { start, end } = chapters[index];
         return start + Math.min(1, Math.max(0, (x - left) / width)) * (end - start);
       }
@@ -172,10 +205,16 @@ function seekBar(track, onSeek) {
     if (target === undefined) return;
     event.preventDefault(); event.stopPropagation(); onSeek(Math.max(0, Math.min(track.duration, target)));
   });
-  bar.paint = now => {
+  let lastWhole = -1, lastChapter = -1;
+  bar.paint = (now, index = chapterIndex(track, now)) => {
     bar.style.setProperty('--played', now / track.duration);
-    bar.setAttribute('aria-valuenow', Math.floor(now));
-    bar.setAttribute('aria-valuetext', `${clock(now)} of ${clock(track.duration)}${chapters[chapterIndex(track, now)].title ? `, ${chapters[chapterIndex(track, now)].title}` : ''}`);
+    const whole = Math.floor(now), chapter = Math.max(0, index);
+    if (whole !== lastWhole || chapter !== lastChapter) {
+      lastWhole = whole; lastChapter = chapter;
+      bar.setAttribute('aria-valuenow', whole);
+      const title = chapters[chapter]?.title;
+      bar.setAttribute('aria-valuetext', `${clock(now)} of ${clock(track.duration)}${title ? `, ${title}` : ''}`);
+    }
   };
   return bar;
 }
@@ -296,6 +335,7 @@ function trackPage(track) {
   });
   if (chapterItems.length) root.append(append(node('section', 'read-section'), node('h2', '', 'Chapters'), append(node('ol', 'audio-chapters'), ...chapterItems)));
 
+  savedRate = readJson(prefsKey).rate;
   const sentenceButtons = [];
   if (track.sentences.length) {
     const transcript = node('div', 'audio-transcript');
@@ -305,34 +345,65 @@ function trackPage(track) {
       const paragraph = node('p');
       for (const sentence of lines) {
         // Inline, so a sentence wraps like the text around it; Enter or Space plays from it.
-        const line = studyText('span', 'audio-sentence', sentence.text), go = () => play(track, sentence.start);
+        const line = studyText('span', 'audio-sentence', sentence.text);
         line.setAttribute('role', 'button'); line.tabIndex = 0;
-        line.addEventListener('click', go);
-        line.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); go(); } });
+        line.dataset.sentenceIndex = String(sentenceButtons.length);
         sentenceButtons.push([sentence, line]); paragraph.append(line, ' ');
       }
       transcript.append(append(node('div', 'audio-passage'), studyText('p', 'eyebrow', chapter.title), paragraph));
     }
+    const triggerSentence = target => {
+      const line = target.closest?.('.audio-sentence');
+      if (!line || !transcript.contains(line)) return;
+      const entry = sentenceButtons[Number(line.dataset.sentenceIndex)];
+      if (entry) play(track, entry[0].start);
+    };
+    transcript.addEventListener('click', event => triggerSentence(event.target));
+    transcript.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (event.target.closest?.('button, a')) return;
+      const line = event.target.closest?.('.audio-sentence');
+      if (!line || !transcript.contains(line)) return;
+      event.preventDefault();
+      const entry = sentenceButtons[Number(line.dataset.sentenceIndex)];
+      if (entry) play(track, entry[0].start);
+    });
     root.append(append(node('section', 'read-section'), node('h2', '', 'Read along'), transcript));
   }
   const shelf = shelfOf(track), following = shelf[shelf.indexOf(track) + 1];
   if (following) root.append(nextStep({ href: trackLink(following), title: following.title, detail: `${shelfName(following)} · ${minutes(following.duration)}` }));
 
-  let shownChapter = -1, shownSentence = null, shownText = '';
-  function paintTrack() {
+  let shownChapter = -1, shownSentence = null, shownText = '', activeSentenceIndex = -1;
+  function findSentence(now) {
+    const len = sentenceButtons.length;
+    if (!len) return -1;
+    const matches = pos => pos >= 0 && pos < len && now >= sentenceButtons[pos][0].start - 0.15
+      && now < (pos + 1 < len ? sentenceButtons[pos + 1][0].start - 0.15 : Infinity);
+    if (matches(activeSentenceIndex)) return activeSentenceIndex;
+    if (matches(activeSentenceIndex + 1)) return activeSentenceIndex + 1;
+    let lo = 0, hi = len - 1, found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (now >= sentenceButtons[mid][0].start - 0.15) { found = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    return matches(found) ? found : -1;
+  }
+  function paintTrack(activeChapter) {
     const now = position(track), playing = track === current && !player.paused;
-    bar.paint(now);
+    const index = track.chapters.length ? (track === current && activeChapter !== undefined ? activeChapter : chapterIndex(track, now)) : -1;
+    bar.paint(now, index < 0 ? 0 : index);
     const text = `${clock(now)} / ${clock(track.duration)}`;
     if (text !== shownText) { shownText = text; time.textContent = text; }
     setPlayControl(playButton, playing);
-    const rate = track === current ? player.playbackRate : readJson(prefsKey).rate || 1;
+    const rate = track === current ? player.playbackRate : savedRate || 1;
     if (speed.textContent !== `${rate}×`) { speed.textContent = `${rate}×`; speed.setAttribute('aria-label', `Speed ${rate}×`); }
-    const index = track.chapters.length ? chapterIndex(track, now) : -1;
     if (index !== shownChapter) {
       shownChapter = index; chapterName.textContent = track.chapters[index]?.title || '';
       chapterItems.forEach((item, position) => (position === index ? item.setAttribute('aria-current', 'true') : item.removeAttribute('aria-current')));
     }
-    const active = track === current && player.currentTime > 0 ? sentenceButtons.find(([sentence], position) => now >= sentence.start - 0.15 && now < (sentenceButtons[position + 1]?.[0].start ?? Infinity) - 0.15) : null;
+    activeSentenceIndex = track === current && player.currentTime > 0 ? findSentence(now) : -1;
+    const active = activeSentenceIndex >= 0 ? sentenceButtons[activeSentenceIndex] : null;
     if (active?.[1] !== shownSentence) {
       const previous = shownSentence, rect = previous?.getBoundingClientRect();
       // Follow along only while the student is looking at the passage being read.
@@ -378,16 +449,16 @@ export function mountAudioDock() {
   const close = control('Close player', 'close', () => { player.pause(); state.closed = true; saveState(); syncDock(); }, 'audio-close');
   dock.append(progress, title, append(node('div', 'audio-dock-controls'), skipControl(-15), playButton, control('Next chapter', 'chapterNext', () => chapterJump(1)), close));
   let shown = '';
-  dock.paint = () => {
+  dock.paint = activeChapter => {
     if (!current) return;
     progress.style.setProperty('--played', player.currentTime / current.duration);
     setPlayControl(playButton, !player.paused);
-    const parts = [current.title, current.chapters[chapterIndex(current, player.currentTime)]?.title || ''];
+    const index = activeChapter !== undefined ? activeChapter : chapterIndex(current, player.currentTime);
+    const parts = [current.title, current.chapters[index]?.title || ''];
     if (parts.join('\n') !== shown) {
       shown = parts.join('\n'); [name.textContent, chapter.textContent] = parts;
       title.href = trackLink(current); title.setAttribute('aria-label', `${current.title}, open track`);
     }
-    syncDock();
   };
   document.body.append(dock);
   // A reload keeps the last track ready where it stopped, paused, unless the student closed it.

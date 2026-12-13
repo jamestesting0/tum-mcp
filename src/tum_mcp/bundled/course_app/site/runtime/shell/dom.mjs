@@ -38,12 +38,42 @@ export function studyText(tag, className = '', text = '') {
   }
   element.append(text.slice(start)); return element;
 }
+const PLAIN_CACHE_LIMIT = 2000;
+const plainCache = new Map();
+addEventListener('course-data', () => plainCache.clear());
 // The text of authored passage text as a reader sees it, for labels and measurements:
 // KaTeX's hidden MathML copy would otherwise repeat every expression.
 export function plainText(text) {
+  if (!text) return '';
+  if (!/[`\\{]/.test(text)) return text;
+  if (plainCache.has(text)) return plainCache.get(text);
   const element = studyText('span', '', text);
   for (const hidden of element.querySelectorAll('.katex-mathml')) hidden.remove();
-  return element.textContent;
+  const result = element.textContent;
+  if (plainCache.size >= PLAIN_CACHE_LIMIT) plainCache.delete(plainCache.keys().next().value);
+  plainCache.set(text, result);
+  return result;
+}
+const WIDTH_CACHE_LIMIT = 4000;
+let measureContext = null, cachedUiFont = null, lastCanvasFont = '', widthFontsHooked = false;
+const widthCache = new Map();
+document.fonts?.addEventListener?.('loadingdone', () => { cachedUiFont = null; widthCache.clear(); });
+export function measureTextWidth(text, size, weight = '') {
+  if (!text) return 0;
+  if (!widthFontsHooked && document.fonts?.status === 'loading') {
+    widthFontsHooked = true;
+    document.fonts.ready.then(() => { widthFontsHooked = false; cachedUiFont = null; widthCache.clear(); });
+  }
+  cachedUiFont ||= getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() || 'sans-serif';
+  const font = weight ? `${weight} ${size}px ${cachedUiFont}` : `${size}px ${cachedUiFont}`;
+  const key = `${font}\0${text}`;
+  if (widthCache.has(key)) return widthCache.get(key);
+  measureContext ||= document.createElement('canvas').getContext('2d');
+  if (lastCanvasFont !== font) { measureContext.font = font; lastCanvasFont = font; }
+  const width = measureContext.measureText(text).width;
+  if (widthCache.size >= WIDTH_CACHE_LIMIT) widthCache.delete(widthCache.keys().next().value);
+  widthCache.set(key, width);
+  return width;
 }
 export function answerRadio(name, option) {
   const radio = node('input'); radio.type = 'radio'; radio.name = name; radio.value = option.key;
@@ -172,16 +202,28 @@ export function pillPanel(label, segments, { selected = null, onChange = () => {
     control = segmented(label, segments, value => { show(value); onChange(value); }, { selected, collapsible: true });
     control.mark = () => {};
   }
+  const resolved = new Map();
+  function contentOf(item, create) {
+    if (!item) return null;
+    if (typeof item.content !== 'function') return item.content;
+    if (!resolved.has(item)) {
+      if (!create) return null;
+      resolved.set(item, item.content());
+    }
+    return resolved.get(item);
+  }
   // Each content gets `open` and a `toggle` event as a disclosure's would, so what mounts on
   // opening (a video player) works in either.
   function show(value) {
     const segment = segments.find(item => item.value === value);
+    const activeContent = contentOf(segment, true);
     for (const item of segments) {
       const open = item === segment;
-      if (Boolean(item.content.open) !== open) { item.content.open = open; queueMicrotask(() => item.content.dispatchEvent(new Event('toggle'))); }
+      const content = open ? activeContent : contentOf(item, false);
+      if (content && Boolean(content.open) !== open) { content.open = open; queueMicrotask(() => content.dispatchEvent(new Event('toggle'))); }
     }
     // Re-showing the open content leaves it attached, so focus inside it stays where it was.
-    if (panel.firstChild !== segment?.content) panel.replaceChildren(...(segment ? [segment.content] : []));
+    if (panel.firstChild !== activeContent) panel.replaceChildren(...(activeContent ? [activeContent] : []));
     panel.hidden = !segment; box.dataset.open = segment ? value : '';
     control.mark(value);
   }
@@ -230,16 +272,25 @@ export function scrollReadingTo(target) {
 const USER_SCROLL = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
 // WebKit has no scroll anchoring: a diagram above the target that finishes its layout after the
 // jump would move the target, so keep it where it landed until the reader acts or a moment passes.
+let stopHold = null;
 function holdInPlace(scroller, offset) {
+  stopHold?.();
   const wanted = offset();
   const observer = new ResizeObserver(() => {
     const drift = offset() - wanted;
     if (Math.abs(drift) >= 1) scroller.scrollTop += drift;
   });
   for (const child of (scroller === document.scrollingElement ? document.body : scroller).children) observer.observe(child);
-  const stop = () => { observer.disconnect(); for (const type of USER_SCROLL) removeEventListener(type, stop, true); };
+  let timer = 0;
+  const stop = () => {
+    clearTimeout(timer);
+    observer.disconnect();
+    for (const type of USER_SCROLL) removeEventListener(type, stop, true);
+    if (stopHold === stop) stopHold = null;
+  };
+  stopHold = stop;
   for (const type of USER_SCROLL) addEventListener(type, stop, { capture: true, passive: true });
-  setTimeout(stop, 2000);
+  timer = setTimeout(stop, 2000);
 }
 let announcer;
 // Announces a change whose visible element is replaced, such as advancing to the next card.

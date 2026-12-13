@@ -299,3 +299,142 @@ def test_chats_keep_the_newest_fifty(tmp_path, monkeypatch) -> None:
         ask_threads.create(root, "claude", title=f"Q{index}", place="", route="", anchor=None)
 
     assert [chat["title"] for chat in ask_threads.listing(root)] == ["Q4", "Q3", "Q2"]
+
+
+def test_exam_anchor_reads_split_file_directly_and_falls_back_for_monolithic(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from tum_mcp.course.app import ask_context
+
+    root = course(tmp_path)
+    monkeypatch.setattr(
+        "tum_mcp.course.app.ask_context.load_state", lambda _: type("S", (), {"course": Course})
+    )
+    monkeypatch.setattr("tum_mcp.course.app.ask_context._related", lambda *_: [])
+    concept_dir = root / "app/exam/concepts"
+    concept_dir.mkdir(parents=True)
+    (concept_dir / "bfs.json").write_text(
+        json.dumps({"key": "bfs", "title": "BFS", "line": "Shortest path in unweighted graphs."}),
+        encoding="utf-8",
+    )
+    read_doc_calls = 0
+
+    def fail_if_called(*args, **kwargs):
+        nonlocal read_doc_calls
+        read_doc_calls += 1
+        return {
+            "concepts": [{"key": "dfs", "title": "DFS", "line": "Depth-first exploration."}],
+        }
+
+    monkeypatch.setattr(ask_context, "read_document", fail_if_called)
+
+    split_anchor = ANCHOR.validate_python(
+        {
+            "view": "exam",
+            "item_key": "concept:bfs",
+            "item_revision": "0" * 64,
+            "field": "line",
+            "block_title": "BFS",
+            "quote": "Shortest path",
+        }
+    )
+    split_packet = packet(root, split_anchor, View(), [])
+    assert read_doc_calls == 0
+    assert "workspace: Exam · concept BFS" in split_packet
+    assert "Shortest path in unweighted graphs." in split_packet
+
+    monolithic_anchor = ANCHOR.validate_python(
+        {
+            "view": "exam",
+            "item_key": "concept:dfs",
+            "item_revision": "0" * 64,
+            "field": "line",
+            "block_title": "DFS",
+            "quote": "Depth-first",
+        }
+    )
+    mono_packet = packet(root, monolithic_anchor, View(), [])
+    assert read_doc_calls == 1
+    assert "workspace: Exam · concept DFS" in mono_packet
+    assert "Depth-first exploration." in mono_packet
+
+
+def test_store_rejects_nonstandard_json_constants(tmp_path: Path) -> None:
+    from tum_mcp.course.content.store import read_document
+    from tum_mcp.errors import CampusError, Code
+
+    root = tmp_path / "course"
+    (root / "app/study").mkdir(parents=True)
+    (root / "app/study/course.json").write_text('{"x": NaN}', encoding="utf-8")
+    try:
+        read_document(root, "study")
+    except CampusError as error:
+        assert error.code == Code.INVALID_RESPONSE
+    else:
+        raise AssertionError("Expected read_document to reject NaN")
+
+
+def test_codex_turn_cleans_up_queue_on_start_error_and_notify_tolerates_missing_queue(
+    tmp_path: Path,
+) -> None:
+    from tum_mcp.course.app.ask_runtime import Codex, CodexTurn
+
+    class FailingCodex:
+        queues: dict = {}
+
+        def start(self, root: Path, session: str | None) -> str:
+            return "thread-fail"
+
+        def call(self, method: str, params: dict) -> dict:
+            raise RuntimeError("turn/start failed")
+
+    codex = FailingCodex()
+    try:
+        CodexTurn(codex, tmp_path, None, "Why?")  # type: ignore[arg-type]
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Expected RuntimeError")
+    assert "thread-fail" not in codex.queues
+
+    # _notify uses atomic dict.get so a popped queue never raises KeyError.
+    stub = Codex.__new__(Codex)
+    stub.queues = {}
+    stub.login = {}
+    stub._notify({"method": "item/agentMessage/delta", "params": {"threadId": "gone"}})
+
+
+def test_preview_server_close_shuts_down_ask_service(tmp_path: Path) -> None:
+    from functools import partial
+
+    from tum_mcp.course.app import ask_api
+    from tum_mcp.course.app.preview import Handler, PreviewServer
+
+    closed: list[bool] = []
+
+    class FakeSession:
+        def close(self) -> None:
+            closed.append(True)
+
+    with PreviewServer(("127.0.0.1", 0), partial(Handler, directory=str(tmp_path))) as server:
+        service = ask_api.Service(tmp_path)
+        service.codex["codex"] = FakeSession()  # type: ignore[assignment]
+        server.ask = service  # type: ignore[attr-defined]
+    assert service._stop.is_set()
+    assert closed == [True]
+    assert service.codex == {}
+
+
+def test_browser_identity_translates_wsl_windows_executable(tmp_path: Path, monkeypatch) -> None:
+    from tum_mcp.course.app import browser_evidence
+    from tum_mcp.moodle.browsers import BrowserChoice
+
+    fake_exe = tmp_path / "chrome.exe"
+    fake_exe.write_bytes(b"MZ-synthetic")
+    monkeypatch.setattr(
+        browser_evidence, "_built", lambda root: ({"data.mjs": "0" * 64}, True, "a")
+    )
+    monkeypatch.setattr(browser_evidence, "local_path", lambda browser, value: fake_exe)
+    browser = BrowserChoice("Chrome", r"C:\Program Files\Google\Chrome\chrome.exe", True)
+    identity = browser_evidence.browser_identity(tmp_path, browser)
+    assert len(identity.browser) == 64

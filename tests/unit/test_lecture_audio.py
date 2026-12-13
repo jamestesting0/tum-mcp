@@ -88,3 +88,68 @@ def test_missing_aac_frame_is_not_padded_as_timestamp_jitter(
     monkeypatch.setattr(audio_module, "run_decoder", missing_frame)
     with pytest.raises(CampusError, match="does not cover"):
         render(source, tmp_path / "decoded", Interval(start_s=0.37, end_s=3.41))
+
+
+def test_joined_input_verifies_init_once_and_cleans_up_on_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    from pydantic import SecretStr
+
+    from tum_mcp.lecture_processing import audio_input
+    from tum_mcp.lecture_processing.media import AcquiredSegment
+    from tum_mcp.lecture_processing.media_models import MediaRef, Segment
+
+    init = tmp_path / "init.mp4"
+    init.write_bytes(b"INIT")
+    init_sha = hashlib.sha256(b"INIT").hexdigest()
+    segs = []
+    for index in range(3):
+        body = f"SEG{index}".encode()
+        seg_path = tmp_path / f"part{index}.m4s"
+        seg_path.write_bytes(body)
+        segs.append(
+            AcquiredSegment(
+                segment=Segment(
+                    sequence=index,
+                    span=Interval(start_s=index * 2, end_s=(index + 1) * 2),
+                    media=MediaRef(url=SecretStr(f"https://media.example/part{index}.m4s")),
+                ),
+                path=seg_path,
+                sha256=hashlib.sha256(body).hexdigest(),
+                initialization=init,
+                initialization_sha256=init_sha,
+                retained=(Interval(start_s=index * 2, end_s=(index + 1) * 2),),
+            )
+        )
+
+    copied: list[Path] = []
+    real_copy = audio_input.copy_verified
+
+    def spy_copy(source: Path, expected: str | None, output) -> None:
+        copied.append(source)
+        real_copy(source, expected, output)
+
+    monkeypatch.setattr(audio_input, "copy_verified", spy_copy)
+    work = tmp_path / "work"
+    work.mkdir()
+    with audio_input.joined_input(tuple(segs), work) as joined:
+        assert joined.format == "mov"
+        assert joined.path.read_bytes() == b"INITSEG0SEG1SEG2"
+    # Init verified/copied once, not 3 times.
+    assert copied.count(init) == 1 and len(copied) == 4
+
+    # Corrupt segment fails and leaves no stray temporary directories/files.
+    segs[1].path.write_bytes(b"TAMPERED")
+    with pytest.raises(CampusError, match="changed"):
+        with audio_input.joined_input(tuple(segs), work):
+            pass
+    assert list(work.iterdir()) == []
+
+
+def test_render_audio_error_before_channels_is_not_masked_by_wave_error(tmp_path: Path) -> None:
+    work = tmp_path / "working"
+    with pytest.raises(CampusError, match="incomplete"):
+        render_audio((), Interval(start_s=0.0, end_s=2.0), work)
+    assert not (work / "audio.wav").exists()

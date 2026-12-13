@@ -21,26 +21,23 @@ STEM = "01_reusable-components"
 SERIES_STEMS = (STEM, "02_composing-components", "03_testing-components")
 
 
-@pytest.fixture
-def demo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    config = tmp_path / "config"
-    config.mkdir()
-    (config / "extensions.json").write_text(
-        '{"schema_version":1,"video_notes":true}', encoding="utf-8"
-    )
-    monkeypatch.setenv("TUM_MCP_CONFIG_DIR", str(config))
-    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "data"))
-    root = tmp_path / "demo course"
-    result = CliRunner().invoke(app, ["study", "demo", str(root), "--videos"])
-    assert result.exit_code == 0, result.output or repr(result.exception)
-    return root
+def _serve_dir(directory: Path) -> Iterator[str]:
+    handler = partial(Handler, directory=str(directory))
+    with PreviewServer(("127.0.0.1", 0), handler) as running:
+        thread = Thread(target=running.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{running.server_port}"
+        finally:
+            running.shutdown()
+            thread.join(timeout=3)
+            assert not thread.is_alive()
 
 
-@pytest.fixture
-def series(demo: Path) -> Path:
+def _add_series_parts(root: Path) -> Path:
     from tum_mcp.course.media.video_content import Manifest
 
-    media = demo / "videos"
+    media = root / "videos"
     manifest_path = media / "manifest.json"
     original = json.loads(manifest_path.read_bytes())
     base = original["videos"][STEM]
@@ -77,31 +74,52 @@ def series(demo: Path) -> Path:
             },
         }
     manifest_path.write_text(Manifest.model_validate(original).model_dump_json(), encoding="utf-8")
-    return demo
+    return root
+
+
+@pytest.fixture
+def demo(tmp_path: Path, built_demo_videos: Path) -> Path:
+    return Path(shutil.copytree(built_demo_videos, tmp_path / "demo course"))
+
+
+@pytest.fixture
+def series(demo: Path) -> Path:
+    return _add_series_parts(demo)
+
+
+@pytest.fixture(scope="module")
+def demo_server(built_demo_videos: Path) -> Iterator[str]:
+    yield from _serve_dir(built_demo_videos / "app")
+
+
+@pytest.fixture(scope="module")
+def readonly_series(tmp_path_factory: pytest.TempPathFactory, built_demo_videos: Path) -> Path:
+    root = Path(
+        shutil.copytree(built_demo_videos, tmp_path_factory.mktemp("video-series") / "demo course")
+    )
+    return _add_series_parts(root)
+
+
+@pytest.fixture(scope="module")
+def readonly_series_server(readonly_series: Path) -> Iterator[str]:
+    yield from _serve_dir(readonly_series / "app")
 
 
 @pytest.fixture
 def server(demo: Path) -> Iterator[str]:
-    handler = partial(Handler, directory=str(demo / "app"))
-    with PreviewServer(("127.0.0.1", 0), handler) as running:
-        thread = Thread(target=running.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{running.server_port}"
-        finally:
-            running.shutdown()
+    yield from _serve_dir(demo / "app")
 
 
 def test_preview_serves_videos_with_ranges_and_keeps_records_private(
-    demo: Path, server: str
+    built_demo_videos: Path, demo_server: str
 ) -> None:
-    track = demo / f"videos/tracks/{STEM}.mp4"
+    track = built_demo_videos / f"videos/tracks/{STEM}.mp4"
     size = track.stat().st_size
     with httpx2.Client(trust_env=False, timeout=5) as client:
-        index = client.get(server + "/videos/index.json").json()["videos"]
+        index = client.get(demo_server + "/videos/index.json").json()["videos"]
         assert index["components"]["track"] == f"videos/tracks/{STEM}.mp4"
         assert not index["components"]["narrated"]
-        url = f"{server}/videos/tracks/{STEM}.mp4"
+        url = f"{demo_server}/videos/tracks/{STEM}.mp4"
         whole = client.get(url)
         assert whole.status_code == 200 and whole.content == track.read_bytes()
         assert whole.headers["accept-ranges"] == "bytes"
@@ -122,7 +140,7 @@ def test_preview_serves_videos_with_ranges_and_keeps_records_private(
             assert len(response.content) == length, header
         head = client.head(url, headers={"Range": "bytes=0-9"})
         assert head.status_code == 206 and head.content == b""
-        caption = client.get(f"{server}/videos/captions/{STEM}.vtt")
+        caption = client.get(f"{demo_server}/videos/captions/{STEM}.vtt")
         assert caption.headers["content-type"] == "text/vtt; charset=utf-8"
         for path in (
             "/videos/manifest.json",
@@ -133,7 +151,7 @@ def test_preview_serves_videos_with_ranges_and_keeps_records_private(
             "/videos/tracks/a/b.mp4",
             "/videos/scenes/x.py",
         ):
-            assert client.get(server + path).status_code == 404, path
+            assert client.get(demo_server + path).status_code == 404, path
 
 
 def test_index_omits_missing_or_changed_files_and_survives_bad_manifests(
@@ -321,24 +339,26 @@ def check_page(page, server: str) -> None:  # noqa: ANN001 - Playwright page
 
 
 @browser_only
-def test_chromium_plays_seeks_and_shows_captions(browsers: dict, demo: Path, server: str) -> None:
+def test_chromium_plays_seeks_and_shows_captions(browsers: dict, demo_server: str) -> None:
     for width in (390, 1440):
         context = browsers["chromium"].new_context(viewport={"width": width, "height": 900})
-        check_page(context.new_page(), server)
+        check_page(context.new_page(), demo_server)
         context.close()
 
 
 @browser_only
-def test_webkit_plays_through_range_requests(browsers: dict, demo: Path, server: str) -> None:
+def test_webkit_plays_through_range_requests(browsers: dict, demo_server: str) -> None:
     if "webkit" not in browsers:
         pytest.skip("Playwright WebKit is not installed on this host.")
     context = browsers["webkit"].new_context(viewport={"width": 390, "height": 844})
-    check_page(context.new_page(), server)
+    check_page(context.new_page(), demo_server)
     context.close()
 
 
 @browser_only
-def test_webkit_resizes_study_drawings_without_resize_errors(browsers: dict, server: str) -> None:
+def test_webkit_resizes_study_drawings_without_resize_errors(
+    browsers: dict, demo_server: str
+) -> None:
     if "webkit" not in browsers:
         pytest.skip("Playwright WebKit is not installed on this host.")
     context = browsers["webkit"].new_context(viewport={"width": 390, "height": 844})
@@ -347,7 +367,7 @@ def test_webkit_resizes_study_drawings_without_resize_errors(browsers: dict, ser
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.route("**/videos/index.json", lambda route: route.fulfill(json={"videos": {}}))
-        page.goto(server + "/#components")
+        page.goto(demo_server + "/#components")
         figure = page.locator(".figure svg").first
         figure.wait_for()
         page.wait_for_function(
@@ -375,13 +395,13 @@ def test_webkit_resizes_study_drawings_without_resize_errors(browsers: dict, ser
 @browser_only
 @pytest.mark.parametrize("navigate", [False, True])
 def test_a_slow_video_index_never_holds_back_the_page(
-    browsers: dict, server: str, navigate: bool
+    browsers: dict, demo_server: str, navigate: bool
 ) -> None:
     context = browsers["chromium"].new_context(viewport={"width": 1440, "height": 900})
     page = context.new_page()
     held: list = []
     page.route("**/videos/index.json", lambda route: held.append(route))
-    page.goto(server + "/#components")
+    page.goto(demo_server + "/#components")
     page.get_by_role("heading", name="Reusable components").wait_for()
     # The page is readable while the index is still pending; the panel follows it.
     assert held and page.locator("section.video-note").count() == 0
@@ -397,9 +417,9 @@ def test_a_slow_video_index_never_holds_back_the_page(
 
 @browser_only
 def test_a_published_site_plays_seeks_and_captions_its_videos(
-    browsers: dict, demo: Path, tmp_path: Path
+    browsers: dict, built_demo_videos: Path, tmp_path: Path
 ) -> None:
-    with serve_export(export_site(demo), tmp_path / "pages") as hosted:
+    with serve_export(export_site(built_demo_videos), tmp_path / "pages") as hosted:
         for name, width in (("chromium", 390), ("chromium", 1440), ("webkit", 390)):
             if name not in browsers:
                 continue
@@ -527,8 +547,8 @@ def check_series(page, url: str) -> None:  # noqa: ANN001 - Playwright page
 )
 def test_study_series_switches_and_plays_each_part(
     browsers: dict,
-    series: Path,
-    server: str,
+    readonly_series: Path,
+    readonly_series_server: str,
     tmp_path: Path,
     engine: str,
     width: int,
@@ -542,18 +562,18 @@ def test_study_series_switches_and_plays_each_part(
     )
     try:
         if hosted:
-            site = {f"course/{name}": body for name, body in export_site(series).items()}
+            site = {f"course/{name}": body for name, body in export_site(readonly_series).items()}
             with serve_export(site, tmp_path / "pages") as exported:
                 check_series(context.new_page(), exported + "/course")
         else:
-            check_series(context.new_page(), server)
+            check_series(context.new_page(), readonly_series_server)
     finally:
         context.close()
 
 
 @browser_only
 def test_study_series_recovers_from_a_failed_track(
-    browsers: dict, series: Path, server: str
+    browsers: dict, readonly_series_server: str
 ) -> None:
     from playwright.sync_api import expect
 
@@ -562,7 +582,7 @@ def test_study_series_recovers_from_a_failed_track(
         page = context.new_page()
         track = f"**/videos/tracks/{SERIES_STEMS[1]}.mp4"
         page.route(track, lambda route: route.abort())
-        page.goto(server + "/#components")
+        page.goto(readonly_series_server + "/#components")
         tabs = page.get_by_role("tablist", name="Video parts").get_by_role("tab")
         tabs.nth(1).click()
         series_panel = page.get_by_role("region", name="Video explainers")
@@ -623,10 +643,11 @@ def test_stale_videos_warn(browsers: dict, demo: Path, server: str) -> None:
     context.close()
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def walkthrough_server(
-    demo: Path,
-    exercise_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    built_demo_videos: Path,
+    built_exercise_project: Path,
 ) -> Iterator[str]:
     from tum_mcp.course.app.build import build
     from tum_mcp.course.media import video_project
@@ -634,7 +655,13 @@ def walkthrough_server(
     from tum_mcp.course.project.paths import app_path
     from tum_mcp.course.project.store import load_state
 
-    path = content_file(exercise_project, "exercises")
+    root = Path(
+        shutil.copytree(
+            built_exercise_project,
+            tmp_path_factory.mktemp("video-walkthrough") / "Course space Ω",
+        )
+    )
+    path = content_file(root, "exercises")
     content = json.loads(path.read_bytes())
     exercise = content["sets"][0]["exercises"][1]
     exercise["parts"] = ["(a)", "(b)"]
@@ -655,11 +682,11 @@ def walkthrough_server(
         {**answer, "label": "(b)"},
     ]
     path.write_text(json.dumps(content), encoding="utf-8")
-    base = json.loads((demo / "videos/manifest.json").read_bytes())["videos"][STEM]
+    base = json.loads((built_demo_videos / "videos/manifest.json").read_bytes())["videos"][STEM]
     receipts = {}
     for i, exercise in enumerate(content["sets"][0]["exercises"], 2):
         identity = f"sheet-1/{exercise['key']}"
-        info = video_project.exercise_locators(exercise_project, identity)
+        info = video_project.exercise_locators(root, identity)
         stem = f"{i:02d}_{exercise['key']}"
         fields = {
             key: value
@@ -685,27 +712,20 @@ def walkthrough_server(
         fields["files"] = {}
         for kind, file in base["files"].items():
             relative = file["path"].replace(STEM, stem)
-            target = exercise_project / "videos" / relative
+            target = root / "videos" / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(demo / "videos" / file["path"], target)
+            shutil.copyfile(built_demo_videos / "videos" / file["path"], target)
             fields["files"][kind] = {**file, "path": relative}
         receipts[stem] = fields
     manifest = Manifest.model_validate(
         {
-            "course_key": load_state(exercise_project).course.key,
+            "course_key": load_state(root).course.key,
             "videos": receipts,
         }
     )
-    (exercise_project / "videos/manifest.json").write_text(manifest.model_dump_json())
-    build(exercise_project, publish=False)
-    handler = partial(Handler, directory=str(app_path(exercise_project, "index.html").parent))
-    with PreviewServer(("127.0.0.1", 0), handler) as running:
-        thread = Thread(target=running.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{running.server_port}"
-        finally:
-            running.shutdown()
+    (root / "videos/manifest.json").write_text(manifest.model_dump_json())
+    build(root, publish=False)
+    yield from _serve_dir(app_path(root, "index.html").parent)
 
 
 @browser_only

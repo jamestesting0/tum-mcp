@@ -1,6 +1,7 @@
 """A local snapshot of an exercise's template repository: source files only, with digests."""
 
 import fnmatch
+import os
 import re
 import shutil
 from pathlib import Path, PurePosixPath
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from tum_mcp.course.project.store import confined, digest, private_path
 from tum_mcp.errors import CampusError, Code
+from tum_mcp.moodle.platforms import is_link
 
 SOURCE_SUFFIXES = frozenset(
     {
@@ -100,10 +102,11 @@ def write_snapshot(
     """Replace the snapshot in `target`: the kept files as real files beside a digest
     manifest."""
     kept, dropped = select(files, include)
+    destinations = {path: confined(target / "files", path) for path in kept}
     if target.exists():
         shutil.rmtree(target)
     for path, text in kept.items():
-        destination = confined(target / "files", path)
+        destination = destinations[path]
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(text, encoding="utf-8", newline="")
     manifest = Manifest(
@@ -128,13 +131,13 @@ def read_snapshot(source: Path) -> tuple[Manifest, dict[str, str]]:
     manifest = Manifest.model_validate_json(path.read_text(encoding="utf-8"))
     files: dict[str, str] = {}
     for name, sha256 in manifest.files.items():
-        text = confined(source / "files", name).read_text(encoding="utf-8")
-        if digest(text.encode()) != sha256:
+        raw = confined(source / "files", name).read_bytes()
+        if digest(raw) != sha256:
             raise CampusError(
                 Code.WORKSPACE_CONFLICT,
                 f"The snapshot copy of {name} changed; read the repository again.",
             )
-        files[name] = text
+        files[name] = raw.decode("utf-8")
     return manifest, files
 
 
@@ -155,16 +158,25 @@ def read_clone(folder: Path) -> dict[str, str]:
     if not folder.is_dir():
         raise CampusError(Code.INVALID_RESPONSE, f"{folder} is not a folder.")
     files: dict[str, str] = {}
-    for path in sorted(folder.rglob("*")):
-        relative = path.relative_to(folder)
-        if any(part.startswith(".") for part in relative.parts):
-            continue
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * MAX_FILE_CHARS:
-            continue
-        try:
-            files[relative.as_posix()] = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            files[relative.as_posix()] = "\x00"
+    for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
+        current = Path(dirpath)
+        dirnames[:] = sorted(
+            name for name in dirnames if not name.startswith(".") and not is_link(current / name)
+        )
+        for name in sorted(filenames):
+            if name.startswith("."):
+                continue
+            path = current / name
+            if is_link(path) or not path.is_file() or path.stat().st_size > 4 * MAX_FILE_CHARS:
+                continue
+            relative = path.relative_to(folder).as_posix()
+            if drop_reason(relative, "") is not None:
+                files[relative] = ""
+                continue
+            try:
+                files[relative] = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                files[relative] = "\x00"
     return files
 
 

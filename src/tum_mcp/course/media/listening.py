@@ -4,8 +4,13 @@ its planned timing. It checks what was said and when, not how natural the voice 
 import hashlib
 import json
 import re
+import shutil
+import tempfile
+import wave
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Final, NotRequired, TypedDict
@@ -384,16 +389,126 @@ def judge(aligned: list[AlignedSentence], words: list[TimedWord]) -> ListeningCh
     }
 
 
+def _resolve_video_executable() -> Path | None:
+    from tum_mcp.course.media import video_runtime
+
+    if getattr(video_runtime.call_worker, "__module__", None) != video_runtime.__name__:
+        return None
+    if not video_runtime.status().installed:
+        raise CampusError(
+            Code.ACTION_REQUIRED,
+            "Install the render runtime: tum-mcp video-notes runtime install",
+        )
+    return video_runtime.python_path()
+
+
+class _ListenSession:
+    """Request-local retained PCM windows and verified video-runtime executable."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.windows: list[tuple[Path, float]] = []
+        self._video_executable_checked = False
+        self._video_executable: Path | None = None
+
+    def video_executable(self) -> Path | None:
+        if not self._video_executable_checked:
+            self._video_executable = _resolve_video_executable()
+            self._video_executable_checked = True
+        return self._video_executable
+
+    def cleanup(self) -> None:
+        self.windows.clear()
+        if not self.folder.is_dir() or self.folder.is_symlink() or self.folder.is_junction():
+            return
+        for path in self.folder.glob("window-*.wav"):
+            path.unlink(missing_ok=True)
+        recheck = self.folder / "recheck"
+        if recheck.is_dir() and not recheck.is_symlink() and not recheck.is_junction():
+            shutil.rmtree(recheck, ignore_errors=True)
+
+
+_LISTEN_SESSION: ContextVar[_ListenSession | None] = ContextVar(
+    "course_media_listen_session", default=None
+)
+
+
+@contextmanager
+def _listen_session(folder: Path) -> Iterator[_ListenSession]:
+    session = _ListenSession(folder)
+    token = _LISTEN_SESSION.set(session)
+    try:
+        yield session
+    finally:
+        _LISTEN_SESSION.reset(token)
+        session.cleanup()
+
+
+def _slice_retained_window(
+    windows: list[tuple[Path, float]],
+    start: float,
+    end: float,
+    destination: Path,
+) -> Path | None:
+    begin = int(start * 16000)
+    finish = int(end * 16000)
+    if finish <= begin:
+        return None
+    last_index = len(windows) - 1
+    for index, (win_path, win_start) in enumerate(windows):
+        if not win_path.is_file() or win_path.is_symlink() or win_path.is_junction():
+            continue
+        win_sample = int(round(win_start * 16000))
+        rel_start = begin - win_sample
+        if rel_start < 0:
+            continue
+        try:
+            with wave.open(str(win_path), "rb") as source:
+                if (
+                    source.getframerate() != 16000
+                    or source.getsampwidth() != 2
+                    or source.getnchannels() != 1
+                ):
+                    continue
+                total_frames = source.getnframes()
+                if rel_start >= total_frames:
+                    continue
+                if index < last_index and finish > win_sample + total_frames:
+                    continue
+                rel_end = min(finish - win_sample, total_frames)
+                if rel_end <= rel_start:
+                    continue
+                source.setpos(rel_start)
+                pcm = source.readframes(rel_end - rel_start)
+        except (OSError, wave.Error):
+            continue
+        with wave.open(str(destination), "wb") as output:
+            output.setnchannels(1)
+            output.setsampwidth(2)
+            output.setframerate(16000)
+            output.writeframes(pcm)
+        return destination
+    return None
+
+
 def _recognize(build: Path, track: Path, language: str) -> tuple[list[TimedWord], float]:
     from tum_mcp.course.media.video_runtime import call_worker
     from tum_mcp.lecture_processing import runtime, transcription
 
-    if not runtime.status().installed:
+    worker = runtime.active_session()
+    installed = worker.is_installed() if worker is not None else runtime.status().installed
+    if not installed:
         raise CampusError(
             Code.ACTION_REQUIRED,
             "Listening uses the local speech recognizer: tum-mcp lecture runtime install.",
         )
     folder = build / "listen"
+    session = _LISTEN_SESSION.get()
+    retain = session is not None and session.folder == folder
+    executable = session.video_executable() if session is not None else None
+    if folder.is_dir() and not folder.is_symlink() and not folder.is_junction():
+        for path in folder.glob("window-*.wav"):
+            path.unlink(missing_ok=True)
     windows = call_worker(
         {
             "action": "pcm16k",
@@ -402,27 +517,39 @@ def _recognize(build: Path, track: Path, language: str) -> tuple[list[TimedWord]
             "window": WINDOW,
             "step": STEP,
         },
+        executable=executable,
         timeout=900,
     )
+    if retain and session is not None:
+        session.windows = [
+            (Path(window["file"]), float(window["offset"])) for window in windows["windows"]
+        ]
     words: list[TimedWord] = []
     model = "small.en" if language == "en" else "base"
-    for index, window in enumerate(windows["windows"]):
-        heard = transcription.recognize(Path(window["file"]), 0, model=model, language=language)
-        until = (
-            windows["windows"][index + 1]["offset"] + (WINDOW - STEP) / 2
-            if index + 1 < len(windows["windows"])
-            else float("inf")
-        )
-        since = window["offset"] + (WINDOW - STEP) / 2 if index else 0.0
-        for segment in heard.segments:
-            for word in segment.words:
-                start = word.start + window["offset"]
-                if since <= start < until:
-                    words.append(
-                        {"word": word.word, "start": start, "end": word.end + window["offset"]}
-                    )
-    for path in folder.glob("window-*.wav"):
-        path.unlink()
+    try:
+        for index, window in enumerate(windows["windows"]):
+            heard = transcription.recognize(Path(window["file"]), 0, model=model, language=language)
+            until = (
+                windows["windows"][index + 1]["offset"] + (WINDOW - STEP) / 2
+                if index + 1 < len(windows["windows"])
+                else float("inf")
+            )
+            since = window["offset"] + (WINDOW - STEP) / 2 if index else 0.0
+            for segment in heard.segments:
+                for word in segment.words:
+                    start = word.start + window["offset"]
+                    if since <= start < until:
+                        words.append(
+                            {
+                                "word": word.word,
+                                "start": start,
+                                "end": word.end + window["offset"],
+                            }
+                        )
+    finally:
+        if not retain:
+            for path in folder.glob("window-*.wav"):
+                path.unlink(missing_ok=True)
     return words, windows["duration"]
 
 
@@ -434,23 +561,43 @@ def _recheck(build: Path, track: Path, language: str, aligned: list[AlignedSente
 
     model = "small.en" if language == "en" else "base"
     doubtful = [s for s in aligned if _doubtful(s)]
+    if not doubtful:
+        return
+    folder = build / "listen"
+    session = _LISTEN_SESSION.get()
+    windows = session.windows if session is not None and session.folder == folder else []
     for sentence in doubtful[:24]:
         start = max(0.0, sentence["start"] - 0.3)
-        cut = call_worker(
-            {
-                "action": "pcm16k",
-                "file": str(track),
-                "output": str(build / "listen"),
-                "window": WINDOW,
-                "step": STEP,
-                "start": start,
-                "end": sentence["end"] + 0.5,
-            },
-            timeout=300,
-        )
-        heard = transcription.recognize(
-            Path(cut["windows"][0]["file"]), 0, model=model, language=language
-        )
+        end = sentence["end"] + 0.5
+        clip_path: Path | None = None
+        temp_dir: tempfile.TemporaryDirectory[str] | None = None
+        try:
+            if windows:
+                temp_dir = tempfile.TemporaryDirectory(prefix="recheck-", dir=folder)
+                clip_path = _slice_retained_window(
+                    windows, start, end, Path(temp_dir.name) / "clip.wav"
+                )
+            if clip_path is None:
+                executable = session.video_executable() if session is not None else None
+                output_dir = folder / "recheck" if windows else folder
+                cut = call_worker(
+                    {
+                        "action": "pcm16k",
+                        "file": str(track),
+                        "output": str(output_dir),
+                        "window": WINDOW,
+                        "step": STEP,
+                        "start": start,
+                        "end": end,
+                    },
+                    executable=executable,
+                    timeout=300,
+                )
+                clip_path = Path(cut["windows"][0]["file"])
+            heard = transcription.recognize(clip_path, 0, model=model, language=language)
+        finally:
+            if temp_dir is not None:
+                temp_dir.cleanup()
         words: list[TimedWord] = [
             {"word": w.word, "start": w.start + start, "end": w.end + start}
             for segment in heard.segments
@@ -584,19 +731,22 @@ def listen_audio(root: Path, stem: str, dispositions: tuple[str, ...] = ()) -> d
         }
         for s in plan["sentences"]
     ]
+    from tum_mcp.lecture_processing import runtime
+
     track = confined(root, relative)
-    words, duration = _recognize(build, track, receipt.voice.language[:2])
     language = receipt.voice.language[:2]
-    summary, evidence, _ = _write(
-        root,
-        item,
-        file_hash(root, relative, artifact),
-        publication,
-        expected,
-        words,
-        duration,
-        lambda aligned: _recheck(build, track, language, aligned),
-    )
+    with _listen_session(build / "listen"), runtime.worker_session():
+        words, duration = _recognize(build, track, language)
+        summary, evidence, _ = _write(
+            root,
+            item,
+            file_hash(root, relative, artifact),
+            publication,
+            expected,
+            words,
+            duration,
+            lambda aligned: _recheck(build, track, language, aligned),
+        )
     return {**summary, "evidence": evidence}
 
 
@@ -620,20 +770,25 @@ def listen_video(root: Path, stem: str, dispositions: tuple[str, ...] = ()) -> d
         for beat in receipt.beats
         for index, cue in enumerate(beat.cues, 1)
     ]
+    from tum_mcp.lecture_processing import runtime
+
     track = confined(root, relative)
     build = confined(root, f"videos/.build/{stem}")
     (build / "listen").mkdir(mode=0o700, parents=True, exist_ok=True)
-    words, duration = _recognize(build, track, receipt.language[:2])
-    summary, evidence, aligned = _write(
-        root,
-        item,
-        file_hash(root, relative, artifact),
-        publication,
-        expected,
-        words,
-        duration,
-        lambda aligned: _recheck(build, track, receipt.language[:2], aligned),
-    )
+    with _listen_session(build / "listen") as listen:
+        with runtime.worker_session():
+            words, duration = _recognize(build, track, receipt.language[:2])
+            summary, evidence, aligned = _write(
+                root,
+                item,
+                file_hash(root, relative, artifact),
+                publication,
+                expected,
+                words,
+                duration,
+                lambda aligned: _recheck(build, track, receipt.language[:2], aligned),
+            )
+        video_executable = listen.video_executable()
     spoken = [s for s in aligned if s["start"] < duration]
     spoken = spoken[:: -(-len(spoken) // 48) or 1]
     moments = [round(s["start"] + (s["offset"] or 0) + 0.6, 2) for s in spoken]
@@ -646,6 +801,7 @@ def listen_video(root: Path, stem: str, dispositions: tuple[str, ...] = ()) -> d
             "labels": [s["key"] for s in spoken],
             "output": str(sheet),
         },
+        executable=video_executable,
         timeout=600,
     )
     if not result.get("ok"):

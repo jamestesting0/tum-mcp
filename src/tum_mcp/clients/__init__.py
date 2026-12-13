@@ -1,42 +1,66 @@
 """Conflict-safe activation of rendered client files, backed by ownership receipts."""
 
+from __future__ import annotations
+
+import contextvars
 import hashlib
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
 from pathlib import Path
-
-from filelock import FileLock
-from pydantic import TypeAdapter, ValidationError
+from typing import TYPE_CHECKING, Any
 
 from tum_mcp import __version__
-from tum_mcp.clients import hook_config
-from tum_mcp.clients.config import CLIENTS as CLIENTS
-from tum_mcp.clients.config import ClientConfiguration, Marketplace
-from tum_mcp.clients.config import client_config_path as client_config_path
-from tum_mcp.clients.config import read_client_config as read_client_config
-from tum_mcp.clients.hosts import ClientHost, client_home, client_launch
-from tum_mcp.clients.installs import (
-    ClientName,
-    Installation,
-    Write,
-    commit_writes,
-    load_receipt,
-    managed_writes,
-    prune_removed_folders,
-    read_owned_file,
-    receipt_path,
-    require_supported_version,
-)
-from tum_mcp.clients.rendering import rendered_client
-from tum_mcp.clients.rendering import same_tree as same_tree
-from tum_mcp.commands.ui import State, client_label
-from tum_mcp.errors import CampusError, Code
-from tum_mcp.extension_selection import ExtensionSelection
-from tum_mcp.moodle.browsers import BrowserSetupError
-from tum_mcp.settings import config_dir, data_path
-from tum_mcp.skills import LEGACY_SKILLS, inspect_skills
+from tum_mcp.services import ClientHost
+
+if TYPE_CHECKING:
+    from tum_mcp.clients.config import CLIENTS as CLIENTS
+    from tum_mcp.clients.config import client_config_path as client_config_path
+    from tum_mcp.clients.config import read_client_config as read_client_config
+    from tum_mcp.clients.hosts import StdioLaunch
+    from tum_mcp.clients.hosts import client_home as client_home
+    from tum_mcp.clients.hosts import client_launch as client_launch
+    from tum_mcp.clients.installs import ClientName, Write
+    from tum_mcp.clients.rendering import StagedPack
+    from tum_mcp.clients.rendering import same_tree as same_tree
+    from tum_mcp.commands.ui import State
+    from tum_mcp.errors import CampusError
+    from tum_mcp.extension_selection import ExtensionSelection
+    from tum_mcp.moodle.browsers import BrowserSetupError
 
 type Installed = tuple[State, str] | CampusError | BrowserSetupError | OSError
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "CLIENTS": ("tum_mcp.clients.config", "CLIENTS"),
+    "client_config_path": ("tum_mcp.clients.config", "client_config_path"),
+    "read_client_config": ("tum_mcp.clients.config", "read_client_config"),
+    "same_tree": ("tum_mcp.clients.rendering", "same_tree"),
+    "client_home": ("tum_mcp.clients.hosts", "client_home"),
+    "client_launch": ("tum_mcp.clients.hosts", "client_launch"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_EXPORTS:
+        module_name, attr_name = _LAZY_EXPORTS[name]
+        value = getattr(import_module(module_name), attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _resolve_client_home(host: ClientHost, home: Path | None = None) -> Path:
+    fn = globals().get("client_home")
+    if fn is None:
+        fn = __getattr__("client_home")
+    return fn(host, home)
+
+
+def _resolve_client_launch(host: ClientHost) -> StdioLaunch:
+    fn = globals().get("client_launch")
+    if fn is None:
+        fn = __getattr__("client_launch")
+    return fn(host)
 
 
 def install_client(
@@ -51,6 +75,8 @@ def install_client(
         raise result
     state, messages = result
     if announce:
+        from tum_mcp.commands.ui import client_label
+
         print(f"{client_label(name)}: {state.label}. {messages}")
     return state, messages
 
@@ -63,32 +89,61 @@ def install_clients(
     A failed client is returned as its error; without keep_going it also ends the batch, so
     the result is shorter than the targets.
     """
-    from tum_mcp.clients.verification import Activation, setup_activation, setup_check
+    from filelock import FileLock
+
+    from tum_mcp.clients.installs import MANAGED_ROOTS
+    from tum_mcp.clients.rendering import stage_skill_pack
+    from tum_mcp.commands.ui import State
+    from tum_mcp.errors import CampusError
+    from tum_mcp.moodle.browsers import BrowserSetupError
+    from tum_mcp.settings import config_dir
 
     results: list[Installed] = []
-    written: list[tuple[int, ClientName, Path, ClientHost, Activation]] = []
+    written: list[tuple[int, ClientName, Path, ClientHost, Any]] = []
+    staged_pack: StagedPack | None = None
     with FileLock(str(config_dir() / "client-install.lock")):
         for name, home, host in targets:
             try:
-                selected, base, messages = _write_client(name, home, host)
+                if name in MANAGED_ROOTS and staged_pack is None:
+                    staged_pack = stage_skill_pack(extensions=None)
+                selected, base, messages = _write_client(name, home, host, pack=staged_pack)
             except (CampusError, BrowserSetupError, OSError) as error:
                 results.append(error)
                 if not keep_going:
                     break
                 continue
             if selected != "generic":
+                from tum_mcp.clients.verification import setup_activation
+
                 activation = setup_activation(selected, base, host)
                 written.append((len(results), selected, base, host, activation))
             results.append((State.CONFIGURED, messages))
         # Only read-only checks overlap: each reads its own client and starts its own processes.
-        with ThreadPoolExecutor(max_workers=max(1, len(written))) as pool:
-            checks = pool.map(lambda item: setup_check(*item[1:]), written)
-            for (index, *_), check in zip(written, checks, strict=True):
-                results[index] = check
+        if written:
+            from tum_mcp.clients.verification import setup_check, transport_batch
+
+            with transport_batch():
+                tasks = [(contextvars.copy_context(), item[1:]) for item in written]
+                with ThreadPoolExecutor(max_workers=len(written)) as pool:
+                    checks = pool.map(lambda item: item[0].run(setup_check, *item[1]), tasks)
+                    for (index, *_), check in zip(written, checks, strict=True):
+                        results[index] = check
     return results
 
 
-def _write_client(name: str, home: Path | None, host: ClientHost) -> tuple[ClientName, Path, str]:
+def _write_client(
+    name: str,
+    home: Path | None,
+    host: ClientHost,
+    *,
+    pack: StagedPack | None = None,
+) -> tuple[ClientName, Path, str]:
+    from pydantic import TypeAdapter, ValidationError
+
+    from tum_mcp.clients.installs import ClientName, commit_writes, prune_removed_folders
+    from tum_mcp.errors import CampusError, Code
+    from tum_mcp.settings import data_path
+
     try:
         selected = TypeAdapter(ClientName).validate_python(name)
     except ValidationError:
@@ -97,8 +152,10 @@ def _write_client(name: str, home: Path | None, host: ClientHost) -> tuple[Clien
         raise CampusError(
             Code.ACTION_REQUIRED, "Runtime removal is pending; rerun npm setup to recover."
         )
-    base = client_home(host, home).resolve()
-    writes, removed, messages = prepare_client(selected, base, host=host, extensions=None)
+    base = _resolve_client_home(host, home).resolve()
+    writes, removed, messages = prepare_client(
+        selected, base, host=host, extensions=None, pack=pack
+    )
     commit_writes(writes)
     prune_removed_folders(base, removed)
     return selected, base, messages
@@ -110,10 +167,34 @@ def prepare_client(
     *,
     host: ClientHost,
     extensions: ExtensionSelection | None,
+    pack: StagedPack | None = None,
 ) -> tuple[tuple[Write, ...], tuple[str, ...], str]:
     """Plan client changes without locking or mutating the target profile."""
+    from pydantic import ValidationError
+
+    from tum_mcp.clients import hook_config
+    from tum_mcp.clients.config import (
+        ClientConfiguration,
+        Marketplace,
+        client_config_path,
+        read_client_config,
+    )
+    from tum_mcp.clients.installs import (
+        Installation,
+        Write,
+        load_receipt,
+        managed_writes,
+        read_owned_file,
+        receipt_path,
+        require_supported_version,
+    )
+    from tum_mcp.clients.rendering import rendered_client
+    from tum_mcp.errors import CampusError, Code
+    from tum_mcp.settings import config_dir
+    from tum_mcp.skills import LEGACY_SKILLS, inspect_skills
+
     base = base.resolve()
-    launch = client_launch(host)
+    launch = _resolve_client_launch(host)
     if selected == "codex" and any(
         (base / ".agents/skills" / item["name"]).exists()
         for item in [
@@ -123,7 +204,7 @@ def prepare_client(
     ):
         raise CampusError(Code.WORKSPACE_CONFLICT, "Duplicate global campus skill; review it.")
     desired, server, catalog, messages = rendered_client(
-        selected, launch, host, extensions=extensions
+        selected, launch, host, extensions=extensions, pack=pack
     )
     hook_files, hooks = hook_config.render(selected, base, launch, host=host)
     desired.update(hook_files)

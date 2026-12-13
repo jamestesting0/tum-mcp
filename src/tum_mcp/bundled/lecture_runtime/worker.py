@@ -1,5 +1,6 @@
 """Private CPython 3.13 worker. No campus access; JSON over stdin/stdout only."""
 
+import gc
 import hashlib
 import importlib
 import json
@@ -11,6 +12,52 @@ from pathlib import Path
 
 # Backends that run faster-whisper (CTranslate2) models: same files, different device.
 CTRANSLATE2 = frozenset({"cpu", "cuda"})
+MAX_SESSION_REQUEST_BYTES = 65536
+
+
+class _ModelCache:
+    """1-slot verified model cache for persistent --session mode."""
+
+    def __init__(self) -> None:
+        self.key: tuple[str, str, str, str, tuple[tuple[str, str], ...]] | None = None
+        self.model: object = None
+
+    def evict(self) -> None:
+        if self.key is None and self.model is None:
+            return
+        previous_backend = self.key[0] if self.key is not None else None
+        self.key = None
+        self.model = None
+        if previous_backend is not None and previous_backend not in CTRANSLATE2:
+            holder = _mlx_model_holder()
+            if holder is not None:
+                holder.model = None
+                holder.model_path = None
+        gc.collect()
+        mx = sys.modules.get("mlx.core")
+        if mx is not None:
+            metal = getattr(mx, "metal", None)
+            clear_metal = getattr(metal, "clear_cache", None)
+            if callable(clear_metal):
+                clear_metal()
+            else:
+                clear_mx = getattr(mx, "clear_cache", None)
+                if callable(clear_mx):
+                    clear_mx()
+
+
+def _mlx_model_holder():
+    transcribe_mod = sys.modules.get("mlx_whisper.transcribe")
+    if transcribe_mod is None:
+        try:
+            transcribe_mod = importlib.import_module("mlx_whisper.transcribe")
+        except ImportError:
+            transcribe_mod = None
+    holder = getattr(transcribe_mod, "ModelHolder", None)
+    if holder is not None:
+        return holder
+    mlx_mod = sys.modules.get("mlx_whisper")
+    return getattr(getattr(mlx_mod, "transcribe", None), "ModelHolder", None)
 
 
 def decoding_options(backend: str = "mlx") -> dict[str, float | bool]:
@@ -31,7 +78,12 @@ def sha256(path: Path) -> str:
 def samples(path: Path):
     import numpy as np
 
-    if not path.is_absolute() or path.is_symlink() or path.stat().st_size > 320 * 1024**2:
+    if (
+        not path.is_absolute()
+        or path.is_symlink()
+        or path.is_junction()
+        or path.stat().st_size > 320 * 1024**2
+    ):
         raise ValueError("Unusable private PCM path")
     with wave.open(str(path), "rb") as source:
         if (
@@ -107,7 +159,34 @@ def pinned_model(repo: str, revision: str, backend: str) -> dict:
     }
 
 
-def recognize(request: dict) -> dict:
+def _verify_pinned_model(
+    model: Path,
+    weights: str,
+    config_sha256: str,
+    weights_sha256: str,
+    supporting: dict[str, str],
+    required: set[str],
+) -> None:
+    if (
+        sha256(model / "config.json") != config_sha256
+        or sha256(model / weights) != weights_sha256
+        or any(sha256(model / name) != supporting[name] for name in required)
+    ):
+        raise ValueError("Pinned model content changed")
+
+
+def _load_ctranslate2(model: Path, backend: str):
+    from faster_whisper import WhisperModel
+
+    device = (
+        {"device": "cuda", "device_index": 0, "compute_type": "float16"}
+        if backend == "cuda"
+        else {"device": "cpu", "compute_type": "int8", "cpu_threads": min(4, os.cpu_count() or 1)}
+    )
+    return WhisperModel(str(model), local_files_only=True, num_workers=1, **device)
+
+
+def recognize(request: dict, *, cache: _ModelCache | None = None) -> dict:
     import numpy as np
 
     model = Path(request["model"])
@@ -117,22 +196,68 @@ def recognize(request: dict) -> dict:
     required = {"tokenizer.json", "vocabulary.txt"} if backend in CTRANSLATE2 else set()
     if set(supporting) != required:
         raise ValueError("Missing or unexpected pinned supporting assets")
-    if (
-        sha256(model / "config.json") != request["config_sha256"]
-        or sha256(model / weights) != request["weights_sha256"]
-        or any(sha256(model / name) != supporting[name] for name in required)
-    ):
-        raise ValueError("Pinned model content changed")
+    cache_key = (
+        backend,
+        str(model),
+        request["config_sha256"],
+        request["weights_sha256"],
+        tuple(sorted(supporting.items())),
+    )
+    if backend in CTRANSLATE2:
+        ct2_hit = cache is not None and cache.key == cache_key and cache.model is not None
+        if not ct2_hit:
+            _verify_pinned_model(
+                model,
+                weights,
+                request["config_sha256"],
+                request["weights_sha256"],
+                supporting,
+                required,
+            )
+        pcm = samples(Path(request["audio"]))
+        channel = request["channel"]
+        if not 0 <= channel < pcm.shape[1]:
+            raise ValueError("Audio channel outside input")
+        audio = pcm[:, channel].astype(np.float32) / 32768
+        options = {"language": request["language"]} if request.get("language") else {}
+        if ct2_hit and cache is not None:
+            decoder = cache.model
+        else:
+            if cache is not None:
+                cache.evict()
+            decoder = _load_ctranslate2(model, backend)
+            if cache is not None:
+                cache.key = cache_key
+                cache.model = decoder
+        return recognize_ctranslate2(model, audio, options, backend, decoder=decoder)
+
+    import mlx_whisper
+
+    holder = _mlx_model_holder()
+    mlx_hit = (
+        cache is not None
+        and cache.key == cache_key
+        and holder is not None
+        and getattr(holder, "model", None) is not None
+        and getattr(holder, "model_path", None) == str(model)
+    )
+    if not mlx_hit:
+        _verify_pinned_model(
+            model,
+            weights,
+            request["config_sha256"],
+            request["weights_sha256"],
+            supporting,
+            required,
+        )
     pcm = samples(Path(request["audio"]))
     channel = request["channel"]
     if not 0 <= channel < pcm.shape[1]:
         raise ValueError("Audio channel outside input")
     audio = pcm[:, channel].astype(np.float32) / 32768
     options = {"language": request["language"]} if request.get("language") else {}
-    if backend in CTRANSLATE2:
-        return recognize_ctranslate2(model, audio, options, backend)
-    import mlx_whisper
-
+    if not mlx_hit and cache is not None:
+        cache.evict()
     result = mlx_whisper.transcribe(
         audio,
         path_or_hf_repo=str(model),
@@ -140,6 +265,15 @@ def recognize(request: dict) -> dict:
         **decoding_options(),
         **options,
     )
+    if cache is not None:
+        holder = _mlx_model_holder()
+        if (
+            holder is not None
+            and getattr(holder, "model", None) is not None
+            and getattr(holder, "model_path", None) == str(model)
+        ):
+            cache.key = cache_key
+            cache.model = None
     return {
         "language": result["language"],
         "segments": [
@@ -160,16 +294,9 @@ def recognize(request: dict) -> dict:
     }
 
 
-def recognize_ctranslate2(model: Path, audio, options: dict, backend: str) -> dict:
-    from faster_whisper import WhisperModel
-
-    device = (
-        {"device": "cuda", "device_index": 0, "compute_type": "float16"}
-        if backend == "cuda"
-        else {"device": "cpu", "compute_type": "int8", "cpu_threads": min(4, os.cpu_count() or 1)}
-    )
-    decoder = WhisperModel(str(model), local_files_only=True, num_workers=1, **device)
-    segments, info = decoder.transcribe(audio, **decoding_options(backend), **options)
+def recognize_ctranslate2(model: Path, audio, options: dict, backend: str, *, decoder=None) -> dict:
+    active = decoder if decoder is not None else _load_ctranslate2(model, backend)
+    segments, info = active.transcribe(audio, **decoding_options(backend), **options)
     return {
         "language": info.language,
         "segments": [
@@ -246,20 +373,60 @@ def cublas_ready() -> None:
     library.cublasDestroy_v2(blas)
 
 
+def _dispatch(request: dict, *, cache: _ModelCache | None = None) -> dict:
+    match request["action"]:
+        case "health":
+            return health(request["backend"])
+        case "model":
+            return pinned_model(request["repo"], request["revision"], request["backend"])
+        case "analyze":
+            return analyze(Path(request["audio"]))
+        case "transcribe":
+            return recognize(request, cache=cache)
+        case _:
+            raise ValueError("Unsupported worker action")
+
+
+def _run_session() -> None:
+    cache = _ModelCache()
+    output = sys.stdout.buffer
+    try:
+        while True:
+            raw = sys.stdin.buffer.readline(MAX_SESSION_REQUEST_BYTES)
+            if not raw:
+                break
+            oversized = len(raw) >= MAX_SESSION_REQUEST_BYTES and not raw.endswith(b"\n")
+            try:
+                if oversized:
+                    raise ValueError("Worker request exceeds line bound")
+                request = json.loads(raw)
+                if not isinstance(request, dict):
+                    raise ValueError("Worker request must be a JSON object")
+                with redirect_stdout(sys.stderr):
+                    result = _dispatch(request, cache=cache)
+                line = (json.dumps({"ok": True, "result": result}, allow_nan=False) + "\n").encode(
+                    "utf-8"
+                )
+            except Exception:  # noqa: BLE001 - private diagnostics stay out of stdout
+                line = b'{"ok":false}\n'
+            try:
+                output.write(line)
+                output.flush()
+            except BrokenPipeError:
+                break
+            if oversized:
+                break
+    finally:
+        cache.evict()
+
+
 def main() -> None:
+    if "--session" in sys.argv[1:]:
+        _run_session()
+        return
     request = json.loads(sys.stdin.buffer.read(16385))
     with redirect_stdout(sys.stderr):
-        match request["action"]:
-            case "health":
-                result = health(request["backend"])
-            case "model":
-                result = pinned_model(request["repo"], request["revision"], request["backend"])
-            case "analyze":
-                result = analyze(Path(request["audio"]))
-            case "transcribe":
-                result = recognize(request)
-            case _:
-                raise ValueError("Unsupported worker action")
+        result = _dispatch(request)
     print(json.dumps(result, allow_nan=False))
 
 

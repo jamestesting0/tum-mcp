@@ -14,6 +14,7 @@ from pathlib import Path
 from skill_lab import LabError, paths, safety
 
 WORKTREE = "WORKTREE"
+VARIANT_PATHS = ("pyproject.toml", "README.md", "LICENSE", "NOTICE", "src/tum_mcp")
 
 
 @dataclass
@@ -66,7 +67,16 @@ def materialize(ref: str, destination: Path) -> None:
     if ref == WORKTREE:
         # The working tree includes new files not yet added to git, but never ignored ones.
         listed = subprocess.run(
-            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            [
+                "git",
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--",
+                *VARIANT_PATHS,
+            ],
             cwd=paths.REPO,
             capture_output=True,
             check=True,
@@ -78,9 +88,27 @@ def materialize(ref: str, destination: Path) -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
         return
-    archive = subprocess.run(
-        ["git", "archive", "--format=tar", ref], cwd=paths.REPO, capture_output=True, check=True
-    ).stdout
+    archived = subprocess.run(
+        ["git", "archive", "--format=tar", ref, "--", *VARIANT_PATHS],
+        cwd=paths.REPO,
+        capture_output=True,
+        check=False,
+    )
+    if archived.returncode:
+        # Synthetic test repos or older commits may omit optional root files like NOTICE.
+        present = subprocess.run(
+            ["git", "ls-tree", "--name-only", ref, "--", *VARIANT_PATHS],
+            cwd=paths.REPO,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+        command = ["git", "archive", "--format=tar", ref]
+        if present:
+            command += ["--", *present]
+        archive = subprocess.run(command, cwd=paths.REPO, capture_output=True, check=True).stdout
+    else:
+        archive = archived.stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
         bundle.extractall(destination, filter="data")
 

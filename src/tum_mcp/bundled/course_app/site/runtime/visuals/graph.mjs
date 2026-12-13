@@ -2,39 +2,74 @@
 // module sizes nodes from their labels, spaces rows and columns from their widest member, bends
 // edges around nodes, separates two-way pairs, draws self-loops, and places every edge label
 // where it touches no node, line or other label. The drawing is cropped to what it shows.
-import { plainText, studyText, svgNode } from '../shell/dom.mjs';
+import { plainText, studyText, svgNode, measureTextWidth } from '../shell/dom.mjs';
 
 export const SIZES = { circle: 18, box: 16, label: 14 };
 const LINE = 20, PAD = 12;
 // Spacing steps tried from roomy to tight until the drawing fits the reading column.
 const STEPS = [{ gap: 56, wrap: 176 }, { gap: 44, wrap: 150 }, { gap: 32, wrap: 128 }, { gap: 22, wrap: 108 }];
-let context = null;
 
 export function textWidth(text, size) {
-  context ||= document.createElement('canvas').getContext('2d');
-  const family = getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() || 'sans-serif';
-  context.font = `500 ${size}px ${family}`;
-  return context.measureText(text).width || text.length * size * 0.56;
+  return measureTextWidth(text, size, 500) || text.length * size * 0.56;
 }
 
 const hasMath = text => /\\\(.+?\\\)/s.test(text);
 
-function labelMetrics() {
-  const sizes = new Map();
+const MATH_METRICS_LIMIT = 1000;
+const mathMetricsCache = new Map();
+let mathFontsHooked = false, rootFontSize = '';
+document.fonts?.addEventListener?.('loadingdone', () => { mathMetricsCache.clear(); rootFontSize = ''; });
+addEventListener('resize', () => { rootFontSize = ''; });
+function ensureMathFontHook() {
+  if (!mathFontsHooked && document.fonts?.status === 'loading') {
+    mathFontsHooked = true;
+    document.fonts.ready.then(() => { mathFontsHooked = false; mathMetricsCache.clear(); rootFontSize = ''; });
+  }
+}
+function currentRem() {
+  return rootFontSize || (rootFontSize = getComputedStyle(document.documentElement).fontSize || '16px');
+}
+function cacheMathMetric(key, value) {
+  if (mathMetricsCache.size >= MATH_METRICS_LIMIT) mathMetricsCache.delete(mathMetricsCache.keys().next().value);
+  mathMetricsCache.set(key, value);
+}
+function premeasureMath(pairs, rem) {
+  ensureMathFontHook();
+  const missing = new Map();
+  for (const [text, size] of pairs) {
+    if (!text || !hasMath(text)) continue;
+    const key = `${rem}:${size}:${text}`;
+    if (!mathMetricsCache.has(key) && !missing.has(key)) missing.set(key, [text, size]);
+  }
+  if (!missing.size) return;
+  const container = document.createElement('div');
+  container.className = 'graph-measure';
+  container.style.cssText = 'top:0;left:0;display:flex;flex-direction:column;align-items:flex-start;';
+  const samples = [];
+  for (const [key, [text, size]] of missing) {
+    const sample = studyText('span', 'graph-math-text', text);
+    sample.style.fontSize = `${size}px`;
+    container.append(sample);
+    samples.push([key, sample]);
+  }
+  document.body.append(container);
+  for (const [key, sample] of samples) {
+    const { width, height } = sample.getBoundingClientRect();
+    cacheMathMetric(key, { width: Math.ceil(width) + 2, height: Math.ceil(height) + 2 });
+  }
+  container.remove();
+}
+
+function labelMetrics(rem = null) {
   return (text, size) => {
     if (!hasMath(text)) return { width: textWidth(text, size), height: LINE };
-    const key = size + ':' + text;
-    if (!sizes.has(key)) {
-      const sample = studyText('span', 'graph-math-text graph-measure', text);
-      sample.style.fontSize = size + 'px';
-      document.body.append(sample);
-      const { width, height } = sample.getBoundingClientRect();
-      sample.remove();
-      sizes.set(key, { width: Math.ceil(width) + 2, height: Math.ceil(height) + 2 });
-    }
-    return sizes.get(key);
+    const unitRem = rem || currentRem();
+    const key = `${unitRem}:${size}:${text}`;
+    if (!mathMetricsCache.has(key)) premeasureMath([[text, size]], unitRem);
+    return mathMetricsCache.get(key);
   };
 }
+const sharedLabelSize = labelMetrics();
 
 // A box label wraps at word boundaries into at most two lines.
 function wrap(text, size, limit = 176) {
@@ -336,8 +371,20 @@ export function drawGraph(block, label = '', values = {}) {
   const groups = new Map();
   const draw = () => {
     // The reading column is about 600 px wide; on a phone it is the viewport less its margins.
-    const labelSize = labelMetrics();
+    rootFontSize = getComputedStyle(document.documentElement).fontSize || '16px';
     const sized = { ...block, nodes: block.nodes.map(item => ({ ...item, values: values[item.key] })) };
+    const mathPairs = [];
+    for (const item of sized.nodes) {
+      if (item.values?.length) {
+        if (hasMath(item.label)) mathPairs.push([item.label, SIZES.box]);
+        for (const v of item.values) if (hasMath(v)) mathPairs.push([v, SIZES.label]);
+      } else if (hasMath(item.label)) {
+        mathPairs.push([item.label, item.shape === 'box' ? SIZES.box : SIZES.circle]);
+      }
+    }
+    for (const edge of sized.edges) if (edge.label && hasMath(edge.label)) mathPairs.push([edge.label, SIZES.label]);
+    premeasureMath(mathPairs, rootFontSize);
+    const labelSize = labelMetrics(rootFontSize);
     const laid = layoutGraph(sized, Math.min(620, (globalThis.innerWidth || 1280) - 72), labelSize);
     const smallest = Math.min(
       ...sized.nodes.map(item => item.values?.length || item.shape === 'box' ? SIZES.box : SIZES.circle),
@@ -375,9 +422,13 @@ export function drawGraph(block, label = '', values = {}) {
       box.style.marginLeft = `${left - column.left}px`;
       box.style.marginRight = `${column.width - width - (left - column.left)}px`;
     };
+    let fitFrame = 0;
     const refit = () => {
-      if (!graph.isConnected) { removeEventListener('resize', refit); changes.disconnect(); geometry.disconnect(); return; }
-      requestAnimationFrame(fit);
+      if (!graph.isConnected) {
+        cancelAnimationFrame(fitFrame); fitFrame = 0;
+        removeEventListener('resize', refit); changes.disconnect(); geometry.disconnect(); return;
+      }
+      fitFrame ||= requestAnimationFrame(() => { fitFrame = 0; if (graph.isConnected) fit(); });
     };
     const changes = new MutationObserver(refit);
     const geometry = new ResizeObserver(refit);
@@ -452,12 +503,15 @@ function paintGraph(graph, groups, laid, labelSize, smallest) {
 
 // The value a step writes under a node, in the line the layout reserved for it.
 export function setNodeValue(group, value) {
+  const next = value ?? '';
+  if (group.dataset.currentValue === next) return;
+  group.dataset.currentValue = next;
   group.querySelector('.node-value')?.remove();
-  if (!value || group.dataset.valueY === undefined) return;
+  if (!next || group.dataset.valueY === undefined) return;
   const x = Number(group.dataset.valueX), y = Number(group.dataset.valueY);
   // The value line spans the box, which was sized for the widest value with room to spare.
-  const room = (text, size) => ({ width: Number(group.dataset.valueW), height: labelMetrics()(text, size).height + 8 });
-  if (hasMath(value)) { group.append(mathLabel(value, x, y, SIZES.label, room, { class: 'node-value' })); return; }
+  const room = (text, size) => ({ width: Number(group.dataset.valueW), height: sharedLabelSize(text, size).height + 8 });
+  if (hasMath(next)) { group.append(mathLabel(next, x, y, SIZES.label, room, { class: 'node-value' })); return; }
   const text = svgNode('text', { x, y, class: 'node-value', 'dominant-baseline': 'central' });
-  text.textContent = value; group.append(text);
+  text.textContent = next; group.append(text);
 }

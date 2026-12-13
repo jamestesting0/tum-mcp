@@ -20,10 +20,11 @@ const plain = text => String(text)
   .replace(/\{\{|\}\}|`/g, '').replace(/\s+/g, ' ').trim();
 // Folds case and accents one character at a time, so match offsets stay valid in the original
 // text ("…" would otherwise expand to three characters).
-const fold = text => Array.from(text, char => {
+const NON_ASCII = /[^\x00-\x7f]/;
+const fold = text => (!NON_ASCII.test(text) ? text.toLowerCase() : Array.from(text, char => {
   const folded = char.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return folded.length === char.length ? folded : char.toLowerCase();
-}).join('');
+}).join(''));
 function strings(value, out = []) {
   if (typeof value === 'string') { if (!/^\d+(-\d+)?$/.test(value)) out.push(plain(value)); }
   else if (Array.isArray(value)) value.forEach(item => strings(item, out));
@@ -72,24 +73,26 @@ function build() {
   return entries;
 }
 
+const escapeRegex = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const terms = query => fold(query).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-const startsWord = (text, term) => new RegExp(`(^|[^\\p{L}\\p{N}])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u').test(text);
 // Every word must occur; a word at the start of a title word counts most, then anywhere in the
 // title, then the start of a word in the text. The whole query as a phrase adds a bonus.
 export function search(query, limit = 30) {
   index ||= build();
   const words = terms(query), phrase = fold(query.trim());
   if (!words.length) return [];
+  const wordMatchers = words.map(word => [word, new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(word)}`, 'u')]);
+  const hasSpace = phrase.includes(' ');
   const scored = [];
   for (const item of index) {
     let score = 0;
-    for (const word of words) {
+    for (const [word, starts] of wordMatchers) {
       const inTitle = item.foldedTitle.includes(word), inText = item.foldedText.includes(word);
       if (!inTitle && !inText) { score = 0; break; }
-      score += inTitle ? (startsWord(item.foldedTitle, word) ? 10 : 6) : startsWord(item.foldedText, word) ? 3 : 1;
+      score += inTitle ? (starts.test(item.foldedTitle) ? 10 : 6) : starts.test(item.foldedText) ? 3 : 1;
     }
     if (!score) continue;
-    if (phrase.includes(' ') && (item.foldedTitle.includes(phrase) || item.foldedText.includes(phrase))) score += 5;
+    if (hasSpace && (item.foldedTitle.includes(phrase) || item.foldedText.includes(phrase))) score += 5;
     scored.push({ item, score });
   }
   scored.sort((a, b) => b.score - a.score);
@@ -105,29 +108,40 @@ export function search(query, limit = 30) {
 
 // A short window of text around the first match, cut at word boundaries, with every
 // query word marked.
-function marked(text, words) {
+function marked(text, words, pattern = null, folded = null) {
   const element = node('span');
-  const pattern = new RegExp(words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'giu');
-  const folded = fold(text);
+  const matcher = pattern || new RegExp(words.map(escapeRegex).join('|'), 'giu');
+  matcher.lastIndex = 0;
+  const source = folded ?? fold(text);
   let start = 0;
-  for (const match of folded.matchAll(pattern)) {
+  for (const match of source.matchAll(matcher)) {
     element.append(text.slice(start, match.index), node('mark', '', text.slice(match.index, match.index + match[0].length)));
     start = match.index + match[0].length;
   }
   element.append(text.slice(start));
   return element;
 }
-function snippet(text, words) {
-  if (!text) return '';
-  const folded = fold(text);
+function snippet(text, words, foldedText = null, sortedWords = null) {
+  if (!text) return null;
+  const folded = foldedText ?? fold(text);
+  const byLength = sortedWords || [...words].sort((a, b) => b.length - a.length);
   // Centre on the longest query word, the one that says most about the match.
-  const longest = [...words].sort((a, b) => b.length - a.length).find(word => folded.includes(word));
+  const longest = byLength.find(word => folded.includes(word));
   const first = longest ? folded.indexOf(longest) : Infinity;
-  if (!Number.isFinite(first)) return text.length > 140 ? `${text.slice(0, 140).replace(/\s+\S*$/, '')} …` : text;
+  const sameLength = folded.length === text.length;
+  if (!Number.isFinite(first)) {
+    if (text.length <= 140) return { text, folded };
+    const cut = text.slice(0, 140).replace(/\s+\S*$/, '');
+    return { text: `${cut} …`, folded: sameLength ? `${folded.slice(0, cut.length)} …` : null };
+  }
   let from = Math.max(0, first - 50), to = Math.min(text.length, first + 110);
   if (from > 0) from = text.indexOf(' ', from) + 1;
   if (to < text.length) to = text.lastIndexOf(' ', to);
-  return `${from > 0 ? '… ' : ''}${text.slice(from, to)}${to < text.length ? ' …' : ''}`;
+  const prefix = from > 0 ? '… ' : '', suffix = to < text.length ? ' …' : '';
+  return {
+    text: `${prefix}${text.slice(from, to)}${suffix}`,
+    folded: sameLength ? `${prefix}${folded.slice(from, to)}${suffix}` : null,
+  };
 }
 
 // After the page for a result renders: open any closed disclosure holding the words, scroll
@@ -179,12 +193,13 @@ function go(result) {
 
 // The dialog: a field and a list of results, keyboard first (arrows move, Enter opens,
 // Escape closes), opened from the sidebar or with "/".
-let dialog = null;
+let dialog = null, warmFrame = 0;
 export function openSearch(trigger = document.activeElement) {
   if (!dialog) dialog = searchDialog();
   dialog.returnFocus = trigger;
   if (!dialog.element.open) dialog.element.showModal();
   dialog.input.select();
+  if (!index && !warmFrame) warmFrame = requestAnimationFrame(() => { warmFrame = 0; index ||= build(); });
 }
 function searchDialog() {
   const element = node('dialog', 'search-dialog'); element.setAttribute('aria-label', 'Search the course');
@@ -204,12 +219,15 @@ function searchDialog() {
   function render() {
     const query = input.value;
     results = search(query);
+    const words = results[0]?.words;
+    const highlight = words?.length ? new RegExp(words.map(escapeRegex).join('|'), 'giu') : null;
+    const sortedWords = words ? [...words].sort((a, b) => b.length - a.length) : null;
     list.replaceChildren(...results.map((result, index) => {
       const item = node('li', 'search-result'); item.id = `search-result-${index}`; item.setAttribute('role', 'option');
       const where = append(node('span', 'small search-where'), result.where, ...(result.crumb ? [' · ', result.crumb] : []));
-      item.append(where, append(node('span', 'search-title'), marked(result.title, result.words)));
-      const text = snippet(result.text, result.words);
-      if (text) item.append(append(node('span', 'small search-snippet'), marked(text, result.words)));
+      item.append(where, append(node('span', 'search-title'), marked(result.title, result.words, highlight, result.foldedTitle || result.anchor)));
+      const excerpt = snippet(result.text, result.words, result.foldedText, sortedWords);
+      if (excerpt) item.append(append(node('span', 'small search-snippet'), marked(excerpt.text, result.words, highlight, excerpt.folded)));
       item.addEventListener('click', () => choose(index));
       item.addEventListener('pointermove', () => { if (active !== index) select(index); });
       return item;

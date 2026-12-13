@@ -118,3 +118,11 @@ def test_timeout_terminates_the_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     assert workers[0].returncode is not None
     _, alive = psutil.wait_procs(children, timeout=5)
     assert not alive
+
+
+def test_page_range_extraction_returns_only_slice_with_full_total_pages() -> None:
+    body = pdf_bytes([f"Slide number {i} content" for i in range(1, 6)])
+    result = run_extraction(body, "application/pdf", page_start=2, page_end=4)
+    assert [page.number for page in result.pages] == [2, 3, 4]
+    assert getattr(result, "total_pages", None) == 5
+    assert "Slide number 3 content" in result.pages[1].text

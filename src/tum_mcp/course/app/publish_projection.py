@@ -46,9 +46,14 @@ def project(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
         lecture["coverage"] = {
             name: lecture["coverage"][name] for name in ("status", "missing", "uncertain")
         }
+    raw_math = payload.pop("inlineMath", None)
+    existing_math: dict[str, str] | None = (
+        {key: value for key, value in raw_math.items() if isinstance(value, str)}
+        if isinstance(raw_math, dict)
+        else None
+    )
     for name in (
         "sources",
-        "inlineMath",
         "generation",
         "incompleteSources",
         "studyPreparation",
@@ -58,7 +63,7 @@ def project(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
     recording_keys = set(recordings)
     public = {name: _public(value, recording_keys) for name, value in payload.items()}
     public["sources"] = recordings
-    public["inlineMath"] = _inline_math(public)
+    public["inlineMath"] = _inline_math(public, known=existing_math)
     return public
 
 

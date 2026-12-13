@@ -56,6 +56,7 @@ def is_wsl() -> bool:
     )
 
 
+@lru_cache(maxsize=256)
 def wsl_path(path: str, *, windows: bool = False) -> str:
     executable = shutil.which("wslpath")
     if executable is None:

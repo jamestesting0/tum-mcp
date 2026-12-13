@@ -9,7 +9,7 @@ import re
 from collections import defaultdict
 from typing import Annotated, Literal
 
-from pydantic import Field, FiniteFloat, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
 from tum_mcp.course.content.exercises import (
     GuidanceStep,
@@ -24,15 +24,17 @@ from tum_mcp.course.content.study import (
     VISUAL_RULE,
     Block,
     CodeRef,
+    DerivationBlock,
+    FormulaStage,
     Label,
     SourceVersion,
     Symbol,
     Text,
+    WalkthroughBlock,
     check_code_refs,
     check_meanings,
     check_target_file,
     check_variants,
-    declared_meanings,
     has_visual,
     project_files,
     tree_nodes,
@@ -319,6 +321,9 @@ class Concept(Frozen):
         return self
 
 
+_ENTRY_MATH_SKIP = frozenset({"sources", "key", "symbols"})
+
+
 def entry_math(concept: "Concept") -> list[str]:
     """Every LaTeX expression an entry shows: its line and its details' text, cells and formulas."""
     found: list[str] = []
@@ -326,17 +331,27 @@ def entry_math(concept: "Concept") -> list[str]:
     def visit(value: object) -> None:
         if isinstance(value, str):
             found.extend(inline_math(value))
+        elif isinstance(value, BaseModel):
+            for key in type(value).model_fields:
+                if key == "latex":
+                    item = getattr(value, key)
+                    if isinstance(item, str):
+                        found.append(item)
+                elif key not in _ENTRY_MATH_SKIP:
+                    visit(getattr(value, key))
         elif isinstance(value, dict):
             for key, item in value.items():
                 if key == "latex" and isinstance(item, str):
                     found.append(item)
-                elif key not in {"sources", "key", "symbols"}:
+                elif key not in _ENTRY_MATH_SKIP:
                     visit(item)
         elif isinstance(value, list | tuple):
             for item in value:
                 visit(item)
 
-    visit([concept.line, *(block.model_dump(mode="json") for block in concept.details)])
+    found.extend(inline_math(concept.line))
+    for block in concept.details:
+        visit(block)
     return found
 
 
@@ -580,7 +595,29 @@ class Pattern(Frozen):
 
     def _applied_formulas_explained(self) -> None:
         # A meaning given once in the pattern serves every formula that uses the variable.
-        meanings = [item["symbol"] for item in declared_meanings(self.model_dump(mode="json"))]
+        meanings: list[str] = []
+        for step in self.workflow:
+            for apply in (step.apply, *(case.apply for case in step.cases)):
+                if apply and apply.symbols:
+                    meanings.extend(item.symbol for item in apply.symbols)
+        blocks = (
+            *(block for example in self.examples for block in example.blocks_cited()),
+            *(
+                block
+                for item in self.drill
+                for block in (
+                    *item.blocks,
+                    *item.solution,
+                    *answer_blocks(item.check),
+                    *(b for s in item.guide for b in (*s.answer, *answer_blocks(s.check))),
+                )
+            ),
+        )
+        for block in blocks:
+            if isinstance(block, DerivationBlock):
+                meanings.extend(item.symbol for item in block.symbols)
+            elif isinstance(block, WalkthroughBlock) and isinstance(block.stage, FormulaStage):
+                meanings.extend(item.symbol for item in block.stage.symbols)
         for number, step in enumerate(self.workflow, 1):
             for apply in (step.apply, *(case.apply for case in step.cases)):
                 if (
@@ -774,8 +811,11 @@ def block_text(blocks: tuple[Block, ...]) -> str:
     return " ".join(parts)
 
 
+_WORD = re.compile(r"[^\W_]+")
+
+
 def shingles(text: str, size: int = 5) -> frozenset[str]:
-    words = re.findall(r"[^\W_]+", text.casefold())
+    words = _WORD.findall(text.casefold())
     if len(words) < size:
         return frozenset({" ".join(words)} if words else ())
     return frozenset(
@@ -1057,7 +1097,10 @@ class ExamContent(Frozen):
                         "all its concepts."
                     )
                 own = shingles(block_text(question.statement))
+                own_len = len(own)
                 for key, text in past_texts.items():
+                    if not own_len or not text or own_len / len(text) < NEAR_VERBATIM:
+                        continue
                     if similarity(own, text) >= NEAR_VERBATIM:
                         raise ValueError(
                             f"Practice question {question.key} nearly copies past question {key}; "
