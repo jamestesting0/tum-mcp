@@ -42,6 +42,7 @@ class FakeRuntime:
         self.layout: list[dict] = []
         self.renders = 0
         self.frame_requests: list[dict] = []
+        self.frame_batch_requests: list[dict] = []
         self.assembly_requests: list[dict] = []
         self.seconds = 1.6
 
@@ -109,6 +110,14 @@ class FakeRuntime:
             self.frame_requests.append(request)
             Path(request["output"]).write_bytes(b"\x89PNG\r\n\x1a\n")
             return {"ok": True, "sheet": request["output"]}
+        if action == "frames_batch":
+            self.frame_batch_requests.append(request)
+            sheets = []
+            for spec in request["sheets"]:
+                self.frame_requests.append({"action": "frames", "file": request["file"], **spec})
+                Path(spec["output"]).write_bytes(b"\x89PNG\r\n\x1a\n")
+                sheets.append({"sheet": spec["output"], "count": len(spec["times"])})
+            return {"ok": True, "sheets": sheets}
         raise AssertionError(action)
 
 
@@ -799,11 +808,27 @@ def test_contact_sheets_paginate_unique_real_frames(
     )
     bound = ChapterBound(key="c01", title="Trace", start=0, end=round(5 * duration * 30) / 30)
     sheets = project._sheets(tmp_path, board, timings, [bound], tmp_path / "python", 30)
+    assert len(runtime.frame_batch_requests) == 1
     samples = [t for request in runtime.frame_requests for t in request["times"]]
     assert samples == sorted(set(samples))
     assert all(0 <= t < bound.end and t * 30 == pytest.approx(round(t * 30)) for t in samples)
     assert all(len(r["times"]) <= 12 for r in runtime.frame_requests)
     assert len(sheets) == (2 if duration == 1 else 1)
+
+
+def test_pause_packet_batches_all_beats_into_one_worker_call(
+    course: Path, runtime: FakeRuntime, tmp_path: Path
+) -> None:
+    prepare(course, tmp_path)
+    narrate(course)
+    draft = project.render(course, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert draft["ok"]
+    runtime.frame_batch_requests.clear()
+    runtime.frame_requests.clear()
+    packet = project.pause_packet(course, STEM, draft["run"])
+    assert packet["sheets"] == 3
+    assert len(runtime.frame_batch_requests) == 1
+    assert len(runtime.frame_requests) == 3
 
 
 def prepare_walkthrough(root: Path, tmp_path: Path, parts: int = 1, *, timed: bool = True) -> str:

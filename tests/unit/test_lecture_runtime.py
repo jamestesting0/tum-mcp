@@ -468,3 +468,309 @@ def test_driver_probe_runs_and_reports_a_count_without_a_cuda_toolkit():
 
     output = isolated_run((sys.executable, "-I", "-c", runtime_spec._DRIVER_PROBE), timeout=30)
     assert output.strip().isdigit()
+
+
+def test_uv_cache_env_forwarded_only_to_installer_never_to_workers(tmp_path, monkeypatch):
+    gpu_linux_host(monkeypatch, tmp_path, gpus=0)
+    monkeypatch.setenv("TUM_MCP_LECTURE_ENGINE", "cpu")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(tmp_path / "uv-python"))
+    # Workers must never see UV_CACHE_DIR or UV_PYTHON_INSTALL_DIR.
+    code = (
+        "import os,json;"
+        "print(json.dumps([os.getenv('UV_CACHE_DIR'),os.getenv('UV_PYTHON_INSTALL_DIR')]))"
+    )
+    assert json.loads(isolated_run((sys.executable, "-I", "-c", code))) == [None, None]
+    # Installer uv calls receive UV_CACHE_DIR and UV_PYTHON_INSTALL_DIR explicitly via extra=.
+    recorded: list[tuple[tuple[str, ...], dict | None]] = []
+    fake = FakeInstaller()
+
+    def spy(argv, payload=b"", timeout=1200, extra=None):
+        recorded.append((argv, extra))
+        return fake(argv, payload=payload, timeout=timeout, extra=extra)
+
+    monkeypatch.setattr(runtime, "installer_uv", lambda: "uv")
+    monkeypatch.setattr(runtime, "isolated_run", spy)
+    assert runtime.install().installed
+    uv_calls = [(argv, extra) for argv, extra in recorded if argv[0] == "uv"]
+    assert len(uv_calls) == 2
+    for _, extra in uv_calls:
+        assert extra == {
+            "UV_CACHE_DIR": str(tmp_path / "uv-cache"),
+            "UV_PYTHON_INSTALL_DIR": str(tmp_path / "uv-python"),
+        }
+    # Health worker call does not receive UV env vars.
+    assert fake.health == [("cpu", {})]
+
+
+def test_expected_versions_cache_returns_fresh_copy_and_install_checks_status_once(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TUM_MCP_LECTURE_ENGINE", "cpu")
+    first = runtime.expected_versions()
+    first["mutated"] = "0.0.0"
+    assert "mutated" not in runtime.expected_versions()
+
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(runtime, "supported", lambda: True)
+    monkeypatch.setattr(runtime, "installer_uv", lambda: "uv")
+    calls = 0
+    ready = runtime.RuntimeStatus(
+        supported=True, installed=True, ffmpeg=True, profile="fixture", reason="ready"
+    )
+
+    def counting_status():
+        nonlocal calls
+        calls += 1
+        return ready
+
+    monkeypatch.setattr(runtime, "status", counting_status)
+    assert runtime.install() == ready
+    assert calls == 1
+
+
+def _write_pcm_wav(path: Path) -> None:
+    import wave
+
+    with wave.open(str(path), "wb") as stream:
+        stream.setnchannels(1)
+        stream.setsampwidth(2)
+        stream.setframerate(16000)
+        stream.writeframes(b"\x00\x00" * 1600)
+
+
+def _write_pinned_dir(directory: Path, weights_name: str, supporting: tuple[str, ...]) -> dict:
+    import hashlib
+
+    directory.mkdir(parents=True, exist_ok=True)
+    hashes: dict[str, str] = {}
+    for name in ("config.json", weights_name, *supporting):
+        data = f"{directory.name}:{name}".encode()
+        (directory / name).write_bytes(data)
+        hashes[name] = hashlib.sha256(data).hexdigest()
+    return {
+        "model": str(directory),
+        "config_sha256": hashes["config.json"],
+        "weights_sha256": hashes[weights_name],
+        "supporting_sha256": json.dumps({name: hashes[name] for name in supporting}),
+    }
+
+
+class _FakePcmColumn:
+    def astype(self, _: object) -> "_FakePcmColumn":
+        return self
+
+    def __truediv__(self, _: object) -> list[float]:
+        return [0.0]
+
+
+class _FakePcm:
+    shape = (1600, 1)
+
+    def __getitem__(self, _: object) -> _FakePcmColumn:
+        return _FakePcmColumn()
+
+
+def test_worker_session_model_cache_ctranslate2_eviction_and_tamper(tmp_path, monkeypatch):
+    from tum_mcp.bundled.lecture_runtime import worker
+
+    audio = tmp_path / "audio.wav"
+    _write_pcm_wav(audio)
+    model_a = _write_pinned_dir(
+        tmp_path / "model-a", "model.bin", ("tokenizer.json", "vocabulary.txt")
+    )
+    model_b = _write_pinned_dir(
+        tmp_path / "model-b", "model.bin", ("tokenizer.json", "vocabulary.txt")
+    )
+
+    loads: list[str] = []
+    hashes: list[Path] = []
+    real_sha = worker.sha256
+
+    def counting_sha(path: Path) -> str:
+        hashes.append(path)
+        return real_sha(path)
+
+    class FakeWhisperModel:
+        def __init__(self, path: str, **_: object) -> None:
+            loads.append(path)
+            self.path = path
+
+        def transcribe(self, audio_data, **_: object):
+            return iter(()), types.SimpleNamespace(language="en")
+
+    monkeypatch.setattr(worker, "sha256", counting_sha)
+    monkeypatch.setattr(worker, "samples", lambda _path: _FakePcm())
+    monkeypatch.setitem(sys.modules, "numpy", types.SimpleNamespace(float32="float32"))
+    monkeypatch.setitem(
+        sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeWhisperModel)
+    )
+
+    cache = worker._ModelCache()
+    base_req = {"action": "transcribe", "backend": "cpu", "audio": str(audio), "channel": 0}
+    worker.recognize({**base_req, **model_a}, cache=cache)
+    assert len(loads) == 1 and len(hashes) == 4
+    # Cache hit skips disk re-hash and WhisperModel reload.
+    worker.recognize({**base_req, **model_a}, cache=cache)
+    assert len(loads) == 1 and len(hashes) == 4
+    # Tampered hash misses cache, re-hashes disk, and fails before inference.
+    with pytest.raises(ValueError, match="Pinned model content changed"):
+        worker.recognize({**base_req, **model_a, "config_sha256": "0" * 64}, cache=cache)
+    assert len(loads) == 1 and len(hashes) > 4
+    # Switching to a second model evicts the first before loading the new one.
+    prev_model = cache.model
+    worker.recognize({**base_req, **model_b}, cache=cache)
+    assert len(loads) == 2 and cache.model is not prev_model
+    assert cache.key is not None and cache.key[1] == model_b["model"]
+
+
+def test_worker_session_mlx_model_holder_guard_and_clear_cache(tmp_path, monkeypatch):
+    from tum_mcp.bundled.lecture_runtime import worker
+
+    audio = tmp_path / "audio.wav"
+    _write_pcm_wav(audio)
+    model_a = _write_pinned_dir(tmp_path / "mlx-a", "weights.npz", ())
+    model_b = _write_pinned_dir(tmp_path / "mlx-b", "weights.npz", ())
+
+    hashes: list[Path] = []
+    clears: list[int] = []
+    real_sha = worker.sha256
+
+    def counting_sha(path: Path) -> str:
+        hashes.append(path)
+        return real_sha(path)
+
+    class FakeModelHolder:
+        model: object = None
+        model_path: str | None = None
+
+    def fake_transcribe(audio_data, *, path_or_hf_repo: str, **_: object) -> dict:
+        FakeModelHolder.model = object()
+        FakeModelHolder.model_path = path_or_hf_repo
+        return {"language": "en", "segments": []}
+
+    transcribe_mod = types.SimpleNamespace(ModelHolder=FakeModelHolder, transcribe=fake_transcribe)
+    mlx_mod = types.SimpleNamespace(transcribe=fake_transcribe)
+    mx_mod = types.SimpleNamespace(
+        metal=types.SimpleNamespace(clear_cache=lambda: clears.append(1))
+    )
+    monkeypatch.setattr(worker, "sha256", counting_sha)
+    monkeypatch.setattr(worker, "samples", lambda _path: _FakePcm())
+    monkeypatch.setitem(sys.modules, "numpy", types.SimpleNamespace(float32="float32"))
+    monkeypatch.setitem(sys.modules, "mlx_whisper", mlx_mod)
+    monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", transcribe_mod)
+    monkeypatch.setitem(sys.modules, "mlx.core", mx_mod)
+
+    cache = worker._ModelCache()
+    base_req = {"action": "transcribe", "backend": "mlx", "audio": str(audio), "channel": 0}
+    worker.recognize({**base_req, **model_a}, cache=cache)
+    assert len(hashes) == 2
+    # ModelHolder matches -> cache hit skips disk re-hash.
+    worker.recognize({**base_req, **model_a}, cache=cache)
+    assert len(hashes) == 2
+    # If ModelHolder points elsewhere, disk re-hash MUST run.
+    FakeModelHolder.model_path = "/other/path"
+    worker.recognize({**base_req, **model_a}, cache=cache)
+    assert len(hashes) == 4
+    # Tampered hash fails before inference.
+    with pytest.raises(ValueError, match="Pinned model content changed"):
+        worker.recognize({**base_req, **model_a, "weights_sha256": "0" * 64}, cache=cache)
+    # Switching models evicts MLX ModelHolder and calls mx.metal.clear_cache().
+    worker.recognize({**base_req, **model_b}, cache=cache)
+    assert len(clears) >= 1 and FakeModelHolder.model_path == model_b["model"]
+
+
+def test_worker_session_ndjson_roundtrip_crash_and_timeout_recovery(tmp_path, monkeypatch):
+    fake_worker = tmp_path / "fake_worker.py"
+    fake_worker.write_text(
+        """
+import json, os, sys, time
+from contextlib import redirect_stdout
+
+if "--session" in sys.argv[1:]:
+    for raw in sys.stdin.buffer:
+        req = json.loads(raw)
+        action = req["action"]
+        if action == "hang":
+            time.sleep(5)
+        if action == "crash":
+            os._exit(2)
+        if action == "oversize":
+            sys.stdout.buffer.write(b"{" + b"x" * (8 * 1024 * 1024 + 32) + b"}\\n")
+            sys.stdout.buffer.flush()
+            continue
+        with redirect_stdout(sys.stderr):
+            print("noisy library stdout")
+            if action == "fail":
+                out = b'{"ok":false}\\n'
+            else:
+                payload = {"ok": True, "result": {"pid": os.getpid(), "echo": req["v"]}}
+                out = (json.dumps(payload) + "\\n").encode()
+        sys.stdout.buffer.write(out)
+        sys.stdout.buffer.flush()
+""",
+        encoding="utf-8",
+    )
+    status_calls = 0
+    ready = runtime.RuntimeStatus(
+        supported=True, installed=True, ffmpeg=True, profile="fixture", reason="ready"
+    )
+
+    def counting_status():
+        nonlocal status_calls
+        status_calls += 1
+        return ready
+
+    monkeypatch.setattr(runtime, "status", counting_status)
+    monkeypatch.setattr(runtime, "python_path", lambda: Path(sys.executable))
+    monkeypatch.setattr(runtime, "worker_path", lambda: fake_worker)
+
+    with runtime.worker_session(timeout=1) as session:
+        first = json.loads(runtime.call_worker("ping", v=1))
+        second = json.loads(runtime.call_worker("ping", v=2))
+        assert first["pid"] == second["pid"] and second["echo"] == 2
+        assert status_calls == 1
+        # Worker error returns CampusError without killing the healthy session.
+        with pytest.raises(CampusError, match="runtime failed"):
+            runtime.call_worker("fail", v=3)
+        third = json.loads(runtime.call_worker("ping", v=4))
+        assert third["pid"] == first["pid"]
+        # External kill triggers transparent restart on the next call.
+        assert session._process is not None
+        old_pid = session._process.pid
+        session._process.kill()
+        session._process.wait()
+        restarted = json.loads(runtime.call_worker("ping", v=5))
+        assert restarted["pid"] != old_pid and restarted["echo"] == 5
+        # Timeout kills the hung worker and next call restarts cleanly.
+        with pytest.raises(CampusError, match="timed out"):
+            runtime.call_worker("hang", v=6)
+        recovered = json.loads(runtime.call_worker("ping", v=7))
+        assert recovered["pid"] != restarted["pid"] and recovered["echo"] == 7
+        # Oversized response (> 8 MiB) is rejected and worker is replaced.
+        with pytest.raises(CampusError, match="runtime failed"):
+            runtime.call_worker("oversize", v=8)
+        after_oversize = json.loads(runtime.call_worker("ping", v=9))
+        assert after_oversize["echo"] == 9
+    assert session._process is None
+
+
+def test_real_worker_session_ndjson_handles_errors_and_clean_eof() -> None:
+    import subprocess
+
+    from tum_mcp.lecture_processing.runtime_process import worker_path
+
+    with subprocess.Popen(  # noqa: S603
+        (sys.executable, "-I", str(worker_path()), "--session"),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as proc:
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.write(b'{"action":"unknown"}\n{"action":"unknown"}\n')
+        proc.stdin.flush()
+        proc.stdin.close()
+        lines = proc.stdout.read().splitlines()
+        proc.wait(timeout=10)
+        assert proc.returncode == 0
+        assert [json.loads(line) for line in lines] == [{"ok": False}, {"ok": False}]

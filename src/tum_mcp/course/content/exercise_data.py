@@ -1,13 +1,12 @@
 """Read prepared exercise content and verify its existing local source inventory."""
 
-import json
 import re
 from pathlib import Path
 
-from pydantic import JsonValue, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from tum_mcp.course.content.exercises import ExerciseContent, exercise_revision
-from tum_mcp.course.content.store import locate, read_json
+from tum_mcp.course.content.store import file_digest, locate, read_document
 from tum_mcp.course.content.study import (
     StudyContent,
     changed_lines,
@@ -15,18 +14,17 @@ from tum_mcp.course.content.study import (
     term_markers,
 )
 from tum_mcp.course.project.models import StudyState
-from tum_mcp.course.project.store import confined, digest
+from tum_mcp.course.project.store import confined
 from tum_mcp.errors import CampusError, Code
 
 
 def read_exercises(root: Path) -> ExerciseContent | None:
-    body = read_json(root, "exercises")
-    if body is None:
+    document = read_document(root, "exercises")
+    if document is None:
         return None
     try:
-        return ExerciseContent.model_validate_json(body)
+        return ExerciseContent.model_validate(document)
     except ValidationError as error:
-        document = json.loads(body)
         locations = [
             locate("exercises", document, item["loc"])
             + f" ({item['msg'].removeprefix('Value error, ')})"
@@ -37,10 +35,17 @@ def read_exercises(root: Path) -> ExerciseContent | None:
         ) from None
 
 
-def stale_exercises(root: Path, state: StudyState, content: ExerciseContent) -> tuple[str, ...]:
+def stale_exercises(
+    root: Path,
+    state: StudyState,
+    content: ExerciseContent,
+    *,
+    digests: dict[Path, str] | None = None,
+) -> tuple[str, ...]:
     if state.course.key != content.course_key:
         raise CampusError(Code.SCOPE_DENIED, "Exercises belong to a different course.")
     resources = {item.resource.key: item for item in state.resources}
+    seen = {} if digests is None else digests
     stale: list[str] = []
     for group in content.sets:
         for exercise in group.exercises:
@@ -51,7 +56,7 @@ def stale_exercises(root: Path, state: StudyState, content: ExerciseContent) -> 
                     break
                 relative = stored.path
                 path = confined(root, relative) if relative else None
-                if path is None or not path.is_file() or digest(path.read_bytes()) != source.sha256:
+                if path is None or not path.is_file() or file_digest(path, seen) != source.sha256:
                     stale.append(exercise.key)
                     break
     return tuple(stale)
@@ -78,7 +83,7 @@ def check_prerequisites(content: ExerciseContent, study: StudyContent | None) ->
 
 
 def check_terms(
-    value: JsonValue, study: StudyContent | None, workspace: str, listed: set[str]
+    value: JsonValue | BaseModel, study: StudyContent | None, workspace: str, listed: set[str]
 ) -> None:
     """Marked terms open a Study definition or a listed term's bubble, so each must exist."""
     if study is None:

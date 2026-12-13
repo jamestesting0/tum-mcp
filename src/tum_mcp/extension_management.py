@@ -2,27 +2,19 @@
 
 import json
 import sys
-from enum import StrEnum
 from typing import assert_never
 
 import typer
 
 from tum_mcp.commands.ui import State, fit, heading, select_many, status_rows, terminal_console
 from tum_mcp.errors import CampusError, Code
+from tum_mcp.extension_selection import ExtensionSelection, MediaExtension, set_extensions
 from tum_mcp.extensions import (
     lecture_installation,
     selection,
-    set_audio_notes,
-    set_video_notes,
     uninstall_lecture,
 )
-
-
-class ExtensionName(StrEnum):
-    LECTURE = "lecture"
-    AUDIO_NOTES = "audio-notes"
-    VIDEO_NOTES = "video-notes"
-
+from tum_mcp.services import ExtensionName as ExtensionName
 
 EXTENSIONS = tuple(ExtensionName)
 LABELS = {
@@ -39,6 +31,12 @@ def extension_rows() -> list[tuple[ExtensionName, str, State, str, str]]:
         "audio-notes": "Create spoken lessons from prepared Study content.",
         "video-notes": "Create narrated, animated explainers from prepared Study content.",
     }
+    selected_extensions: ExtensionSelection | None = None
+    selection_error: CampusError | None = None
+    try:
+        selected_extensions = selection()
+    except CampusError as error:
+        selection_error = error
     rows = []
     for name in EXTENSIONS:
         try:
@@ -47,9 +45,13 @@ def extension_rows() -> list[tuple[ExtensionName, str, State, str, str]]:
                     installation = lecture_installation(strict=True)
                     enabled = installation is not None and installation.enabled
                 case ExtensionName.AUDIO_NOTES:
-                    enabled = selection().audio_notes
+                    if selection_error is not None:
+                        raise selection_error
+                    enabled = bool(selected_extensions and selected_extensions.audio_notes)
                 case ExtensionName.VIDEO_NOTES:
-                    enabled = selection().video_notes
+                    if selection_error is not None:
+                        raise selection_error
+                    enabled = bool(selected_extensions and selected_extensions.video_notes)
                 case unreachable:
                     assert_never(unreachable)
             status = "" if enabled else f"Add with tum-mcp install {name}."
@@ -68,30 +70,67 @@ def interactive_terminal() -> bool:
     return sys.stdin.isatty()
 
 
+def _media_extension_names(names: tuple[ExtensionName, ...]) -> tuple[MediaExtension, ...]:
+    result: list[MediaExtension] = []
+    for name in names:
+        if name == ExtensionName.AUDIO_NOTES:
+            result.append("audio-notes")
+        elif name == ExtensionName.VIDEO_NOTES:
+            result.append("video-notes")
+    return tuple(result)
+
+
 def remove_extensions(
     names: tuple[ExtensionName, ...], *, json_output: bool = False, show_heading: bool = True
 ) -> None:
     console = terminal_console()
     if not json_output and show_heading:
         heading(console, "Uninstall")
+    ordered = tuple(dict.fromkeys(names))
+    media_names = _media_extension_names(ordered)
+    active_media: tuple[MediaExtension, ...] = ()
+    if media_names:
+        current = selection()
+        active_media = tuple(
+            name
+            for name in media_names
+            if (current.audio_notes if name == "audio-notes" else current.video_notes)
+        )
+    has_lecture = ExtensionName.LECTURE in ordered
+    by_name: dict[ExtensionName, tuple[object, bool]] = {}
+    media_states: dict[MediaExtension, str] = dict.fromkeys(media_names, "disabled")
+    if has_lecture:
+        refreshed_media = False
+
+        def disable_media() -> None:
+            nonlocal refreshed_media
+            set_extensions(dict.fromkeys(active_media, False), sync_clients=False)
+            refreshed_media = True
+
+        lecture_report = uninstall_lecture(before_refresh=disable_media if active_media else None)
+        lecture_review = bool(lecture_report["clients"]["needs_review"])
+        by_name[ExtensionName.LECTURE] = (lecture_report, lecture_review)
+        if active_media:
+            if refreshed_media:
+                state = "disabled_needs_review" if lecture_review else "disabled"
+                for media_name in active_media:
+                    media_states[media_name] = state
+            else:
+                media_states.update(set_extensions(dict.fromkeys(active_media, False)))
+    elif active_media:
+        media_states.update(set_extensions(dict.fromkeys(active_media, False)))
+    for media_name in media_names:
+        ext_name = ExtensionName(media_name)
+        state = media_states[media_name]
+        by_name[ext_name] = (
+            {"extension": ext_name, "state": state},
+            state == "disabled_needs_review",
+        )
     reports = []
     rows: list[tuple[str, State, str]] = []
     needs_review = False
-    for name in dict.fromkeys(names):
-        match name:
-            case ExtensionName.LECTURE:
-                report = uninstall_lecture()
-                review = bool(report["clients"]["needs_review"])
-            case ExtensionName.AUDIO_NOTES:
-                state = set_audio_notes(False) if selection().audio_notes else "disabled"
-                report = {"extension": name, "state": state}
-                review = state == "disabled_needs_review"
-            case ExtensionName.VIDEO_NOTES:
-                state = set_video_notes(False) if selection().video_notes else "disabled"
-                report = {"extension": name, "state": state}
-                review = state == "disabled_needs_review"
-            case unreachable:
-                assert_never(unreachable)
+    for name in ordered:
+        report, review = by_name[name]
         needs_review |= review
         reports.append(report)
         rows.append(

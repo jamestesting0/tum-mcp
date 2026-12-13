@@ -86,6 +86,14 @@ def test_comment_endpoint_is_same_origin_bounded_and_confined(project: Path) -> 
                 assert json.loads((project / ".tum-mcp/comments.json").read_bytes())["comments"][0][
                     "id"
                 ] == str(first.id)
+                # Corrupting the file on disk invalidates the 304 fast-path.
+                valid_etag = changed.headers["etag"]
+                assert (
+                    client.get(endpoint, headers={"If-None-Match": valid_etag}).status_code == 304
+                )
+                (project / ".tum-mcp/comments.json").write_bytes(b"{not valid json")
+                corrupt = client.get(endpoint, headers={"If-None-Match": valid_etag})
+                assert corrupt.status_code == 409
         finally:
             server.shutdown()
             worker.join(timeout=2)

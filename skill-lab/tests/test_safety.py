@@ -58,8 +58,16 @@ def test_credential_scan(tmp_path):
     assert not safety.credential_hits("the task-to-position-to-department structure")
     (tmp_path / "notes.txt").write_text("cookie _shibsession_x=0123456789abcdef")
     (tmp_path / "slides.pdf").write_bytes(b"Bearer " + b"b" * 40)
+    for ext in (".mp4", ".m4a", ".wav", ".woff2", ".ttf", ".pyc"):
+        (tmp_path / f"asset{ext}").write_bytes(b"Bearer " + b"c" * 40)
     hits = safety.scan_tree(tmp_path)
     assert len(hits) == 1 and hits[0].startswith("notes.txt")
+
+
+def test_scrub_echoes_escapes_regex_metacharacters_and_prefers_longest_secret():
+    events = [{"text": "Matched C++ (Master [v2]) and Master."}]
+    scrubbed = safety.scrub_echoes(events, {"Master", "C++ (Master [v2])"})
+    assert scrubbed == [{"text": "Matched [redacted] and [redacted]."}]
 
 
 def test_claude_redaction_hides_personal_tool_results_only():

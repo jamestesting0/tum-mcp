@@ -11,6 +11,7 @@ import os
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 from collections import defaultdict
@@ -241,9 +242,9 @@ def statement_queries(inputs) -> list[dict]:
             gold = {need.unit for need in item.prerequisites}
             rows.append((f"exercises/set/{group.key}/exercise/{item.key}", item.statement, gold))
     return [
-        {"item": ref, "query": statement_text(blocks), "gold_units": sorted(gold)}
+        {"item": ref, "query": query, "gold_units": sorted(gold)}
         for ref, blocks, gold in rows
-        if gold and blocks and statement_text(blocks)
+        if gold and blocks and (query := statement_text(blocks))
     ]
 
 
@@ -490,14 +491,30 @@ def run(name: str, label: str) -> dict:
         group: [case | {"selector": case["selector"].key} for case in cases[group]]
         for group in GROUPS
     }
-    (output / "cases.json").write_text(json.dumps(serial | {"cited": cases["cited"]}))
+    cases_payload = serial | {"cited": cases["cited"]}
+    (output / "cases.json").write_text(json.dumps(cases_payload))
     (output / "packets.json").write_text(json.dumps(packets))
     (output / "mutations.json").write_text(json.dumps(mutations))
     (output / "timing.json").write_text(json.dumps({"seconds": samples}))
     (output / "identity.json").write_text(json.dumps(identity(name), indent=1))
-    result = metrics(output)
+    result = metrics(
+        output, cases=cases_payload, packets=packets, mutations=mutations, samples=samples
+    )
     (output / "metrics.json").write_text(json.dumps(result, indent=1))
     return result
+
+
+def _clone_tree(source: Path, destination: Path) -> None:
+    if sys.platform == "darwin":
+        result = subprocess.run(
+            ["cp", "-cR", str(source), str(destination)],
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            return
+        shutil.rmtree(destination, ignore_errors=True)
+    shutil.copytree(source, destination)
 
 
 def run_mutations(course: Path, cases: dict) -> list[dict]:
@@ -512,7 +529,7 @@ def run_mutations(course: Path, cases: dict) -> list[dict]:
         for change in ("bytes", "withdrawn", "missing"):
             with tempfile.TemporaryDirectory(prefix="memory-bench-mutation-") as folder:
                 scratch = Path(folder) / "course"
-                shutil.copytree(course, scratch)
+                _clone_tree(course, scratch)
                 mutate(scratch, source, change)
                 for ref in sorted(cited[source])[:3]:
                     packet = call(
@@ -531,11 +548,22 @@ def run_mutations(course: Path, cases: dict) -> list[dict]:
     return rows
 
 
-def metrics(output: Path) -> dict:
-    cases = json.loads((output / "cases.json").read_text())
-    packets = json.loads((output / "packets.json").read_text())
-    mutations = json.loads((output / "mutations.json").read_text())
-    samples = json.loads((output / "timing.json").read_text())["seconds"]
+def metrics(
+    output: Path,
+    *,
+    cases: dict | None = None,
+    packets: dict | None = None,
+    mutations: list[dict] | None = None,
+    samples: list[float] | None = None,
+) -> dict:
+    if cases is None:
+        cases = json.loads((output / "cases.json").read_text())
+    if packets is None:
+        packets = json.loads((output / "packets.json").read_text())
+    if mutations is None:
+        mutations = json.loads((output / "mutations.json").read_text())
+    if samples is None:
+        samples = json.loads((output / "timing.json").read_text())["seconds"]
 
     def items(key: str) -> list[str]:
         return [item["id"] for item in packets[key].get("items", [])]

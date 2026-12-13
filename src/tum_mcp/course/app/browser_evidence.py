@@ -1,9 +1,11 @@
 """Private browser receipts bound to the exact app, browser and executed states."""
 
+import hashlib
 import io
 import json
 import platform
 from collections.abc import Iterable
+from functools import cache
 from importlib.metadata import version
 from importlib.resources import files
 from pathlib import Path
@@ -18,6 +20,7 @@ from tum_mcp.course.project.models import Digest
 from tum_mcp.course.project.store import Write, apply, confined, digest, private_path, read_bytes
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.browsers import BrowserChoice, discover_browsers
+from tum_mcp.profile_paths import local_path
 from tum_mcp.settings import Frozen
 
 
@@ -54,18 +57,27 @@ class BrowserReceipt(Frozen):
         """Earlier passes this build has not rechecked yet."""
         return {key: value for key, value in self.earlier.items() if key not in self.states}
 
-    def carried(self, root: Path) -> dict[str, Earlier]:
+    def carried(
+        self, root: Path, *, png_digests: dict[Path, str | None] | None = None
+    ) -> dict[str, Earlier]:
         """This build's passing checks, offered to the next build of the same renderer."""
+        memo = {} if png_digests is None else png_digests
         passed = {
             key: self.checked(key)
             for key in self.states
-            if key in self.revisions and self.evidence(root, key)
+            if key in self.revisions and self.evidence(root, key, png_digests=memo)
         }
         return self.pending() | passed
 
-    def evidence(self, root: Path, key: str) -> bool:
+    def evidence(
+        self, root: Path, key: str, *, png_digests: dict[Path, str | None] | None = None
+    ) -> bool:
         return self.states.get(key) is True and captured(
-            root, key, self.captures.get(key, ()), self.capture_digests.get(key, ())
+            root,
+            key,
+            self.captures.get(key, ()),
+            self.capture_digests.get(key, ()),
+            png_digests=png_digests,
         )
 
     def checked(self, key: str) -> Earlier:
@@ -80,31 +92,60 @@ def pictured(key: str) -> bool:
     return key.startswith(("visual/phone/", "visual/desktop/"))
 
 
-def _capture_bytes(root: Path, path: str) -> bytes | None:
+def _capture_digest(
+    root: Path, path: str, png_digests: dict[Path, str | None] | None = None
+) -> str | None:
     if not path.startswith(".tum-mcp/visuals/"):
         return None
     try:
-        return read_bytes(confined(root, path))
+        target = confined(root, path)
     except (CampusError, OSError):
         return None
+    if png_digests is not None and target in png_digests:
+        return png_digests[target]
+    try:
+        data = read_bytes(target)
+    except (CampusError, OSError):
+        data = None
+    value = digest(data) if data else None
+    if png_digests is not None:
+        png_digests[target] = value
+    return value
 
 
-def captured(root: Path, key: str, captures: tuple[str, ...], digests: tuple[Digest, ...]) -> bool:
+def captured(
+    root: Path,
+    key: str,
+    captures: tuple[str, ...],
+    digests: tuple[Digest, ...],
+    *,
+    png_digests: dict[Path, str | None] | None = None,
+) -> bool:
     """A photographed check counts only with its exact original sheets."""
     return not pictured(key) or (
         bool(captures)
         and len(captures) == len(digests)
         and all(
-            (data := _capture_bytes(root, path)) and digest(data) == expected
+            _capture_digest(root, path, png_digests) == expected
             for path, expected in zip(captures, digests, strict=True)
         )
     )
 
 
-def _capture_digests(root: Path, paths: tuple[str, ...]) -> tuple[Digest, ...]:
+def _capture_digests(
+    root: Path,
+    paths: tuple[str, ...],
+    png_digests: dict[Path, str | None] | None = None,
+) -> tuple[Digest, ...]:
     hashes: list[Digest] = []
     for path in paths:
-        data = _capture_bytes(root, path)
+        if not path.startswith(".tum-mcp/visuals/"):
+            break
+        try:
+            target = confined(root, path)
+            data = read_bytes(target)
+        except (CampusError, OSError):
+            break
         if not data:
             break
         try:
@@ -114,16 +155,38 @@ def _capture_digests(root: Path, paths: tuple[str, ...]) -> tuple[Digest, ...]:
                 _ = image.load()
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
             break
-        hashes.append(digest(data))
+        file_digest = digest(data)
+        if png_digests is not None:
+            png_digests[target] = file_digest
+        hashes.append(file_digest)
     return tuple(hashes) if len(hashes) == len(paths) else ()
 
 
+@cache
+def _bundled_template_digests() -> dict[str, str]:
+    from tum_mcp.course.app.build import TEMPLATE_FILES
+
+    bundled = files("tum_mcp.bundled").joinpath("course_app/site")
+    return {name: digest(bundled.joinpath(name).read_bytes()) for name in TEMPLATE_FILES}
+
+
+@cache
+def _checks_digest() -> str:
+    bundled = files("tum_mcp.bundled")
+    scripts = ("interaction_check.js", "visual_check.js", "visual_inject.js")
+    return digest(
+        Path(__file__).read_bytes()
+        + Path(__file__).with_name("visuals.py").read_bytes()
+        + b"".join(bundled.joinpath(name).read_bytes() for name in scripts)
+    )
+
+
 def build_files(root: Path) -> tuple[Digest, bool]:
-    hashes, managed = _built(root)
+    hashes, managed, _ = _built(root)
     return digest(json.dumps(hashes, sort_keys=True).encode()), managed
 
 
-def _built(root: Path) -> tuple[dict[str, str], bool]:
+def _built(root: Path) -> tuple[dict[str, str], bool, str]:
     from tum_mcp.course.app.build import TEMPLATE_FILES, installed_template_files
 
     data = read_bytes(confined(root, "app/data.mjs"))
@@ -135,16 +198,22 @@ def _built(root: Path) -> tuple[dict[str, str], bool]:
         raise CampusError(
             Code.INVALID_RESPONSE, "The built app data is invalid. Rebuild it."
         ) from None
-    bundled = files("tum_mcp.bundled").joinpath("course_app/site")
     hashes: dict[str, str] = {"data.mjs": digest(data)}
     templates = installed_template_files(root)
     managed = templates == TEMPLATE_FILES
+    bundled_digests = _bundled_template_digests() if managed else None
+    app_hash = hashlib.sha256()
     for name in templates:
         actual = read_bytes(confined(root, f"app/{name}"))
         if actual is None:
             raise CampusError(Code.ACTION_REQUIRED, f"The built app lacks {name}. Rebuild it.")
-        managed = managed and actual == bundled.joinpath(name).read_bytes()
-        hashes[name] = digest(actual)
+        file_digest = digest(actual)
+        if managed and bundled_digests is not None:
+            managed = file_digest == bundled_digests[name]
+        hashes[name] = file_digest
+        app_hash.update(name.encode())
+        app_hash.update(b"\0")
+        app_hash.update(actual)
     assets = set(figure_images(payload))
     thumbnails = confined(root, "app/lecture-assets")
     if thumbnails.is_dir():
@@ -154,7 +223,7 @@ def _built(root: Path) -> tuple[dict[str, str], bool]:
         if actual is None:
             raise CampusError(Code.ACTION_REQUIRED, f"The built app lacks {name}.")
         hashes[name] = digest(actual)
-    return hashes, managed
+    return hashes, managed, app_hash.hexdigest()[:16]
 
 
 def browser_choice() -> BrowserChoice:
@@ -165,20 +234,14 @@ def browser_choice() -> BrowserChoice:
 
 
 def browser_identity(root: Path, browser: BrowserChoice) -> BrowserBuild:
-    hashes, managed = _built(root)
+    hashes, managed, _ = _built(root)
     build = digest(json.dumps(hashes, sort_keys=True).encode())
     shell = digest(
         json.dumps({k: v for k, v in hashes.items() if k != "data.mjs"}, sort_keys=True).encode()
     )
-    executable = Path(browser.executable).resolve()
+    executable = local_path(browser, browser.executable).resolve()
     stat = executable.stat()
-    bundled = files("tum_mcp.bundled")
-    scripts = ("interaction_check.js", "visual_check.js", "visual_inject.js")
-    checks = digest(
-        Path(__file__).read_bytes()
-        + Path(__file__).with_name("visuals.py").read_bytes()
-        + b"".join(bundled.joinpath(name).read_bytes() for name in scripts)
-    )
+    checks = _checks_digest()
     host = [
         platform.system(),
         platform.machine(),
@@ -222,8 +285,9 @@ def current_sheets(root: Path) -> dict[str, dict[str, list[str]]]:
         return {}
 
     sheets: dict[str, dict[str, list[str]]] = {}
+    png_digests: dict[Path, str | None] = {}
     for key, paths in receipt.captures.items():
-        if pictured(key) and receipt.evidence(root, key):
+        if pictured(key) and receipt.evidence(root, key, png_digests=png_digests):
             _, width, item = key.split("/", 2)
             sheets.setdefault(item, {})[width] = list(paths)
     return sheets
@@ -238,21 +302,26 @@ def save_receipt(
     captures: dict[str, tuple[str, ...]] | None = None,
     retained: dict[str, Earlier] | None = None,
     revisions: dict[str, str] | None = None,
-) -> None:
+) -> str:
     path = private_path(root, "browser-check.json")
     with FileLock(str(private_path(root, "update.lock"))):
-        if build_files(root) != (identity.build, identity.managed):
+        built_hashes, managed, app_rev = _built(root)
+        build_digest = digest(json.dumps(built_hashes, sort_keys=True).encode())
+        if (build_digest, managed) != (identity.build, identity.managed):
             raise CampusError(Code.STALE_RESULT, "The built app changed during browser checks.")
+        png_digests: dict[Path, str | None] = {}
         previous = read_receipt(root)
         if previous and previous.identity == identity:
             current = previous
         elif previous and _rebuilt(previous.identity, identity):
-            current = BrowserReceipt(identity=identity, earlier=previous.carried(root))
+            current = BrowserReceipt(
+                identity=identity, earlier=previous.carried(root, png_digests=png_digests)
+            )
         else:
             current = BrowserReceipt(identity=identity)
         paths = captures or {}
         kept = retained or {}
-        hashes = {key: _capture_digests(root, value) for key, value in paths.items()}
+        hashes = {key: _capture_digests(root, value, png_digests) for key, value in paths.items()}
         hashes.update({key: entry.digests for key, entry in kept.items() if entry.digests})
         paths = paths | {key: entry.captures for key, entry in kept.items() if entry.captures}
         for key, passed in states.items():
@@ -261,7 +330,16 @@ def save_receipt(
                 and pictured(key)
                 and (
                     not hashes.get(key)
-                    or (key in kept and not captured(root, key, paths[key], hashes[key]))
+                    or (
+                        key in kept
+                        and not captured(
+                            root,
+                            key,
+                            paths.get(key, ()),
+                            hashes[key],
+                            png_digests=png_digests,
+                        )
+                    )
                 )
             ):
                 raise CampusError(Code.STALE_RESULT, f"{key}: missing or invalid contact sheets.")
@@ -295,17 +373,25 @@ def save_receipt(
                 ),
             ),
         )
+    return app_rev
 
 
 def result_key(kind: str, targets: Iterable[str], widths: Iterable[str]) -> str:
     return digest(json.dumps([kind, sorted(targets), list(widths)]).encode())
 
 
-def reusable(root: Path, identity: BrowserBuild, revisions: dict[str, str]) -> dict[str, Earlier]:
+def reusable(
+    root: Path,
+    identity: BrowserBuild,
+    revisions: dict[str, str],
+    *,
+    png_digests: dict[Path, str | None] | None = None,
+) -> dict[str, Earlier]:
     """Find passing checks for the same item revision, with stock-only cross-build reuse."""
     receipt = read_receipt(root)
     if receipt is None:
         return {}
+    memo = {} if png_digests is None else png_digests
     if receipt.identity == identity:
         pool = receipt.pending() | {
             key: receipt.checked(key)
@@ -313,7 +399,7 @@ def reusable(root: Path, identity: BrowserBuild, revisions: dict[str, str]) -> d
             if key in receipt.revisions and receipt.states.get(key) is True
         }
     elif _rebuilt(receipt.identity, identity):
-        pool = receipt.carried(root)
+        pool = receipt.carried(root, png_digests=memo)
     else:
         return {}
     return {
@@ -321,7 +407,7 @@ def reusable(root: Path, identity: BrowserBuild, revisions: dict[str, str]) -> d
         for key, revision in revisions.items()
         if key in pool
         and pool[key].revision == revision
-        and captured(root, key, pool[key].captures, pool[key].digests)
+        and captured(root, key, pool[key].captures, pool[key].digests, png_digests=memo)
     }
 
 
@@ -331,15 +417,21 @@ def _rebuilt(before: BrowserBuild, after: BrowserBuild) -> bool:
 
 
 def cached(
-    root: Path, identity: BrowserBuild, request: str, states: Iterable[str]
+    root: Path,
+    identity: BrowserBuild,
+    request: str,
+    states: Iterable[str],
+    *,
+    png_digests: dict[Path, str | None] | None = None,
 ) -> dict[str, JsonValue] | None:
     receipt = read_receipt(root)
     if receipt and receipt.identity == identity:
         result = receipt.results.get(request)
+        memo = {} if png_digests is None else png_digests
         if (
             result
             and result.get("passed") is True
-            and all(receipt.evidence(root, key) for key in states)
+            and all(receipt.evidence(root, key, png_digests=memo) for key in states)
         ):
             return result
     return None

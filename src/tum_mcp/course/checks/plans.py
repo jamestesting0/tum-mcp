@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
@@ -26,6 +27,7 @@ from tum_mcp.settings import Frozen
 
 if TYPE_CHECKING:
     from tum_mcp.course.checks.preparation import Readiness
+    from tum_mcp.course.content.study import StudyContent
 
 type CoverageReader = Callable[[str, tuple[str, ...] | None], tuple["Readiness", tuple[str, ...]]]
 
@@ -281,16 +283,32 @@ def gated(item: str) -> bool:
     return not item.startswith("exercises/")
 
 
-def need_problems(root: Path, plan: Plan, value: dict | None) -> list[str]:
-    """Needs that link to no written or planned Study passage, or that the exercise's
-    prerequisites leave out. Without Study, needs stay inline reminders."""
-    from tum_mcp.course.content.store import read_document
+@dataclass(frozen=True, slots=True)
+class NeedTargets:
+    written: dict[str, set[str]]
+    planned: dict[str, set[str]]
 
-    study = read_document(root, "study")
-    written = {
-        unit["key"]: {block["key"] for block in unit.get("blocks", []) if block.get("key")}
-        for unit in (study or {}).get("units", [])
-    }
+
+def need_targets(
+    root: Path,
+    *,
+    content: "StudyContent | None" = None,
+    has_content: bool = False,
+) -> NeedTargets:
+    """Written and planned Study block keys, computed once across exercise need checks."""
+    if has_content:
+        written = {
+            unit.key: {block.key for block in unit.blocks if block.key}
+            for unit in (content.units if content else ())
+        }
+    else:
+        from tum_mcp.course.content.store import read_document
+
+        study = read_document(root, "study")
+        written = {
+            unit["key"]: {block["key"] for block in unit.get("blocks", []) if block.get("key")}
+            for unit in (study or {}).get("units", [])
+        }
     planned: dict[str, set[str]] = {}
     for other in plans(root):
         if other.item.startswith("study/"):
@@ -299,8 +317,24 @@ def need_problems(root: Path, plan: Plan, value: dict | None) -> list[str]:
                 for concept in other.concepts
                 for key in (*concept.blocks, *((concept.example.block,) if concept.example else ()))
             }
-    if not (written or planned):
+    return NeedTargets(written=written, planned=planned)
+
+
+def need_problems(
+    root: Path,
+    plan: Plan,
+    value: dict | None,
+    *,
+    targets: NeedTargets | None = None,
+) -> list[str]:
+    """Needs that link to no written or planned Study passage, or that the exercise's
+    prerequisites leave out. Without Study, needs stay inline reminders."""
+    if not any(part.needs for part in plan.parts):
         return []
+    index = targets if targets is not None else need_targets(root)
+    if not (index.written or index.planned):
+        return []
+    written, planned = index.written, index.planned
     linked = {
         (entry.get("unit"), entry.get("block")) for entry in (value or {}).get("prerequisites", [])
     }
@@ -721,7 +755,8 @@ def record_gate(
         if original is None:
             raise CampusError(Code.ACTION_REQUIRED, f"No plan for {item}.")
         plan = _parse_plan(item, original)
-        if answer.fingerprint != plan.fingerprint():
+        plan_fp = plan.fingerprint()
+        if answer.fingerprint != plan_fp:
             raise CampusError(Code.ACTION_REQUIRED, f"Plan {item} changed since it was read.")
         coverage, batches = (
             _coverage(plan.preparation, plan.item, read_coverage, binding)
@@ -755,8 +790,8 @@ def record_gate(
             )
             + 1
         )
+        hashes = _concept_hashes(plan)
         if plan.gate:
-            hashes = _concept_hashes(plan)
             changed = {
                 name
                 for name in hashes.keys() | plan.gate.concepts.keys()
@@ -783,7 +818,7 @@ def record_gate(
             raise CampusError(Code.ACTION_REQUIRED, " ".join(problems[:5]))
         history = _updated_history(plan, answer, reasons, advice)
         gate = Approval(
-            fingerprint=plan.fingerprint(),
+            fingerprint=plan_fp,
             verdict=verdict,
             reasons=reasons,
             advice=advice,
@@ -791,7 +826,7 @@ def record_gate(
             coverage_fingerprint=coverage["scope"]["fingerprint"] if coverage else None,
             batches=batches,
             history=history,
-            concepts=_concept_hashes(plan),
+            concepts=hashes,
             checks=checks,
         )
         body = json.dumps(plan.model_copy(update={"gate": gate}).model_dump(mode="json"), indent=2)
@@ -966,33 +1001,25 @@ def plan_packet(
             coverage[plan.preparation] = _coverage(
                 plan.preparation, plan.item, read_coverage, bound
             )[0]
-    return {
-        **({"batch": selected[0]} if selected else {}),
-        **({"coverage": coverage} if coverage else {}),
-        **(
-            {"part_maps": part_maps}
-            if part_maps and any(plan.item.startswith("study/") for plan in waiting)
-            else {}
-        ),
-        "unused_examples": _unused_examples(root, waiting),
-        "plans": [
+    plan_rows: list[dict[str, JsonValue]] = []
+    answer_rows: list[dict[str, JsonValue]] = []
+    for plan in waiting:
+        fp = plan.fingerprint()
+        hashes = _concept_hashes(plan) if plan.gate else {}
+        dumped = plan.model_dump(mode="json", exclude={"gate"})
+        plan_rows.append(
             {
-                **plan.model_dump(mode="json", exclude={"gate"}),
+                **dumped,
                 "concepts": [
-                    concept.model_dump(mode="json")
+                    concept_dict
                     | (
-                        {
-                            "changed": (
-                                _concept_hashes(plan)[concept.name]
-                                != plan.gate.concepts.get(concept.name)
-                            )
-                        }
+                        {"changed": hashes[concept.name] != plan.gate.concepts.get(concept.name)}
                         if plan.gate
                         else {}
                     )
-                    for concept in plan.concepts
+                    for concept, concept_dict in zip(plan.concepts, dumped["concepts"], strict=True)
                 ],
-                "fingerprint": plan.fingerprint(),
+                "fingerprint": fp,
                 **(
                     {"coverage_fingerprint": coverage[plan.preparation]["scope"]["fingerprint"]}
                     if plan.preparation
@@ -1010,27 +1037,36 @@ def plan_packet(
                     else {}
                 ),
             }
-            for plan in waiting
-        ],
+        )
+        answer_rows.append(
+            {
+                "item": plan.item,
+                "fingerprint": fp,
+                **(
+                    {"coverage_fingerprint": coverage[plan.preparation]["scope"]["fingerprint"]}
+                    if plan.preparation
+                    else {}
+                ),
+                "verdict": "pass|fail",
+                "reasons": [],
+                "advice": [],
+                "resolved": [],
+                "evidence": {},
+            }
+        )
+    return {
+        **({"batch": selected[0]} if selected else {}),
+        **({"coverage": coverage} if coverage else {}),
+        **(
+            {"part_maps": part_maps}
+            if part_maps and any(plan.item.startswith("study/") for plan in waiting)
+            else {}
+        ),
+        "unused_examples": _unused_examples(root, waiting),
+        "plans": plan_rows,
         "answer": {
             **({"batch": selected[0]} if selected else {}),
-            "items": [
-                {
-                    "item": plan.item,
-                    "fingerprint": plan.fingerprint(),
-                    **(
-                        {"coverage_fingerprint": coverage[plan.preparation]["scope"]["fingerprint"]}
-                        if plan.preparation
-                        else {}
-                    ),
-                    "verdict": "pass|fail",
-                    "reasons": [],
-                    "advice": [],
-                    "resolved": [],
-                    "evidence": {},
-                }
-                for plan in waiting
-            ],
+            "items": answer_rows,
         },
         "ask": (
             "1. On the first check, list every blocking problem you can find in one pass. "

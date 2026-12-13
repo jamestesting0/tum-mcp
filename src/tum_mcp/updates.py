@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from tum_mcp.clients import CLIENTS, client_config_path, install_clients, read_client_config
 from tum_mcp.clients.hosts import ClientHost, client_home
-from tum_mcp.clients.installs import ClientName, Installation, load_receipt, receipt_path
+from tum_mcp.clients.installs import ClientName, Installation, receipt_path
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.browsers import BrowserSetupError, is_wsl
 from tum_mcp.settings import config_path
@@ -58,10 +58,15 @@ def installation_targets() -> tuple[
     directory = config_path() / "clients"
     for path in sorted(directory.glob("*.json")):
         try:
+            if path.is_symlink() or path.is_junction() or path.stat().st_size > 1024 * 1024:
+                raise CampusError(Code.WORKSPACE_CONFLICT, "Invalid managed installation record.")
             record = Installation.model_validate_json(path.read_bytes())
             if path != receipt_path(record.client, record.host, record.home):
                 raise CampusError(Code.WORKSPACE_CONFLICT, "Installation record name is invalid.")
-            load_receipt(record.client, record.host, record.home)
+            if record.home != record.home.resolve():
+                raise CampusError(
+                    Code.WORKSPACE_CONFLICT, "Installation record does not match client."
+                )
             targets.add((record.client, record.host, record.home))
         except (OSError, ValidationError, CampusError):
             results.append(

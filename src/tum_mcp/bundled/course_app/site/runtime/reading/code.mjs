@@ -39,6 +39,13 @@ export function languageName(language, path = '') {
   return family ? names[family] : (language || '');
 }
 
+const RE_NUMBER = /(?:0[xb][0-9a-f_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:e[+-]?[0-9]+)?|\.[0-9]+)[a-z]*/iy;
+const RE_DECORATOR = /[A-Za-z_][\w.]*/y;
+const RE_VARIABLE = /(?:\{[^}]*\}|\w+)/y;
+const RE_IDENT = /[A-Za-z_$][\w$]*/y;
+const RE_CALL = /\s{0,39}\(/y;
+const isDigit = c => c >= '0' && c <= '9';
+
 // Tokens are [type, text] pairs; type '' is plain text.
 function tokenize(code, family) {
   const spec = families[family], tokens = [];
@@ -47,28 +54,34 @@ function tokenize(code, family) {
   let i = 0, lineStart = true;
   const until = (end, from) => { const at = code.indexOf(end, from); return at < 0 ? code.length : at + end.length; };
   while (i < code.length) {
-    const rest = code.slice(i, i + 3), ch = code[i];
+    const ch = code[i];
     let end = 0, type = '';
-    if (!spec.noComments && !spec.hashComments && !spec.dashComments && rest.startsWith('//')) { end = until('\n', i) - (code.indexOf('\n', i) < 0 ? 0 : 1); type = 'comment'; }
-    else if (!spec.noComments && !spec.hashComments && !spec.dashComments && rest.startsWith('/*')) { end = until('*/', i + 2); type = 'comment'; }
-    else if ((spec.hashComments && ch === '#') || (spec.dashComments && rest.startsWith('--'))) { const at = code.indexOf('\n', i); end = at < 0 ? code.length : at; type = 'comment'; }
+    if (!spec.noComments && !spec.hashComments && !spec.dashComments && code.startsWith('//', i)) { const at = code.indexOf('\n', i); end = at < 0 ? code.length : at; type = 'comment'; }
+    else if (!spec.noComments && !spec.hashComments && !spec.dashComments && code.startsWith('/*', i)) { end = until('*/', i + 2); type = 'comment'; }
+    else if ((spec.hashComments && ch === '#') || (spec.dashComments && code.startsWith('--', i))) { const at = code.indexOf('\n', i); end = at < 0 ? code.length : at; type = 'comment'; }
     else if (spec.hash && ch === '#' && lineStart) { const at = code.indexOf('\n', i); end = at < 0 ? code.length : at; type = 'meta'; }
-    else if ((spec.triple || spec.text) && (rest === '"""' || (spec.triple && rest === "'''"))) { end = until(rest, i + 3); type = 'string'; }
+    else if ((spec.triple || spec.text) && (code.startsWith('"""', i) || (spec.triple && code.startsWith("'''", i)))) { end = until(code.slice(i, i + 3), i + 3); type = 'string'; }
     else if (ch === '"' || ch === "'" || (spec.templates && ch === '`')) {
       let at = i + 1;
       while (at < code.length && code[at] !== ch && (ch === '`' || code[at] !== '\n')) at += code[at] === '\\' ? 2 : 1;
       end = Math.min(code.length, at + 1); type = 'string';
-    } else if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(code[i + 1] || ''))) {
-      end = i + /^(0[xb][0-9a-f_]+|[0-9][0-9_]*(\.[0-9_]+)?(e[+-]?[0-9]+)?|\.[0-9]+)[a-z]*/i.exec(code.slice(i))[0].length; type = 'number';
-    } else if (ch === '@' && (spec.decorators || spec.text || families[family] === families.java) && /[A-Za-z_]/.test(code[i + 1] || '')) {
-      end = i + 1 + /^[A-Za-z_][\w.]*/.exec(code.slice(i + 1))[0].length; type = 'meta';
+    } else if (isDigit(ch) || (ch === '.' && isDigit(code[i + 1]))) {
+      RE_NUMBER.lastIndex = i;
+      end = i + RE_NUMBER.exec(code)[0].length; type = 'number';
+    } else if (ch === '@' && (spec.decorators || spec.text || spec === families.java) && /[A-Za-z_]/.test(code[i + 1] || '')) {
+      RE_DECORATOR.lastIndex = i + 1;
+      end = i + 1 + RE_DECORATOR.exec(code)[0].length; type = 'meta';
     } else if (spec.variables && ch === '$' && /[{\w]/.test(code[i + 1] || '')) {
-      end = i + 1 + /^(\{[^}]*\}|\w+)/.exec(code.slice(i + 1))[0].length; type = 'variable';
+      RE_VARIABLE.lastIndex = i + 1;
+      const match = RE_VARIABLE.exec(code);
+      if (match) { end = i + 1 + match[0].length; type = 'variable'; } else end = i + 1;
     } else if (/[A-Za-z_$]/.test(ch)) {
-      const word = /^[A-Za-z_$][\w$]*/.exec(code.slice(i))[0], key = spec.caseless ? word.toLowerCase() : word;
+      RE_IDENT.lastIndex = i;
+      const word = RE_IDENT.exec(code)[0], key = spec.caseless ? word.toLowerCase() : word;
       end = i + word.length;
+      RE_CALL.lastIndex = end;
       type = spec.keywords.has(key) ? 'keyword' : spec.literals.has(key) ? 'literal'
-        : /^\s*\(/.test(code.slice(end, end + 40)) ? 'function' : /^[A-Z][a-z0-9]/.test(word) && family !== 'sql' ? 'type' : '';
+        : RE_CALL.test(code) ? 'function' : /^[A-Z][a-z0-9]/.test(word) && family !== 'sql' ? 'type' : '';
     } else { end = i + 1; }
     const text = code.slice(i, end);
     push(type, text);
@@ -152,12 +165,19 @@ export function codeEditor(input, language, marked = new Set()) {
   gutter.setAttribute('aria-hidden', 'true'); view.setAttribute('aria-hidden', 'true');
   input.classList.add('code-editor-input'); input.spellcheck = false; input.autocapitalize = 'off'; input.setAttribute('autocorrect', 'off');
   input.wrap = 'off';
+  let lastLineCount = -1, paintFrame = 0;
   const paint = () => {
+    paintFrame = 0;
     const rows = lines(input.value, language);
-    view.replaceChildren(); rows.forEach((parts, index) => { if (index) view.append('\n'); view.append(lineNode(parts, 0, marked.has(index + 1))); });
-    view.append('\n');
-    gutter.textContent = rows.map((_, index) => index + 1).join('\n');
-    input.rows = Math.max(8, rows.length + 1);
+    const fragment = document.createDocumentFragment();
+    rows.forEach((parts, index) => { if (index) fragment.append('\n'); fragment.append(lineNode(parts, 0, marked.has(index + 1))); });
+    fragment.append('\n');
+    view.replaceChildren(fragment);
+    if (rows.length !== lastLineCount) {
+      lastLineCount = rows.length;
+      gutter.textContent = rows.map((_, index) => index + 1).join('\n');
+      input.rows = Math.max(8, rows.length + 1);
+    }
   };
   let leaving = false;
   const insert = text => {
@@ -175,7 +195,7 @@ export function codeEditor(input, language, marked = new Set()) {
   });
   input.addEventListener('blur', () => { leaving = false; });
   // Marks show where a step pointed; they clear once the student starts typing.
-  input.addEventListener('input', () => { marked = new Set(); paint(); });
+  input.addEventListener('input', () => { marked = new Set(); paintFrame ||= requestAnimationFrame(paint); });
   input.addEventListener('scroll', () => { view.scrollLeft = input.scrollLeft; view.scrollTop = input.scrollTop; });
   const stack = append(node('div', 'code-editor-stack'), view, input);
   shell.append(gutter, stack); paint();

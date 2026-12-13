@@ -14,9 +14,10 @@ let lectures = sorted();
 // An Ask agent edit swaps the course data in place; the redraw that follows reads the new list.
 addEventListener('course-data', () => { lectures = sorted(); });
 export const lectureLink = (lecture, highlight) => `#lectures/${encodeURIComponent(lecture.key)}${highlight ? `/${encodeURIComponent(highlight.key)}` : ''}`;
+const lectureDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 function date(value) {
   const day = new Date(value.length === 10 ? value + 'T12:00:00Z' : value);
-  return Number.isFinite(day.getTime()) ? new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(day) : 'Date unavailable';
+  return Number.isFinite(day.getTime()) ? lectureDate.format(day) : 'Date unavailable';
 }
 // Recordings of one day read as its parts, in the order they were recorded.
 function when(lecture) {

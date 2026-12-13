@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field, JsonValue, ValidationError, model_validator
+from pydantic import BaseModel, Field, JsonValue, ValidationError, model_validator
 
 from tum_mcp.course.content.latex import INLINE_SPANS
 from tum_mcp.course.content.study import LITERAL_FIELDS, TERM_MARKER, TERM_PROSE
@@ -20,6 +20,7 @@ from tum_mcp.errors import CampusError, Code
 from tum_mcp.settings import Frozen
 
 TERMS = f"{APP}/terms.json"
+_SKIP_SPANS = re.compile(f"{INLINE_SPANS.pattern}|{TERM_MARKER.pattern}", re.DOTALL)
 Form = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[^{}\r\n]+$")]
 Language = Annotated[str, Field(pattern=r"^[a-z]{2}$")]
 
@@ -108,6 +109,14 @@ class Marker:
         if self.groups:
             self._walk(context, False, set())
 
+    def scan(self, context: JsonValue | BaseModel) -> set[str]:
+        """Non-mutating equivalent of mark(): records used terms on self.used and returns the
+        lowercased terms that would be marked (pre-existing markers across non-literal fields
+        plus first prose uses)."""
+        found: set[str] = set()
+        self._scan(context, False, set(), found)
+        return found
+
     def _walk(self, value: JsonValue, prose: bool, seen: set[str]) -> None:
         if isinstance(value, list):
             for index, item in enumerate(value):
@@ -124,11 +133,60 @@ class Marker:
                 else:
                     self._walk(item, field in TERM_PROSE, seen)
 
+    def _scan(self, value: object, prose: bool, seen: set[str], found: set[str]) -> None:
+        if isinstance(value, str):
+            if prose and self.groups:
+                self._scan_text(value, seen, found)
+            elif "{{" in value:
+                cleaned = INLINE_SPANS.sub(" ", value) if "`" in value or r"\(" in value else value
+                for match in TERM_MARKER.finditer(cleaned):
+                    found.add(match[1].strip().lower())
+        elif isinstance(value, list | tuple):
+            for item in value:
+                self._scan(item, prose, seen, found)
+        elif isinstance(value, dict):
+            for field, item in value.items():
+                if field not in LITERAL_FIELDS:
+                    self._scan(item, field in TERM_PROSE, seen, found)
+        elif isinstance(value, BaseModel):
+            for field in type(value).model_fields:
+                if field not in LITERAL_FIELDS:
+                    self._scan(getattr(value, field), field in TERM_PROSE, seen, found)
+
+    def _scan_text(self, text: str, seen: set[str], found: set[str]) -> None:
+        if "`" not in text and r"\(" not in text and "{{" not in text:
+            self._scan_plain(text, seen, found)
+            return
+        start = 0
+        for span in _SKIP_SPANS.finditer(text):
+            if span.start() > start:
+                self._scan_plain(text[start : span.start()], seen, found)
+            matched = span[0]
+            if matched.startswith("{{"):
+                _ = self._use(matched[2:-2].strip().lower(), seen)
+                if "`" in matched or r"\(" in matched:
+                    cleaned = INLINE_SPANS.sub(" ", matched)
+                    for marker in TERM_MARKER.finditer(cleaned):
+                        found.add(marker[1].strip().lower())
+                else:
+                    found.add(matched[2:-2].strip().lower())
+            start = span.end()
+        if start < len(text):
+            self._scan_plain(text[start:], seen, found)
+
+    def _scan_plain(self, text: str, seen: set[str], found: set[str]) -> None:
+        for match in self.pattern.finditer(text):
+            form = match[1].lower()
+            if self._use(form, seen):
+                found.add(form.strip())
+
     def _text(self, text: str, seen: set[str]) -> str:
+        if "`" not in text and r"\(" not in text and "{{" not in text:
+            return self._plain(text, seen)
         parts: list[str] = []
         start = 0
         # Inline code, inline math and existing markers stay as written.
-        for span in re.finditer(f"{INLINE_SPANS.pattern}|{TERM_MARKER.pattern}", text, re.DOTALL):
+        for span in _SKIP_SPANS.finditer(text):
             parts.append(self._plain(text[start : span.start()], seen))
             if span[0].startswith("{{"):
                 _ = self._use(span[0][2:-2].strip().lower(), seen)
@@ -194,7 +252,7 @@ def move_annotations(root: Path, index: str) -> None:
     """Move Study's former annotations list into the course term list as glosses, once."""
     path = confined(root, index)
     before = read_bytes(path)
-    if before is None:
+    if before is None or b"annotations" not in before:
         return
     try:
         document = json.loads(before)

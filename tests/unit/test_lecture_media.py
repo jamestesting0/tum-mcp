@@ -173,3 +173,57 @@ def test_metadata_is_reused_for_selected_frames_within_one_finished_vod_job() ->
         selected = load_manifest(client, full_resolution=True)
         assert first.revision == selected.revision and len(requests) == 1
     assert not client.playlist_cache
+
+
+def test_media_cache_get_hashes_distinct_segments_without_holding_global_lock(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    def respond(request):
+        return httpx2.Response(200, content=request.url.path.encode(), headers={"ETag": '"v1"'})
+
+    with MediaHTTP(GRANT, TransferBudget(), httpx2.MockTransport(respond)) as client:
+        cache = MediaCache(tmp_path / "cache", client)
+        ref_a = MediaRef(url=GRANT.resolve("a.ts"))
+        ref_b = MediaRef(url=GRANT.resolve("b.ts"))
+        cache.get(ref_a)
+        cache.get(ref_b)
+        barrier = threading.Barrier(2, timeout=3)
+        real_read = cache._read
+
+        def concurrent_read(key: str):
+            # If cache.lock were held during _read(), the second thread would deadlock here.
+            assert not cache.lock.locked()
+            barrier.wait()
+            return real_read(key)
+
+        monkeypatch.setattr(cache, "_read", concurrent_read)
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fa = pool.submit(cache.get, ref_a, revalidate=False)
+            fb = pool.submit(cache.get, ref_b, revalidate=False)
+            assert fa.result().reused and fb.result().reused
+
+
+def test_disk_guard_scandir_rejects_symlinks_and_enforces_limit(tmp_path) -> None:
+    from tum_mcp.lecture_processing.progress import disk_guard
+
+    folder = tmp_path / "rec"
+    sub = folder / "nested"
+    sub.mkdir(parents=True)
+    (sub / "data.bin").write_bytes(b"x" * 1024)
+    disk_guard(folder, reserve=1024)
+    with pytest.raises(CampusError, match="10 GiB"):
+        disk_guard(folder, reserve=10 * 1024**3)
+    target = tmp_path / "outside.txt"
+    target.write_text("outside")
+    link = sub / "escape"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("Host does not permit fixture symlinks.")
+    with pytest.raises(CampusError) as error:
+        disk_guard(folder)
+    assert error.value.code == Code.WORKSPACE_CONFLICT

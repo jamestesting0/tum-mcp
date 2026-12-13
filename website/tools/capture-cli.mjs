@@ -76,12 +76,15 @@ async function captureLogin() {
 
 const target = path.join(paths.src, 'content/cli');
 await mkdir(target, { recursive: true });
-const login = await captureLogin();
+const loginOnly = process.argv.includes('--login');
+const [login, ...results] = await Promise.all([
+  captureLogin(),
+  ...(loginOnly ? [] : hosts.map((host, row) => capture(host, row))),
+]);
 await writeFile(path.join(target, 'login.json'), `${JSON.stringify({ source: 'Recorded by tools/capture-cli.mjs from `tum-mcp login` in a throwaway HOME with Lecture on; cancelled at the browser list, so no browser opened.', screens: login }, null, 1)}\n`);
 console.log('login.json', Object.keys(login).join(', '));
 // `--login` re-records only the login screens and leaves the setup transcripts as they are.
-if (!process.argv.includes('--login')) {
-  const results = await Promise.all(hosts.map((host, row) => capture(host, row)));
+if (!loginOnly) {
   for (const [index, host] of hosts.entries()) {
     await writeFile(path.join(target, `setup-${host}.json`), `${JSON.stringify(results[index], null, 1)}\n`);
     console.log(`setup-${host}.json`, Object.keys(results[index]).join(', '));

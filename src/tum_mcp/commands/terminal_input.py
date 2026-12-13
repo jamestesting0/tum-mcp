@@ -1,16 +1,20 @@
 """Escape cancellation for checkbox, choice and plain numbered prompts."""
 
-import sys
+from __future__ import annotations
 
-import questionary
-from prompt_toolkit import PromptSession
-from prompt_toolkit.application import Application
-from prompt_toolkit.buffer import Buffer
-from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent, merge_key_bindings
-from prompt_toolkit.output import DummyOutput
+import sys
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import questionary
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.buffer import Buffer
+    from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 
 
 def escape_bindings() -> KeyBindings:
+    from prompt_toolkit.key_binding import KeyBindings
+
     bindings = KeyBindings()
 
     @bindings.add("escape")
@@ -21,6 +25,8 @@ def escape_bindings() -> KeyBindings:
 
 
 def with_escape(question: questionary.Question) -> questionary.Question:
+    from prompt_toolkit.key_binding import merge_key_bindings
+
     application = question.application
     # Both escape-sequence decoding and ambiguous bindings otherwise delay cancellation.
     application.ttimeoutlen = application.timeoutlen = 0.05
@@ -36,6 +42,9 @@ def with_escape(question: questionary.Question) -> questionary.Question:
 
 def numbered_input(message: str) -> str:
     """Keep single-line editing and Escape without ANSI output in basic terminals."""
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.output import DummyOutput
+
     session: PromptSession[str] = PromptSession(
         key_bindings=escape_bindings(), output=DummyOutput()
     )

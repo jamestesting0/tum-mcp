@@ -6,6 +6,7 @@ from filelock import Timeout
 from pydantic import ValidationError
 
 from tum_mcp.browser_profiles import (
+    BrowserPreferences,
     browser_choices,
     create_profile,
     read_preferences,
@@ -33,18 +34,19 @@ class Action(Enum):
 def choose_login_browser(browsers: tuple[BrowserChoice, ...]) -> BrowserChoice:
     if not browsers:
         return select_browser(browsers)
-    choices = browser_choices(browsers)
+    preferences = read_preferences()
+    choices = browser_choices(browsers, preferences=preferences)
     saved = [item for item in choices if item.profile is not None]
     # The last used browser leads even when its remembered saved profile has gone missing.
-    last = read_preferences().last_browser
+    last = preferences.last_browser
     once = sorted(
         (item for item in choices if item.profile is None), key=lambda item: item.executable != last
     )
     # The remembered saved profile stays first. Otherwise the last or first browser's saved
     # profile is recommended first, created on choice when that browser has none yet.
-    first: BrowserChoice | None = remembered_profile(browsers) or next(
-        (item for item in saved if item.executable == once[0].executable), None
-    )
+    first: BrowserChoice | None = remembered_profile(
+        browsers, preferences=preferences, choices=choices
+    ) or next((item for item in saved if item.executable == once[0].executable), None)
     entries: list[tuple[BrowserChoice | Action, str]] = (
         [(first, first.login_label)]
         if first is not None
@@ -60,7 +62,7 @@ def choose_login_browser(browsers: tuple[BrowserChoice, ...]) -> BrowserChoice:
         case Action.CREATE:
             browser = create_profile(once[0], "TUM")
         case Action.SETUP:
-            browser = setup_profile(browsers)
+            browser = setup_profile(browsers, preferences=preferences)
         case _:
             raise BrowserSetupError("Choose a browser or set up a saved profile.")
     remember_browser(browser)
@@ -74,8 +76,10 @@ def profile_name(default: str) -> str:
     return name
 
 
-def setup_profile(browsers: tuple[BrowserChoice, ...]) -> BrowserChoice:
-    last = read_preferences().last_browser
+def setup_profile(
+    browsers: tuple[BrowserChoice, ...], *, preferences: BrowserPreferences | None = None
+) -> BrowserChoice:
+    last = (preferences if preferences is not None else read_preferences()).last_browser
     browser = select_browser(tuple(sorted(browsers, key=lambda item: item.executable != last)))
     return create_profile(browser, profile_name(browser.name))
 
@@ -91,8 +95,13 @@ def manage_browsers() -> None:
     try:
         browsers = discover_browsers()
         while True:
-            saved = tuple(item.browser for item in read_preferences().profiles)
-            available = {item.profile.id for item in browser_choices(browsers) if item.profile}
+            preferences = read_preferences()
+            saved = tuple(item.browser for item in preferences.profiles)
+            available = {
+                item.profile.id
+                for item in browser_choices(browsers, preferences=preferences)
+                if item.profile
+            }
             entries: list[tuple[BrowserChoice | Action, str]] = [
                 (
                     item,
@@ -109,7 +118,7 @@ def manage_browsers() -> None:
                 case Action.SETUP:
                     if not browsers:
                         select_browser(browsers)
-                    remember_browser(setup_profile(browsers))
+                    remember_browser(setup_profile(browsers, preferences=preferences))
                     console.print("Profile saved. Run tum-mcp login to sign in with it.")
                 case BrowserChoice(profile=profile) if profile is not None:
                     action = choose(

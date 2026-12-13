@@ -21,20 +21,26 @@ let token = null, panel = null, view = null, status = null, chat = null, pending
 // `dropped` hides it until the student selects other text.
 const live = { source: null, selection: null, section: null, dropped: false };
 
+async function readJson(response) {
+  if (!response.ok) {
+    const value = await response.json().catch(() => ({}));
+    throw new Error(value.error || 'Request failed.');
+  }
+  return response.json();
+}
+
 async function call(path, body) {
   if (!token && path.startsWith('status')) {
     // The status reply carries the token, so the first status request is the only one.
-    const value = await (await fetch(API + path, { cache: 'no-store' })).json();
+    const value = await readJson(await fetch(API + path, { cache: 'no-store' }));
     token = value.token; return value;
   }
-  if (!token) token = (await (await fetch(API + 'status', { cache: 'no-store' })).json()).token;
+  if (!token) token = (await readJson(await fetch(API + 'status', { cache: 'no-store' }))).token;
   const options = { cache: 'no-store', headers: { 'X-Ask-Token': token } };
   if (body !== undefined) Object.assign(options, { method: 'POST', body: JSON.stringify(body), headers: { ...options.headers, 'Content-Type': 'application/json' } });
   const response = await fetch(API + path, options);
   if (path === 'send') return response;
-  const value = await response.json();
-  if (!response.ok) throw new Error(value.error || 'Request failed.');
-  return value;
+  return readJson(response);
 }
 
 // Answers are GitHub Markdown with LaTeX. The vendored marked lexer gives tokens, and they become
@@ -195,7 +201,7 @@ function watchPage() {
   document.addEventListener('scroll', event => {
     if (frame || panel?.contains(event.target)) return;
     frame = requestAnimationFrame(() => { frame = null; sectionChanged(); });
-  }, { signal, capture: true });
+  }, { signal, capture: true, passive: true });
 }
 
 function selectionChanged() {
@@ -431,6 +437,7 @@ function accounts() {
 }
 
 function showChat() {
+  stopWaiting();
   view = 'chat';
   const thread = node('div', 'ask-thread');
   if (!chat?.messages?.length) thread.append(mark());
@@ -443,6 +450,7 @@ function showChat() {
 }
 
 async function showChats() {
+  stopWaiting();
   view = 'chats';
   const list = node('ul', 'ask-list');
   mount(header('Chats', showChat), list);
@@ -459,6 +467,7 @@ async function showChats() {
 }
 
 function showConnect(message = '') {
+  stopWaiting();
   view = 'connect';
   const rows = node('div', 'ask-rows');
   for (const [provider, name] of Object.entries(PROVIDERS)) {
@@ -544,24 +553,51 @@ function recheck() {
 
 // Waits for the browser sign-in to finish, then makes the new account active and returns to the
 // chat. Earlier accounts are ignored: only an account that was not there before ends the wait.
+let waiting = null;
+function stopWaiting() {
+  if (!waiting) return;
+  const active = waiting;
+  waiting = null;
+  active.cancelled = true;
+  clearTimeout(active.timer);
+  active.note.remove();
+  if (active.trigger?.isConnected) { active.trigger.disabled = false; active.trigger.textContent = 'Sign in'; }
+}
+
 function waitForSignIn(provider, trigger) {
+  stopWaiting();
+  if (!panel?.open || view !== 'connect') return;
   const id = `${provider}-subscription`;
   const note = node('p', 'ask-note', 'Finish signing in in your browser.');
   panel.append(note);
+  const state = { cancelled: false, timer: 0, note, trigger };
+  waiting = state;
+  const active = () => !state.cancelled && waiting === state && Boolean(panel?.open) && view === 'connect';
   let tries = 0;
-  const timer = setInterval(async () => {
-    if (!panel?.open || view !== 'connect' || ++tries > 90) {
-      clearInterval(timer); note.remove();
-      if (trigger?.isConnected) { trigger.disabled = false; trigger.textContent = 'Sign in'; }
+  async function poll() {
+    state.timer = 0;
+    if (!active() || ++tries > 90) { if (waiting === state) stopWaiting(); return; }
+    const value = await call('status?fresh=1').catch(() => null);
+    if (!active()) { if (waiting === state) stopWaiting(); return; }
+    if (!value?.profiles?.some(item => item.id === id)) {
+      state.timer = setTimeout(poll, 2000);
       return;
     }
-    const value = await call('status?fresh=1').catch(() => null);
-    if (!value?.profiles?.some(item => item.id === id)) return;
-    clearInterval(timer);
-    await call('profile', { profile: id });
-    status = await call('status');
-    showChat();
-  }, 2000);
+    try {
+      await call('profile', { profile: id });
+      if (!active()) { if (waiting === state) stopWaiting(); return; }
+      const next = await call('status');
+      if (!active()) { if (waiting === state) stopWaiting(); return; }
+      status = next;
+      stopWaiting();
+      showChat();
+    } catch (error) {
+      if (!active()) { if (waiting === state) stopWaiting(); return; }
+      stopWaiting();
+      showConnect(error.message || 'Sign-in could not finish.');
+    }
+  }
+  state.timer = setTimeout(poll, 2000);
 }
 
 function viewState(item) {
@@ -575,7 +611,7 @@ function viewState(item) {
 // before tool calls and its steps. While it works the log is open, bounded and follows its end;
 // then it folds to "Worked for 12 s · 4 steps" above the answer. Streamed text goes into one
 // text node per entry, flushed once a frame, so a long log never slows the panel.
-function workTrail() {
+function workTrail(onFlush = change => change()) {
   const element = node('details', 'ask-work'), summary = node('summary'), now = node('span', 'ask-work-now', 'Thinking …');
   const count = node('span', 'ask-work-count'), list = node('ol'), started = Date.now();
   append(summary, now, count, iconGlyph('down')); append(element, summary, list);
@@ -585,10 +621,13 @@ function workTrail() {
   const counted = () => { const n = list.children.length; count.textContent = n > 1 ? `${n} steps` : ''; };
   const flush = () => {
     frame = 0;
-    const near = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
-    for (const [text, more] of pending) text.appendData(more);
-    pending.clear();
-    if (near) list.scrollTop = list.scrollHeight;
+    if (!pending.size) return;
+    onFlush(() => {
+      const near = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+      for (const [text, more] of pending) text.appendData(more);
+      pending.clear();
+      if (near) list.scrollTop = list.scrollHeight;
+    });
   };
   const stream = (text, more) => { pending.set(text, (pending.get(text) || '') + more); frame ||= requestAnimationFrame(flush); };
   function close() {
@@ -612,7 +651,7 @@ function workTrail() {
       tick(); ticker = setInterval(tick, 1000);
       append(item, entry.label, append(node('div', 'ask-work-text'), body));
     } else item.append(body);
-    list.append(item); counted();
+    onFlush(() => { list.append(item); counted(); });
     return entry;
   }
   return {
@@ -664,15 +703,15 @@ async function ask(text, setRunning) {
   const card = sentContext(message); if (card) thread.append(card);
   thread.append(node('div', 'ask-user', text));
   const reply = node('div', 'ask-reply'), answer = node('div', 'ask-answer');
-  const work = workTrail();
-  append(reply, work.element, answer); thread.append(reply);
-  thread.scrollTop = thread.scrollHeight;
   // Follow the answer while the student stays at the bottom; scrolling up stops following.
   const follow = change => {
     const near = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 96;
     change();
     if (near) thread.scrollTop = thread.scrollHeight;
   };
+  const work = workTrail(follow);
+  append(reply, work.element, answer); thread.append(reply);
+  thread.scrollTop = thread.scrollHeight;
   const body = { chat: chat?.id || null, text, anchor: item?.anchor || null, scope: item?.kind || 'selection', quote: message.quote, section: message.section, view: viewState(item), place: item ? placeOf(item) : '' };
   if (item) pending = item;
   Object.assign(live, { selection: null, dropped: false }); sectionChanged();
@@ -692,27 +731,30 @@ async function ask(text, setRunning) {
         const event = JSON.parse(line);
         if (event.type === 'chat') { chat = { id: event.id, messages: [] }; sessionStorage.setItem(chatKey, event.id); }
         else if (event.type === 'status') work.step(event.text);
-        else if (event.type === 'thinking') follow(() => work.thinking(event.text));
+        else if (event.type === 'thinking') work.thinking(event.text);
         // Until the turn ends, text belongs to the log: before a tool call it is narration, and
         // the answer is known only at the end. Codex marks its answer, which streams below.
-        else if (event.type === 'note') follow(() => work.note(event.text));
+        else if (event.type === 'note') work.note(event.text);
         else if (event.type === 'delta') {
           streamed += event.text;
           frame ||= requestAnimationFrame(() => { frame = 0; follow(() => answer.replaceChildren(...markdown(streamed).childNodes)); });
         }
-        else if (event.type === 'message') { cancelAnimationFrame(frame); work.finish(); edit = event.message.change?.sections?.[0] || ''; follow(() => reply.replaceWith(messageNode(event.message))); }
-        else if (event.type === 'error') { work.finish(); answer.replaceChildren(node('p', 'ask-error', event.text)); }
+        else if (event.type === 'message') { if (frame) { cancelAnimationFrame(frame); frame = 0; } work.finish(); edit = event.message.change?.sections?.[0] || ''; follow(() => reply.replaceWith(messageNode(event.message))); }
+        else if (event.type === 'error') { if (frame) { cancelAnimationFrame(frame); frame = 0; } work.finish(); answer.replaceChildren(node('p', 'ask-error', event.text)); }
         else if (event.type === 'done') edited = event.edited;
       }
     }
   } catch (error) {
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
     work.finish(); answer.replaceChildren(node('p', 'ask-error', error.message || 'The preview stopped.'));
   } finally {
     running = null; if (panel?.isConnected) setRunning(false);
   }
   // The page takes the edit while the panel fetches the saved chat.
   const applying = edited ? applyEdit(edit) : null;
-  if (chat) chat = await call(`chats/${chat.id}`);
+  if (chat) {
+    try { chat = await call(`chats/${chat.id}`); } catch { /* preview stopped */ }
+  }
   await applying;
 }
 
@@ -833,6 +875,7 @@ async function undo(change, redo = false) {
 }
 
 function close() {
+  stopWaiting();
   if (!panel) return;
   const dialog = panel; panel = null;
   if (launcher) launcher.hidden = false;

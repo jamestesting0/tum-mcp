@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -38,6 +39,8 @@ NODE_HASHES: Final = {
 }
 MAX_ARCHIVE: Final = 80 * 1024 * 1024
 MAX_EXECUTABLE: Final = 128 * 1024 * 1024
+_BASELINE_DISABLE_FEATURES: dict[tuple[str, bool], str] = {}
+_BASELINE_LOCK = threading.Lock()
 
 
 def launch_loopback_browser(engine: BrowserType, choice: BrowserChoice) -> Browser:
@@ -56,22 +59,31 @@ def launch_loopback_browser(engine: BrowserType, choice: BrowserChoice) -> Brows
             raise BrowserSetupError("The local Chromium browser did not finish starting.")
         return browser
     if sys.platform == "win32" or choice.windows_host:
-        # Preserve Playwright's defaults: Chromium uses the last --disable-features value.
-        with engine.launch(executable_path=choice.executable, headless=True, args=args) as baseline:
-            session = baseline.new_browser_cdp_session()
-            try:
-                arguments = TypeAdapter(tuple[str, ...]).validate_python(
-                    session.send("Browser.getBrowserCommandLine")["arguments"]
-                )
-            finally:
-                session.detach()
-        disabled: list[str] = []
-        for argument in arguments:
-            if argument.startswith("--disable-features="):
-                disabled = argument.partition("=")[2].split(",")
-        # https://issuetracker.google.com/issues/572515601
-        disabled.append("TcpPortRandomizationWin")
-        args.append("--disable-features=" + ",".join(dict.fromkeys(disabled)))
+        cache_key = (choice.executable, choice.windows_host)
+        with _BASELINE_LOCK:
+            disable_flag = _BASELINE_DISABLE_FEATURES.get(cache_key)
+        if disable_flag is None:
+            # Preserve Playwright's defaults: Chromium uses the last --disable-features value.
+            with engine.launch(
+                executable_path=choice.executable, headless=True, args=args
+            ) as baseline:
+                session = baseline.new_browser_cdp_session()
+                try:
+                    arguments = TypeAdapter(tuple[str, ...]).validate_python(
+                        session.send("Browser.getBrowserCommandLine")["arguments"]
+                    )
+                finally:
+                    session.detach()
+            disabled: list[str] = []
+            for argument in arguments:
+                if argument.startswith("--disable-features="):
+                    disabled = argument.partition("=")[2].split(",")
+            # https://issuetracker.google.com/issues/572515601
+            disabled.append("TcpPortRandomizationWin")
+            disable_flag = "--disable-features=" + ",".join(dict.fromkeys(disabled))
+            with _BASELINE_LOCK:
+                _BASELINE_DISABLE_FEATURES[cache_key] = disable_flag
+        args.append(disable_flag)
     return engine.launch(executable_path=choice.executable, headless=True, args=args)
 
 
@@ -212,13 +224,12 @@ def windows_node() -> Path:
                     "The managed Windows browser runtime cannot be a symbolic link."
                 )
             expected = NODE_HASHES[host.architecture][1]
-            if (
-                executable.is_file()
-                and executable.stat().st_size <= MAX_EXECUTABLE
-                and hashlib.sha256(executable.read_bytes()).hexdigest() == expected
-            ):
-                executable.chmod(0o700)
-                return executable
+            if executable.is_file() and executable.stat().st_size <= MAX_EXECUTABLE:
+                with executable.open("rb") as handle:
+                    digest = hashlib.file_digest(handle, "sha256").hexdigest()
+                if digest == expected:
+                    executable.chmod(0o700)
+                    return executable
             executable.parent.mkdir(parents=True, exist_ok=True)
             private_write(executable, _download_node(host.architecture))
             executable.chmod(0o700)

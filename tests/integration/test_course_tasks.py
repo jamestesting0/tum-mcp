@@ -543,3 +543,26 @@ def test_removed_derived_item_does_not_block_completed_repairs(task_project: Pat
     save(task_project, [current.model_copy(update={"findings": (finding,)})])
     with pytest.raises(CampusError, match="remaining review findings"):
         tasks.finish(task_project)
+
+
+def test_media_inputs_hashes_media_and_private_state_without_app_or_materials(
+    task_project: Path,
+) -> None:
+    plan = task_project / "audio/plan.json"
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text('{"version": 1}', encoding="utf-8")
+
+    before = tasks.inputs(task_project, media=True)
+    # Changes under app/ or materials/ do not perturb media task stagnation hashes.
+    extra_app = task_project / "app/extra-note.txt"
+    extra_app.write_text("unrelated app edit", encoding="utf-8")
+    assert tasks.inputs(task_project, media=True) == before
+
+    # Editing a media input or private state does change the digest.
+    plan.write_text('{"version": 2}', encoding="utf-8")
+    after_media = tasks.inputs(task_project, media=True)
+    assert after_media != before
+
+    course_md = task_project / ".tum-mcp/course.md"
+    course_md.write_text(course_md.read_text(encoding="utf-8") + "\nNote\n", encoding="utf-8")
+    assert tasks.inputs(task_project, media=True) != after_media

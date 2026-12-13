@@ -1,5 +1,6 @@
 """A thread-owned course task and a local, evidence-based completion guard."""
 
+import hashlib
 import os
 import shlex
 from datetime import UTC, datetime
@@ -198,9 +199,16 @@ MEDIA_INPUTS = (
 
 def inputs(root: Path, media: bool = False) -> str:
     """Hash authoring and checked evidence, excluding raw media, caches and this task."""
-    paths = set((root / "app").rglob("*")) if (root / "app").exists() else set()
+    root = root.expanduser().resolve()
+    paths: set[Path] = set()
+    verified_paths: set[Path] = set()
     if media:
         paths.update(path for pattern in MEDIA_INPUTS for path in root.glob(pattern))
+    else:
+        app_dir = root / "app"
+        if app_dir.exists():
+            paths.update(app_dir.rglob("*"))
+    private_root = private_path(root, "")
     for pattern in (
         "state.json",
         "schedule.json",
@@ -223,13 +231,40 @@ def inputs(root: Path, media: bool = False) -> str:
         "lectures/*/frames.json",
         "lecture-assets/*",
     ):
-        paths.update(private_path(root, "").glob(pattern))
-    paths.update(confined(root, entry.path) for entry in load_state(root).resources if entry.path)
+        paths.update(private_root.glob(pattern))
+    if not media:
+        for entry in load_state(root).resources:
+            if entry.path:
+                material = confined(root, entry.path)
+                paths.add(material)
+                verified_paths.add(material)
+    checked_dirs: set[Path] = {root}
     records = []
     for path in sorted(paths):
         if path.is_file():
-            name = path.relative_to(root).as_posix()
-            records.append((name, digest(confined(root, name).read_bytes())))
+            rel = path.relative_to(root)
+            name = rel.as_posix()
+            if path not in verified_paths:
+                if "\\" in name or ":" in name:
+                    raise CampusError(Code.WORKSPACE_CONFLICT, "A study path leaves the project.")
+                parent = path.parent
+                if parent not in checked_dirs:
+                    current = root
+                    for part in rel.parts[:-1]:
+                        current /= part
+                        if current not in checked_dirs:
+                            if current.is_symlink() or current.is_junction():
+                                raise CampusError(
+                                    Code.WORKSPACE_CONFLICT, "Symbolic study paths were preserved."
+                                )
+                            checked_dirs.add(current)
+                if path.is_symlink() or path.is_junction():
+                    raise CampusError(
+                        Code.WORKSPACE_CONFLICT, "Symbolic study paths were preserved."
+                    )
+            with path.open("rb") as handle:
+                file_hash = hashlib.file_digest(handle, "sha256").hexdigest()
+            records.append((name, file_hash))
     return digest(repr(records).encode())
 
 

@@ -86,8 +86,8 @@ export function createPlayer({ timeline, button, bar, status, positionY, current
     if (!playing || expectedY == null || performance.now() < quietUntil) return;
     if (Math.abs(scrollY - expectedY) > 3) pause();
   }, { passive: true });
-  addEventListener('resize', () => { quietUntil = performance.now() + 250; });
-  visualViewport?.addEventListener('resize', () => { quietUntil = performance.now() + 250; });
+  addEventListener('resize', () => { quietUntil = performance.now() + 250; measureLayout(); });
+  visualViewport?.addEventListener('resize', () => { quietUntil = performance.now() + 250; measureLayout(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
   addEventListener('keydown', event => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -101,13 +101,36 @@ export function createPlayer({ timeline, button, bar, status, positionY, current
   // The bar: click or tap seeks to the scene under the pointer, drag previews and seeks on
   // release, arrows step through scenes and Page keys through chapters.
   const chapterEnd = index => timeline.chapters[index + 1]?.start ?? timeline.total;
+  let layout = null;
+  let tipWidth = 0;
+
+  function measureLayout() {
+    const barRect = bar.getBoundingClientRect();
+    if (!barRect.width) return;
+    layout = {
+      barWidth: barRect.width,
+      segments: segments.map(segment => {
+        const rect = segment.getBoundingClientRect();
+        return { left: rect.left - barRect.left, width: rect.width, clientLeft: rect.left, clientRight: rect.right };
+      }),
+    };
+    tipWidth = 0;
+  }
+
+  function getLayout() {
+    if (!layout) measureLayout();
+    return layout;
+  }
+
   function positionAt(clientX) {
-    const boxes = segments.map(segment => segment.getBoundingClientRect());
-    let index = boxes.findIndex(box => clientX < box.right + 1.5);
+    const currentLayout = getLayout();
+    const boxes = currentLayout?.segments;
+    if (!boxes?.length) return 0;
+    let index = boxes.findIndex(box => clientX < box.clientRight + 1.5);
     if (index < 0) index = boxes.length - 1;
     const box = boxes[index];
     const chapter = timeline.chapters[index];
-    return chapter.start + clamp((clientX - box.left) / box.width) * (chapterEnd(index) - chapter.start);
+    return chapter.start + clamp((clientX - box.clientLeft) / (box.width || 1)) * (chapterEnd(index) - chapter.start);
   }
   // A click or drag lands exactly where it points; the bar glides there briefly so the jump reads.
   function seek(value, { exact = true } = {}) {
@@ -123,15 +146,22 @@ export function createPlayer({ timeline, button, bar, status, positionY, current
   function xFor(value) {
     const index = Math.max(0, timeline.chapters.findLastIndex(chapter => value >= chapter.start));
     const chapter = timeline.chapters[index];
-    const segment = segments[index];
-    return segment.offsetLeft + clamp((value - chapter.start) / (chapterEnd(index) - chapter.start)) * segment.offsetWidth;
+    const box = getLayout()?.segments[index];
+    if (!box) return 0;
+    return box.left + clamp((value - chapter.start) / (chapterEnd(index) - chapter.start)) * box.width;
   }
   function showTip(value) {
     const { step: target } = locate(timeline, Math.min(value, timeline.total - 1e-6));
-    if (tip.textContent !== target.caption.title) tip.textContent = target.caption.title;
+    if (tip.textContent !== target.caption.title) {
+      tip.textContent = target.caption.title;
+      tipWidth = tip.offsetWidth;
+    } else if (!tipWidth) {
+      tipWidth = tip.offsetWidth;
+    }
     const x = xFor(value);
-    const half = tip.offsetWidth / 2;
-    bar.style.setProperty('--tip-x', `${clamp(x - half, 0, bar.offsetWidth - tip.offsetWidth)}px`);
+    const half = tipWidth / 2;
+    const barWidth = getLayout()?.barWidth ?? bar.offsetWidth;
+    bar.style.setProperty('--tip-x', `${clamp(x - half, 0, barWidth - tipWidth)}px`);
     for (const [index, segment] of segments.entries()) segment.classList.toggle('is-hover', index === target.chapterIndex);
     bar.classList.add('is-tipping');
   }
@@ -187,11 +217,13 @@ export function createPlayer({ timeline, button, bar, status, positionY, current
 
   // Names under the segments show while they fit; otherwise only the current chapter's name shows.
   function fit() {
+    measureLayout();
     const labels = segments.map(segment => segment.querySelector('.seg-label').getBoundingClientRect());
     const tight = labels.some((box, index) => index && box.left < labels[index - 1].right + 10);
     bar.classList.toggle('is-tight', tight);
   }
   new ResizeObserver(fit).observe(bar);
+  fit();
 
   function show(value, step) {
     bar.style.setProperty('--knob-x', scrub ? bar.style.getPropertyValue('--knob-x') : `${xFor(value)}px`);

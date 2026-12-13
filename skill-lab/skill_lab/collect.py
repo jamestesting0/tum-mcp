@@ -301,8 +301,16 @@ def phase_times(start: str | None, end: str | None) -> dict:
 
 def checker_phases(workspace: Path, phases: list[dict]) -> list[dict]:
     """Place every broker checker invocation, including repairs, in its author's turn."""
+    session_logs = list((workspace / ".lab-broker").glob("*.sessions.jsonl"))
+    if not session_logs:
+        return []
+    timed_phases = [
+        (datetime.fromisoformat(phase["start"]), datetime.fromisoformat(phase["end"]), phase)
+        for phase in phases
+        if phase.get("start") and phase.get("end")
+    ]
     sessions = []
-    for path in (workspace / ".lab-broker").glob("*.sessions.jsonl"):
+    for path in session_logs:
         attempts = {}
         completed = {}
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -312,16 +320,13 @@ def checker_phases(workspace: Path, phases: list[dict]) -> list[dict]:
                 attempts[attempt] = event
             elif event["event"] == "completed":
                 start = attempts[attempt]
+                started_at = datetime.fromisoformat(start["timestamp"])
+                ended_at = datetime.fromisoformat(event["timestamp"])
                 parent = next(
                     (
                         phase
-                        for phase in phases
-                        if phase.get("start")
-                        and phase.get("end")
-                        and datetime.fromisoformat(phase["start"])
-                        <= datetime.fromisoformat(start["timestamp"])
-                        and datetime.fromisoformat(phase["end"])
-                        >= datetime.fromisoformat(event["timestamp"])
+                        for phase_start, phase_end, phase in timed_phases
+                        if phase_start <= started_at and phase_end >= ended_at
                     ),
                     None,
                 )

@@ -15,7 +15,7 @@ const sameBox = (a, b) => Boolean(a && b) && ['left', 'top', 'width', 'height'].
 // as a small accent disc, widens into the highlight around each control (dimming the rest) and
 // stays wrapped around it, following it as the app moves. The dimming stays steady while the guide
 // shows; after a click the lens glides on to whatever the click revealed.
-export function createGuide({ topInset = () => 0 } = {}) {
+export function createGuide({ topInset = () => 0, getDocument = () => null } = {}) {
   const ring = h('div.guide-ring');
   const label = h('strong');
   const line = h('span');
@@ -26,7 +26,9 @@ export function createGuide({ topInset = () => 0 } = {}) {
   let wrapped = false;
   let current = null;
   let stages = [];
-  let follow = null;
+  let tracking = null;
+  let active = null;
+  let paused = false;
 
   // Click beats default to a callout above the control, since what the click opens appears below it.
   // The callout never covers the app's own sticky bar; a control too tall for either side (a whole
@@ -83,11 +85,19 @@ export function createGuide({ topInset = () => 0 } = {}) {
     Object.assign(ring.style, style);
   }
   function later(ms, work) { stages.push(setTimeout(work, reducedMotion.matches ? 0 : ms)); }
+  function detach() {
+    if (!active) return;
+    const currentActive = active;
+    active = null;
+    cancelAnimationFrame(currentActive.frame);
+    currentActive.cleanup();
+  }
+
   function stop() {
     for (const timer of stages) clearTimeout(timer);
     stages = [];
-    cancelAnimationFrame(follow?.frame ?? 0);
-    follow = null;
+    tracking = null;
+    detach();
   }
 
   // While wrapped, the lens and callout stay on the control as the app scrolls or reflows.
@@ -99,17 +109,100 @@ export function createGuide({ topInset = () => 0 } = {}) {
     tip = tipOf(target.rect);
   }
 
-  function track(measure, beat, last) {
-    const loop = () => {
-      if (!follow) return;
+  function attach() {
+    if (!tracking || paused || document.hidden || active) return;
+    const doc = getDocument() ?? tracking.last?.element?.ownerDocument ?? null;
+    const iframeWin = doc?.defaultView ?? null;
+    let observedTarget = tracking.last?.element ?? null;
+    const state = { frame: 0, schedule: () => {}, cleanup: () => {} };
+
+    const check = () => {
+      if (active !== state) return;
+      state.frame = 0;
+      if (!tracking || paused || document.hidden) return;
+      const { measure, beat, last } = tracking;
       const target = measure();
       const same = target && last && sameBox(target.rect, last.rect)
         && sameBox(target.captionBox, last.captionBox) && target.captionLimit === last.captionLimit;
-      if (target !== last && !same) { anchor(target, beat); last = target; }
-      follow.frame = requestAnimationFrame(loop);
+      if (target !== last && !same) {
+        anchor(target, beat);
+        tracking.last = target;
+      }
+      const nextElement = target?.element ?? null;
+      if (nextElement !== observedTarget) {
+        if (observedTarget) ro.unobserve(observedTarget);
+        if (nextElement) ro.observe(nextElement);
+        observedTarget = nextElement;
+      }
     };
-    follow = { frame: requestAnimationFrame(loop) };
+
+    const schedule = () => {
+      if (active !== state || state.frame) return;
+      state.frame = requestAnimationFrame(check);
+    };
+    state.schedule = schedule;
+
+    const ro = new ResizeObserver(schedule);
+    ro.observe(element);
+    if (doc?.body) ro.observe(doc.body);
+    if (observedTarget) ro.observe(observedTarget);
+
+    let mo = null;
+    if (doc?.body) {
+      mo = new MutationObserver(schedule);
+      mo.observe(doc.body, { childList: true, subtree: true, attributes: true, characterData: true });
+    }
+
+    const capture = { capture: true, passive: true };
+    doc?.addEventListener('scroll', schedule, capture);
+    doc?.addEventListener('input', schedule, capture);
+    doc?.addEventListener('transitionend', schedule, capture);
+    doc?.addEventListener('animationend', schedule, capture);
+    iframeWin?.addEventListener('resize', schedule);
+    window.addEventListener('resize', schedule);
+    if (doc?.fonts?.status === 'loading') doc.fonts.ready.then(schedule);
+
+    state.cleanup = () => {
+      ro.disconnect();
+      mo?.disconnect();
+      doc?.removeEventListener('scroll', schedule, capture);
+      doc?.removeEventListener('input', schedule, capture);
+      doc?.removeEventListener('transitionend', schedule, capture);
+      doc?.removeEventListener('animationend', schedule, capture);
+      iframeWin?.removeEventListener('resize', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+
+    active = state;
   }
+
+  function track(measure, beat, last) {
+    detach();
+    tracking = { measure, beat, last };
+    attach();
+  }
+
+  function pause() {
+    paused = true;
+    detach();
+  }
+
+  function resume() {
+    if (!paused) return;
+    paused = false;
+    if (tracking && !document.hidden) {
+      attach();
+      active?.schedule();
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) detach();
+    else if (tracking && !paused) {
+      attach();
+      active?.schedule();
+    }
+  });
 
   // Shrinks to a disc where it is, travels as a disc, then widens around the new control and
   // stays on it while the app moves.
@@ -183,5 +276,5 @@ export function createGuide({ topInset = () => 0 } = {}) {
     element.classList.remove('is-on', 'is-lifting', 'is-travelling', 'is-unanchored');
   }
 
-  return { element, place, retarget, lift, press, hide };
+  return { element, place, retarget, lift, press, hide, pause, resume };
 }

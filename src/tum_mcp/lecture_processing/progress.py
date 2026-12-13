@@ -1,5 +1,6 @@
 """Private crash-visible progress and total recording-cache space checks."""
 
+import os
 from pathlib import Path
 
 from pydantic import Field, ValidationError
@@ -21,14 +22,24 @@ class Progress(Frozen):
 
 
 def disk_guard(root: Path, reserve: int = 0) -> None:
+    if root.is_symlink() or root.is_junction():
+        raise CampusError(Code.WORKSPACE_CONFLICT, "Symbolic private lecture paths are disabled.")
     size = 0
-    for path in root.rglob("*"):
-        if path.is_symlink() or path.is_junction():
-            raise CampusError(
-                Code.WORKSPACE_CONFLICT, "Symbolic private lecture paths are disabled."
-            )
-        if path.is_file():
-            size += path.stat().st_size
+    if root.is_dir():
+        pending: list[str | Path] = [root]
+        while pending:
+            current = pending.pop()
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    if entry.is_symlink() or entry.is_junction():
+                        raise CampusError(
+                            Code.WORKSPACE_CONFLICT,
+                            "Symbolic private lecture paths are disabled.",
+                        )
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                    elif entry.is_file(follow_symlinks=False):
+                        size += entry.stat(follow_symlinks=False).st_size
     if size + reserve > 10 * 1024**3:
         raise CampusError(
             Code.CAPABILITY_UNSUPPORTED,

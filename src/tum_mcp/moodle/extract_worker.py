@@ -10,12 +10,14 @@ import time
 from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Final
-
-import psutil
+from typing import TYPE_CHECKING, Final
 
 from tum_mcp.moodle.errors import ErrorCode, MoodleError
-from tum_mcp.moodle.models import Extracted
+
+if TYPE_CHECKING:
+    import psutil
+
+    from tum_mcp.moodle.models import Extracted
 
 EXTRACTION_SECONDS: Final = 60
 PAGE_IMAGE_EDGE: Final = 1600
@@ -33,6 +35,8 @@ def kill_worker(process: subprocess.Popen[bytes]) -> None:
         with suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
         return
+    import psutil
+
     with suppress(psutil.NoSuchProcess):
         for child in psutil.Process(process.pid).children(recursive=True):
             with suppress(psutil.NoSuchProcess):
@@ -40,7 +44,23 @@ def kill_worker(process: subprocess.Popen[bytes]) -> None:
     process.kill()
 
 
-def run_extraction(body: bytes, content_type: str) -> Extracted:
+def run_extraction(
+    body: bytes,
+    content_type: str,
+    *,
+    page_start: int | None = None,
+    page_end: int | None = None,
+) -> "Extracted":
+    from tum_mcp.moodle.models import Extracted
+
+    if page_start is not None or page_end is not None:
+        from tum_mcp.moodle.extraction import ExtractedPages
+
+        extra = [
+            "" if page_start is None else str(page_start),
+            "" if page_end is None else str(page_end),
+        ]
+        return ExtractedPages.model_validate_json(_run_worker(body, content_type, extra_args=extra))
     return Extracted.model_validate_json(_run_worker(body, content_type))
 
 
@@ -107,12 +127,21 @@ def read_pdf_text(body: bytes) -> dict:
         raise MoodleError(ErrorCode.EXTRACTION_FAILED, "PDF text could not be read.") from None
 
 
-def _run_worker(body: bytes, content_type: str) -> bytes:
+def _run_worker(body: bytes, content_type: str, *, extra_args: Sequence[str] = ()) -> bytes:
+    import psutil
+
     with tempfile.TemporaryDirectory(prefix="tum-moodle-extract-") as directory:
         path = Path(directory) / "document"
         path.write_bytes(body)
         with subprocess.Popen(
-            [sys.executable, "-m", "tum_mcp.moodle.extract_worker", str(path), content_type],
+            [
+                sys.executable,
+                "-m",
+                "tum_mcp.moodle.extract_worker",
+                str(path),
+                content_type,
+                *extra_args,
+            ],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             start_new_session=os.name == "posix",
@@ -134,10 +163,12 @@ def _run_worker(body: bytes, content_type: str) -> bytes:
             return output
 
 
-def _tree_memory(worker: psutil.Process) -> int:
+def _tree_memory(worker: "psutil.Process") -> int:
     """Resident memory of the worker and its children. Sandboxes such as macOS seatbelt deny
     listing every process, so the worker's own memory is the bound there. A child that exits
     while Windows lists it raises NoSuchProcess; the next poll reads the tree again."""
+    import psutil
+
     try:
         children = worker.children(recursive=True)
     except (psutil.AccessDenied, psutil.NoSuchProcess, PermissionError):
@@ -222,5 +253,7 @@ if __name__ == "__main__":
     else:
         from tum_mcp.moodle.extraction import extract
 
-        result = extract(body, sys.argv[2])
+        page_start = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+        page_end = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
+        result = extract(body, sys.argv[2], page_start=page_start, page_end=page_end)
         sys.stdout.write(result.model_dump_json())

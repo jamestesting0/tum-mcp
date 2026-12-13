@@ -4,6 +4,7 @@ Same-origin like the comment API, plus a per-start token in a custom header, bec
 endpoints start an agent that can edit the course. Turns stream as newline-delimited JSON.
 """
 
+import contextlib
 import json
 import secrets
 import threading
@@ -69,18 +70,45 @@ class Service:
         self.token = secrets.token_urlsafe(32)
         self.codex: dict[str, ask_runtime.Codex] = {}
         self.antigravity = ask_antigravity.Account()
-        self.turns: dict[UUID, object] = {}
+        self.turns: dict[
+            UUID,
+            ask_runtime.ClaudeTurn
+            | ask_runtime.CodexTurn
+            | ask_runtime.CursorTurn
+            | ask_antigravity.Turn,
+        ] = {}
         self.claude: dict[UUID, ask_runtime.ClaudeSession] = {}
         self.active: str | None = None
         self.checked: tuple[float, dict[str, dict]] | None = None
+        self._checked_gen = 0
+        self._refreshing = False
         self.warmed = False
         self.lock = threading.Lock()
+        self._providers_lock = threading.Lock()
+        self._stop = threading.Event()
         threading.Thread(target=self._reap, daemon=True).start()
 
     def _reap(self) -> None:
-        while True:
-            time.sleep(60)
+        while not self._stop.wait(60):
             self._trim()
+
+    def close(self) -> None:
+        self._stop.set()
+        with self.lock:
+            turns = list(self.turns.values())
+            claudes = list(self.claude.values())
+            self.claude.clear()
+            codexes = list(self.codex.values())
+            self.codex.clear()
+        for turn in turns:
+            with contextlib.suppress(Exception):
+                turn.interrupt()
+        for live in claudes:
+            with contextlib.suppress(Exception):
+                live.close()
+        for server in codexes:
+            with contextlib.suppress(Exception):
+                server.close()
 
     def _trim(self, keep: UUID | None = None) -> None:
         """Closes live Claude processes that went idle, and the oldest beyond the limit."""
@@ -106,6 +134,9 @@ class Service:
         with self.lock:
             server = self.codex.get(name)
             if server is None or not server.alive():
+                if server is not None:
+                    self.codex.pop(name, None)
+                    server.close()
                 server = self.codex[name] = ask_runtime.Codex(name)
             return server
 
@@ -117,40 +148,74 @@ class Service:
         except CampusError:
             return {"installed": True, "connected": False}
 
-    def _providers(self, fresh: bool) -> dict[str, dict]:
+    def _invalidate_checked(self) -> None:
+        with self.lock:
+            self._checked_gen += 1
+            self.checked = None
+
+    def _refresh_providers_async(self) -> None:
+        with self.lock:
+            if self._refreshing:
+                return
+            self._refreshing = True
+
+        def refresh() -> None:
+            try:
+                with contextlib.suppress(Exception):
+                    self._providers(fresh=False)
+            finally:
+                with self.lock:
+                    self._refreshing = False
+
+        threading.Thread(target=refresh, daemon=True).start()
+
+    def _providers(self, fresh: bool, *, allow_stale: bool = False) -> dict[str, dict]:
         """Each CLI's sign-in, asked in parallel and reused for a minute; account changes made
         here clear it, and the sign-in wait asks fresh."""
         checked = self.checked
-        if not fresh and checked and time.monotonic() - checked[0] < CHECKED:
-            return checked[1]
+        if not fresh and checked is not None:
+            if time.monotonic() - checked[0] < CHECKED:
+                return checked[1]
+            if allow_stale:
+                self._refresh_providers_async()
+                return checked[1]
 
-        def start_probe[Result](check: Callable[[], Result]) -> Future[Result]:
-            result: Future[Result] = Future()
+        with self._providers_lock:
+            checked = self.checked
+            if not fresh and checked is not None and time.monotonic() - checked[0] < CHECKED:
+                return checked[1]
+            with self.lock:
+                gen = self._checked_gen
 
-            def probe() -> None:
-                try:
-                    result.set_result(check())
-                except BaseException as error:
-                    result.set_exception(error)
+            def start_probe[Result](check: Callable[[], Result]) -> Future[Result]:
+                result: Future[Result] = Future()
 
-            threading.Thread(target=probe, daemon=True).start()
-            return result
+                def probe() -> None:
+                    try:
+                        result.set_result(check())
+                    except BaseException as error:
+                        result.set_exception(error)
 
-        claude = start_probe(ask_runtime.claude_status)
-        codex = start_probe(self._codex_status)
-        cursor = start_probe(ask_runtime.cursor_status)
-        antigravity = start_probe(self.antigravity.status)
-        providers = {
-            "claude": claude.result(),
-            "codex": codex.result(),
-            "cursor": cursor.result(),
-            "antigravity": antigravity.result(),
-        }
-        self.checked = (time.monotonic(), providers)
-        return providers
+                threading.Thread(target=probe, daemon=True).start()
+                return result
 
-    def status(self, *, fresh: bool = False) -> dict:
-        providers = self._providers(fresh)
+            claude = start_probe(ask_runtime.claude_status)
+            codex = start_probe(self._codex_status)
+            cursor = start_probe(ask_runtime.cursor_status)
+            antigravity = start_probe(self.antigravity.status)
+            providers = {
+                "claude": claude.result(),
+                "codex": codex.result(),
+                "cursor": cursor.result(),
+                "antigravity": antigravity.result(),
+            }
+            with self.lock:
+                if self._checked_gen == gen:
+                    self.checked = (time.monotonic(), providers)
+            return providers
+
+    def status(self, *, fresh: bool = False, allow_stale: bool = False) -> dict:
+        providers = self._providers(fresh, allow_stale=allow_stale)
         claude, codex, cursor = providers["claude"], providers["codex"], providers["cursor"]
         # Each signed-in account is a profile; the student switches between them in the app.
         profiles = [
@@ -182,9 +247,13 @@ class Service:
             profiles[0] if profiles else None,
         )
         provider = active["provider"] if active else None
-        if not self.warmed:
+        should_warm = False
+        with self.lock:
+            if not self.warmed:
+                self.warmed = True
+                should_warm = True
+        if should_warm:
             # The other accounts' model menus load in the background, so a switch shows at once.
-            self.warmed = True
             others = [item for item in profiles if item is not active]
             threading.Thread(target=self._warm, args=(others,), daemon=True).start()
         return {
@@ -234,13 +303,13 @@ class Service:
         return self.options(request.provider, profile)
 
     def connect(self, request: Connect) -> dict:
-        self.checked = None
+        self._invalidate_checked()
         url = None
         if request.provider == "antigravity":
             if request.key is not None:
                 raise ValueError("Antigravity uses Google sign-in")
             self.antigravity.connect()
-            self.checked = None
+            self._invalidate_checked()
             return {"pending": False, "url": None}
         if request.provider == "claude":
             if request.key:
@@ -276,7 +345,7 @@ class Service:
         return self.status()
 
     def disconnect(self, profile: ask_runtime.Profile) -> None:
-        self.checked = None
+        self._invalidate_checked()
         self.close_claude()
         if profile == "claude-key":
             ask_runtime.forget_key()
@@ -362,7 +431,7 @@ class Service:
             lock.release()
 
     def _send(self, request: Send):
-        state = self.status()
+        state = self.status(allow_stale=True)
         provider, self.active = state["provider"], state["profile"]
         if provider is None:
             raise CampusError(Code.AUTH_REQUIRED, "Connect an account first.")
@@ -444,16 +513,23 @@ class Service:
         reverted: list[str] = []
         for attempt in range(2):
             turn = self._turn(provider, chat, prompt, before, changes)
-            self.turns[chat.id] = turn
-            chat = ask_threads.save(self.root, chat.model_copy(update={"session": turn.session}))
-            for event in ask_runtime.stream(turn.events()):
-                if event["type"] == "final":
-                    text = event["text"]
-                elif event["type"] == "error":
-                    error = event["text"]
-                else:
-                    yield log.take(event)
-            self.turns.pop(chat.id, None)
+            with self.lock:
+                self.turns[chat.id] = turn
+            try:
+                if turn.session != chat.session:
+                    chat = ask_threads.save(
+                        self.root, chat.model_copy(update={"session": turn.session})
+                    )
+                for event in ask_runtime.stream(turn.events()):
+                    if event["type"] == "final":
+                        text = event["text"]
+                    elif event["type"] == "error":
+                        error = event["text"]
+                    else:
+                        yield log.take(event)
+            finally:
+                with self.lock:
+                    self.turns.pop(chat.id, None)
             # Some CLIs name the session only once the turn starts.
             if turn.session and turn.session != chat.session:
                 chat = ask_threads.save(
@@ -523,21 +599,24 @@ class Service:
         yield {"type": "done", "edited": change is not None}
 
     def interrupt(self, chat: UUID) -> None:
-        turn = self.turns.get(chat)
+        with self.lock:
+            turn = self.turns.get(chat)
         if turn is not None:
             turn.interrupt()
 
     def undo(self, chat: UUID, edit: str, *, redo: bool = False) -> None:
         with FileLock(str(private_path(self.root, "agent/edit.lock")), timeout=5):
             (ask_edits.redo if redo else ask_edits.undo)(self.root, edit)
-        found = ask_threads.read(self.root, chat)
-        messages = tuple(
-            item.model_copy(update={"change": item.change.model_copy(update={"undone": not redo})})
-            if item.change and item.change.id == edit
-            else item
-            for item in found.messages
-        )
-        ask_threads.save(self.root, found.model_copy(update={"messages": messages}))
+            found = ask_threads.read(self.root, chat)
+            messages = tuple(
+                item.model_copy(
+                    update={"change": item.change.model_copy(update={"undone": not redo})}
+                )
+                if item.change and item.change.id == edit
+                else item
+                for item in found.messages
+            )
+            ask_threads.save(self.root, found.model_copy(update={"messages": messages}))
 
     def chat(self, chat: UUID) -> dict:
         found = ask_threads.public(ask_threads.read(self.root, chat))
@@ -639,11 +718,20 @@ def _history(chat: ask_threads.Chat) -> str:
     return f"<earlier-chat>\n{body}\n</earlier-chat>"
 
 
+_SERVICE_LOCK = threading.Lock()
+
+
 def _service(handler: BaseHTTPRequestHandler, directory: str) -> Service:
     server = handler.server
-    if getattr(server, "ask", None) is None:
-        server.ask = Service(Path(directory).resolve().parent)
-    return server.ask
+    service = getattr(server, "ask", None)
+    if service is not None:
+        return service
+    with _SERVICE_LOCK:
+        service = getattr(server, "ask", None)
+        if service is None:
+            service = Service(Path(directory).resolve().parent)
+            server.ask = service
+        return service
 
 
 def _body(handler: BaseHTTPRequestHandler) -> bytes:

@@ -155,3 +155,12 @@ def test_the_sampler_survives_overflow_and_domain_errors() -> None:
     pieces = sample("floor(x)", (-2, 2), (-3, 3))
     assert len(pieces) >= 4
     assert all(math.isclose(y, math.floor(x)) for piece in pieces for x, y in piece[1:-1])
+
+
+def test_the_sampler_returns_fresh_lists_from_cache() -> None:
+    first = sample("x^2", (-2, 2), (0, 4))
+    original = [list(piece) for piece in first]
+    first[0].append((99.0, 99.0))
+    first.clear()
+    second = sample("x^2", (-2, 2), (0, 4))
+    assert second == original

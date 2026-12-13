@@ -80,3 +80,91 @@ def test_preview_queues_the_apps_parallel_module_burst(tmp_path: Path) -> None:
         clients = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(40)]
         for client in clients:
             client.close()
+
+
+def test_preview_server_caches_gzipped_assets_by_stat_and_streams_materials(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gzip
+
+    from tum_mcp.course.app import preview
+    from tum_mcp.course.project.models import Resource, ResourceState
+    from tum_mcp.course.project.store import digest, load_state, private_path
+
+    site = project / "app"
+    css_file = site / "styles.css"
+    first_css = "body { color: navy; }\n" * 200
+    css_file.write_text(first_css, encoding="utf-8")
+
+    state = load_state(project)
+    existing = next(item for item in state.resources if item.status == "current" and item.path)
+    assert existing.path is not None
+    existing_body = (project / existing.path).read_bytes()
+
+    pdf_rel = "materials/content/material-sample-slides.pdf"
+    pdf_body = b"%PDF-1.4\n%synthetic\n%%EOF\n"
+    pdf_file = project / pdf_rel
+    pdf_file.parent.mkdir(parents=True, exist_ok=True)
+    pdf_file.write_bytes(pdf_body)
+    pdf_resource = ResourceState(
+        resource=Resource(
+            key="sample-slides",
+            binding=state.course.bindings[0].key,
+            kind="content",
+            title="Slides",
+            url="https://example.invalid/slides.pdf",
+        ),
+        path=pdf_rel,
+        sha256=digest(pdf_body),
+        status="current",
+    )
+    updated = state.model_copy(update={"resources": (*state.resources, pdf_resource)})
+    private_path(project, "state.json").write_text(
+        updated.model_dump_json(indent=2), encoding="utf-8"
+    )
+
+    calls = 0
+    real_compress = gzip.compress
+
+    def counting_compress(data: bytes, *args: object, **kwargs: object) -> bytes:
+        nonlocal calls
+        calls += 1
+        return real_compress(data, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(preview.gzip, "compress", counting_compress)
+
+    with PreviewServer(("127.0.0.1", 0), partial(Handler, directory=str(site))) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            with httpx2.Client(trust_env=False, timeout=3) as client:
+                r1 = client.get(base + "/styles.css", headers={"Accept-Encoding": "gzip"})
+                r2 = client.get(base + "/styles.css", headers={"Accept-Encoding": "gzip"})
+                head = client.head(base + "/styles.css", headers={"Accept-Encoding": "gzip"})
+                assert r1.text == first_css and r2.text == first_css
+                assert r1.headers["content-encoding"] == "gzip"
+                assert head.headers["content-length"] == r1.headers["content-length"]
+                assert calls == 1
+
+                second_css = "body { color: teal; font-size: 16px; }\n" * 210
+                css_file.write_text(second_css, encoding="utf-8")
+                r3 = client.get(base + "/styles.css", headers={"Accept-Encoding": "gzip"})
+                assert r3.text == second_css
+                assert calls == 2
+
+                note = client.get(f"{base}/{existing.path}")
+                assert note.status_code == 200
+                assert note.content == existing_body
+                assert int(note.headers["content-length"]) == len(existing_body)
+                assert note.headers["content-security-policy"] == "sandbox; default-src 'none'"
+
+                pdf = client.get(f"{base}/{pdf_rel}")
+                assert pdf.status_code == 200
+                assert pdf.content == pdf_body
+                assert int(pdf.headers["content-length"]) == len(pdf_body)
+                assert "content-security-policy" not in pdf.headers
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+            assert not thread.is_alive()

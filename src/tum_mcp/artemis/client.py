@@ -3,6 +3,7 @@
 import hashlib
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -12,6 +13,7 @@ from tum_mcp.artemis.models import (
     Details,
     Exercise,
     ExerciseView,
+    Feedback,
     Feedbacks,
     FeedbackView,
     Identity,
@@ -69,13 +71,20 @@ class Artemis:
 
     def courses(self, include_past: bool = False) -> Courses:
         self.identity()
-        active = decode(Courses, self.api.get("/api/course/courses/for-dropdown"))
+        if not include_past:
+            active = decode(Courses, self.api.get("/api/course/courses/for-dropdown"))
+            return Courses(tuple(item.model_copy(update={"active": True}) for item in active.root))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            active_future = pool.submit(self.api.get, "/api/course/courses/for-dropdown")
+            past_future = pool.submit(self.api.get, "/api/course/courses/for-archive")
+            active_body = active_future.result()
+            past_body = past_future.result()
+        active = decode(Courses, active_body)
+        past = decode(Courses, past_body)
         courses = {item.id: item.model_copy(update={"active": True}) for item in active.root}
-        if include_past:
-            past = decode(Courses, self.api.get("/api/course/courses/for-archive"))
-            for item in past.root:
-                if item.id not in courses:
-                    courses[item.id] = item.model_copy(update={"active": False})
+        for item in past.root:
+            if item.id not in courses:
+                courses[item.id] = item.model_copy(update={"active": False})
         return Courses(tuple(courses.values()))
 
     def exercises(self, course_id: int) -> Overview:
@@ -129,33 +138,40 @@ class Artemis:
     def save_images(self, view: ExerciseView) -> ExerciseView:
         """Fetch each image the statement embeds and keep a local copy; a failed image is
         reported, never silently dropped."""
+        if not view.images:
+            return view
         from tum_mcp.course.project.store import confined, read_bytes
         from tum_mcp.moodle.config import private_write
         from tum_mcp.settings import data_dir
 
-        saved = []
-        for image in view.images:
+        root = data_dir()
+
+        def _save_one(image: StatementImage) -> StatementImage:
             try:
                 body = self.api.get_markdown_image(image.path)
             except CampusError as error:
-                saved.append(image.model_copy(update={"problem": error.message}))
-                continue
+                return image.model_copy(update={"problem": error.message})
             extension = image.path.rsplit(".", 1)[1].lower().replace("jpeg", "jpg")
             if not body.startswith(IMAGE_MAGIC[extension]) or (
                 extension == "webp" and body[8:12] != b"WEBP"
             ):
-                saved.append(image.model_copy(update={"problem": "Not the image it names."}))
-                continue
+                return image.model_copy(update={"problem": "Not the image it names."})
             digest = hashlib.sha256(body).hexdigest()
             relative = (
                 f"downloads/artemis/{self.api.account.id}/course-{view.course_id}/"
                 f"exercise-{view.exercise.id}/{digest}.{extension}"
             )
-            target = confined(data_dir(), relative)
+            target = confined(root, relative)
             if read_bytes(target) is None:
                 target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 private_write(target, body)
-            saved.append(image.model_copy(update={"sha256": digest, "saved_path": str(target)}))
+            return image.model_copy(update={"sha256": digest, "saved_path": str(target)})
+
+        if len(view.images) == 1:
+            saved = [_save_one(view.images[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(view.images))) as pool:
+                saved = list(pool.map(_save_one, view.images))
         return view.model_copy(update={"images": tuple(saved)})
 
     def participation(
@@ -195,12 +211,15 @@ class Artemis:
                 "not_started: start the exercise in Artemis first; this read never starts it.",
             )
         base = f"/api/programming/programming-exercise-participations/{participation.id}/"
-        current = decode(
-            Participation, self.api.get(f"{base}student-participation-with-all-results")
-        )
-        if current.id != participation.id:
-            raise CampusError(Code.STALE_RESULT, "The participation changed while reading it.")
-        history = decode(CommitHistory, self.api.get(f"{base}commit-history")).root
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            current_future = pool.submit(
+                self.api.get, f"{base}student-participation-with-all-results"
+            )
+            history_future = pool.submit(self.api.get, f"{base}commit-history")
+            current = decode(Participation, current_future.result())
+            if current.id != participation.id:
+                raise CampusError(Code.STALE_RESULT, "The participation changed while reading it.")
+            history = decode(CommitHistory, history_future.result()).root
         if current.initialization_date is not None:
             template = [item for item in history if item.timestamp <= current.initialization_date]
         elif len(history) == 1 and not current.submissions:
@@ -260,22 +279,40 @@ class Artemis:
             raise CampusError(Code.STALE_RESULT, "Revision-to-submission linkage is ambiguous.")
         submission = submissions[0]
         results = submission.results or ()
+        missing = [index for index, result in enumerate(results) if result.feedbacks is None]
+
+        def _load_details(result_id: int) -> tuple[tuple[Feedback, ...] | None, bool]:
+            try:
+                feedbacks = decode(
+                    Feedbacks,
+                    self.api.get(
+                        f"/api/assessment/participations/{current.id}/results/{result_id}/details"
+                    ),
+                ).root
+                return feedbacks, False
+            except CampusError as error:
+                if error.code not in {Code.AUTH_REQUIRED, Code.CAPABILITY_UNSUPPORTED}:
+                    raise
+                return None, True
+
+        loaded: dict[int, tuple[tuple[Feedback, ...] | None, bool]] = {}
+        if len(missing) == 1:
+            idx = missing[0]
+            loaded[idx] = _load_details(results[idx].id)
+        elif len(missing) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, len(missing))) as pool:
+                fetched = list(pool.map(_load_details, [results[idx].id for idx in missing]))
+            loaded = dict(zip(missing, fetched, strict=True))
+
         details = []
         withheld = False
-        for result in results:
-            if result.feedbacks is None:
-                try:
-                    feedbacks = decode(
-                        Feedbacks,
-                        self.api.get(
-                            f"/api/assessment/participations/{current.id}/results/{result.id}/details"
-                        ),
-                    ).root
-                    result = result.model_copy(update={"feedbacks": feedbacks})
-                except CampusError as error:
-                    if error.code not in {Code.AUTH_REQUIRED, Code.CAPABILITY_UNSUPPORTED}:
-                        raise
+        for index, result in enumerate(results):
+            if index in loaded:
+                feedbacks, was_withheld = loaded[index]
+                if was_withheld:
                     withheld = True
+                elif feedbacks is not None:
+                    result = result.model_copy(update={"feedbacks": feedbacks})
             details.append(result)
         results = tuple(details)
         state = (

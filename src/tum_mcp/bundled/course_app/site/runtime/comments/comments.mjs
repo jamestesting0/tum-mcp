@@ -5,9 +5,11 @@ import { selectedPassage, locatePassage, highlightPassages } from './anchors.mjs
 import { commentStore } from './comment-store.mjs';
 import { commentComposer, createCommentsList } from './comment-ui.mjs';
 import { commentPopover } from './comment-popover.mjs';
-import { trackAsk } from '../ask/ask.mjs';
 
 const touch = matchMedia('(pointer: coarse)');
+let sharedStore = null, askModule = null;
+const loadAsk = () => (askModule ||= import('../ask/ask.mjs'));
+if (!data.hosted && !touch.matches) loadAsk().catch(() => {});
 
 let active;
 export function stopComments() { active?.abort(); highlightPassages([]); }
@@ -15,7 +17,7 @@ export function stopComments() { active?.abort(); highlightPassages([]); }
 export function renderCommentedView(unit, view, activity, activate) {
   if (data.hosted) return { root: activity };
   active = new AbortController(); const { signal } = active;
-  const root = node('div', 'commented-reading'), reading = node('div'), store = commentStore(); reading.append(activity);
+  const root = node('div', 'commented-reading'), reading = node('div'), store = (sharedStore ||= commentStore()); reading.append(activity);
   const isExam = view === 'exam', isExercise = view === 'exercises' || isExam, isLecture = view === 'lectures', isReading = view === 'content' || view === 'explore';
   const owners = new Set(isReading || isExercise || isLecture ? [unit.key] : unit[view === 'flashcards' ? 'flashcards' : 'questions'].map(item => item.origin?.key || unit.key));
   const relevant = item => (isLecture ? item.anchor.lecture_key === unit.key : isExam ? unit.items.includes(item.anchor.item_key) : isExercise ? item.anchor.exercise_key === unit.key && item.anchor.set_key === unit.setKey : owners.has(item.anchor.unit_key)) && (item.anchor.view || 'content') === view;
@@ -69,6 +71,7 @@ export function renderCommentedView(unit, view, activity, activate) {
     const section = sectionInView();
     return section && { ...section, title: unit.title || section.title, quote };
   }
+  let lastSectionEl = null, lastSectionContext = null;
   function sectionInView() {
     if (!root.isConnected || root.closest('[hidden]')) return null;
     let chosen = null;
@@ -78,18 +81,24 @@ export function renderCommentedView(unit, view, activity, activate) {
       if (chosen && box.top > innerHeight * 0.3) break;
       chosen = material;
     }
-    if (!chosen) return null;
+    if (!chosen) { lastSectionEl = null; lastSectionContext = null; return null; }
+    if (chosen === lastSectionEl && chosen.isConnected) return lastSectionContext;
     const walker = document.createTreeWalker(chosen, NodeFilter.SHOW_TEXT);
     for (let text = walker.nextNode(), tries = 0; text && tries < 8; text = walker.nextNode()) {
       if (!text.data.trim()) continue;
       tries++;
       const range = document.createRange(); range.selectNodeContents(text);
       const found = selectedPassage(reading, unit, range);
-      if (found) return askContext(found, chosen);
+      if (found) {
+        lastSectionEl = chosen;
+        lastSectionContext = askContext(found, chosen);
+        return lastSectionContext;
+      }
     }
+    lastSectionEl = chosen; lastSectionContext = null;
     return null;
   }
-  trackAsk({ selection: askSelection, section: sectionInView }, signal);
+  if (!touch.matches) loadAsk().then(({ trackAsk }) => { if (!signal.aborted) trackAsk({ selection: askSelection, section: sectionInView }, signal); }).catch(() => {});
   const composer = commentComposer(root, async (draft, text) => {
     await store.change(draft.text !== undefined ? { op: 'edit', id: draft.id, text } : { op: 'create', id: draft.id, anchor: draft.anchor, text }, draft.baseline);
     getSelection()?.removeAllRanges(); savedId = draft.id; paint(); message.textContent = '';
@@ -115,11 +124,11 @@ export function renderCommentedView(unit, view, activity, activate) {
     toolbar.hidden = false;
   }
   document.addEventListener('selectionchange', () => { clearTimeout(selectionTimer); selectionTimer = setTimeout(selection, 100); }, { signal });
-  document.addEventListener('scroll', hide, { signal, capture: true });
+  document.addEventListener('scroll', hide, { signal, capture: true, passive: true });
   reading.addEventListener('pointerup', selection, { signal });
-  reading.addEventListener('study-activity-change', () => { hide(); popup.hide(); paint(); }, { signal });
+  reading.addEventListener('study-activity-change', () => { lastSectionEl = null; lastSectionContext = null; hide(); popup.hide(); paint(); }, { signal });
   reading.addEventListener('click', event => {
-    if (event.target.closest('[data-comment-ui],a,input,textarea,select,summary') || !getSelection()?.isCollapsed) return;
+    if (event.target.closest('[data-comment-ui],a,button:not(.flashcard),input,textarea,select,summary') || !getSelection()?.isCollapsed) return;
     const item = (store.value?.comments || []).find(item => relevant(item) && item.status === 'open' && [...(locate(item)?.range?.getClientRects() || [])].some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
     if (item) { event.preventDefault(); event.stopPropagation(); show(item); }
   }, { signal, capture: true });
@@ -239,11 +248,17 @@ export function renderCommentedView(unit, view, activity, activate) {
     const selected = locations.get(selectedId)?.range;
     highlightPassages(openRanges(), popup.open && selected ? [selected] : []);
   }
+  let lastSeenDoc = null;
   async function load() {
     if (signal.aborted || document.hidden) return;
     try {
       const value = await store.load(); if (signal.aborted) return;
-      composer.sync(value); if (signature !== JSON.stringify(value.comments.filter(relevant))) paint(); failure.textContent = '';
+      if (value !== lastSeenDoc) {
+        lastSeenDoc = value;
+        composer.sync(value);
+        if (signature !== JSON.stringify(value.comments.filter(relevant))) paint();
+      }
+      failure.textContent = '';
     } catch (error) { if (!signal.aborted) failure.textContent = error.message || 'Comments unavailable.'; }
     finally { schedule(); }
   }

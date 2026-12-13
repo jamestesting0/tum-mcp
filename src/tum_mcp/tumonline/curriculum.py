@@ -1,6 +1,9 @@
 """Anonymous course-to-curriculum positions, independent of student progress."""
 
-from typing import Literal
+import threading
+import time
+from collections import OrderedDict
+from typing import Final, Literal
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -11,9 +14,18 @@ from tum_mcp.settings import Frozen
 from tum_mcp.tumonline.courses import Text
 from tum_mcp.tumonline.identity import AccountRef
 from tum_mcp.tumonline.policy import PolicyStore, Scope
-from tum_mcp.tumonline.transport import MAX_RESPONSE, permitted_credential
+from tum_mcp.tumonline.transport import (
+    MAX_RESPONSE,
+    campus_transport,
+    is_default_transport,
+    permitted_credential,
+)
 
 MAX_OUTPUT = 30_000
+_CURRICULUM_TTL_SECONDS: Final = 180.0
+_CURRICULUM_CACHE_MAX: Final = 64
+_CURRICULUM_CACHE_LOCK = threading.Lock()
+_CURRICULUM_CACHE: OrderedDict[int, tuple[float, tuple["CurriculumPosition", ...]]] = OrderedDict()
 
 
 class Wire(BaseModel):
@@ -86,42 +98,60 @@ class PublicCurriculum:
         )
         if self.policies.read(account_id) != policy:
             raise CampusError(Code.STALE_RESULT, "TUMonline permissions changed; retry.")
-        try:
-            with httpx2.Client(
-                transport=self.transport,
-                timeout=httpx2.Timeout(20, connect=5),
-                follow_redirects=False,
-                headers={"Accept": "application/json"},
-            ) as client:
-                with client.stream("GET", url) as response:
-                    if response.status_code == 429:
-                        raise CampusError(Code.RATE_LIMITED, "TUMonline rate limit; retry later.")
-                    if response.status_code != 200:
-                        raise CampusError(Code.CAPABILITY_UNSUPPORTED, "TUMonline read failed.")
-                    body = bytearray()
-                    for chunk in response.iter_bytes():
-                        if len(body) + len(chunk) > MAX_RESPONSE:
+        use_cache = self.transport is None and is_default_transport()
+        all_positions: tuple[CurriculumPosition, ...] | None = None
+        if use_cache:
+            now = time.monotonic()
+            with _CURRICULUM_CACHE_LOCK:
+                cached = _CURRICULUM_CACHE.get(course_id)
+                if cached is not None:
+                    cached_at, cached_positions = cached
+                    if now - cached_at < _CURRICULUM_TTL_SECONDS:
+                        _CURRICULUM_CACHE.move_to_end(course_id)
+                        all_positions = cached_positions
+                    else:
+                        _CURRICULUM_CACHE.pop(course_id, None)
+        fetched_fresh = all_positions is None
+        if all_positions is None:
+            try:
+                with httpx2.Client(
+                    transport=campus_transport(self.transport),
+                    timeout=httpx2.Timeout(20, connect=5),
+                    follow_redirects=False,
+                    headers={"Accept": "application/json"},
+                ) as client:
+                    with client.stream("GET", url) as response:
+                        if response.status_code == 429:
                             raise CampusError(
-                                Code.INVALID_RESPONSE, "TUMonline response too large."
+                                Code.RATE_LIMITED, "TUMonline rate limit; retry later."
                             )
-                        body.extend(chunk)
-        except httpx2.HTTPError:
-            raise CampusError(Code.OFFLINE, "TUMonline request failed.") from None
-        try:
-            wire = Response.model_validate_json(bytes(body))
-        except ValidationError:
-            raise CampusError(Code.INVALID_RESPONSE, "Invalid curriculum response.") from None
+                        if response.status_code != 200:
+                            raise CampusError(Code.CAPABILITY_UNSUPPORTED, "TUMonline read failed.")
+                        body = bytearray()
+                        for chunk in response.iter_bytes():
+                            if len(body) + len(chunk) > MAX_RESPONSE:
+                                raise CampusError(
+                                    Code.INVALID_RESPONSE, "TUMonline response too large."
+                                )
+                            body.extend(chunk)
+            except httpx2.HTTPError:
+                raise CampusError(Code.OFFLINE, "TUMonline request failed.") from None
+            try:
+                wire = Response.model_validate_json(bytes(body))
+            except ValidationError:
+                raise CampusError(Code.INVALID_RESPONSE, "Invalid curriculum response.") from None
+            all_positions = tuple(
+                CurriculumPosition(
+                    program=dto.studyNameInfoDto.name.value,
+                    version=dto.studyNameInfoDto.curriculumVersionIdentification,
+                    path=tuple(node.name.value for node in dto.curriculumPositionPathDto.path),
+                )
+                for item in wire.resource
+                for dto in (item.content.coCurriculumPositionDto,)
+            )
         positions: list[CurriculumPosition] = []
         output_bytes = 0
-        for item in wire.resource[offset : offset + limit]:
-            position = CurriculumPosition(
-                program=item.content.coCurriculumPositionDto.studyNameInfoDto.name.value,
-                version=item.content.coCurriculumPositionDto.studyNameInfoDto.curriculumVersionIdentification,
-                path=tuple(
-                    node.name.value
-                    for node in item.content.coCurriculumPositionDto.curriculumPositionPathDto.path
-                ),
-            )
+        for position in all_positions[offset : offset + limit]:
             size = len(position.model_dump_json().encode("utf-8")) + 1
             if size > MAX_OUTPUT:
                 raise CampusError(Code.INVALID_RESPONSE, "Curriculum item exceeds output limit.")
@@ -133,8 +163,14 @@ class PublicCurriculum:
             raise CampusError(Code.STALE_RESULT, "TUMonline permissions changed; retry.")
         if vault.load(account).generation != credential.generation:
             raise CampusError(Code.STALE_RESULT, "TUMonline session changed; retry.")
+        if use_cache and fetched_fresh:
+            with _CURRICULUM_CACHE_LOCK:
+                _CURRICULUM_CACHE[course_id] = (time.monotonic(), all_positions)
+                _CURRICULUM_CACHE.move_to_end(course_id)
+                while len(_CURRICULUM_CACHE) > _CURRICULUM_CACHE_MAX:
+                    _CURRICULUM_CACHE.popitem(last=False)
         end = offset + len(positions)
         return PositionPage(
             positions=tuple(positions),
-            next_offset=end if positions and end < len(wire.resource) else None,
+            next_offset=end if positions and end < len(all_positions) else None,
         )

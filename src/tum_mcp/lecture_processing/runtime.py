@@ -4,10 +4,19 @@ import hashlib
 import json
 import os
 import platform
+import queue
 import shutil
+import subprocess
+import sys
 import tempfile
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
+from typing import IO
 
 from filelock import FileLock, Timeout
 from packaging.requirements import Requirement
@@ -17,7 +26,12 @@ from tum_mcp.bundled.lecture_runtime.worker import decoding_options
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.lecture_processing.installer_uv import installer_uv
 from tum_mcp.lecture_processing.runtime_assets import ModelAsset, model  # noqa: F401
-from tum_mcp.lecture_processing.runtime_process import isolated_run, worker_path
+from tum_mcp.lecture_processing.runtime_process import (
+    MAX_WORKER_OUTPUT,
+    isolated_environment,
+    isolated_run,
+    worker_path,
+)
 from tum_mcp.lecture_processing.runtime_spec import (  # noqa: F401
     CUDA,
     cuda_declined_path,
@@ -26,6 +40,7 @@ from tum_mcp.lecture_processing.runtime_spec import (  # noqa: F401
     supported,
 )
 from tum_mcp.moodle.config import private_write
+from tum_mcp.services import close_process
 from tum_mcp.settings import Frozen, data_dir
 
 
@@ -86,15 +101,32 @@ def executable_at(root: Path) -> Path:
     return root / ("Scripts/python.exe" if platform.system() == "Windows" else "bin/python")
 
 
-def expected_versions() -> dict[str, str]:
+@lru_cache(maxsize=16)
+def _expected_versions_for(
+    path: Path, _system: str, _machine: str, _platform: str
+) -> tuple[tuple[str, str], ...]:
     result: dict[str, str] = {}
-    for line in lock_path().read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if not line or line[0].isspace() or line.startswith("#"):
             continue
         requirement = Requirement(line.rstrip(" \\"))
         if requirement.marker is None or requirement.marker.evaluate({"python_version": "3.13"}):
             result[canonicalize_name(requirement.name)] = next(iter(requirement.specifier)).version
-    return result
+    return tuple(result.items())
+
+
+def expected_versions() -> dict[str, str]:
+    return dict(
+        _expected_versions_for(lock_path(), platform.system(), platform.machine(), sys.platform)
+    )
+
+
+def _uv_installer_extra() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() in {"UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"} and value
+    }
 
 
 def _versions(executable: Path) -> dict[str, str]:
@@ -182,14 +214,16 @@ def _install() -> RuntimeStatus:
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         with FileLock(str(destination) + ".lock", timeout=1):
-            if status().installed:
-                return status()
+            current = status()
+            if current.installed:
+                return current
             if destination.exists():
                 raise CampusError(
                     Code.WORKSPACE_CONFLICT,
                     "Existing incomplete runtime preserved; remove that runtime directory "
                     "before retrying.",
                 )
+            uv_extra = _uv_installer_extra()
             with tempfile.TemporaryDirectory(
                 prefix="lecture-install-", dir=destination.parent
             ) as folder:
@@ -205,6 +239,7 @@ def _install() -> RuntimeStatus:
                         str(candidate),
                     ),
                     timeout=300,
+                    extra=uv_extra or None,
                 )
                 executable = executable_at(candidate)
                 isolated_run(
@@ -223,6 +258,7 @@ def _install() -> RuntimeStatus:
                         str(lock_path()),
                     ),
                     timeout=1200,
+                    extra=uv_extra or None,
                 )
                 versions = _versions(executable)
                 if any(versions.get(k) != v for k, v in expected_versions().items()):
@@ -249,20 +285,241 @@ def _install() -> RuntimeStatus:
     return status()
 
 
-def call_worker(action: str, **arguments: str | int) -> bytes:
-    if not status().installed:
-        raise CampusError(
-            Code.ACTION_REQUIRED, "Run tum-mcp lecture runtime install, or supply timed captions."
-        )
-    payload = json.dumps({"action": action, "backend": selected().backend, **arguments}).encode()
+def _read_session_responses(
+    stream: IO[bytes], responses: queue.Queue[bytes | None | BaseException]
+) -> None:
     try:
+        while True:
+            line = stream.readline(MAX_WORKER_OUTPUT + 1)
+            if not line:
+                responses.put(None)
+                return
+            if len(line) > MAX_WORKER_OUTPUT or not line.endswith(b"\n"):
+                responses.put(ValueError("Optional lecture runtime response exceeded bound."))
+                return
+            responses.put(line)
+    except BaseException as error:  # noqa: BLE001
+        responses.put(error)
+    finally:
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+
+class WorkerSession:
+    """Persistent NDJSON worker session that reuses the isolated interpreter and 1 model."""
+
+    def __init__(self, *, timeout: int = 1200) -> None:
+        self._timeout = timeout
+        self._lock = threading.Lock()
+        self._verified_spec: tuple[str, Path, Path] | None = None
+        self._process: subprocess.Popen[bytes] | None = None
+        self._responses: queue.Queue[bytes | None | BaseException] | None = None
+        self._reader: threading.Thread | None = None
+        self._token: Token[WorkerSession | None] | None = None
+
+    def __enter__(self) -> "WorkerSession":
+        self._token = _ACTIVE_SESSION.set(self)
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self._token is not None:
+            _ACTIVE_SESSION.reset(self._token)
+            self._token = None
+        self.close()
+
+    def is_installed(self) -> bool:
+        spec = (selected().backend, python_path(), runtime_root())
+        with self._lock:
+            if self._verified_spec == spec:
+                return True
+        if not status().installed:
+            return False
+        with self._lock:
+            if self._verified_spec != spec:
+                self._kill_locked()
+                self._verified_spec = spec
+        return True
+
+    def _start_locked(self, executable: Path, env_root: Path) -> None:
+        environment = isolated_environment(worker_environment(env_root))
+        try:
+            # Fixed executable/worker paths and validated local data, with no shell or campus state.
+            process = subprocess.Popen(  # noqa: S603
+                (str(executable), "-I", str(worker_path()), "--session"),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=environment,
+            )
+        except OSError:
+            raise CampusError(
+                Code.CAPABILITY_UNSUPPORTED,
+                "Optional lecture runtime unavailable or timed out; checkpoint retained.",
+            ) from None
+        if process.stdin is None or process.stdout is None:
+            close_process(process, kill=True)
+            raise CampusError(
+                Code.CAPABILITY_UNSUPPORTED,
+                "Optional lecture runtime unavailable or timed out; checkpoint retained.",
+            )
+        responses: queue.Queue[bytes | None | BaseException] = queue.Queue()
+        reader = threading.Thread(
+            target=_read_session_responses,
+            args=(process.stdout, responses),
+            name="lecture-worker-session",
+            daemon=True,
+        )
+        reader.start()
+        self._process = process
+        self._responses = responses
+        self._reader = reader
+
+    def _kill_locked(self) -> None:
+        process = self._process
+        reader = self._reader
+        self._process = None
+        self._responses = None
+        self._reader = None
+        if process is None:
+            return
+        close_process(process, reader=reader, timeout=5.0, kill=True)
+
+    def close(self) -> None:
+        with self._lock:
+            process = self._process
+            reader = self._reader
+            self._process = None
+            self._responses = None
+            self._reader = None
+        if process is None:
+            return
+        close_process(process, reader=reader, timeout=5.0)
+
+    def call(self, action: str, **arguments: str | int) -> bytes:
+        if not self.is_installed():
+            raise CampusError(
+                Code.ACTION_REQUIRED,
+                "Run tum-mcp lecture runtime install, or supply timed captions.",
+            )
+        backend = selected().backend
+        executable = python_path()
+        env_root = runtime_root()
+        line = (
+            json.dumps({"action": action, "backend": backend, **arguments}, allow_nan=False) + "\n"
+        ).encode("utf-8")
+        with self._lock:
+            for attempt in range(2):
+                reused_process = self._process is not None and self._process.poll() is None
+                if not reused_process:
+                    self._kill_locked()
+                    self._start_locked(executable, env_root)
+                process = self._process
+                responses = self._responses
+                if process is None or process.stdin is None or responses is None:
+                    self._kill_locked()
+                    raise CampusError(
+                        Code.CAPABILITY_UNSUPPORTED,
+                        "Optional lecture runtime unavailable or timed out; checkpoint retained.",
+                    )
+                try:
+                    process.stdin.write(line)
+                    process.stdin.flush()
+                except OSError:
+                    self._kill_locked()
+                    if attempt == 0:
+                        continue
+                    raise CampusError(
+                        Code.CAPABILITY_UNSUPPORTED,
+                        "Optional lecture runtime unavailable or timed out; checkpoint retained.",
+                    ) from None
+                try:
+                    item = responses.get(timeout=self._timeout)
+                except queue.Empty:
+                    self._kill_locked()
+                    raise CampusError(
+                        Code.CAPABILITY_UNSUPPORTED,
+                        "Optional lecture runtime unavailable or timed out; checkpoint retained.",
+                    ) from None
+                if item is None:
+                    self._kill_locked()
+                    if attempt == 0 and reused_process:
+                        continue
+                    raise CampusError(
+                        Code.CAPABILITY_UNSUPPORTED,
+                        "Optional lecture runtime failed; private diagnostics omitted.",
+                    )
+                if isinstance(item, BaseException):
+                    self._kill_locked()
+                    raise CampusError(
+                        Code.CAPABILITY_UNSUPPORTED,
+                        "Optional lecture runtime failed; private diagnostics omitted.",
+                    ) from None
+                try:
+                    envelope = json.loads(item)
+                except ValueError:
+                    self._kill_locked()
+                    raise CampusError(
+                        Code.CAPABILITY_UNSUPPORTED,
+                        "Optional lecture runtime failed; private diagnostics omitted.",
+                    ) from None
+                if (
+                    not isinstance(envelope, dict)
+                    or not envelope.get("ok")
+                    or "result" not in envelope
+                ):
+                    raise CampusError(
+                        Code.CAPABILITY_UNSUPPORTED,
+                        "Optional lecture runtime failed; private diagnostics omitted.",
+                    )
+                return json.dumps(envelope["result"], allow_nan=False).encode("utf-8")
+        raise CampusError(
+            Code.CAPABILITY_UNSUPPORTED,
+            "Optional lecture runtime failed; private diagnostics omitted.",
+        )
+
+
+_ACTIVE_SESSION: ContextVar[WorkerSession | None] = ContextVar(
+    "lecture_worker_session", default=None
+)
+
+
+def active_session() -> WorkerSession | None:
+    return _ACTIVE_SESSION.get()
+
+
+@contextmanager
+def worker_session(*, timeout: int = 1200) -> Iterator[WorkerSession]:
+    existing = _ACTIVE_SESSION.get()
+    if existing is not None:
+        yield existing
+        return
+    session = WorkerSession(timeout=timeout)
+    with session:
+        yield session
+
+
+def call_worker(action: str, **arguments: str | int) -> bytes:
+    session = _ACTIVE_SESSION.get()
+    try:
+        if session is not None:
+            return session.call(action, **arguments)
+        if not status().installed:
+            raise CampusError(
+                Code.ACTION_REQUIRED,
+                "Run tum-mcp lecture runtime install, or supply timed captions.",
+            )
+        payload = json.dumps(
+            {"action": action, "backend": selected().backend, **arguments}
+        ).encode()
         return isolated_run(
             (str(python_path()), "-I", str(worker_path())),
             payload,
             extra=worker_environment(runtime_root()),
         )
     except CampusError as error:
-        if selected() != CUDA or action != "transcribe":
+        if selected() != CUDA or action != "transcribe" or error.code == Code.ACTION_REQUIRED:
             raise
         raise CampusError(
             error.code,

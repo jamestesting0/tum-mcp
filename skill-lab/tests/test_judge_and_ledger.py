@@ -221,3 +221,113 @@ def test_baseline_timing_is_compared_only_with_the_same_speed_tier(lab_state):
         "baseline": "t1/base-1",
         "delta_minutes": -4.0,
     }
+
+
+def test_run_judges_parallelizes_distinct_hosts_and_serializes_same_host():
+    import threading
+
+    from skill_lab.models import ModelSpec
+
+    distinct = [
+        ModelSpec.parse("claude:opus:high"),
+        ModelSpec.parse("codex:gpt-6.1-sol:high"),
+    ]
+    barrier = threading.Barrier(2, timeout=5)
+
+    def parallel_runner(spec: ModelSpec) -> dict:
+        barrier.wait()
+        return {"judge": str(spec)}
+
+    assert judge._run_judges(distinct, parallel_runner) == [
+        {"judge": "claude:opus:high"},
+        {"judge": "codex:gpt-6.1-sol:high"},
+    ]
+
+    same_host = [
+        ModelSpec.parse("claude:opus:high"),
+        ModelSpec.parse("claude:sonnet:high"),
+    ]
+    active = 0
+    max_active = 0
+    lock = threading.Lock()
+
+    def serial_runner(spec: ModelSpec) -> dict:
+        nonlocal active, max_active
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+        try:
+            return {"judge": str(spec)}
+        finally:
+            with lock:
+                active -= 1
+
+    assert judge._run_judges(same_host, serial_runner) == [
+        {"judge": "claude:opus:high"},
+        {"judge": "claude:sonnet:high"},
+    ]
+    assert max_active == 1
+
+
+def test_cmd_collect_runs_distinct_targets_concurrently_in_order(monkeypatch, capsys):
+    import threading
+
+    from skill_lab import cli, collect
+
+    barrier = threading.Barrier(2, timeout=5)
+
+    def fake_collect(round_id: str, run_id: str, *, visuals: bool = True) -> dict:
+        barrier.wait()
+        return {"round": round_id, "run": run_id, "visuals": visuals}
+
+    monkeypatch.setattr(collect, "collect_run", fake_collect)
+    args = cli.parser().parse_args(["collect", "r1", "--run", "first", "--run", "second"])
+    args.func(args)
+    assert json.loads(capsys.readouterr().out) == [
+        {"round": "r1", "run": "first", "visuals": True},
+        {"round": "r1", "run": "second", "visuals": True},
+    ]
+
+
+def test_cmd_profile_check_runs_campus_once_concurrently_with_hosts(monkeypatch, capsys):
+    import threading
+
+    from skill_lab import cli, models, profiles, runs
+
+    barrier = threading.Barrier(3, timeout=5)
+    campus_calls = 0
+
+    def fake_campus() -> dict[str, str]:
+        nonlocal campus_calls
+        campus_calls += 1
+        barrier.wait()
+        return {"Moodle": "Ready"}
+
+    def fake_login(host: str, *, offline: bool = False) -> tuple[bool, str]:
+        barrier.wait()
+        return True, f"{host} ok"
+
+    monkeypatch.setattr(runs, "campus_states", fake_campus)
+    monkeypatch.setattr(profiles, "host_login", fake_login)
+    monkeypatch.setattr(models, "available", lambda host, _home: {f"{host}-m": ("high",)})
+
+    args = cli.parser().parse_args(["profile", "check"])
+    args.func(args)
+    rows = json.loads(capsys.readouterr().out)
+    assert campus_calls == 1
+    assert rows == [
+        {
+            "host": "claude",
+            "login": True,
+            "detail": "claude ok",
+            "models": ["claude-m"],
+            "campus": {"Moodle": "Ready"},
+        },
+        {
+            "host": "codex",
+            "login": True,
+            "detail": "codex ok",
+            "models": ["codex-m"],
+            "campus": {"Moodle": "Ready"},
+        },
+    ]

@@ -24,7 +24,8 @@ const markFactory = {
 };
 
 const timeline = buildTimeline(story);
-const appDocument = () => JSON.parse(document.getElementById('app-document').textContent);
+let appDocumentCache = null;
+const appDocument = () => (appDocumentCache ??= JSON.parse(document.getElementById('app-document').textContent));
 const stageElement = document.querySelector('[data-stage]');
 const stage = createStage({ root: stageElement, story, timeline, marks: markFactory, appDocument });
 
@@ -44,6 +45,7 @@ document.querySelector('[data-theme-toggle]').addEventListener('click', () => {
   applyTheme(next);
 });
 
+let ready = false;
 const tabs = [...document.querySelectorAll('[data-host-tab]')];
 for (const tab of tabs) tab.querySelector('[data-mark]').replaceWith(markFactory[tab.dataset.hostTab]());
 function selectHost(key, { focus = false } = {}) {
@@ -56,6 +58,7 @@ function selectHost(key, { focus = false } = {}) {
   store.set(HOST_KEY, key);
   stage.setHost(key);
   showHeroAgent(key);
+  if (ready) update();
 }
 // The headline names the agent picked in the switcher below it.
 const heroMark = document.querySelector('[data-hero-mark]');
@@ -128,10 +131,9 @@ const contentEnd = step => {
   const beats = step.app ? step.guide ?? [] : [];
   return beats.length ? Math.max(0.05, beats[0].at - 0.012) : 0.994;
 };
-const positionY = position => {
-  const box = track.getBoundingClientRect();
-  return box.top + scrollY + (position / timeline.total) * Math.max(1, box.height - innerHeight);
-};
+const positionY = (position, box = track.getBoundingClientRect()) => (
+  box.top + scrollY + (position / timeline.total) * Math.max(1, box.height - innerHeight)
+);
 // Self-play scrolls the page through its own scene as it plays, so no dead stretch is left to scroll
 // before the next scene. It only moves forward, stops at the scene's end, pauses while the visitor
 // scrolls, and stays off for a scene the visitor has scrolled back in or paused Play in.
@@ -151,6 +153,7 @@ function measure() {
   // The first scene waits until the stage is mostly on screen.
   // Self-scroll waits until the stage is pinned, so the landing view never scrolls away by itself.
   goal = { step, t, position, started: box.top < innerHeight * 0.45, pinned: box.top <= 1 };
+  return box;
 }
 
 // Milliseconds of unseen scenes queued between the one playing and `target`. The scene on stage
@@ -193,7 +196,7 @@ function enter(index, fade) {
 function tick(now) {
   frame = 0;
   if (page !== 'tour') return;
-  measure();
+  const trackBox = measure();
   const elapsed = lastTick ? Math.min(64, now - lastTick) : 0;
   lastTick = now;
   const target = goal.step.index;
@@ -229,7 +232,7 @@ function tick(now) {
     const end = contentEnd(own);
     const want = own.start + own.weight * (scene.entry + Math.max(0, end - scene.entry) * Math.min(1, scene.ms / total));
     if (want > goal.position + 0.0004) {
-      autoY = positionY(want);
+      autoY = positionY(want, trackBox);
       scrollTo({ top: autoY, behavior: 'instant' });
     }
   }
@@ -292,9 +295,14 @@ function draw() {
   for (const [index, segment] of segments.entries()) {
     const chapter = timeline.chapters[index];
     const end = timeline.chapters[index + 1]?.start ?? timeline.total;
-    segment.style.setProperty('--fill', String(clamp((position - chapter.start) / (end - chapter.start))));
-    if (index === goal.step.chapterIndex) segment.setAttribute('aria-current', 'step');
-    else segment.removeAttribute('aria-current');
+    const fill = String(clamp((position - chapter.start) / (end - chapter.start)));
+    if (segment.style.getPropertyValue('--fill') !== fill) segment.style.setProperty('--fill', fill);
+    const current = index === goal.step.chapterIndex;
+    if (current) {
+      if (segment.getAttribute('aria-current') !== 'step') segment.setAttribute('aria-current', 'step');
+    } else if (segment.hasAttribute('aria-current')) {
+      segment.removeAttribute('aria-current');
+    }
   }
   player.show(position, goal.step);
 }
@@ -422,6 +430,7 @@ const schedule = () => { frame ||= requestAnimationFrame(tick); };
 addEventListener('scroll', schedule, { passive: true });
 addEventListener('resize', schedule);
 reducedMotion.addEventListener('change', update);
+ready = true;
 update();
 
 // Copy buttons show a copy icon that turns into a check once the command is on the clipboard.

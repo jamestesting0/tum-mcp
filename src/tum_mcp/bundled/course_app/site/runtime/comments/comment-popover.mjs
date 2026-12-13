@@ -27,7 +27,7 @@ export function commentPopover(root, content, filter, signal, changed) {
     element.style.left = `${Math.max(left + gap, Math.min(x, right - box.width - gap))}px`;
     element.style.top = `${Math.max(top + gap, Math.min(y, bottom - box.height - gap))}px`;
   }
-  function schedule() { cancelAnimationFrame(frame); frame = requestAnimationFrame(position); }
+  function schedule() { if (!opened) return; cancelAnimationFrame(frame); frame = requestAnimationFrame(position); }
   function hide(restore = false) {
     if (!opened) return;
     opened = false; if (native) element.hidePopover(); else element.hidden = true;
@@ -40,7 +40,7 @@ export function commentPopover(root, content, filter, signal, changed) {
   document.addEventListener('pointerdown', event => {
     if (!native && opened && !element.contains(event.target) && !trigger?.contains(event.target)) hide();
   }, { signal });
-  document.addEventListener('scroll', event => { if (!element.contains(event.target)) schedule(); }, { signal, capture: true });
+  document.addEventListener('scroll', event => { if (opened && !element.contains(event.target)) schedule(); }, { signal, capture: true, passive: true });
   window.addEventListener('resize', schedule, { signal });
   visualViewport?.addEventListener('resize', schedule, { signal });
   visualViewport?.addEventListener('scroll', schedule, { signal });

@@ -421,13 +421,14 @@ def impact(project_path: Path, source: str, *, limit: int = 12, max_bytes: int =
     direct = sorted(
         {edge.start for edge in graph.edges if edge.end == ref and edge.relation == "supported_by"}
     )
+    direct_set = set(direct)
     evidence = EvidenceChecks(graph.inputs)
     routes, exhausted = walk(graph, direct, outgoing=True)
     candidates = sorted(
         (
             other
             for other in routes
-            if other not in direct and graph.nodes[other].workspace in LEARNING
+            if other not in direct_set and graph.nodes[other].workspace in LEARNING
         ),
         key=lambda other: (len(routes[other][0]), other),
     )
@@ -436,10 +437,10 @@ def impact(project_path: Path, source: str, *, limit: int = 12, max_bytes: int =
     users = {
         edge.start: edge
         for edge in graph.edges
-        if edge.end in direct
+        if edge.end in direct_set
         and edge.origin == "native"
         and edge.relation in AUTHORED - {"prerequisite_of"}
-        and edge.start not in direct
+        and edge.start not in direct_set
         and graph.nodes[edge.start].workspace in LEARNING
     }
     candidates = sorted(users) + [other for other in candidates if other not in users]

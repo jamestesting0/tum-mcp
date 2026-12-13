@@ -13,8 +13,9 @@ import datetime
 import hashlib
 import html
 import json
-import math
 import struct
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from functools import partial
 from importlib.resources import files
@@ -40,7 +41,7 @@ from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page
+    from playwright.sync_api import Browser, Page
 
     from tum_mcp.course.content.exam import ExamContent
     from tum_mcp.course.content.exercises import ExerciseContent
@@ -88,6 +89,11 @@ SETTLE = """async () => {
     const watch = { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] };
     observer.observe(document.body, watch);
   });
+  await Promise.all(
+    [...document.images]
+      .filter(img => img.loading !== 'lazy' && !img.complete)
+      .map(img => img.decode().catch(() => {}))
+  );
   await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
 }"""
 FRAMES = "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
@@ -108,6 +114,54 @@ UNROLL = """id => {
   copy.append(drawing.cloneNode(true));
   document.body.append(copy);
   return true;
+}"""
+_SHOOT_PREPARE = """([selector, baseWidth, baseHeight, widen]) => {
+  const element = document.querySelector(selector);
+  if (!element || !element.getClientRects().length) return null;
+  const style = getComputedStyle(element);
+  if (style.visibility === 'hidden' || style.visibility === 'collapse') return null;
+  let box = element.getBoundingClientRect();
+  if (!box.width || !box.height) return null;
+  const targetWidth = widen ? Math.max(baseWidth, Math.ceil(box.width) + 16) : baseWidth;
+  const targetHeight = Math.max(baseHeight, Math.ceil(box.height) + 120);
+  if (targetWidth !== baseWidth || targetHeight !== baseHeight) {
+    return { resize: true, width: targetWidth, height: targetHeight };
+  }
+  if (box.top < 0 || box.bottom > innerHeight || box.left < 0 || box.right > innerWidth) {
+    element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    box = element.getBoundingClientRect();
+  }
+  const regions = [...element.querySelectorAll('.graph-region')]
+    .map(region => region.getBoundingClientRect());
+  const left = Math.max(0, Math.min(box.left, ...regions.map(r => r.left)));
+  const right = Math.min(innerWidth, Math.max(box.right, ...regions.map(r => r.right)));
+  const clip = left < box.left || right > box.right
+    ? { x: left + scrollX, y: box.top + scrollY, width: right - left, height: box.bottom - box.top }
+    : null;
+  return { resize: false, clip };
+}"""
+_SHOOT_BOUNDS = """async selector => {
+  await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const element = document.querySelector(selector);
+  if (!element) return null;
+  let box = element.getBoundingClientRect();
+  if (box.top < 0 || box.bottom > innerHeight || box.left < 0 || box.right > innerWidth) {
+    element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    box = element.getBoundingClientRect();
+  }
+  const regions = [...element.querySelectorAll('.graph-region')]
+    .map(region => region.getBoundingClientRect());
+  const left = Math.max(0, Math.min(box.left, ...regions.map(r => r.left)));
+  const right = Math.min(innerWidth, Math.max(box.right, ...regions.map(r => r.right)));
+  if (left < box.left || right > box.right) {
+    return {
+      x: left + scrollX,
+      y: box.top + scrollY,
+      width: right - left,
+      height: box.bottom - box.top,
+    };
+  }
+  return false;
 }"""
 
 
@@ -304,7 +358,9 @@ def app_revision(site: Path) -> str:
     for name in installed_template_files(site.parent):
         path = site / name
         if path.is_file():
-            digest.update(name.encode() + b"\0" + path.read_bytes())
+            digest.update(name.encode())
+            digest.update(b"\0")
+            digest.update(path.read_bytes())
     return digest.hexdigest()[:16]
 
 
@@ -340,259 +396,334 @@ def _sheets(page: "Page", shots: list[tuple[str, bytes]], width: int, stem: Path
     return written
 
 
-def _open(page: "Page", url: str) -> None:
+@contextmanager
+def _open_browser(choice: "BrowserChoice") -> Generator["Browser"]:
+    from playwright.sync_api import sync_playwright
+
+    from tum_mcp.moodle.browser_runtime import browser_driver, launch_loopback_browser
+
+    with browser_driver(choice), sync_playwright() as playwright:
+        browser = launch_loopback_browser(playwright.chromium, choice)
+        try:
+            yield browser
+        finally:
+            browser.close()
+
+
+def _open(page: "Page", url: str, *, loaded: bool = False) -> bool:
+    same_document = loaded and page.url.partition("#")[0] == url.partition("#")[0]
     page.goto(url)
-    page.wait_for_load_state("networkidle")
+    if not same_document:
+        page.wait_for_load_state("networkidle")
     page.locator("#app > .shell").wait_for(state="attached")
     page.evaluate(SETTLE)
+    return True
 
 
-def _shoot(page: "Page", selector: str, width: int, *, widen: bool = False) -> bytes | None:
+def _shoot(
+    page: "Page",
+    selector: str,
+    width: int,
+    *,
+    widen: bool = False,
+    viewport: dict[str, int] | None = None,
+) -> bytes | None:
     """Photograph an element whole: the viewport grows to fit it, so nothing is cut off.
     An element the page does not show at this width has nothing to photograph."""
-    target = page.locator(selector).first
-    box = target.bounding_box()
-    if box is None or not target.is_visible():
+    base_width = viewport["width"] if viewport is not None else width
+    base_height = viewport["height"] if viewport is not None else 900
+    prepared = page.evaluate(_SHOOT_PREPARE, [selector, base_width, base_height, widen])
+    if prepared is None:
         return None
-    size = {
-        "width": max(width, math.ceil(box["width"]) + 16) if widen else width,
-        "height": max(900, math.ceil(box["height"]) + 120),
-    }
-    if size != {"width": width, "height": 900}:
-        page.set_viewport_size(size)
-        page.evaluate(FRAMES)
+    resized = bool(prepared["resize"])
+    target_width = int(prepared["width"]) if resized else base_width
+    target_height = int(prepared["height"]) if resized else base_height
+    if resized:
+        page.set_viewport_size({"width": target_width, "height": target_height})
     try:
-        target.scroll_into_view_if_needed()
-        bounds = target.evaluate("""element => {
-          const box = element.getBoundingClientRect();
-          const regions = [...element.querySelectorAll('.graph-region')]
-            .map(region => region.getBoundingClientRect());
-          return {left: Math.max(0, Math.min(box.left, ...regions.map(r => r.left))),
-            right: Math.min(innerWidth, Math.max(box.right, ...regions.map(r => r.right))),
-            top: box.top, bottom: box.bottom, originalLeft: box.left, originalRight: box.right};
-        }""")
-        if bounds["left"] < bounds["originalLeft"] or bounds["right"] > bounds["originalRight"]:
-            scroll = page.evaluate("() => ({x: scrollX, y: scrollY})")
+        if resized:
+            clip = page.evaluate(_SHOOT_BOUNDS, selector)
+            if clip is None:
+                return None
+        else:
+            clip = prepared["clip"]
+        if clip:
             return page.screenshot(
                 clip={
-                    "x": bounds["left"] + scroll["x"],
-                    "y": bounds["top"] + scroll["y"],
-                    "width": bounds["right"] - bounds["left"],
-                    "height": bounds["bottom"] - bounds["top"],
+                    "x": float(clip["x"]),
+                    "y": float(clip["y"]),
+                    "width": float(clip["width"]),
+                    "height": float(clip["height"]),
                 }
             )
-        return target.screenshot()
+        return page.locator(selector).first.screenshot()
     finally:
-        if size != {"width": width, "height": 900}:
-            page.set_viewport_size({"width": width, "height": 900})
-            page.evaluate(FRAMES)
+        if resized:
+            if viewport is None:
+                page.set_viewport_size({"width": width, "height": 900})
+                page.evaluate(FRAMES)
+            else:
+                viewport["height"] = target_height
+                if target_width != width:
+                    page.set_viewport_size({"width": width, "height": target_height})
+                    page.evaluate(FRAMES)
+                viewport["width"] = width
 
 
 def _measure(
     root: Path,
     site: Path,
-    visits: list[Visit],
+    visits: Sequence[Visit] | Mapping[str, Sequence[Visit]],
     sheet_stem: str | None = None,
     widths: tuple[str, ...] = tuple(WIDTHS),
     *,
     choice: "BrowserChoice | None" = None,
     stamp: str = "",
 ) -> tuple[dict[str, dict[str, Visual]], dict[tuple[str, str], tuple[str, ...]]]:
-    from playwright.sync_api import sync_playwright
-
     from tum_mcp.course.app.preview import Handler, PreviewServer
-    from tum_mcp.moodle.browser_runtime import browser_driver, launch_loopback_browser
+
+    if isinstance(visits, Mapping):
+        plan = [(name, list(width_visits)) for name, width_visits in visits.items() if width_visits]
+    else:
+        shared = list(visits)
+        plan = [(name, shared) for name in widths] if shared else []
+    if not plan:
+        return {}, {}
 
     choice = choice or browser_choice()
     bundled = files("tum_mcp.bundled")
     measure = bundled.joinpath("visual_check.js").read_text(encoding="utf-8")
     interaction = bundled.joinpath("interaction_check.js").read_text(encoding="utf-8")
     inject = bundled.joinpath("visual_inject.js").read_text(encoding="utf-8")
-    host = next((visit.route for visit in visits if visit.route.endswith("/content")), "#home")
+    host = next(
+        (
+            visit.route
+            for _, width_visits in plan
+            for visit in width_visits
+            if visit.route.endswith("/content")
+        ),
+        "#home",
+    )
     folder = root / ".tum-mcp" / "visuals" / stamp
     folder.mkdir(parents=True, exist_ok=True)
     measured: dict[str, dict[str, Visual]] = {}
     shots: dict[str, list[tuple[str, bytes]]] = {}
     sheets: dict[tuple[str, str], tuple[str, ...]] = {}
-    server = PreviewServer(("127.0.0.1", 0), partial(Handler, directory=str(site)))
-    thread = Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    base = f"http://127.0.0.1:{server.server_port}/"
-    try:
-        with browser_driver(choice), sync_playwright() as playwright:
-            browser = launch_loopback_browser(playwright.chromium, choice)
-            try:
-                for name, pixels in ((name, WIDTHS[name]) for name in widths):
+    with PreviewServer(("127.0.0.1", 0), partial(Handler, directory=str(site))) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}/"
+        try:
+            with _open_browser(choice) as browser:
+                for name, width_visits in plan:
+                    pixels = WIDTHS[name]
                     photograph = name in SHEET_WIDTHS
-                    context = browser.new_context(
+                    with browser.new_context(
                         viewport={"width": pixels, "height": 900},
                         device_scale_factor=2 if photograph else 1,
-                    )
-                    page = context.new_page()
-                    # The injector is served by the browser itself, never written to the site.
-                    page.route(
-                        base + INJECTOR,
-                        lambda route: route.fulfill(content_type="text/javascript", body=inject),
-                    )
-                    errors: list[str] = []
-                    page.on("pageerror", lambda error, sink=errors: sink.append(str(error)))
-                    shots.clear()
-                    for visit in visits:
-                        _open(page, base + (visit.route or host))
-                        if visit.route.startswith("#lectures"):
-                            checked = page.evaluate(
-                                interaction, {"lectureRoute": visit.route, "previewOnly": True}
-                            )
-                            findings = [
-                                {
-                                    "code": "fidelity",
-                                    "detail": f"{issue['control']}: {issue['problem']}",
-                                }
-                                for issue in checked["problems"]
-                            ]
-                            findings.extend(
-                                {"code": "render_error", "detail": error} for error in errors
-                            )
-                            errors.clear()
-                            visual = measured.setdefault(visit.item, {}).setdefault(
-                                visit.route, Visual(visit.route, "lecture", visit.route)
-                            )
-                            visual.widths[name] = {"facts": {}, "findings": findings}
-                            if photograph:
-                                target = page.locator(
-                                    {
-                                        0: ".lecture-workspace h1",
-                                        1: ".lecture-chapter",
-                                        2: "[data-lecture-active-section]",
-                                    }[visit.route.count("/")]
-                                ).first
-                                if target.count():
-                                    target.evaluate("el => el.scrollIntoView({block:'start'})")
-                                shots.setdefault(visit.item, []).append(
-                                    (visit.route, page.screenshot())
-                                )
-                            continue
-                        if visit.inject:
-                            if not page.evaluate("() => Boolean(window.__visualInject)"):
-                                page.add_script_tag(url=base + INJECTOR, type="module")
-                            page.evaluate("items => window.__visualInject(items)", visit.inject)
-                            page.evaluate(SETTLE)
-                        found = page.evaluate(
-                            measure, {"step": visit.step, "expected": visit.expected}
+                    ) as context:
+                        page = context.new_page()
+                        # The injector is served by the browser itself, never written to the site.
+                        page.route(
+                            base + INJECTOR,
+                            lambda route: route.fulfill(
+                                content_type="text/javascript", body=inject
+                            ),
                         )
-                        visuals = measured.setdefault(visit.item, {})
-                        for entry in found:
-                            visual = visuals.setdefault(
-                                entry["id"], Visual(entry["id"], entry["kind"], entry["title"])
-                            )
-                            if name in visual.widths:
-                                continue
-                            visual.widths[name] = {
-                                "findings": entry["findings"],
-                                "facts": entry["facts"],
-                            }
-                            if photograph:
-                                codes = sorted({finding["code"] for finding in entry["findings"]})
-                                caption = " · ".join(
-                                    [
-                                        entry["title"],
-                                        entry["id"],
-                                        *([", ".join(codes)] if codes else []),
-                                    ]
+                        errors: list[str] = []
+                        page.on("pageerror", lambda error, sink=errors: sink.append(str(error)))
+                        shots.clear()
+                        loaded = False
+                        for visit in width_visits:
+                            loaded = _open(page, base + (visit.route or host), loaded=loaded)
+                            if visit.route.startswith("#lectures"):
+                                checked = page.evaluate(
+                                    interaction, {"lectureRoute": visit.route, "previewOnly": True}
                                 )
-                                selector = f'[data-visual-shot="{entry["id"]}"]'
-                                taken = shots.setdefault(visit.item, [])
-                                shot = _shoot(page, selector, pixels)
-                                if shot is None:
-                                    visual.widths[name]["findings"].append(HIDDEN)
-                                    continue
-                                taken.append((caption, shot))
-                                if entry["facts"].get("scrolls") and page.evaluate(
-                                    UNROLL, entry["id"]
-                                ):
-                                    whole = _shoot(page, "#visual-unrolled", pixels, widen=True)
-                                    page.evaluate(
-                                        "document.getElementById('visual-unrolled').remove()"
-                                    )
-                                    if whole is not None:
-                                        taken.append((f"{caption} · whole drawing", whole))
-                        for entry in found:
-                            selector = f'[data-visual-shot="{entry["id"]}"]'
-                            walk = page.locator(selector).locator(".walk").first
-                            if not walk.count():
-                                continue
-                            runs = walk.locator(':scope > [aria-label="Run"] > button')
-                            for run in range(max(1, runs.count())):
-                                if run:
-                                    runs.nth(run).click()
-                                jump = walk.locator(".walk-jump")
-                                if jump.count():
-                                    jump.click()
-                                    walk.locator(".walk-menu-step").last.click()
-                                else:
-                                    walk.locator(".walk-dot").last.click()
-                                page.evaluate(SETTLE)
-                                later = page.evaluate(
-                                    measure, {"step": visit.step, "expected": visit.expected}
-                                )
-                                current = next(
-                                    (item for item in later if item["id"] == entry["id"]), None
-                                )
-                                if current is None:
-                                    continue
-                                findings = visuals[entry["id"]].widths[name]["findings"]
-                                for finding in current["findings"]:
-                                    tagged = {
-                                        **finding,
-                                        "detail": finding["detail"] + " (last step)",
+                                findings = [
+                                    {
+                                        "code": "fidelity",
+                                        "detail": f"{issue['control']}: {issue['problem']}",
                                     }
-                                    if finding not in entry["findings"] and tagged not in findings:
-                                        findings.append(tagged)
+                                    for issue in checked["problems"]
+                                ]
+                                findings.extend(
+                                    {"code": "render_error", "detail": error} for error in errors
+                                )
+                                errors.clear()
+                                visual = measured.setdefault(visit.item, {}).setdefault(
+                                    visit.route, Visual(visit.route, "lecture", visit.route)
+                                )
+                                visual.widths[name] = {"facts": {}, "findings": findings}
                                 if photograph:
-                                    shot = _shoot(page, selector, pixels)
-                                    if shot is not None:
-                                        suffix = f" · {runs.nth(run).inner_text()}" if run else ""
-                                        caption = (
-                                            f"{entry['title']} · {entry['id']}{suffix} · last step"
+                                    target = page.locator(
+                                        {
+                                            0: ".lecture-workspace h1",
+                                            1: ".lecture-chapter",
+                                            2: "[data-lecture-active-section]",
+                                        }[visit.route.count("/")]
+                                    ).first
+                                    if target.count():
+                                        target.evaluate("el => el.scrollIntoView({block:'start'})")
+                                    shots.setdefault(visit.item, []).append(
+                                        (visit.route, page.screenshot())
+                                    )
+                                continue
+                            if visit.inject:
+                                if not page.evaluate("() => Boolean(window.__visualInject)"):
+                                    page.add_script_tag(url=base + INJECTOR, type="module")
+                                page.evaluate("items => window.__visualInject(items)", visit.inject)
+                                page.evaluate(SETTLE)
+                            found = page.evaluate(
+                                measure, {"step": visit.step, "expected": visit.expected}
+                            )
+                            visuals = measured.setdefault(visit.item, {})
+                            viewport = {"width": pixels, "height": 900}
+                            try:
+                                for entry in found:
+                                    visual = visuals.setdefault(
+                                        entry["id"],
+                                        Visual(entry["id"], entry["kind"], entry["title"]),
+                                    )
+                                    if name in visual.widths:
+                                        continue
+                                    visual.widths[name] = {
+                                        "findings": entry["findings"],
+                                        "facts": entry["facts"],
+                                    }
+                                    if photograph:
+                                        codes = sorted(
+                                            {finding["code"] for finding in entry["findings"]}
                                         )
-                                        shots.setdefault(visit.item, []).append((caption, shot))
-                                        if current["facts"].get("scrolls") and page.evaluate(
+                                        caption = " · ".join(
+                                            [
+                                                entry["title"],
+                                                entry["id"],
+                                                *([", ".join(codes)] if codes else []),
+                                            ]
+                                        )
+                                        selector = f'[data-visual-shot="{entry["id"]}"]'
+                                        taken = shots.setdefault(visit.item, [])
+                                        shot = _shoot(page, selector, pixels, viewport=viewport)
+                                        if shot is None:
+                                            visual.widths[name]["findings"].append(HIDDEN)
+                                            continue
+                                        taken.append((caption, shot))
+                                        if entry["facts"].get("scrolls") and page.evaluate(
                                             UNROLL, entry["id"]
                                         ):
-                                            whole = _shoot(
-                                                page, "#visual-unrolled", pixels, widen=True
-                                            )
-                                            page.evaluate(
-                                                "document.getElementById('visual-unrolled').remove()"
-                                            )
-                                            if whole is not None:
-                                                shots[visit.item].append(
-                                                    (f"{caption} · whole drawing", whole)
+                                            try:
+                                                whole = _shoot(
+                                                    page,
+                                                    "#visual-unrolled",
+                                                    pixels,
+                                                    widen=True,
+                                                    viewport=viewport,
                                                 )
-                        for key in visit.expected:
-                            missing = visuals.setdefault(key, Visual(key, "missing", ""))
-                            missing.widths.setdefault(name, {"findings": [NOT_DRAWN], "facts": {}})
-                        if errors:
-                            page_errors = visuals.setdefault("page", Visual("page", "page", ""))
-                            page_errors.widths.setdefault(name, {"findings": [], "facts": {}})
-                            page_errors.widths[name]["findings"] += [
-                                {"code": "render_error", "detail": error} for error in errors
-                            ]
-                            errors.clear()
-                    if photograph:
-                        sheet_page = context.new_page()
-                        for item, taken in shots.items():
-                            stem = folder / f"{sheet_stem or item.replace('/', '_')}-{name}"
-                            sheets[item, name] = tuple(
-                                path.relative_to(root).as_posix()
-                                for path in _sheets(sheet_page, taken, pixels, stem)
-                            )
-                    context.close()
-            finally:
-                browser.close()
-    finally:
-        server.shutdown()
-        thread.join(timeout=3)
+                                            finally:
+                                                page.evaluate(
+                                                    "document.getElementById('visual-unrolled')?.remove()"
+                                                )
+                                            if whole is not None:
+                                                taken.append((f"{caption} · whole drawing", whole))
+                            finally:
+                                # Restore 900 px height before walkthrough re-measures and the
+                                # next visit so visual_check's 1.5 * innerHeight stays exact.
+                                if viewport != {"width": pixels, "height": 900}:
+                                    page.set_viewport_size({"width": pixels, "height": 900})
+                                    page.evaluate(FRAMES)
+                            for entry in found:
+                                selector = f'[data-visual-shot="{entry["id"]}"]'
+                                walk = page.locator(selector).locator(".walk").first
+                                if not walk.count():
+                                    continue
+                                runs = walk.locator(':scope > [aria-label="Run"] > button')
+                                for run in range(max(1, runs.count())):
+                                    if run:
+                                        runs.nth(run).click()
+                                    jump = walk.locator(".walk-jump")
+                                    if jump.count():
+                                        jump.click()
+                                        walk.locator(".walk-menu-step").last.click()
+                                    else:
+                                        walk.locator(".walk-dot").last.click()
+                                    page.evaluate(SETTLE)
+                                    later = page.evaluate(
+                                        measure,
+                                        {
+                                            "step": visit.step,
+                                            "expected": visit.expected,
+                                            "onlyId": entry["id"],
+                                        },
+                                    )
+                                    current = next(
+                                        (item for item in later if item["id"] == entry["id"]), None
+                                    )
+                                    if current is None:
+                                        continue
+                                    findings = visuals[entry["id"]].widths[name]["findings"]
+                                    for finding in current["findings"]:
+                                        tagged = {
+                                            **finding,
+                                            "detail": finding["detail"] + " (last step)",
+                                        }
+                                        if (
+                                            finding not in entry["findings"]
+                                            and tagged not in findings
+                                        ):
+                                            findings.append(tagged)
+                                    if photograph:
+                                        shot = _shoot(page, selector, pixels)
+                                        if shot is not None:
+                                            suffix = (
+                                                f" · {runs.nth(run).inner_text()}" if run else ""
+                                            )
+                                            caption = (
+                                                f"{entry['title']} · {entry['id']}"
+                                                f"{suffix} · last step"
+                                            )
+                                            shots.setdefault(visit.item, []).append((caption, shot))
+                                            if current["facts"].get("scrolls") and page.evaluate(
+                                                UNROLL, entry["id"]
+                                            ):
+                                                try:
+                                                    whole = _shoot(
+                                                        page,
+                                                        "#visual-unrolled",
+                                                        pixels,
+                                                        widen=True,
+                                                    )
+                                                finally:
+                                                    page.evaluate(
+                                                        "document.getElementById('visual-unrolled')?.remove()"
+                                                    )
+                                                if whole is not None:
+                                                    shots[visit.item].append(
+                                                        (f"{caption} · whole drawing", whole)
+                                                    )
+                            for key in visit.expected:
+                                missing = visuals.setdefault(key, Visual(key, "missing", ""))
+                                missing.widths.setdefault(
+                                    name, {"findings": [NOT_DRAWN], "facts": {}}
+                                )
+                            if errors:
+                                page_errors = visuals.setdefault("page", Visual("page", "page", ""))
+                                page_errors.widths.setdefault(name, {"findings": [], "facts": {}})
+                                page_errors.widths[name]["findings"] += [
+                                    {"code": "render_error", "detail": error} for error in errors
+                                ]
+                                errors.clear()
+                        if photograph:
+                            sheet_page = context.new_page()
+                            for item, taken in shots.items():
+                                stem = folder / f"{sheet_stem or item.replace('/', '_')}-{name}"
+                                sheets[item, name] = tuple(
+                                    path.relative_to(root).as_posix()
+                                    for path in _sheets(sheet_page, taken, pixels, stem)
+                                )
+        finally:
+            server.shutdown()
+            thread.join(timeout=3)
     return measured, sheets
 
 
@@ -680,12 +811,13 @@ def check_visuals(
             revisions[key] = identity.build
     request = result_key("visual", [*revisions, *units, *exercises], widths)
     required = tuple(f"visual/{width}/{item}" for width in widths for item in revisions)
-    if previous_result := cached(root, identity, request, required):
+    png_digests: dict[Path, str | None] = {}
+    if previous_result := cached(root, identity, request, required, png_digests=png_digests):
         return previous_result
     keyed = {
         f"visual/{width}/{item}": value for width in widths for item, value in revisions.items()
     }
-    kept = reusable(root, identity, keyed)
+    kept = reusable(root, identity, keyed, png_digests=png_digests)
     previous = read_report(root)
     prior = previous["items"] if previous else {}
     # The receipt certifies a check; the report supplies the per-width measurements.
@@ -697,24 +829,15 @@ def check_visuals(
     unchanged = {
         item for item in revisions if all(f"visual/{width}/{item}" in kept for width in widths)
     }
-    # Group widths that need the same visits so a bad sheet only redraws its item and width.
-    groups: dict[tuple[str, ...], list[str]] = {}
+    # Visit only uncached items per width under a single preview server and browser launch.
+    plan: dict[str, list[Visit]] = {}
     for width in widths:
-        pending = tuple(item for item in revisions if f"visual/{width}/{item}" not in kept)
+        pending = {item for item in revisions if f"visual/{width}/{item}" not in kept}
         if pending:
-            groups.setdefault(pending, []).append(width)
-    measured: dict[str, dict[str, Visual]] = {}
-    sheets: dict[tuple[str, str], tuple[str, ...]] = {}
-    for pending, selected_widths in groups.items():
-        fresh = [visit for visit in visits if visit.item in pending]
-        found, written = _measure(
-            root, site, fresh, widths=tuple(selected_widths), choice=choice, stamp=identity.build
-        )
-        sheets.update(written)
-        for item, checks in found.items():
-            visuals = measured.setdefault(item, {})
-            for key, visual in checks.items():
-                visuals.setdefault(key, visual).widths.update(visual.widths)
+            plan[width] = [visit for visit in visits if visit.item in pending]
+    measured, sheets = (
+        _measure(root, site, plan, choice=choice, stamp=identity.build) if plan else ({}, {})
+    )
     items: dict[str, dict[str, Any]] = {
         item: {
             "revision": value,
@@ -771,7 +894,7 @@ def check_visuals(
         "sheets": sorted(sheet for record in items.values() for sheet in record["sheets"]),
         **({"no_visuals": sorted(set(units) - selected)} if set(units) - selected else {}),
     }
-    save_receipt(
+    app = save_receipt(
         root,
         identity,
         states,
@@ -781,7 +904,6 @@ def check_visuals(
         revisions=keyed,
     )
     with FileLock(str(private_path(root, "update.lock"))):
-        app = app_revision(site)
         previous = read_report(root)
         existing = (
             previous["items"]
@@ -910,13 +1032,11 @@ def check_interactions(
 ) -> dict[str, Any]:
     """Exercise the applicable student routes and preserve exact-build receipts."""
     from playwright.sync_api import Error as BrowserError
-    from playwright.sync_api import sync_playwright
 
     from tum_mcp.course.app.build import read_content
     from tum_mcp.course.app.preview import Handler, PreviewServer
     from tum_mcp.course.content.exam_data import read_exam
     from tum_mcp.course.content.exercise_data import read_exercises
-    from tum_mcp.moodle.browser_runtime import browser_driver, launch_loopback_browser
 
     root = project.expanduser().resolve()
     site = app_path(root, "index.html").parent
@@ -970,83 +1090,79 @@ def check_interactions(
         thread.start()
         base = f"http://127.0.0.1:{server.server_port}/"
         try:
-            with browser_driver(choice), sync_playwright() as playwright:
-                browser = launch_loopback_browser(playwright.chromium, choice)
-                try:
-                    for width in widths:
+            with _open_browser(choice) as browser:
+                for width in widths:
+                    with browser.new_context(
+                        viewport={"width": WIDTHS[width], "height": 900},
+                        color_scheme="light",
+                        reduced_motion="reduce",
+                    ) as context:
+                        page = context.new_page()
+                        errors: list[str] = []
+                        page.on("pageerror", lambda error, sink=errors: sink.append(str(error)))
+                        loaded = False
+                        for index, route in enumerate(routes):
+                            try:
+                                loaded = _open(page, base + route, loaded=loaded)
+                                found = page.evaluate(
+                                    script,
+                                    {
+                                        "query": query if index == 0 else "",
+                                        "lectureRoute": route
+                                        if route.startswith("#lectures")
+                                        else "",
+                                        "firstLecture": selected_lectures[0].key
+                                        if selected_lectures
+                                        else "",
+                                        "study": route[1:].split("/")[0]
+                                        if route.endswith("/content")
+                                        else None,
+                                        "exercise": route.rsplit("/", 1)[-1]
+                                        if route.startswith("#exercises/")
+                                        else None,
+                                    },
+                                )
+                                used += found["used"]
+                                issues = found["problems"]
+                            except BrowserError as error:
+                                issues = [
+                                    {"control": "page", "problem": str(error).splitlines()[0]}
+                                ]
+                            issues += [{"control": "page", "problem": error} for error in errors]
+                            states[f"interact/{width}/{route}"] = not issues
+                            problems += [
+                                {"route": route, "width": width, **issue} for issue in issues
+                            ]
+                            errors.clear()
+                    for theme in ("light", "dark"):
                         with browser.new_context(
-                            viewport={"width": WIDTHS[width], "height": 900},
-                            color_scheme="light",
-                            reduced_motion="reduce",
+                            viewport={"width": WIDTHS[width], "height": 620}, color_scheme=theme
                         ) as context:
                             page = context.new_page()
-                            errors: list[str] = []
-                            page.on("pageerror", lambda error, sink=errors: sink.append(str(error)))
-                            for index, route in enumerate(routes):
+                            loaded = False
+                            for route in shell_routes(routes):
                                 try:
-                                    _open(page, base + route)
-                                    found = page.evaluate(
-                                        script,
-                                        {
-                                            "query": query if index == 0 else "",
-                                            "lectureRoute": route
-                                            if route.startswith("#lectures")
-                                            else "",
-                                            "firstLecture": selected_lectures[0].key
-                                            if selected_lectures
-                                            else "",
-                                            "study": route[1:].split("/")[0]
-                                            if route.endswith("/content")
-                                            else None,
-                                            "exercise": route.rsplit("/", 1)[-1]
-                                            if route.startswith("#exercises/")
-                                            else None,
-                                        },
-                                    )
-                                    used += found["used"]
-                                    issues = found["problems"]
+                                    loaded = _open(page, base + route, loaded=loaded)
+                                    issues = _outline(page, width)
                                 except BrowserError as error:
                                     issues = [
-                                        {"control": "page", "problem": str(error).splitlines()[0]}
+                                        {
+                                            "control": "outline",
+                                            "problem": str(error).splitlines()[0],
+                                        }
                                     ]
-                                issues += [
-                                    {"control": "page", "problem": error} for error in errors
-                                ]
-                                states[f"interact/{width}/{route}"] = not issues
+                                states[
+                                    f"shell/{width}/{theme}/{shell_workspace(route)}"
+                                ] = not issues
                                 problems += [
-                                    {"route": route, "width": width, **issue} for issue in issues
+                                    {"route": route, "width": width, "theme": theme, **issue}
+                                    for issue in issues
                                 ]
-                                errors.clear()
-                        for theme in ("light", "dark"):
-                            with browser.new_context(
-                                viewport={"width": WIDTHS[width], "height": 620}, color_scheme=theme
-                            ) as context:
-                                page = context.new_page()
-                                for route in shell_routes(routes):
-                                    try:
-                                        _open(page, base + route)
-                                        issues = _outline(page, width)
-                                    except BrowserError as error:
-                                        issues = [
-                                            {
-                                                "control": "outline",
-                                                "problem": str(error).splitlines()[0],
-                                            }
-                                        ]
-                                    states[
-                                        f"shell/{width}/{theme}/{shell_workspace(route)}"
-                                    ] = not issues
-                                    problems += [
-                                        {"route": route, "width": width, "theme": theme, **issue}
-                                        for issue in issues
-                                    ]
-                finally:
-                    browser.close()
         finally:
             server.shutdown()
             thread.join(timeout=3)
     result = {"passed": not problems, "pages": len(routes), "controls": used, "problems": problems}
-    save_receipt(root, identity, states, (request, result))
+    _ = save_receipt(root, identity, states, (request, result))
     return result
 
 

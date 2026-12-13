@@ -1,13 +1,16 @@
 """Shared optional workflow selection and transactional managed-client activation."""
 
 import re
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Literal
 
-from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError, model_validator
 
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.settings import config_dir, config_path
+
+type MediaExtension = Literal["audio-notes", "video-notes"]
 
 _FUTURE_KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
 
@@ -73,11 +76,25 @@ FIELDS = {
 SKILLS = {name: name for name in FIELDS}
 
 
-def set_extension(name: Literal["audio-notes", "video-notes"], enabled: bool) -> str:
+def set_extensions(
+    updates: Mapping[MediaExtension, bool],
+    *,
+    sync_clients: bool = True,
+) -> dict[MediaExtension, str]:
     """Enable only after all clients preflight; disable before trying to prune files."""
+    if not updates:
+        return {}
+    from filelock import FileLock
+
     from tum_mcp.clients import prepare_client
     from tum_mcp.clients.config import client_config_path, read_client_config
-    from tum_mcp.clients.installs import Write, commit_writes, prune_removed_folders
+    from tum_mcp.clients.installs import (
+        MANAGED_ROOTS,
+        Write,
+        commit_writes,
+        prune_removed_folders,
+    )
+    from tum_mcp.clients.rendering import StagedPack, stage_skill_pack
     from tum_mcp.skills import metadata, selected
     from tum_mcp.updates import installation_targets
 
@@ -85,42 +102,59 @@ def set_extension(name: Literal["audio-notes", "video-notes"], enabled: bool) ->
         previous = selection()
         path = config_path() / "extensions.json"
         before = path.read_bytes() if path.exists() else None
-        field = FIELDS[name]
-        desired = previous.model_copy(update={field: enabled})
+        desired = previous.model_copy(
+            update={FIELDS[name]: enabled for name, enabled in updates.items()}
+        )
         after = desired.serialized()
-        if enabled:
+        enabling = [name for name, enabled in updates.items() if enabled]
+        disabling = [name for name, enabled in updates.items() if not enabled]
+        for name in enabling:
             metadata(selected(SKILLS[name]))
-        was_enabled = getattr(previous, field)
-        if not enabled and was_enabled:
+        if not sync_clients:
+            if before != after:
+                commit_writes((Write(path, before, after),))
+            return {name: "enabled" if enabled else "disabled" for name, enabled in updates.items()}
+        any_disabled_changed = any(getattr(previous, FIELDS[name]) for name in disabling)
+        if disabling and not enabling and any_disabled_changed:
             commit_writes((Write(path, before, after),))
             before = after
         targets, issues = installation_targets()
         if issues:
-            if not enabled:
-                return "disabled_needs_review"
+            if not enabling:
+                return dict.fromkeys(updates, "disabled_needs_review")
             raise CampusError(
                 Code.WORKSPACE_CONFLICT, "Client installations need review before activation."
             )
         writes: list[Write] = []
-        removed = []
+        removed: list[tuple[Path, tuple[str, ...]]] = []
+        staged_pack: StagedPack | None = None
         try:
             for client, host, home in targets:
                 target = client_config_path(client, home, host=host)
                 if read_client_config(target, for_update=True).mcpServers.get("tum") is None:
                     continue
-                planned, deleted, _ = prepare_client(client, home, host=host, extensions=desired)
+                if client in MANAGED_ROOTS and staged_pack is None:
+                    staged_pack = stage_skill_pack(extensions=desired)
+                planned, deleted, _ = prepare_client(
+                    client, home, host=host, extensions=desired, pack=staged_pack
+                )
                 writes.extend(planned)
                 removed.append((home, deleted))
-            if enabled:
+            if enabling:
                 writes.append(Write(path, before, after))
             commit_writes(tuple(writes))
             for home, deleted in removed:
                 prune_removed_folders(home, deleted)
         except (CampusError, OSError):
-            if not enabled:
-                return "disabled_needs_review"
+            if not enabling:
+                return dict.fromkeys(updates, "disabled_needs_review")
             raise
-        return "enabled" if enabled else "disabled"
+        return {name: "enabled" if enabled else "disabled" for name, enabled in updates.items()}
+
+
+def set_extension(name: MediaExtension, enabled: bool) -> str:
+    """Enable only after all clients preflight; disable before trying to prune files."""
+    return set_extensions({name: enabled})[name]
 
 
 def audio_notes_enabled() -> bool:

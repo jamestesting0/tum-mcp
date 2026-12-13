@@ -90,3 +90,50 @@ def test_a_workspace_in_another_language_than_the_student_needs_pairs() -> None:
     assert not missing_pair_flags(TERMS, {"study": "de"}, ("en", "de"), present)
     assert not missing_pair_flags(TermList(), {"study": "de"}, ("de", "de"), present)
     assert not missing_pair_flags(TermList(), {"study": "de"}, (None, "de"), present)
+
+
+def test_marker_scan_matches_mark_without_mutating_and_supports_models() -> None:
+    import copy
+
+    from tum_mcp.course.content.study import TextBlock, term_markers
+
+    document = {
+        "title": "A {{Language}} header",
+        "code": "language {{pigeonhole}}",
+        "blocks": [
+            {
+                "kind": "text",
+                "title": "Regular languages",
+                "paragraphs": [
+                    "Every regular language uses `language` and \\(pigeonhole\\).",
+                    "Regular languages repeat; Sprache counts once and {{pigeonhole}} too.",
+                ],
+                "sources": ["s1"],
+            }
+        ],
+    }
+    snapshot = copy.deepcopy(document)
+    mark_copy = copy.deepcopy(document)
+    marking = TERMS.marker()
+    marking.mark(mark_copy)
+    expected_terms = term_markers(mark_copy, fold=False)
+
+    scanning = TERMS.marker()
+    scanned_terms = scanning.scan(document)
+
+    assert document == snapshot
+    assert scanned_terms == expected_terms
+    assert scanning.unused() == marking.unused()
+
+    block = TextBlock.model_validate(
+        {
+            "kind": "text",
+            "title": "A {{pigeonhole}} title",
+            "paragraphs": ["Every regular language is a language."],
+            "sources": ["s1"],
+        }
+    )
+    model_scanner = TERMS.marker()
+    dict_scanner = TERMS.marker()
+    assert model_scanner.scan(block) == dict_scanner.scan(block.model_dump(mode="json"))
+    assert model_scanner.unused() == dict_scanner.unused()

@@ -306,11 +306,14 @@ def publish(
 
 def build_for_publication(root: Path, *, media: bool = True) -> dict[str, bytes]:
     """Build once, then capture one validated public export before network access."""
-    from tum_mcp.course.app.build import build
+    from tum_mcp.course.app.build import _build_locked
+    from tum_mcp.course.app.publish_site import _export_from_payload
 
-    _ = build(root, publish=False)
+    root = root.expanduser().resolve()
+    load_state(root)
     with FileLock(str(private_path(root, "update.lock"))):
-        return export_site(root, media=media)
+        _, state, payload, record = _build_locked(root, refresh_ui=False)
+        return _export_from_payload(root, state, payload, record=record, media=media)
 
 
 def unreviewed(root: Path) -> list[str]:
@@ -328,7 +331,12 @@ def unreviewed(root: Path) -> list[str]:
     return sorted({key for key in context.items if key not in scope} | blocked)
 
 
-def after_build(root: Path) -> PublishReport | None:
+def after_build(
+    root: Path,
+    *,
+    site: dict[str, bytes] | None = None,
+    export_error: CampusError | None = None,
+) -> PublishReport | None:
     """Keep a valid local build usable if configured publishing is pending or unavailable.
 
     A draft stays local: the site updates after a build only once the review gate covers
@@ -351,6 +359,8 @@ def after_build(root: Path) -> PublishReport | None:
                 message=f"{len(drafts)} item(s) await the review gate, such as {drafts[0]}. "
                 "The site updates after the gate passes, or now with study publish sync.",
             )
-        return publish(root, rebuild=False)
+        if export_error is not None:
+            raise export_error
+        return publish(root, rebuild=False, site=site)
     except CampusError as error:
         return PublishReport("failed", "", message=str(error))

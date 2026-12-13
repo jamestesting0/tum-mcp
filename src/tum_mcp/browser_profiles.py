@@ -66,8 +66,12 @@ def write_preferences(value: BrowserPreferences) -> None:
     private_write(config_dir() / "browsers.json", value.model_dump_json(indent=2).encode())
 
 
-def browser_choices(browsers: tuple[BrowserChoice, ...]) -> tuple[BrowserChoice, ...]:
-    preferences = read_preferences()
+def browser_choices(
+    browsers: tuple[BrowserChoice, ...],
+    *,
+    preferences: BrowserPreferences | None = None,
+) -> tuple[BrowserChoice, ...]:
+    preferences = preferences if preferences is not None else read_preferences()
     choices = list(browsers)
     for browser in browsers:
         for profile in preferences.profiles:
@@ -87,13 +91,21 @@ def browser_choices(browsers: tuple[BrowserChoice, ...]) -> tuple[BrowserChoice,
     return tuple(choices)
 
 
-def remembered_profile(browsers: tuple[BrowserChoice, ...]) -> BrowserChoice | None:
+def remembered_profile(
+    browsers: tuple[BrowserChoice, ...],
+    *,
+    preferences: BrowserPreferences | None = None,
+    choices: tuple[BrowserChoice, ...] | None = None,
+) -> BrowserChoice | None:
     """The saved profile chosen at the last login, while it is still available."""
-    preferences = read_preferences()
+    preferences = preferences if preferences is not None else read_preferences()
+    available = (
+        choices if choices is not None else browser_choices(browsers, preferences=preferences)
+    )
     return next(
         (
             item
-            for item in browser_choices(browsers)
+            for item in available
             if item.profile is not None
             and item.profile.id == preferences.last_profile
             and item.executable == preferences.last_browser

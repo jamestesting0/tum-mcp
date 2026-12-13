@@ -6,7 +6,7 @@ import re
 import signal
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,6 +14,7 @@ from filelock import FileLock, Timeout
 
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
+from tum_mcp.moodle.platforms import is_link
 from tum_mcp.settings import data_dir, data_path
 
 
@@ -35,7 +36,7 @@ def runtime_lease() -> Iterator[None]:
     root = data_dir()
     identifier = uuid4().hex
     directory = root / "runtime-leases"
-    if directory.is_symlink():
+    if is_link(directory):
         raise CampusError(Code.WORKSPACE_CONFLICT, "Symbolic runtime lease directory preserved.")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     record = directory / f"{identifier}.json"
@@ -47,14 +48,16 @@ def runtime_lease() -> Iterator[None]:
             )
         for stale in directory.glob("*.json"):
             if re.fullmatch(r"[a-f0-9]{32}\.json", stale.name) and _release(stale):
-                stale.with_suffix(".lock").unlink(missing_ok=True)
+                with suppress(OSError):
+                    stale.with_suffix(".lock").unlink(missing_ok=True)
         lease.acquire()
         private_write(record, json.dumps({"pid": os.getpid(), "python": str(python)}).encode())
 
     def release() -> None:
         record.unlink(missing_ok=True)
         lease.release()
-        Path(lease.lock_file).unlink(missing_ok=True)
+        with suppress(OSError):
+            Path(lease.lock_file).unlink(missing_ok=True)
 
     def ended(signum: int, frame: object) -> None:
         # Clients stop backends with these signals: free the lease, then end as before.
@@ -75,12 +78,11 @@ def runtime_lease() -> Iterator[None]:
 
 def require_idle_runtimes() -> None:
     directory = data_path() / "runtime-leases"
-    if directory.is_symlink():
+    if is_link(directory):
         raise CampusError(Code.WORKSPACE_CONFLICT, "Symbolic runtime lease directory preserved.")
     for record in directory.glob("*.json"):
-        if (
-            not re.fullmatch(r"[a-f0-9]{32}\.json", record.name)
-            or record.with_suffix(".lock").is_symlink()
+        if not re.fullmatch(r"[a-f0-9]{32}\.json", record.name) or is_link(
+            record.with_suffix(".lock")
         ):
             raise CampusError(
                 Code.WORKSPACE_CONFLICT, "Unknown runtime lease files need local review."
@@ -94,7 +96,7 @@ def require_idle_runtimes() -> None:
 
 def _release(record: Path) -> bool:
     """Remove a lease record whose backend has exited; False while its lock is held."""
-    if record.with_suffix(".lock").is_symlink():
+    if is_link(record.with_suffix(".lock")):
         return False
     try:
         with FileLock(str(record.with_suffix(".lock")), timeout=0):

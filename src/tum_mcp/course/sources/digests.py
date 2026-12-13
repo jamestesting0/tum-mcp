@@ -9,9 +9,10 @@ from pathlib import Path
 
 from pydantic import Field, JsonValue, ValidationError
 
+from tum_mcp.course.content.store import file_digest
 from tum_mcp.course.content.study import Text
 from tum_mcp.course.project.models import Digest, Key, PageRange, ResourceState, StudyState
-from tum_mcp.course.project.store import confined, digest, read_bytes
+from tum_mcp.course.project.store import confined, read_bytes
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.settings import Frozen
 
@@ -64,13 +65,15 @@ def digest_evidence(
     }
     if item is None or item.status != "current" or item.sha256 is None or item.path is None:
         return row
-    body = read_bytes(confined(root, item.path))
-    if body is None:
+    path = confined(root, item.path)
+    if not path.exists():
         return row
+    if not path.is_file():
+        raise CampusError(Code.WORKSPACE_CONFLICT, "A study file path is occupied.")
     row["availability"] = "available"
     if found is None:
         return row
-    if found.sha256 != item.sha256 or digest(body) != item.sha256:
+    if found.sha256 != item.sha256 or file_digest(path) != item.sha256:
         row["status"] = "stale"
         return row
     row["status"] = "current"
@@ -99,13 +102,15 @@ def _words(text: str) -> set[str]:
 def definition_flags(root: Path, state: StudyState, content, exam) -> list[dict[str, JsonValue]]:
     """A Study or cheatsheet definition shorter than the fullest one a current digest gives for
     the same term: the course states conditions the item leaves out."""
-    stated: list[tuple[str, str, str]] = []
+    stated: list[tuple[str, str, str, set[str]]] = []
     for item in state.resources:
         if item.status != "current" or not item.sha256:
             continue
         found = read_digest(root, item.resource.key)
         if found is not None and found.sha256 == item.sha256:
-            stated += [(item.resource.key, e.pages, e.text) for e in found.definitions]
+            stated += [
+                (item.resource.key, e.pages, e.text, _words(e.text)) for e in found.definitions
+            ]
     targets: list[tuple[str, str, str]] = []
     for unit in content.units if content else ():
         targets += [
@@ -119,12 +124,12 @@ def definition_flags(root: Path, state: StudyState, content, exam) -> list[dict[
     flags: list[dict[str, JsonValue]] = []
     for where, term, statement in targets:
         subject = re.compile(rf"^(?:an?|the)?\s*{re.escape(term)}\b", re.IGNORECASE)
+        base_words = _words(statement) | _words(term)
+        min_len = 1.4 * len(statement)
         fuller = [
             (source, pages, text)
-            for source, pages, text in stated
-            if subject.match(text)
-            and len(text) >= 1.4 * len(statement)
-            and len(_words(text) - _words(statement) - _words(term)) >= 4
+            for source, pages, text, text_words in stated
+            if len(text) >= min_len and subject.match(text) and len(text_words - base_words) >= 4
         ]
         if fuller:
             source, pages, text = max(fuller, key=lambda entry: len(entry[2]))

@@ -1,15 +1,9 @@
-import { node, svgNode, studyText, plainText } from '../shell/dom.mjs';
-import { drawUml } from './uml-layout.mjs';
+import { node, svgNode, studyText, plainText, measureTextWidth } from '../shell/dom.mjs';
 
 // UML class, sequence and state diagrams, laid out from their structure so authors never place
 // coordinates. Shapes follow UML 2 notation; colours come from the theme.
 const FONT = 13, LINE = 18, PAD = 12;
-let measurer;
-function width(text, bold = false) {
-  measurer ||= document.createElement('canvas').getContext('2d');
-  measurer.font = `${bold ? 650 : 400} ${FONT}px ${getComputedStyle(document.documentElement).getPropertyValue('--font-ui') || 'sans-serif'}`;
-  return measurer.measureText(text).width;
-}
+const width = (text, bold = false) => measureTextWidth(text, FONT, bold ? 650 : 400);
 function label(x, y, text, { anchor = 'middle', className = '', italic = false, underline = false, bold = false } = {}) {
   const element = svgNode('text', { x, y, 'text-anchor': anchor, class: className });
   if (italic) element.setAttribute('font-style', 'italic');
@@ -126,7 +120,7 @@ export function renderUml(block) {
     const style = getComputedStyle(region);
     return region.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   };
-  drawUml(block, room).then(svg => {
+  import('./uml-layout.mjs').then(({ drawUml }) => drawUml(block, room)).then(svg => {
     svg.setAttribute('aria-label', name); region.replaceChildren(svg); region.dataset.layout = 'done';
     requestAnimationFrame(() => { region.scrollLeft = (region.scrollWidth - region.clientWidth) / 2; });
   })

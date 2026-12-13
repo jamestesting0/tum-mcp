@@ -1,9 +1,9 @@
 """Explicit optional Lecture installation; base setup stays unchanged."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
-from filelock import FileLock, Timeout
 from pydantic import AwareDatetime, Field, JsonValue
 
 from tum_mcp import __version__
@@ -11,6 +11,7 @@ from tum_mcp.errors import CampusError, Code
 from tum_mcp.extension_selection import audio_notes_enabled as audio_notes_enabled
 from tum_mcp.extension_selection import selection as selection
 from tum_mcp.extension_selection import set_audio_notes as set_audio_notes
+from tum_mcp.extension_selection import set_extensions as set_extensions
 from tum_mcp.extension_selection import set_video_notes as set_video_notes
 from tum_mcp.extension_selection import video_notes_enabled as video_notes_enabled
 from tum_mcp.moodle.config import private_write
@@ -77,7 +78,11 @@ def prepare_recognizer(requested: bool) -> "RuntimeStatus":
     return current
 
 
-def install_lecture(*, asr: bool = True) -> LectureReport:
+def install_lecture(
+    *, asr: bool = True, before_refresh: Callable[[], None] | None = None
+) -> LectureReport:
+    from filelock import FileLock, Timeout
+
     from tum_mcp.updates import refresh_clients
 
     try:
@@ -95,6 +100,8 @@ def install_lecture(*, asr: bool = True) -> LectureReport:
             private_write(
                 config_dir() / "lecture-extension.json", selected.model_dump_json(indent=2).encode()
             )
+            if before_refresh is not None:
+                before_refresh()
             clients = refresh_clients()
             return {
                 "extension": "lecture",
@@ -109,7 +116,9 @@ def install_lecture(*, asr: bool = True) -> LectureReport:
         ) from None
 
 
-def uninstall_lecture() -> LectureReport:
+def uninstall_lecture(*, before_refresh: Callable[[], None] | None = None) -> LectureReport:
+    from filelock import FileLock, Timeout
+
     from tum_mcp.updates import refresh_clients
 
     try:
@@ -125,6 +134,8 @@ def uninstall_lecture() -> LectureReport:
             private_write(
                 config_dir() / "lecture-extension.json", disabled.model_dump_json(indent=2).encode()
             )
+            if before_refresh is not None:
+                before_refresh()
             return {
                 "extension": "lecture",
                 "enabled": False,

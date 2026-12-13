@@ -229,3 +229,28 @@ def test_read_grants_do_not_authorize_workspace_creation() -> None:
     # When direct tool-style preparation bypasses a skill, then no local write occurs.
     with pytest.raises(CampusError, match="ACTION_REQUIRED"):
         workspace.prepare(artemis, artemis.exercise(77, 11), "graded")
+
+
+def test_concurrent_save_images_preserves_order_and_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path))
+    png = b"\x89PNG\r\n\x1a\n" + b"a" * 16
+    jpg = b"\xff\xd8\xff" + b"b" * 16
+    statement = (
+        "![One](/api/core/files/markdown/one.png)\n"
+        "![Bad](/api/core/files/markdown/bad.png)\n"
+        "![Two](/api/core/files/markdown/two.jpg)\n"
+    )
+    files = {
+        "/api/core/files/markdown/one.png": png,
+        "/api/core/files/markdown/bad.png": b"not-a-png",
+        "/api/core/files/markdown/two.jpg": jpg,
+    }
+    artemis = provider(statement=statement, files=files)
+    view = artemis.exercise(77, 11)
+    saved = artemis.save_images(view).images
+    assert [img.alt for img in saved] == ["One", "Bad", "Two"]
+    assert saved[0].saved_path and Path(saved[0].saved_path).read_bytes() == png
+    assert saved[1].saved_path is None and saved[1].problem == "Not the image it names."
+    assert saved[2].saved_path and Path(saved[2].saved_path).read_bytes() == jpg

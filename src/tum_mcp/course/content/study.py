@@ -7,6 +7,7 @@ from typing import Annotated, Literal, assert_never, get_args
 
 from pydantic import (
     AfterValidator,
+    BaseModel,
     Field,
     FiniteFloat,
     JsonValue,
@@ -1215,12 +1216,16 @@ MARKS = {
     "figure": {"layers", "regions", "frame"},
     "grid": {"grid_marks", "grid_arrows", "grid_values"},
 }
+ALL_MARKS = frozenset().union(*MARKS.values())
 
 
-def check_marks(stage: Stage | None, step: WalkStep) -> None:
-    marked = {
-        name for name in set().union(*MARKS.values()) if getattr(step, name) not in ((), None, {})
-    }
+def check_marks(
+    stage: Stage | None,
+    step: WalkStep,
+    *,
+    _graph: tuple[set[str], set[tuple[str, str]]] | None = None,
+) -> None:
+    marked = {name for name in ALL_MARKS if getattr(step, name) not in ((), None, {})}
     allowed = MARKS[stage.kind] if stage is not None else set()
     if extra := marked - allowed:
         where = f"a {stage.kind} stage" if stage is not None else "a walkthrough without a stage"
@@ -1231,9 +1236,12 @@ def check_marks(stage: Stage | None, step: WalkStep) -> None:
         raise ValueError("Each state row in a step needs its own label.")
     match stage:
         case GraphStage():
-            keys = {item.key for item in stage.nodes}
-            pairs = {(edge.start, edge.end) for edge in stage.edges}
-            pairs |= {(edge.end, edge.start) for edge in stage.edges if not edge.directed}
+            if _graph is not None:
+                keys, pairs = _graph
+            else:
+                keys = {item.key for item in stage.nodes}
+                pairs = {(edge.start, edge.end) for edge in stage.edges}
+                pairs |= {(edge.end, edge.start) for edge in stage.edges if not edge.directed}
             marked = set(step.active + step.frontier + step.visited + step.cutoff + step.discarded)
             if not marked | set(step.node_values) | set(step.visible_nodes or ()) <= keys:
                 raise ValueError(f"Step '{step.action}' marks a node the stage does not draw.")
@@ -1306,13 +1314,19 @@ class WalkthroughBlock(Sourced):
 
     @model_validator(mode="after")
     def consistent(self) -> "WalkthroughBlock":
+        graph: tuple[set[str], set[tuple[str, str]]] | None = None
+        if isinstance(self.stage, GraphStage):
+            keys = {item.key for item in self.stage.nodes}
+            pairs = {(edge.start, edge.end) for edge in self.stage.edges}
+            pairs |= {(edge.end, edge.start) for edge in self.stage.edges if not edge.directed}
+            graph = (keys, pairs)
         runs = (self.steps, *((self.variant.steps,) if self.variant else ()))
         for steps in runs:
             check_subgoals(steps)
             for step in steps:
                 if step.at is not None:
                     raise ValueError("Recording times belong to lecture highlight steps.")
-                check_marks(self.stage, step)
+                check_marks(self.stage, step, _graph=graph)
         if self.variant is None:
             if self.label or self.contrast:
                 raise ValueError("A run label and contrast compare a variant; add the variant.")
@@ -1698,7 +1712,7 @@ class StudyContent(Frozen):
             raise ValueError("Define each term once across the course.")
         # The reader passes the course term list's forms; a marker may name one of them.
         listed: set[str] = (info.context or {}).get("listed", set())
-        if unknown := term_markers(self.model_dump(mode="json")) - set(terms) - listed:
+        if unknown := term_markers(self) - set(terms) - listed:
             raise ValueError(
                 "Marked terms need a definition block or an app/terms.json entry: "
                 f"{sorted(unknown)[:5]}."
@@ -1727,24 +1741,32 @@ TERM_MARKER = re.compile(r"\{\{([^{}\n]{1,80})\}\}")
 LITERAL_FIELDS = frozenset({"code", "starter_code", "latex", "math", "mathml", "svg"})
 
 
-def term_markers(value: JsonValue, *, fold: bool = True) -> set[str]:
+def term_markers(value: JsonValue | BaseModel, *, fold: bool = True) -> set[str]:
     """Every marked term in authored text, outside code, inline code and math."""
-    match value:
-        case str():
-            text = INLINE_SPANS.sub(" ", value)
-            names = (match[1].strip() for match in TERM_MARKER.finditer(text))
-            return {name.casefold() if fold else name.lower() for name in names}
-        case list():
-            return {term for item in value for term in term_markers(item, fold=fold)}
-        case dict():
-            return {
-                term
-                for field, item in value.items()
-                if field not in LITERAL_FIELDS
-                for term in term_markers(item, fold=fold)
-            }
-        case _:
-            return set()
+    found: set[str] = set()
+
+    def visit(current: object) -> None:
+        if isinstance(current, str):
+            if "{{" not in current:
+                return
+            text = INLINE_SPANS.sub(" ", current)
+            for match in TERM_MARKER.finditer(text):
+                name = match[1].strip()
+                found.add(name.casefold() if fold else name.lower())
+        elif isinstance(current, list | tuple):
+            for item in current:
+                visit(item)
+        elif isinstance(current, dict):
+            for field, item in current.items():
+                if field not in LITERAL_FIELDS:
+                    visit(item)
+        elif isinstance(current, BaseModel):
+            for field in type(current).model_fields:
+                if field not in LITERAL_FIELDS:
+                    visit(getattr(current, field))
+
+    visit(value)
+    return found
 
 
 TERM_PROSE = frozenset(
@@ -1776,21 +1798,28 @@ def compile_formulas(value: JsonValue) -> JsonValue:
             result = {key: compile_formulas(item) for key, item in value.items()}
             if isinstance(result.get("latex"), str) and "mathml" not in result:
                 result["mathml"] = compile_latex(result["latex"])
-            if result.get("kind") == "plot" and isinstance(result.get("series"), list):
-                # A plot stage carries no sources of its own; the axes and series are the same.
-                plot = PlotStage.model_validate(
-                    {
-                        **result,
-                        "series": [
-                            {k: v for k, v in line.items() if k != "pieces"}
-                            for line in result["series"]
-                            if isinstance(line, dict)
-                        ],
-                    }
-                )
-                for line, pieces in zip(result["series"], plot.sampled(), strict=True):
-                    if pieces and isinstance(line, dict):
-                        line["pieces"] = pieces
+            if result.get("kind") == "plot" and isinstance(series := result.get("series"), list):
+                x_min, x_max = result.get("x_min"), result.get("x_max")
+                y_min, y_max = result.get("y_min"), result.get("y_max")
+                if (
+                    isinstance(x_min, int | float)
+                    and isinstance(x_max, int | float)
+                    and isinstance(y_min, int | float)
+                    and isinstance(y_max, int | float)
+                ):
+                    x_range = (float(x_min), float(x_max))
+                    y_range = (float(y_min), float(y_max))
+                    log_y = result.get("y_scale") == "log"
+                    for line in series:
+                        if (
+                            isinstance(line, dict)
+                            and isinstance(fn := line.get("function"), str)
+                            and fn
+                        ):
+                            line["pieces"] = [
+                                [[x, y] for x, y in piece]
+                                for piece in sample(fn, x_range, y_range, log_y=log_y)
+                            ]
             return result
         case list():
             return [compile_formulas(item) for item in value]

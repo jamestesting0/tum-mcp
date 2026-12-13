@@ -1,6 +1,7 @@
 """The optional detour in an actual generated course, without changing the core journey."""
 
 import os
+import shutil
 from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
@@ -21,15 +22,10 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.fixture
-def explore_url(project: Path) -> Iterator[str]:
+def _serve_explore(root: Path) -> Iterator[str]:
     from tum_mcp.course.app.preview import Handler, PreviewServer
 
-    add_explore(project)
-    build(project, publish=False)
-    with PreviewServer(
-        ("127.0.0.1", 0), partial(Handler, directory=str(project / "app"))
-    ) as server:
+    with PreviewServer(("127.0.0.1", 0), partial(Handler, directory=str(root / "app"))) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -40,16 +36,41 @@ def explore_url(project: Path) -> Iterator[str]:
             assert not thread.is_alive()
 
 
+@pytest.fixture(scope="module")
+def built_explore_project(tmp_path_factory: pytest.TempPathFactory, built_project: Path) -> Path:
+    root = Path(
+        shutil.copytree(built_project, tmp_path_factory.mktemp("study-explore") / "Course space Ω")
+    )
+    add_explore(root)
+    build(root, publish=False)
+    return root
+
+
+@pytest.fixture(scope="module")
+def readonly_explore_url(built_explore_project: Path) -> Iterator[str]:
+    yield from _serve_explore(built_explore_project)
+
+
+@pytest.fixture
+def explore_project(tmp_path: Path, built_explore_project: Path) -> Path:
+    return Path(shutil.copytree(built_explore_project, tmp_path / "Course space Ω"))
+
+
+@pytest.fixture
+def explore_url(explore_project: Path) -> Iterator[str]:
+    yield from _serve_explore(explore_project)
+
+
 @pytest.mark.parametrize("width", [320, 390, 768, 1440])
 def test_explore_is_a_conditional_keyboard_accessible_detour(
-    course_browser: Browser, explore_url: str, width: int
+    course_browser: Browser, readonly_explore_url: str, width: int
 ) -> None:
     with course_browser.new_context(viewport={"width": width, "height": 900}) as context:
         page = context.new_page()
         page.set_default_timeout(4000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(explore_url + "#bfs/content")
+        page.goto(readonly_explore_url + "#bfs/content")
         expect(page.get_by_role("tab")).to_have_count(4)
         explore = page.get_by_role("tab", name="Explore", exact=True)
         # Every view tab is in the Tab order and opens with Enter; arrow keys do not switch views.
@@ -72,35 +93,35 @@ def test_explore_is_a_conditional_keyboard_accessible_detour(
         expect(page.get_by_role("tab", name="Content", exact=True)).to_have_attribute(
             "aria-selected", "true"
         )
-        page.goto(explore_url + "#graphs/content")
+        page.goto(readonly_explore_url + "#graphs/content")
         expect(page.get_by_role("tab")).to_have_count(3)
         expect(page.get_by_role("tab", name="Explore", exact=True)).to_have_count(0)
-        page.goto(explore_url + "#graphs/explore")
-        expect(page).to_have_url(explore_url + "#graphs/content")
+        page.goto(readonly_explore_url + "#graphs/explore")
+        expect(page).to_have_url(readonly_explore_url + "#graphs/content")
         expect(
             page.get_by_text("Explore is no longer available for this topic.", exact=True)
         ).to_be_visible()
-        page.goto(explore_url + "#bfs/explore/origin/history")
+        page.goto(readonly_explore_url + "#bfs/explore/origin/history")
         expect(page.get_by_role("heading", name="Historical context", exact=True)).to_be_focused()
         page.reload()
         expect(explore).to_have_attribute("aria-selected", "true")
-        page.goto(explore_url + "#revision?view=explore")
+        page.goto(readonly_explore_url + "#revision?view=explore")
         expect(page.get_by_role("tab")).to_have_count(2)
         expect(page.get_by_role("tab", name="Explore", exact=True)).to_have_count(0)
         assert not errors
 
 
 def test_explore_does_not_replace_core_resume_or_enter_the_core_next_step(
-    course_browser: Browser, explore_url: str
+    course_browser: Browser, readonly_explore_url: str
 ) -> None:
     with course_browser.new_context() as context:
         page = context.new_page()
         page.set_default_timeout(4000)
-        page.goto(explore_url + "#bfs/flashcards")
+        page.goto(readonly_explore_url + "#bfs/flashcards")
         page.get_by_role("tab", name="Explore", exact=True).click()
-        page.goto(explore_url + "#home")
+        page.goto(readonly_explore_url + "#home")
         expect(page.locator(".resume")).to_have_attribute("href", "#bfs/flashcards")
-        page.goto(explore_url + "#bfs/practice")
+        page.goto(readonly_explore_url + "#bfs/practice")
         expect(page.locator(".next-step")).not_to_contain_text("Explore")
         page.get_by_role("tab", name="Explore", exact=True).click()
         expect(page.locator(".next-step")).to_contain_text("Back to Content")
@@ -109,8 +130,9 @@ def test_explore_does_not_replace_core_resume_or_enter_the_core_next_step(
 
 
 def test_explore_comments_are_scoped_and_survive_reload(
-    course_browser: Browser, explore_url: str, project: Path
+    course_browser: Browser, explore_url: str, explore_project: Path
 ) -> None:
+    project = explore_project
     with course_browser.new_context() as context:
         page = context.new_page()
         page.set_default_timeout(4000)
@@ -142,12 +164,14 @@ def test_explore_comments_are_scoped_and_survive_reload(
 
 
 def test_duplicate_quotes_and_untitled_continuations_keep_their_optional_owner(
-    course_browser: Browser, explore_url: str, project: Path
+    course_browser: Browser, explore_url: str, explore_project: Path
 ) -> None:
     import copy
     import json
 
     from tum_mcp.course.project.store import private_path
+
+    project = explore_project
 
     path = content_file(project, "study")
     payload = json.loads(path.read_bytes())
@@ -214,11 +238,13 @@ def test_duplicate_quotes_and_untitled_continuations_keep_their_optional_owner(
 
 
 def test_matching_video_key_never_attaches_a_core_player_to_explore(
-    course_browser: Browser, explore_url: str, project: Path
+    course_browser: Browser, explore_url: str, explore_project: Path
 ) -> None:
     import json
 
     from tum_mcp.course.project.store import private_path
+
+    project = explore_project
 
     path = content_file(project, "study")
     payload = json.loads(path.read_bytes())
@@ -233,6 +259,7 @@ def test_matching_video_key_never_attaches_a_core_player_to_explore(
     with course_browser.new_context() as context:
         page = context.new_page()
         page.set_default_timeout(4000)
+        page.route("**/_study/agent/status", lambda route: route.fulfill(json={}))
         page.route(
             "**/videos/index.json",
             lambda route: route.fulfill(
@@ -265,11 +292,13 @@ def test_matching_video_key_never_attaches_a_core_player_to_explore(
 
 
 def test_optional_only_edits_and_removal_preserve_saved_core_ratings(
-    course_browser: Browser, explore_url: str, project: Path
+    course_browser: Browser, explore_url: str, explore_project: Path
 ) -> None:
     import json
 
     from tum_mcp.course.project.store import private_path
+
+    project = explore_project
 
     with course_browser.new_context() as context:
         page = context.new_page()

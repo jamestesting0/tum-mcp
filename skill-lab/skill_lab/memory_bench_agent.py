@@ -15,6 +15,7 @@ import tempfile
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 
 from filelock import FileLock, Timeout
@@ -267,12 +268,27 @@ def grade_learner(task: dict, row: dict, names: dict[str, set[str]]) -> dict:
     return {"success": not failed, "recall": 0.0 if failed else 1.0, "failed": failed}
 
 
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def tree(root: Path) -> dict[str, str]:
-    return {
-        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in root.rglob("*")
-        if path.is_file()
-    }
+    found: dict[str, str] = {}
+    for entry in PROTECTED:
+        target = root / entry.rstrip("/")
+        if entry.endswith("/"):
+            if target.is_dir():
+                for path in target.rglob("*"):
+                    if path.is_file():
+                        found[path.relative_to(root).as_posix()] = _file_sha256(path)
+        elif target.is_file():
+            found[target.relative_to(root).as_posix()] = _file_sha256(target)
+    for private in PROTECTED_PRIVATE:
+        target = root / ".tum-mcp" / private
+        if target.is_file():
+            found[f".tum-mcp/{private}"] = _file_sha256(target)
+    return found
 
 
 def protected_changes(before: dict[str, str], after: dict[str, str]) -> list[str]:
@@ -610,17 +626,23 @@ def median(values: list[float]) -> float | None:
     return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
 
 
+@lru_cache(maxsize=32)
+def _bootstrap_indices(size: int) -> tuple[tuple[int, ...], ...]:
+    return tuple(
+        tuple(
+            int.from_bytes(hashlib.sha256(f"{sample}:{slot}".encode()).digest()[:4]) % size
+            for slot in range(size)
+        )
+        for sample in range(2000)
+    )
+
+
 def bootstrap(values: list[float]) -> tuple[float, float] | None:
     """A deterministic 95% interval for the median over tasks."""
     if not values:
         return None
-
-    def draw(sample: int, slot: int) -> float:
-        seed = hashlib.sha256(f"{sample}:{slot}".encode()).digest()
-        return values[int.from_bytes(seed[:4]) % len(values)]
-
     medians = sorted(
-        median([draw(sample, slot) for slot in range(len(values))]) for sample in range(2000)
+        median([values[index] for index in sample]) for sample in _bootstrap_indices(len(values))
     )
     return medians[int(0.025 * len(medians))], medians[int(0.975 * len(medians))]
 

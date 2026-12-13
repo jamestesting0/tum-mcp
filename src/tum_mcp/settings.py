@@ -2,28 +2,21 @@
 
 import hashlib
 import os
-from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Final, Literal
 from urllib.parse import urlsplit
 
-from filelock import FileLock
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
 from tum_mcp.moodle.platforms import app_root
+from tum_mcp.services import Provider as Provider
 
 ARTEMIS: Final = "https://artemis.tum.de"
 ZULIP: Final = "https://zulip.cit.tum.de"
 TUM_LIVE: Final = "https://live.rbg.tum.de"
 PositiveId = Annotated[int, Field(gt=0)]
-
-
-class Provider(StrEnum):
-    ARTEMIS = "artemis"
-    ZULIP = "zulip"
-    TUM_LIVE = "tum_live"
 
 
 class Frozen(BaseModel):
@@ -151,7 +144,7 @@ def config_dir() -> Path:
 
 
 def preferences() -> Preferences:
-    path = config_dir() / "preferences.json"
+    path = config_path() / "preferences.json"
     if not path.exists():
         return Preferences()
     try:
@@ -161,6 +154,8 @@ def preferences() -> Preferences:
 
 
 def save_account(account: Account, *, preserve_settings: bool = False) -> None:
+    from filelock import FileLock
+
     with FileLock(str(config_dir() / "preferences.lock")):
         current = preferences()
         previous = next((item for item in current.accounts if item.id == account.id), None)

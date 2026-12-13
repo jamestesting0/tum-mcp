@@ -467,3 +467,118 @@ def test_concurrent_logouts_run_one_at_a_time(monkeypatch: pytest.MonkeyPatch) -
 
     anyio.run(scenario)
     assert overlap == [1, 1, 1]
+
+
+def test_unchanged_cookies_skip_session_save_but_still_check_disconnect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    store = make_store(tmp_path, monkeypatch)
+    saves = 0
+    real_save = store.save
+
+    def count_save(session: Session) -> None:
+        nonlocal saves
+        saves += 1
+        real_save(session)
+
+    monkeypatch.setattr(store, "save", count_save)
+    monkeypatch.setattr(http_client.MoodleHTTP, "_rate_limit", lambda self: None)
+    logout_on_response = False
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if logout_on_response:
+            store.logout()
+        return pdf(request)
+
+    serve(monkeypatch, handler)
+    http = http_client.MoodleHTTP(store)
+    assert http.get("/pluginfile.php/1/a.pdf").body == b"%PDF"
+    assert saves == 0
+
+    logout_on_response = True
+    with pytest.raises(MoodleError, match="SESSION_EXPIRED"):
+        http.get("/pluginfile.php/1/a.pdf")
+
+
+def test_sesskey_cache_reuses_key_and_retries_once_on_stale_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    store = make_store(tmp_path, monkeypatch)
+    monkeypatch.setattr(http_client.MoodleHTTP, "_rate_limit", lambda self: None)
+    courses_fetches = 0
+    active_key = "first-key"
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal courses_fetches
+        if request.url.path == "/my/courses.php":
+            courses_fetches += 1
+            return httpx2.Response(
+                200,
+                headers={"Content-Type": "text/html"},
+                text=f'<script>{{"sesskey":"{active_key}"}}</script>',
+            )
+        if request.url.params.get("sesskey") != active_key:
+            return httpx2.Response(200, json=[{"error": True}])
+        return httpx2.Response(200, json=[{"data": {"courses": [], "nextoffset": 0}}])
+
+    serve(monkeypatch, handler)
+    args = {"classification": "allincludinghidden", "limit": 10, "offset": 0, "sort": "fullname"}
+    method = "core_course_get_enrolled_courses_by_timeline_classification"
+    assert http_client.MoodleHTTP(store).read_api(method, args) == {"courses": [], "nextoffset": 0}
+    assert courses_fetches == 1
+    # A second MoodleHTTP instance reuses the cached sesskey without fetching /my/courses.php.
+    assert http_client.MoodleHTTP(store).read_api(method, args) == {"courses": [], "nextoffset": 0}
+    assert courses_fetches == 1
+    # Rotating the server sesskey evicts the cached entry and succeeds on single retry.
+    active_key = "rotated-key"
+    assert http_client.MoodleHTTP(store).read_api(method, args) == {"courses": [], "nextoffset": 0}
+    assert courses_fetches == 2
+
+
+def test_conditional_get_returns_not_modified_and_rejects_unsolicited_304(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    store = make_store(tmp_path, monkeypatch)
+    monkeypatch.setattr(http_client.MoodleHTTP, "_rate_limit", lambda self: None)
+    seen_headers: list[dict[str, str]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_headers.append(dict(request.headers))
+        return httpx2.Response(304, headers={"ETag": '"v1"', "Last-Modified": "Mon, 01 Jan 2026"})
+
+    serve(monkeypatch, handler)
+    http = http_client.MoodleHTTP(store)
+    result = http.get("/pluginfile.php/1/a.pdf", etag='"v1"', modified="Mon, 01 Jan 2026")
+    assert result.not_modified is True
+    assert result.body == b""
+    assert seen_headers[0]["if-none-match"] == '"v1"'
+    assert seen_headers[0]["if-modified-since"] == "Mon, 01 Jan 2026"
+    with pytest.raises(MoodleError, match="OFFLINE"):
+        http.get("/pluginfile.php/1/a.pdf")
+
+
+def test_corrupt_rate_limit_file_and_invalid_api_json_are_handled_gracefully(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory_keyring: KeyringBackend
+) -> None:
+    store = make_store(tmp_path, monkeypatch)
+    store.paths.file("last-request").write_text("corrupt-timestamp", encoding="utf-8")
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/my/courses.php":
+            return httpx2.Response(
+                200,
+                headers={"Content-Type": "text/html"},
+                text='<script>{"sesskey":"k1"}</script>',
+            )
+        return httpx2.Response(
+            200, headers={"Content-Type": "application/json"}, content=b"not-json"
+        )
+
+    serve(monkeypatch, handler)
+    http = http_client.MoodleHTTP(store)
+    http._rate_limit()
+    with pytest.raises(MoodleError, match="RESOURCE_UNSUPPORTED"):
+        http.read_api(
+            "core_course_get_enrolled_courses_by_timeline_classification",
+            {"classification": "allincludinghidden", "limit": 10, "offset": 0, "sort": "fullname"},
+        )

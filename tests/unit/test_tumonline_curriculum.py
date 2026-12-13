@@ -127,3 +127,33 @@ def test_schema_change_does_not_leak_raw_response(policy: PolicyStore) -> None:
     with pytest.raises(CampusError) as error:
         reader.list(ACCOUNT, 42, offset=0, limit=20)
     assert "private" not in str(error.value)
+
+
+def test_default_transport_curriculum_cache_hits_and_still_enforces_scope(
+    policy: PolicyStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.tumonline import curriculum
+
+    curriculum._CURRICULUM_CACHE.clear()
+    fetches = 0
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal fetches
+        fetches += 1
+        return httpx2.Response(
+            200, json={"resource": [wire_position("Module A"), wire_position("Module B")]}
+        )
+
+    mock_transport = httpx2.MockTransport(handler)
+    monkeypatch.setattr(curriculum, "campus_transport", lambda _: mock_transport)
+    reader = PublicCurriculum(policy)
+    first = reader.list(ACCOUNT, 987654, offset=0, limit=1)
+    second = reader.list(ACCOUNT, 987654, offset=1, limit=1)
+    assert first.positions[0].path == ("Module A",)
+    assert second.positions[0].path == ("Module B",) and second.next_offset is None
+    assert fetches == 1
+    # Revoking scope denies reads even when the anonymous curriculum is cached.
+    policy.set_scope(ACCOUNT, Scope.STUDIES_COURSES, False)
+    with pytest.raises(CampusError, match="SCOPE_DENIED"):
+        reader.list(ACCOUNT, 987654, offset=0, limit=1)
+    curriculum._CURRICULUM_CACHE.clear()

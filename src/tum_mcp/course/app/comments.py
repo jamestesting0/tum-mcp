@@ -22,6 +22,7 @@ from tum_mcp.course.app.comment_models import (
     Operation,
     SetStatus,
 )
+from tum_mcp.course.project.models import StudyState
 from tum_mcp.course.project.store import (
     Write,
     apply,
@@ -41,6 +42,8 @@ def _without_development_versions(before: bytes) -> bytes:
     this one saved on section, exercise and exam anchors. 0.29.1 rejects that field, so it is
     never written back; the anchor is otherwise read as saved. A file holding no such version,
     or not readable as comments, is returned as it is, for validation to accept or report."""
+    if b'"version"' not in before:
+        return before
     try:
         document = json.loads(before)
         anchors = [comment["anchor"] for comment in document.get("comments", [])]
@@ -62,8 +65,8 @@ def _without_development_versions(before: bytes) -> bytes:
     return json.dumps(document).encode()
 
 
-def _read(root: Path) -> tuple[Comments, bytes | None]:
-    state = load_state(root)
+def _read(root: Path, *, state: StudyState | None = None) -> tuple[Comments, bytes | None]:
+    state = load_state(root) if state is None else state
     identity = digest(json.dumps([state.course.key, state.course.semester]).encode())
     path = private_path(root, "comments.json")
     if path.exists() and path.stat().st_size > LIMIT:
@@ -90,17 +93,17 @@ def _revision(document: Comments, before: bytes | None) -> str:
 
 def read_comments(root: Path) -> dict:
     root = root.expanduser().resolve()
-    load_state(root)
+    state = load_state(root)
     with FileLock(str(private_path(root, "comments.lock"))):
-        document, before = _read(root)
+        document, before = _read(root, state=state)
         return document.model_dump(mode="json") | {"revision": _revision(document, before)}
 
 
 def change_comment(root: Path, operation: Operation) -> dict:
     root = root.expanduser().resolve()
-    load_state(root)
+    state = load_state(root)
     with FileLock(str(private_path(root, "comments.lock"))):
-        document, before = _read(root)
+        document, before = _read(root, state=state)
         if operation.course_identity != document.course_identity:
             raise CampusError(Code.SCOPE_DENIED, "Comment request belongs to another course.")
         if operation.expected_revision != _revision(document, before):
@@ -257,7 +260,7 @@ def _exists(anchor: object, data: dict[str, dict]) -> bool:
     return True
 
 
-def prune_comments(root: Path, data: dict[str, dict]) -> int:
+def prune_comments(root: Path, data: dict[str, dict], *, state: StudyState | None = None) -> int:
     """Deletes comments whose unit, exercise, exam item, lecture section or Explore passage
     no longer exists; returns how many. `data` holds each workspace's JSON (empty if absent).
     A comment file the preview cannot read is left for the preview to report."""
@@ -265,7 +268,7 @@ def prune_comments(root: Path, data: dict[str, dict]) -> int:
         return 0
     with FileLock(str(private_path(root, "comments.lock"))):
         try:
-            document, before = _read(root)
+            document, before = _read(root, state=state)
         except CampusError:
             return 0
         kept = tuple(item for item in document.comments if _exists(item.anchor, data))

@@ -1,33 +1,77 @@
 import io
+import re
 import shutil
 import subprocess
 import tempfile
 import zipfile
 from contextlib import suppress
+from functools import lru_cache
 from pathlib import Path
-
-import pypdfium2
-from defusedxml import ElementTree
-from pypdf import PdfReader
+from typing import TYPE_CHECKING
 
 from tum_mcp.moodle.errors import ErrorCode, MoodleError
 from tum_mcp.moodle.models import Extracted, TextPage
-from tum_mcp.moodle.parsing import main_text
+
+_SLIDE_XML = re.compile(r"ppt/slides/slide(\d+)\.xml")
+
+if TYPE_CHECKING:
+    import pypdfium2
 
 
-def image_text(path: Path) -> str:
-    executable = shutil.which("tesseract") or next(
+class ExtractedPages(Extracted):
+    total_pages: int | None = None
+
+
+_REAL_WHICH = shutil.which
+_REAL_IS_FILE = Path.is_file
+
+
+def _find_tesseract() -> str | None:
+    return shutil.which("tesseract") or next(
         (
-            str(path)
-            for path in (Path("/opt/homebrew/bin/tesseract"), Path("/usr/local/bin/tesseract"))
-            if path.is_file()
+            str(candidate)
+            for candidate in (
+                Path("/opt/homebrew/bin/tesseract"),
+                Path("/usr/local/bin/tesseract"),
+            )
+            if candidate.is_file()
         ),
         None,
     )
+
+
+@lru_cache(maxsize=1)
+def _cached_tesseract() -> str | None:
+    return _find_tesseract()
+
+
+def _tesseract_executable() -> str:
+    executable = (
+        _cached_tesseract()
+        if shutil.which is _REAL_WHICH and Path.is_file is _REAL_IS_FILE
+        else _find_tesseract()
+    )
     if executable is None:
         raise MoodleError(ErrorCode.NEEDS_OCR, "Install Tesseract to read scanned documents.")
+    return executable
+
+
+def image_text(path: Path) -> str:
+    executable = _tesseract_executable()
     result = subprocess.run(
         [executable, str(path.resolve()), "stdout", "-l", "eng"],
+        check=True,
+        capture_output=True,
+        timeout=45,
+    )
+    return result.stdout.decode("utf-8", errors="replace").strip()
+
+
+def _ppm_text(ppm: bytes) -> str:
+    executable = _tesseract_executable()
+    result = subprocess.run(
+        [executable, "stdin", "stdout", "-l", "eng"],
+        input=ppm,
         check=True,
         capture_output=True,
         timeout=45,
@@ -43,6 +87,8 @@ class PdfText:
     """
 
     def __init__(self, body: bytes, *, strict: bool = False) -> None:
+        from pypdf import PdfReader
+
         self._body = body
         self._pdfium: pypdfium2.PdfDocument | None = None
         self.fallback: list[int] = []
@@ -59,8 +105,10 @@ class PdfText:
         return self.reader is not None and self.reader.is_encrypted
 
     @property
-    def pdfium(self) -> pypdfium2.PdfDocument:
+    def pdfium(self) -> "pypdfium2.PdfDocument":
         if self._pdfium is None:
+            import pypdfium2
+
             self._pdfium = pypdfium2.PdfDocument(self._body)
         return self._pdfium
 
@@ -70,6 +118,8 @@ class PdfText:
             with suppress(Exception):  # pypdf rejects some readable pages; PDFium follows
                 return self.reader.pages[index].extract_text() or ""
         self.fallback.append(index + 1)
+        import pypdfium2
+
         try:
             page = self.pdfium[index]
             textpage = page.get_textpage()
@@ -86,29 +136,44 @@ class PdfText:
             self._pdfium.close()
 
 
-def extract_pdf(body: bytes) -> Extracted:
+def extract_pdf(
+    body: bytes,
+    *,
+    page_start: int | None = None,
+    page_end: int | None = None,
+) -> ExtractedPages:
     pdf = PdfText(body)
-    if pdf.encrypted:
-        raise MoodleError(
-            ErrorCode.RESOURCE_UNSUPPORTED, "Password-protected PDFs are unsupported."
-        )
-    if pdf.count > 1500:
-        raise MoodleError(ErrorCode.TOO_LARGE, "PDF exceeds the 1,500-page limit.")
-    pages: list[TextPage] = []
-    warnings: list[str] = []
-    total = 0
     try:
-        for number in range(1, pdf.count + 1):
+        if pdf.encrypted:
+            raise MoodleError(
+                ErrorCode.RESOURCE_UNSUPPORTED, "Password-protected PDFs are unsupported."
+            )
+        if pdf.count > 1500:
+            raise MoodleError(ErrorCode.TOO_LARGE, "PDF exceeds the 1,500-page limit.")
+        start = max(1, page_start) if page_start is not None else 1
+        end = min(pdf.count, page_end) if page_end is not None else pdf.count
+        pages: list[TextPage] = []
+        warnings: list[str] = []
+        total = 0
+        for number in range(start, end + 1):
             text = pdf.text(number - 1)
             if len(text.strip()) < 10:
-                bitmap = pdf.pdfium[number - 1].render(scale=2)
+                page = pdf.pdfium[number - 1]
                 try:
-                    with tempfile.TemporaryDirectory(prefix="tum-moodle-ocr-") as directory:
-                        path = Path(directory) / "page.png"
-                        bitmap.to_pil().save(path)
-                        text = image_text(path)
+                    bitmap = page.render(scale=2)
+                    try:
+                        pil_image = bitmap.to_pil()
+                        if pil_image.mode != "RGB":
+                            pil_image = pil_image.convert("RGB")
+                        buffer = io.BytesIO()
+                        pil_image.save(buffer, format="PPM")
+                        ppm = buffer.getvalue()
+                    finally:
+                        bitmap.close()
                 finally:
-                    bitmap.close()
+                    page.close()
+                text = _ppm_text(ppm)
+                del ppm
                 warnings.append(
                     f"Page {number} uses OCR; verify equations and diagrams in the original."
                 )
@@ -119,30 +184,31 @@ def extract_pdf(body: bytes) -> Extracted:
                     "Text limit reached; only the first part of this document is indexed."
                 )
                 break
+        if pdf.fallback:
+            warnings.append(
+                f"{len(pdf.fallback)} page(s) were read with a second PDF reader; "
+                "verify formulas against the original."
+            )
+        return ExtractedPages(pages=pages, warnings=warnings, total_pages=pdf.count)
     finally:
         pdf.close()
-    if pdf.fallback:
-        warnings.append(
-            f"{len(pdf.fallback)} page(s) were read with a second PDF reader; "
-            "verify formulas against the original."
-        )
-    return Extracted(pages=pages, warnings=warnings)
 
 
 def extract_office(body: bytes) -> Extracted:
+    from defusedxml import ElementTree
+
     with zipfile.ZipFile(io.BytesIO(body)) as archive:
         entries = archive.infolist()
         if len(entries) > 3000 or sum(entry.file_size for entry in entries) > 100 * 1024 * 1024:
             raise MoodleError(ErrorCode.TOO_LARGE, "Office archive exceeds extraction limits.")
         documents = [entry.filename for entry in entries if entry.filename == "word/document.xml"]
-        slides = sorted(
-            (
-                entry.filename
-                for entry in entries
-                if entry.filename.startswith("ppt/slides/slide") and entry.filename.endswith(".xml")
-            ),
-            key=lambda name: int(Path(name).stem.removeprefix("slide")),
-        )
+        slide_matches = [
+            (int(match[1]), entry.filename)
+            for entry in entries
+            if (match := _SLIDE_XML.fullmatch(entry.filename)) is not None
+        ]
+        slide_matches.sort()
+        slides = [name for _, name in slide_matches]
         names = documents or slides
         if not names:
             raise MoodleError(ErrorCode.RESOURCE_UNSUPPORTED, "This Office format is unsupported.")
@@ -161,9 +227,15 @@ def extract_office(body: bytes) -> Extracted:
         return Extracted(pages=pages)
 
 
-def extract(body: bytes, content_type: str) -> Extracted:
+def extract(
+    body: bytes,
+    content_type: str,
+    *,
+    page_start: int | None = None,
+    page_end: int | None = None,
+) -> Extracted:
     if body.startswith(b"%PDF-"):
-        return extract_pdf(body)
+        return extract_pdf(body, page_start=page_start, page_end=page_end)
     if body.startswith(b"PK\x03\x04"):
         return extract_office(body)
     if content_type.startswith("image/"):
@@ -175,6 +247,8 @@ def extract(body: bytes, content_type: str) -> Extracted:
                 warnings=["OCR text may contain recognition errors."],
             )
     if "html" in content_type:
+        from tum_mcp.moodle.parsing import main_text
+
         return Extracted(
             pages=[
                 TextPage(number=1, text=main_text(body.decode("utf-8", "replace")), unit="section")

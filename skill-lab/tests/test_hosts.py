@@ -151,3 +151,36 @@ def test_codex_question_tool_survives_a_final_message_without_question_text(tmp_
         + json.dumps({"type": "response_item", "payload": {"type": "message", "role": "user"}})
     )
     assert hosts.parse_codex(events, tmp_path).student_questions == ""
+    assert hosts.codex_session_model(tmp_path, "t-consent") == "gpt-6.1-terra"
+    assert hosts.codex_student_questions(tmp_path, "t-consent") == ""
+
+
+def test_codex_session_reader_skips_unrelated_lines_without_parsing(tmp_path, monkeypatch):
+    log = tmp_path / ".codex" / "sessions" / "rollout-t-skip.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(
+        "\n".join(
+            [
+                json.dumps({"type": "turn_context", "payload": {"model": "gpt-6.1-sol"}}),
+                json.dumps(
+                    {"type": "response_item", "payload": {"type": "reasoning", "text": "x"}}
+                ),
+                json.dumps({"type": "turn_context", "payload": {"model": "ignored-second"}}),
+            ]
+        )
+        + "\n"
+    )
+    real_loads = hosts.json.loads
+    parsed = 0
+
+    def counting_loads(text):
+        nonlocal parsed
+        parsed += 1
+        return real_loads(text)
+
+    monkeypatch.setattr(hosts.json, "loads", counting_loads)
+    events = [{"type": "thread.started", "thread_id": "t-skip"}, {"type": "turn.completed"}]
+    result = hosts.parse_codex(events, tmp_path)
+    assert result.model_reported == "gpt-6.1-sol"
+    assert result.student_questions == ""
+    assert parsed == 1

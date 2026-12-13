@@ -4,8 +4,7 @@ from typing import Annotated, assert_never
 
 import typer
 
-from tum_mcp.extensions import require_lecture
-from tum_mcp.settings import Provider, find_account
+from tum_mcp.services import Provider
 
 
 def discover(
@@ -24,7 +23,10 @@ def discover(
     if include_past and provider != Provider.ARTEMIS:
         raise typer.BadParameter("--include-past applies to Artemis course discovery only.")
     if provider == Provider.TUM_LIVE:
+        from tum_mcp.extensions import require_lecture
+
         require_lecture()
+    from tum_mcp.settings import find_account
     from tum_mcp.transport import API
 
     api = API(find_account(account_id, provider))

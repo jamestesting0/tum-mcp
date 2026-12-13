@@ -210,3 +210,140 @@ def test_native_frame_uses_decoded_pts_not_requested_off_grid_time(
     segment.path.write_bytes(segment.path.read_bytes()[:64])
     with pytest.raises(CampusError, match="changed"):
         capture_frame(segment, 3.55, tmp_path / "corrupt-frames")
+
+
+def test_previews_decodes_sprite_sheet_once_and_matches_sprite_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.lecture_processing import prepare_visuals
+
+    with Image.new("RGB", (320, 180), "white") as sheet:
+        draw = ImageDraw.Draw(sheet)
+        draw.rectangle((0, 0, 159, 89), fill="red")
+        draw.rectangle((160, 0, 319, 89), fill="green")
+        draw.rectangle((0, 90, 159, 179), fill="blue")
+        draw.rectangle((160, 90, 319, 179), fill="yellow")
+        buffer = io.BytesIO()
+        sheet.save(buffer, format="PNG")
+    payload = buffer.getvalue()
+    validity = evaluate(RecordingTiming(duration_s=40))
+    decodes = 0
+    real_raster = prepare_visuals.raster
+
+    def counting_raster(data: bytes):
+        nonlocal decodes
+        decodes += 1
+        return real_raster(data)
+
+    monkeypatch.setattr(prepare_visuals, "raster", counting_raster)
+    items = prepare_visuals.previews(payload, 10, validity, tmp_path / "previews")
+    assert decodes == 1 and len(items) == 4
+    for item in items:
+        with sprite_frame(payload, item.index) as expected:
+            out = io.BytesIO()
+            expected.save(out, format="PNG")
+            assert item.path.read_bytes() == out.getvalue()
+
+
+def test_capture_frame_single_ffmpeg_pass_and_same_segment_grouping(
+    generated_vod: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.lecture_processing import prepare_visuals, visuals
+
+    grant = MediaGrant(
+        playlist=SecretStr("https://media.example.invalid/recording/main.m3u8?jwt=synthetic")
+    )
+
+    def respond(request):
+        return httpx2.Response(
+            200, content=(generated_vod / request.url.path.split("/")[-1]).read_bytes()
+        )
+
+    ffmpeg_calls: list[tuple[str, ...]] = []
+    local_inputs = 0
+    probes = 0
+    real_run = visuals.run_decoder
+    real_local = prepare_visuals.local_input
+    real_probe = visuals.probe
+
+    def spy_run(argv, timeout=180):
+        if argv and argv[0] == "ffmpeg":
+            ffmpeg_calls.append(argv)
+        return real_run(argv, timeout=timeout)
+
+    def spy_local(segment):
+        nonlocal local_inputs
+        local_inputs += 1
+        return real_local(segment)
+
+    def spy_probe(source):
+        nonlocal probes
+        probes += 1
+        return real_probe(source)
+
+    monkeypatch.setattr(visuals, "run_decoder", spy_run)
+    monkeypatch.setattr(prepare_visuals, "local_input", spy_local)
+    monkeypatch.setattr(visuals, "probe", spy_probe)
+
+    with MediaHTTP(grant, TransferBudget(), httpx2.MockTransport(respond)) as client:
+        manifest = load_manifest(client)
+        validity = evaluate(RecordingTiming(duration_s=manifest.duration_s))
+        cache = MediaCache(tmp_path / "cache", client)
+        acquisition = Acquisition(manifest, cache, validity)
+        # Two timestamps in the first segment -> 1 local_input, 1 probe, 1 full-verify + 1 fast.
+        captured, issues = prepare_visuals.capture_frames(
+            acquisition, (0.25, 0.75), tmp_path / "frames"
+        )
+        assert not issues and len(captured) == 2
+        assert local_inputs == 1 and probes == 1
+        assert len(ffmpeg_calls) == 2
+        assert "-f" in ffmpeg_calls[0] and "null" in ffmpeg_calls[0]
+        assert "null" not in ffmpeg_calls[1]
+        # Single capture_frame invokes ffmpeg exactly once (multi-output null + png).
+        ffmpeg_calls.clear()
+        seg = acquisition.span(Interval(start_s=0.1, end_s=0.2))[0]
+        frame = capture_frame(seg, 0.55, tmp_path / "single")
+        assert len(ffmpeg_calls) == 1 and frame.captured_at_s == pytest.approx(0.6, abs=0.001)
+        # Late video corruption AFTER target_pts is still caught by Output 0 (-f null -).
+        import json
+
+        raw = bytearray(seg.path.read_bytes())
+        if seg.initialization is not None:
+            with prepare_visuals.local_input(seg) as staged:
+                probed = subprocess.run(  # noqa: S603 - fixed local ffprobe on synthetic fixture
+                    [
+                        str(shutil.which("ffprobe")),
+                        "-v",
+                        "error",
+                        "-select_streams",
+                        "v:0",
+                        "-show_packets",
+                        "-show_entries",
+                        "packet=pos,size",
+                        "-of",
+                        "json",
+                        str(staged.path),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+            last_pkt = json.loads(probed.stdout)["packets"][-1]
+            start = int(last_pkt["pos"]) - seg.initialization.stat().st_size
+            end = min(start + int(last_pkt["size"]), len(raw))
+        else:
+            start, end = (len(raw) * 3) // 4, len(raw)
+        for idx in range(start, end):
+            raw[idx] ^= 0xFF
+        corrupt_path = tmp_path / "late-corrupt.bin"
+        corrupt_bytes = bytes(raw)
+        corrupt_path.write_bytes(corrupt_bytes)
+        corrupt_seg = seg.model_copy(
+            update={
+                "path": corrupt_path,
+                "sha256": hashlib.sha256(corrupt_bytes).hexdigest(),
+            }
+        )
+        with pytest.raises(CampusError):
+            capture_frame(corrupt_seg, 0.1, tmp_path / "late-corrupt-out")

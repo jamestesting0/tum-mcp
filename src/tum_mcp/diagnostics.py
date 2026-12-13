@@ -1,5 +1,6 @@
 """Read-only diagnostics with optional live authentication checks."""
 
+import contextvars
 import platform
 import re
 import shutil
@@ -20,7 +21,7 @@ from tum_mcp.clients.hosts import ClientHost, client_home
 from tum_mcp.clients.installs import ClientName
 from tum_mcp.commands.ui import State, client_label, count
 from tum_mcp.errors import CampusError
-from tum_mcp.moodle.browsers import BrowserSetupError, discover_browsers, is_wsl
+from tum_mcp.moodle.browsers import BrowserChoice, BrowserSetupError, discover_browsers, is_wsl
 from tum_mcp.moodle.config import private_write
 from tum_mcp.moodle.errors import MoodleError
 from tum_mcp.moodle.platforms import data_root
@@ -362,14 +363,37 @@ def available_client_checks(
     from tum_mcp.clients.discovery import client_installed
 
     checks = []
-    found = concurrently(
-        [
-            partial(
-                client_check, name, home=home, host=host, live=live, refresh_clients=refresh_clients
+    if live:
+        from tum_mcp.clients.verification import transport_batch
+
+        def _run_in_context(context: contextvars.Context, client_name: ClientName) -> Check:
+            return context.run(
+                client_check,
+                client_name,
+                home=home,
+                host=host,
+                live=live,
+                refresh_clients=refresh_clients,
             )
-            for name in CLIENTS
-        ]
-    )
+
+        with transport_batch():
+            found = concurrently(
+                [partial(_run_in_context, contextvars.copy_context(), name) for name in CLIENTS]
+            )
+    else:
+        found = concurrently(
+            [
+                partial(
+                    client_check,
+                    name,
+                    home=home,
+                    host=host,
+                    live=live,
+                    refresh_clients=refresh_clients,
+                )
+                for name in CLIENTS
+            ]
+        )
     for name, check in zip(CLIENTS, found, strict=True):
         if (
             check.state != State.UNCONFIGURED
@@ -380,79 +404,7 @@ def available_client_checks(
     return tuple(checks)
 
 
-def collect_diagnostics(
-    *, live: bool = False, home: Path | None = None, refresh_clients: bool = False
-) -> DoctorReport:
-    base = home or Path.home()
-    data = data_path()
-    config = config_path()
-    profiles = [(ClientHost.LOCAL, base)]
-    windows: Check | None = None
-    if is_wsl():
-        try:
-            profiles.append((ClientHost.WINDOWS, client_home(ClientHost.WINDOWS)))
-        except BrowserSetupError as error:
-            windows = Check(label="Windows clients", state=State.ACTION, detail=error.message)
-    # Live sessions, coding apps and GitHub wait on the network or app CLIs, not on each other.
-    with ThreadPoolExecutor(max_workers=2 + len(profiles)) as pool:
-        services_job = pool.submit(collect_services, live=live)
-        github_job = pool.submit(github_check, live=live)
-        client_jobs = [
-            pool.submit(
-                available_client_checks,
-                home=profile,
-                host=host,
-                live=live,
-                refresh_clients=refresh_clients,
-            )
-            for host, profile in profiles
-        ]
-        connections = services_job.result()
-        found = [job.result() for job in client_jobs]
-        github = github_job.result()
-    services = connections.services
-    runtime = list(connections.issues)
-    if windows is not None:
-        runtime.append(windows)
-    next_steps = []
-    if connections.needs_connection:
-        next_steps.append("Run tum-mcp login to sign in to the services that need it.")
-    clients = [check for checks in found for _, check in checks]
-    if not any(item.state in {State.CONFIGURED, State.READY} for item in clients):
-        next_steps.append("Run tum-mcp setup to connect a coding app.")
-
-    runtime.append(
-        Check(
-            label="Python",
-            state=State.READY,
-            detail=platform.python_version(),
-            location=sys.executable,
-        )
-    )
-    try:
-        browsers = discover_browsers()
-        runtime.append(
-            Check(
-                label="Browsers",
-                state=State.READY if browsers else State.MISSING,
-                detail=", ".join(browser.label for browser in browsers)
-                if browsers
-                else "Install Edge, Chrome, Brave or Chromium.",
-            )
-        )
-        if not browsers:
-            next_steps.append("Install Edge, Chrome, Brave or Chromium, then run tum-mcp login.")
-        if is_wsl():
-            runtime.append(
-                Check(
-                    label="WSL browser bridge",
-                    state=State.INFO,
-                    detail="Windows sign-in runs through private pipes; "
-                    "its runtime is prepared on first use.",
-                )
-            )
-    except BrowserSetupError as error:
-        runtime.append(Check(label="Browsers", state=State.ACTION, detail=error.message))
+def _node_check() -> Check:
     node = shutil.which("node")
     node_state, node_detail = (
         State.MISSING,
@@ -461,7 +413,13 @@ def collect_diagnostics(
     if node:
         try:
             result = subprocess.run(  # noqa: S603
-                [node, "--version"], capture_output=True, timeout=3, check=False, text=True
+                [node, "--version"],
+                capture_output=True,
+                timeout=3,
+                check=False,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             version = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)\s*", result.stdout)
             if version and result.returncode == 0:
@@ -477,7 +435,132 @@ def collect_diagnostics(
                 )
         except (subprocess.SubprocessError, OSError, UnicodeError):
             node_state, node_detail = State.ACTION, "Found Node.js, but its version check failed."
-    runtime.append(Check(label="Node.js", state=node_state, detail=node_detail, location=node))
+    return Check(label="Node.js", state=node_state, detail=node_detail, location=node)
+
+
+def _skills_check() -> Check:
+    try:
+        skills = inspect_skills()
+        return Check(
+            label="Workflow skills",
+            state=State.READY,
+            detail=count(len(skills), "skill"),
+        )
+    except CampusError as error:
+        return Check(label="Workflow skills", state=State.FAILED, detail=error.message)
+    except (OSError, UnicodeError):
+        return Check(
+            label="Workflow skills",
+            state=State.FAILED,
+            detail="Skill files are unreadable; review your customized skills, then rerun setup.",
+        )
+
+
+def _browsers_check() -> tuple[tuple[BrowserChoice, ...], BrowserSetupError | None]:
+    try:
+        return discover_browsers(), None
+    except BrowserSetupError as error:
+        return (), error
+
+
+def _windows_clients_check(
+    *, live: bool, refresh_clients: bool
+) -> tuple[tuple[tuple[ClientName, Check], ...], Check | None]:
+    try:
+        profile = client_home(ClientHost.WINDOWS)
+    except BrowserSetupError as error:
+        return (), Check(label="Windows clients", state=State.ACTION, detail=error.message)
+    return (
+        available_client_checks(
+            home=profile, host=ClientHost.WINDOWS, live=live, refresh_clients=refresh_clients
+        ),
+        None,
+    )
+
+
+def collect_diagnostics(
+    *, live: bool = False, home: Path | None = None, refresh_clients: bool = False
+) -> DoctorReport:
+    from tum_mcp.extension_management import extension_rows
+
+    base = home or Path.home()
+    data = data_path()
+    config = config_path()
+    wsl = is_wsl()
+    # Independent checks wait on network, subprocesses or filesystem scans, not on each other.
+    with ThreadPoolExecutor(max_workers=8 if wsl else 7) as pool:
+        services_job = pool.submit(collect_services, live=live)
+        github_job = pool.submit(github_check, live=live)
+        local_clients_job = pool.submit(
+            available_client_checks,
+            home=base,
+            host=ClientHost.LOCAL,
+            live=live,
+            refresh_clients=refresh_clients,
+        )
+        windows_clients_job = (
+            pool.submit(_windows_clients_check, live=live, refresh_clients=refresh_clients)
+            if wsl
+            else None
+        )
+        browsers_job = pool.submit(_browsers_check)
+        node_job = pool.submit(_node_check)
+        skills_job = pool.submit(_skills_check)
+        extensions_job = pool.submit(extension_rows)
+
+        connections = services_job.result()
+        local_clients = local_clients_job.result()
+        windows_clients, windows = (
+            windows_clients_job.result() if windows_clients_job is not None else ((), None)
+        )
+        github = github_job.result()
+        browsers, browsers_error = browsers_job.result()
+        node_check = node_job.result()
+        skills_check = skills_job.result()
+        extensions = extensions_job.result()
+    services = connections.services
+    runtime = list(connections.issues)
+    if windows is not None:
+        runtime.append(windows)
+    next_steps = []
+    if connections.needs_connection:
+        next_steps.append("Run tum-mcp login to sign in to the services that need it.")
+    clients = [check for checks in (local_clients, windows_clients) for _, check in checks]
+    if not any(item.state in {State.CONFIGURED, State.READY} for item in clients):
+        next_steps.append("Run tum-mcp setup to connect a coding app.")
+
+    runtime.append(
+        Check(
+            label="Python",
+            state=State.READY,
+            detail=platform.python_version(),
+            location=sys.executable,
+        )
+    )
+    if browsers_error is not None:
+        runtime.append(Check(label="Browsers", state=State.ACTION, detail=browsers_error.message))
+    else:
+        runtime.append(
+            Check(
+                label="Browsers",
+                state=State.READY if browsers else State.MISSING,
+                detail=", ".join(browser.label for browser in browsers)
+                if browsers
+                else "Install Edge, Chrome, Brave or Chromium.",
+            )
+        )
+        if not browsers:
+            next_steps.append("Install Edge, Chrome, Brave or Chromium, then run tum-mcp login.")
+        if wsl:
+            runtime.append(
+                Check(
+                    label="WSL browser bridge",
+                    state=State.INFO,
+                    detail="Windows sign-in runs through private pipes; "
+                    "its runtime is prepared on first use.",
+                )
+            )
+    runtime.append(node_check)
     runtime.append(github)
     optional_steps = []
     if github.state in {State.MISSING, State.ACTION}:
@@ -485,26 +568,7 @@ def collect_diagnostics(
             "To publish a course website: install GitHub CLI if needed, "
             "run gh auth login --hostname github.com, then tum-mcp doctor."
         )
-    try:
-        skills = inspect_skills()
-        runtime.append(
-            Check(
-                label="Workflow skills",
-                state=State.READY,
-                detail=count(len(skills), "skill"),
-            )
-        )
-    except CampusError as error:
-        runtime.append(Check(label="Workflow skills", state=State.FAILED, detail=error.message))
-    except (OSError, UnicodeError):
-        runtime.append(
-            Check(
-                label="Workflow skills",
-                state=State.FAILED,
-                detail="Skill files are unreadable; review your customized skills, "
-                "then rerun setup.",
-            )
-        )
+    runtime.append(skills_check)
     runtime.append(
         Check(
             label="Credential storage",
@@ -513,7 +577,6 @@ def collect_diagnostics(
             "(less protection than a system credential store).",
         )
     )
-    from tum_mcp.extension_management import extension_rows
 
     return DoctorReport(
         platform=f"{platform.system()} {platform.machine()}",
@@ -521,7 +584,7 @@ def collect_diagnostics(
         clients=tuple(clients),
         extensions=tuple(
             Check(label=label, state=state, detail=status)
-            for _, label, state, _, status in extension_rows()
+            for _, label, state, _, status in extensions
         ),
         runtime=tuple(runtime),
         next_steps=tuple(dict.fromkeys(next_steps)),

@@ -16,7 +16,7 @@ from tum_mcp.lecture_processing.audio import render_audio
 from tum_mcp.lecture_processing.chunk_store import Chunk, StagedError, process_chunk, staged
 from tum_mcp.lecture_processing.intervals import Interval, merge_intervals
 from tum_mcp.lecture_processing.media import AcquiredSegment
-from tum_mcp.lecture_processing.runtime import recognition_profile
+from tum_mcp.lecture_processing.runtime import recognition_profile, worker_session
 from tum_mcp.lecture_processing.transcript_models import AudioFailure, Passage
 from tum_mcp.lecture_processing.transcription import (
     chunks,
@@ -138,74 +138,75 @@ def prepare_audio(
     inference_s = 0.0
     detected: list[str] = []
     # Samples never invalidate a lecture. Their media is reused during the full scan.
-    samples = sample_spans(validity)
-    for span in samples:
-        try:
-            started = time.monotonic()
-            segments = staged("acquire", acquire, span)
-            sample, cached = run_span(validity, span, segments, directory, revision, language)
-            inference_s += time.monotonic() - started if not cached else 0
-            reused += cached
-            if not sample.quality.uncertain and sample.passages and not sample.issues:
-                detected.append(sample.language)
-            if sample.issues:
-                issues.append("representative_sample_uncertain")
-        except RecognizerUnavailable as error:
-            return AudioResult(issues=(f"recognizer_{error.code.value.lower()}",))
-        except CampusError as error:
-            failures.append(failure("preflight", span, error))
-            issues.append(f"preflight_{failures[-1].stage}_{failures[-1].code}")
-    # Every sample failing the same way is a shared cause (media, decoder or recognizer
-    # output), so the full scan would fail identically after downloading the whole lecture.
-    if (
-        len(samples) > 1
-        and len(failures) == len(samples)
-        and len({(item.stage, item.code, item.reason) for item in failures}) == 1
-    ):
-        return AudioResult(
-            issues=tuple(sorted({*issues, "stopped_after_preflight"})),
-            failures=tuple(failures),
-            reused=reused,
-            inference_s=inference_s,
-        )
-    expected = language or (max(set(detected), key=detected.count) if detected else "")
-    windows = chunks(validity)
-    for index, span in enumerate(windows):
-        try:
-            started = time.monotonic()
-            segments = staged("acquire", acquire, span)
-            chunk, cached = run_span(validity, span, segments, directory, revision, expected)
-            inference_s += time.monotonic() - started if not cached else 0
-            reused += cached
-            owned = Interval(
-                start_s=span.start_s
-                + (2.5 if index and windows[index - 1].end_s > span.start_s else 0),
-                end_s=span.end_s
-                - (
-                    2.5
-                    if index + 1 < len(windows) and windows[index + 1].start_s < span.end_s
-                    else 0
-                ),
+    with worker_session():
+        samples = sample_spans(validity)
+        for span in samples:
+            try:
+                started = time.monotonic()
+                segments = staged("acquire", acquire, span)
+                sample, cached = run_span(validity, span, segments, directory, revision, language)
+                inference_s += time.monotonic() - started if not cached else 0
+                reused += cached
+                if not sample.quality.uncertain and sample.passages and not sample.issues:
+                    detected.append(sample.language)
+                if sample.issues:
+                    issues.append("representative_sample_uncertain")
+            except RecognizerUnavailable as error:
+                return AudioResult(issues=(f"recognizer_{error.code.value.lower()}",))
+            except CampusError as error:
+                failures.append(failure("preflight", span, error))
+                issues.append(f"preflight_{failures[-1].stage}_{failures[-1].code}")
+        # Every sample failing the same way is a shared cause (media, decoder or recognizer
+        # output), so the full scan would fail identically after downloading the whole lecture.
+        if (
+            len(samples) > 1
+            and len(failures) == len(samples)
+            and len({(item.stage, item.code, item.reason) for item in failures}) == 1
+        ):
+            return AudioResult(
+                issues=tuple(sorted({*issues, "stopped_after_preflight"})),
+                failures=tuple(failures),
+                reused=reused,
+                inference_s=inference_s,
             )
-            result.extend(owned_passages(chunk.passages, owned))
-            processed.append(span)
-            if chunk.issues:
-                uncertain.extend(chunk.uncertain or (span,))
-                issues.extend(chunk.issues)
-        except RecognizerUnavailable as error:
-            issues.append(f"recognizer_{error.code.value.lower()}")
-            break
-        except CampusError as error:
-            failures.append(failure(f"chunk_{index}", span, error))
-            issues.append(f"chunk_{index}_{failures[-1].stage}_{failures[-1].code}")
-        if progress is not None:
-            progress(
-                AudioResult(
-                    processed=merge_intervals(tuple(processed)),
-                    uncertain=merge_intervals(tuple(uncertain)),
-                    reused=reused,
+        expected = language or (max(set(detected), key=detected.count) if detected else "")
+        windows = chunks(validity)
+        for index, span in enumerate(windows):
+            try:
+                started = time.monotonic()
+                segments = staged("acquire", acquire, span)
+                chunk, cached = run_span(validity, span, segments, directory, revision, expected)
+                inference_s += time.monotonic() - started if not cached else 0
+                reused += cached
+                owned = Interval(
+                    start_s=span.start_s
+                    + (2.5 if index and windows[index - 1].end_s > span.start_s else 0),
+                    end_s=span.end_s
+                    - (
+                        2.5
+                        if index + 1 < len(windows) and windows[index + 1].start_s < span.end_s
+                        else 0
+                    ),
                 )
-            )
+                result.extend(owned_passages(chunk.passages, owned))
+                processed.append(span)
+                if chunk.issues:
+                    uncertain.extend(chunk.uncertain or (span,))
+                    issues.extend(chunk.issues)
+            except RecognizerUnavailable as error:
+                issues.append(f"recognizer_{error.code.value.lower()}")
+                break
+            except CampusError as error:
+                failures.append(failure(f"chunk_{index}", span, error))
+                issues.append(f"chunk_{index}_{failures[-1].stage}_{failures[-1].code}")
+            if progress is not None:
+                progress(
+                    AudioResult(
+                        processed=merge_intervals(tuple(processed)),
+                        uncertain=merge_intervals(tuple(uncertain)),
+                        reused=reused,
+                    )
+                )
     return AudioResult(
         passages=deduplicate(tuple(result)),
         processed=merge_intervals(tuple(processed)),

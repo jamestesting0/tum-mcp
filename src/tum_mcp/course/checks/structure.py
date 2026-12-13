@@ -28,7 +28,7 @@ from tum_mcp.course.content.study import (
 )
 from tum_mcp.course.lecture.content import LectureContent
 from tum_mcp.course.ledger.coverage import CoverageLedger
-from tum_mcp.course.sources.duplicates import similarity, sketch
+from tum_mcp.course.sources.duplicates import SKETCH, similarity, sketch
 
 # Shared wording above this share of five-word shingles means one passage repeats the other.
 PASSAGE_SIMILARITY = 0.5
@@ -240,7 +240,9 @@ def _study_map(
     homes = _homes(content)
     units: list[JsonValue] = []
     for unit in content.units:
-        used = sorted(term_markers(unit.model_dump(mode="json", exclude={"explore"})))
+        used = sorted(
+            term_markers({f: getattr(unit, f) for f in type(unit).model_fields if f != "explore"})
+        )
         builds_on = list(
             dict.fromkeys(homes[t] for t in used if homes.get(t, unit.key) != unit.key)
         )
@@ -339,11 +341,11 @@ def _replays(content: StudyContent, exercises: ExerciseContent, flag: Flag) -> N
         texts = [_text(block) for block in blocks] + [
             question.prompt for question in unit.questions
         ]
+        unit_shingles = [own for text in texts if len(own := shingles(text)) >= 4]
         drawn = {graph for block in blocks if (graph := _graph(block))}
         for item, statement, graphs in cases:
-            copied = any(
-                len(own := shingles(text)) >= 4 and share(statement, own) >= REPLAY_SHARE
-                for text in texts
+            copied = bool(statement) and any(
+                share(statement, own) >= REPLAY_SHARE for own in unit_shingles
             )
             if copied or drawn & graphs:
                 flag(
@@ -425,14 +427,14 @@ def _forward_terms(content: StudyContent, flag: Flag) -> None:
     for index, unit in enumerate(content.units):
         early: list[tuple[str, str, str]] = []
         for block, section in zip(unit.blocks, _sections(unit.blocks), strict=True):
-            for term in sorted(term_markers(block.model_dump(mode="json"))):
+            for term in sorted(term_markers(block)):
                 home = taught.get(term)
                 if home and home[:2] > (index, section):
                     where = "a later section of this unit" if home[0] == index else home[2]
                     early.append((term, block.title or block.kind, where))
         # Cards and questions follow the whole lesson, so only a later unit is too late.
         for practice in (*unit.flashcards, *unit.questions):
-            for term in sorted(term_markers(practice.model_dump(mode="json"))):
+            for term in sorted(term_markers(practice)):
                 home = taught.get(term)
                 if home and home[0] > index:
                     early.append((term, f"practice {practice.key}", home[2]))
@@ -613,8 +615,11 @@ def _passages(
             holders[value].append(index)
     for indices in holders.values():
         shared.update(combinations(indices, 2))
-    for left, right in sorted(shared):
-        value = similarity(sketches[left][2], sketches[right][2])
+    for (left, right), count in sorted(shared.items()):
+        a, b = sketches[left][2], sketches[right][2]
+        if count < PASSAGE_SIMILARITY * min(SKETCH, len(a) + len(b) - count) - 1e-12:
+            continue
+        value = similarity(a, b)
         if value < PASSAGE_SIMILARITY:
             continue
         (first, first_title, _), (second, second_title, _) = sketches[left], sketches[right]

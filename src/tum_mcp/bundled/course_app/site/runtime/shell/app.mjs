@@ -5,7 +5,7 @@ import { renderReading } from '../reading/reading.mjs';
 import { renderExplore } from '../study/explore.mjs';
 import { renderPractice } from '../study/learning.mjs';
 import { renderFlashcards, flashcardShortcut } from '../study/flashcards.mjs';
-import { renderSidebar, nextStep, contentsOutline, iconGlyph } from './navigation.mjs';
+import { renderSidebar, nextStep, contentsOutline, iconGlyph, workspacePicker } from './navigation.mjs';
 import { revisionDeck, topicPicker, itemKey } from '../study/revision.mjs';
 import { exerciseState, exercisePrefix } from '../exercises/exercise-state.mjs';
 import { renderExercises, exerciseOutline } from '../exercises/exercises.mjs';
@@ -88,6 +88,7 @@ let main, unitHeading, unitEyebrow = null, step, headerDetails = [], syncMode = 
 let disposeView = () => {};
 let studyVideo;
 const tabButtons = new Map(), panels = new Map();
+let unitByKey = new Map(data.units.map(unit => [unit.key, unit]));
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 function unitProgress(unit) {
@@ -113,14 +114,26 @@ function selectedUnits() { return data.units.filter(unit => selectedTopics.has(u
 function saveRating(kind, key, rating) {
   progress[kind][key] = rating;
   store(`${ratingPrefix}${kind}:${key}`, rating);
-  updateProgress();
+  const sep = key.indexOf(':');
+  updateProgress(sep > 0 ? key.slice(0, sep) : null);
 }
-function updateProgress() {
+function updateProgress(changedKey = null) {
   showPersistence();
-  for (const label of document.querySelectorAll('[data-study-progress]')) {
-    const result = unitProgress(data.units.find(item => item.key === label.dataset.studyProgress));
-    label.hidden = !result.answered;
-    label.textContent = practiceLabel(result);
+  const changed = changedKey && unitByKey.get(changedKey);
+  if (changed) {
+    const result = unitProgress(changed);
+    for (const label of document.querySelectorAll(`[data-study-progress="${CSS.escape(changedKey)}"]`)) {
+      label.hidden = !result.answered;
+      label.textContent = practiceLabel(result);
+    }
+  } else {
+    for (const label of document.querySelectorAll('[data-study-progress]')) {
+      const target = unitByKey.get(label.dataset.studyProgress);
+      if (!target) continue;
+      const result = unitProgress(target);
+      label.hidden = !result.answered;
+      label.textContent = practiceLabel(result);
+    }
   }
   syncMode();
 }
@@ -291,7 +304,7 @@ function resumeTarget() {
   if (typeof last === 'string' && /^revision(?:\?view=(?:practice|flashcards)(?:&mode=review)?)?$/.test(last))
     return { href: last === 'revision' ? '#revision?view=flashcards' : `#${last}`, action: 'Continue', label: 'Revision' };
   const [key, view] = typeof last === 'string' ? last.split('/') : [];
-  const unit = data.units.find(item => item.key === key);
+  const unit = unitByKey.get(key);
   return unit ? { href: `#${unit.key}/${views.includes(view) ? view : 'content'}`, action: 'Continue', label: unit.title }
     : { href: `#${data.units[0].key}/content`, action: 'Start', label: data.units[0].title };
 }
@@ -519,9 +532,18 @@ addEventListener('storage', event => {
   else updateProgress();
 });
 // An Ask agent edit replaced the course data: redraw this view where the reader is.
-addEventListener('course-data', () => route(true));
+addEventListener('course-data', () => { unitByKey = new Map(data.units.map(unit => [unit.key, unit])); route(true); });
 addEventListener('keydown', event => { if (workspace === 'study' && currentView === 'flashcards') flashcardShortcut(event); });
 addEventListener('pagehide', rememberPosition);
 route(true);
 // Published audio adds a workspace and the mini player once the local preview lists it.
-loadAudio().then(() => { if (!hasAudio()) return; workspaces.push('audio'); mountAudioDock(); route(true); });
+loadAudio().then(() => {
+  if (!hasAudio()) return;
+  if (!workspaces.includes('audio')) workspaces.push('audio');
+  mountAudioDock();
+  if (workspace === 'audio' || unavailable) { route(true); return; }
+  for (const footer of document.querySelectorAll('.sidebar-footer')) {
+    if (footer.firstElementChild) footer.firstElementChild.replaceWith(workspacePicker(navigationState));
+  }
+  syncDock();
+});

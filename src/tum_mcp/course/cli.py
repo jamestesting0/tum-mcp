@@ -152,7 +152,12 @@ def inspect(project: Path) -> None:
 
     root = project.expanduser().resolve()
     state = load_state(root)
-    stale = stale_units(root, state, read_content(root)) if present(root, "study") else ()
+    digests: dict[Path, str] = {}
+    stale = (
+        stale_units(root, state, read_content(root), digests=digests)
+        if present(root, "study")
+        else ()
+    )
     exercises = read_exercises(root)
     lectures = read_lectures(root)
     from tum_mcp.course.content.exam_data import read_exam, stale_exam
@@ -165,7 +170,9 @@ def inspect(project: Path) -> None:
                 "generation": state.generation,
                 "private_folder": PRIVATE,
                 "learner": consent(root),
-                "course_context": context_review(root, state).model_dump(mode="json"),
+                "course_context": context_review(root, state, digests=digests).model_dump(
+                    mode="json"
+                ),
                 "coverage": [item.model_dump(mode="json") for item in state.coverage],
                 "resources": len(state.resources),
                 "duplicate_sources": [
@@ -178,9 +185,11 @@ def inspect(project: Path) -> None:
                 "stale_lectures": stale_lectures(root, state, lectures) if lectures else (),
                 "lecture_evidence": lecture_health(root, lectures) if lectures else (),
                 "stale_units": stale,
-                "stale_exercises": stale_exercises(root, state, exercises) if exercises else (),
+                "stale_exercises": (
+                    stale_exercises(root, state, exercises, digests=digests) if exercises else ()
+                ),
                 "exam_path": index_name("exam"),
-                "stale_exam": stale_exam(root, state, exam) if exam else (),
+                "stale_exam": stale_exam(root, state, exam, digests=digests) if exam else (),
             },
             indent=2,
         )
@@ -260,6 +269,7 @@ def report(
 
     from tum_mcp.course.app.build import read_content
     from tum_mcp.course.app.visuals import render_report
+    from tum_mcp.course.checks.plans import Plan
     from tum_mcp.course.checks.report import (
         exam_block_flags,
         handbook_flags,
@@ -269,31 +279,21 @@ def report(
         quality_flags,
         term_flags,
     )
-    from tum_mcp.course.content.exam import ExamContent
-    from tum_mcp.course.content.exam_data import exam_item_flags, meta_flags, sheet_flags
-    from tum_mcp.course.content.terms import read_terms
-    from tum_mcp.course.project.context import (
-        handbook_problem,
-        student_and_course_language,
-        workspace_languages,
-    )
-
-    def exam_quality(exam_content: ExamContent | None) -> list[dict[str, JsonValue]]:
-        # The quality section covers Exam as it covers Study and Exercises.
-        return [
-            *exam_block_flags(exam_content),
-            *exam_item_flags(exam_content),
-            *sheet_flags(exam_content),
-            *meta_flags(exam_content),
-        ]
-
     from tum_mcp.course.checks.structure import course_map
-    from tum_mcp.course.content.exam_data import read_exam
+    from tum_mcp.course.content.exam_data import (
+        exam_item_flags,
+        meta_flags,
+        read_exam,
+        sheet_flags,
+    )
     from tum_mcp.course.content.exercise_data import read_exercises
+    from tum_mcp.course.content.terms import read_terms
     from tum_mcp.course.lecture.data import read_lectures
     from tum_mcp.course.ledger.coverage import coverage_report, read_ledger
     from tum_mcp.course.media.inventory import discover
+    from tum_mcp.course.project.context import handbook_context
     from tum_mcp.course.project.store import load_state
+    from tum_mcp.course.review.loop import load as load_review
     from tum_mcp.course.review.loop import review_overview
 
     root = project.expanduser().resolve()
@@ -349,40 +349,121 @@ def report(
     exam = cache(lambda: read_exam(root))
     lectures = cache(lambda: read_lectures(root))
     ledger = cache(lambda: read_ledger(root))
+    terms = cache(lambda: read_terms(root))
     media = cache(lambda: discover(root, state, content))
-    quality = cache(
-        lambda: (
-            quality_flags(content, exercises, root=root)
-            + exam_quality(exam())
-            + lecture_flags(lectures())
-            + language_flags(workspace_languages(root), content, exercises, exam())
-            + term_flags(read_terms(root), content, exercises, exam(), lectures())
-            + handbook_flags(handbook_problem(root))
-            + missing_pair_flags(
-                read_terms(root),
-                workspace_languages(root),
-                student_and_course_language(root),
+    plan_cache: dict[str, Plan | None] = {}
+    unit_dumps: dict[str, dict] = {}
+    exercise_dumps: dict[tuple[str, str], dict] = {}
+    pattern_dumps: dict[str, dict] = {}
+
+    @cache
+    def quality_parts() -> dict[str, list[dict[str, JsonValue]]]:
+        loaded_exam = exam()
+        loaded_lectures = lectures()
+        loaded_terms = terms()
+        languages, student_course_lang, handbook_err = handbook_context(root)
+        if content:
+            for unit in content.units:
+                unit_dumps.setdefault(unit.key, unit.model_dump(mode="json"))
+        if exercises:
+            for group in exercises.sets:
+                for exercise in group.exercises:
+                    exercise_dumps.setdefault(
+                        (group.key, exercise.key), exercise.model_dump(mode="json")
+                    )
+        if loaded_exam:
+            for pattern in loaded_exam.patterns:
+                pattern_dumps.setdefault(pattern.key, pattern.model_dump(mode="json"))
+        return {
+            "quality": quality_flags(
+                content,
+                exercises,
+                root=root,
+                unit_dumps=unit_dumps,
+                exercise_dumps=exercise_dumps,
+                plans=plan_cache,
+                state=state,
+            ),
+            "exam_block": exam_block_flags(loaded_exam, pattern_dumps=pattern_dumps),
+            "exam_item": exam_item_flags(loaded_exam),
+            "sheet": sheet_flags(loaded_exam),
+            "meta": meta_flags(loaded_exam),
+            "lecture": lecture_flags(loaded_lectures),
+            "language": language_flags(
+                languages,
+                content,
+                exercises,
+                loaded_exam,
+                unit_dumps=unit_dumps,
+                exercise_dumps=exercise_dumps,
+                pattern_dumps=pattern_dumps,
+            ),
+            "term": term_flags(loaded_terms, content, exercises, loaded_exam, loaded_lectures),
+            "handbook": handbook_flags(handbook_err),
+            "missing_pair": missing_pair_flags(
+                loaded_terms,
+                languages,
+                student_course_lang,
                 {
                     "study": content is not None,
                     "exercises": exercises is not None,
-                    "exam": exam() is not None,
-                    "lectures": lectures() is not None,
+                    "exam": loaded_exam is not None,
+                    "lectures": loaded_lectures is not None,
                 },
-            )
-        )
-    )
-    parts = {
-        "quality": quality,
-        "structure": lambda: course_map(
+            ),
+        }
+
+    def quality() -> list[dict[str, JsonValue]]:
+        found = quality_parts()
+        return [
+            *found["quality"],
+            *found["exam_block"],
+            *found["exam_item"],
+            *found["sheet"],
+            *found["meta"],
+            *found["lecture"],
+            *found["language"],
+            *found["term"],
+            *found["handbook"],
+            *found["missing_pair"],
+        ]
+
+    structure = cache(
+        lambda: course_map(
             content,
             exercises,
             exam(),
             lectures(),
             ledger=ledger(),
             media=media().structure,
-        ),
+        )
+    )
+
+    def review() -> dict[str, JsonValue]:
+        context = load_review(
+            root,
+            state=state,
+            content=content,
+            exercises=exercises,
+            exam=exam(),
+            lectures=lectures(),
+            ledger=ledger(),
+            terms=terms(),
+            media_inventory=media(),
+            course_structure=structure() if section is None else None,
+            plans=plan_cache,
+            unit_dumps=unit_dumps,
+            exercise_dumps=exercise_dumps,
+            pattern_dumps=pattern_dumps,
+            precomputed_flags=quality_parts() if section is None else None,
+        )
+        return review_overview(root, context=context)
+
+    parts = {
+        "quality": quality,
+        "structure": structure,
         "coverage": lambda: coverage_report(state, content, exercises, ledger(), exam()),
-        "review": lambda: review_overview(root),
+        "review": review,
         "render": lambda: render_report(root, content, exercises, exam()),
     }
     result = {name: build() for name, build in parts.items() if section in {None, name}}
@@ -511,10 +592,17 @@ def text(
 
     root = project.expanduser().resolve()
     state = load_state(root)
-    view = text_view(document_text(root, key, state), key, pages)
+    source_cache: dict[str, tuple[Path, bytes, str]] = {}
+    view = text_view(document_text(root, key, state, source_cache=source_cache), key, pages)
     view["path"] = next(item.path for item in state.resources if item.resource.key == key)
     if images:
-        rendered = page_images(root, key, [page["number"] for page in view["pages"]], state)
+        rendered = page_images(
+            root,
+            key,
+            [page["number"] for page in view["pages"]],
+            state,
+            source_cache=source_cache,
+        )
         for page in view["pages"]:
             page["image"] = rendered[page["number"]]
     typer.echo(json.dumps(view, indent=2))
@@ -872,7 +960,13 @@ def verify(
     from tum_mcp.course.review import loop
 
     root = project.expanduser().resolve()
-    results = loop.load(root, answer_item=item).answer_keys
+    results = loop.load(
+        root,
+        answer_item=item,
+        include_flags=False,
+        include_media=False,
+        include_course_map=(item == "course"),
+    ).answer_keys
     checked = [r["compared"] for r in results if isinstance(r.get("compared"), int)]
     passed = all(r["passed"] for r in results)
     status = (
@@ -904,33 +998,53 @@ def lint(
     full: Annotated[bool, typer.Option("--json", help="Print the whole result.")] = False,
 ) -> None:
     """Check items in seconds: schema, report flags, plan links and answer keys."""
-    from tum_mcp.course.ledger.coverage import read_ledger
     from tum_mcp.course.review import loop
-
-    root = project.expanduser().resolve()
     from tum_mcp.course.review.items import resolve_item
 
-    context = loop.load(root, answer_item=item)
-    ledger = read_ledger(root)
+    root = project.expanduser().resolve()
+    context = loop.load(
+        root,
+        answer_item=item,
+        include_media=False,
+        include_course_map=(item == "course"),
+    )
+    ledger = context.get_ledger()
     outcomes = (
         {outcome.key for source in ledger.sources for outcome in source.outcomes}
         if ledger
         else None
     )
+    read_coverage = context.coverage_reader()
     if item is None:
         results = {
-            key: lint_item(root, context, key, outcomes)
+            key: lint_item(root, context, key, outcomes, read_coverage=read_coverage)
             for key in sorted(context.items)
             if key != "course"
         }
         result = {"passed": all(r["passed"] for r in results.values()), "items": results}
     else:
-        result = lint_item(root, context, resolve_item(context.items, item), outcomes)
+        result = lint_item(
+            root,
+            context,
+            resolve_item(context.items, item),
+            outcomes,
+            read_coverage=read_coverage,
+        )
     emit(root, "lint", result, full=full)
 
 
-def lint_item(root: Path, context, item: str, outcomes: set[str] | None) -> dict:
+def lint_item(
+    root: Path,
+    context,
+    item: str,
+    outcomes: set[str] | None,
+    *,
+    read_coverage=None,
+) -> dict:
     from tum_mcp.course.checks.plans import (
+        CoverageReader,
+        NeedTargets,
+        Plan,
         gate_status,
         gated,
         need_problems,
@@ -940,19 +1054,35 @@ def lint_item(root: Path, context, item: str, outcomes: set[str] | None) -> dict
     from tum_mcp.course.review.models import COURSE_WIDE_FLAGS, INVARIANT_FLAGS
 
     flags = context.flags_by_item.get(item, [])
-    plan = read_plan(root, item)
-    plan_state = (
-        {
+    get_plan = getattr(context, "plan", None)
+    plan: Plan | None = get_plan(item) if callable(get_plan) else read_plan(root, item)
+    reader: CoverageReader | None = read_coverage
+    if reader is None:
+        get_reader = getattr(context, "coverage_reader", None)
+        if callable(get_reader):
+            reader = get_reader()
+    if plan is not None:
+        if gated(item):
+            status = gate_status(plan, root, coverage_reader_for_command=reader)
+            needs: list[str] | tuple[str, ...] = ()
+        else:
+            status = "part map"
+            if any(part.needs for part in plan.parts):
+                get_targets = getattr(context, "need_targets", None)
+                targets: NeedTargets | None = get_targets() if callable(get_targets) else None
+                needs = need_problems(root, plan, context.items[item].value, targets=targets)
+            else:
+                needs = ()
+        plan_state = {
             # An exercise's part map is checked by code alone.
-            "status": gate_status(plan, root) if gated(item) else "part map",
+            "status": status,
             "problems": [
                 *plan_problems(plan, context.items[item].value, outcomes),
-                *(() if gated(item) else need_problems(root, plan, context.items[item].value)),
+                *needs,
             ],
         }
-        if plan
-        else {"status": "missing", "problems": []}
-    )
+    else:
+        plan_state = {"status": "missing", "problems": []}
     answers = [entry for entry in context.answer_keys if entry["item"] == item]
     blocking = [
         flag

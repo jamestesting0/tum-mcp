@@ -28,7 +28,7 @@ from tum_mcp.lecture_processing.prepare_source import (
     select,
     validity,
 )
-from tum_mcp.lecture_processing.prepare_visuals import FrameInventory, capture_at, previews
+from tum_mcp.lecture_processing.prepare_visuals import FrameInventory, capture_frames, previews
 from tum_mcp.lecture_processing.progress import disk_guard, write_progress
 from tum_mcp.lecture_processing.receipts import (
     PreparedReceipt,
@@ -180,12 +180,10 @@ def _evidence(
                 Code.INVALID_RESPONSE, "Video variants disagree on their original-time clock."
             )
         acquisition = Acquisition(high, cache, valid)
-        for seconds in sorted(set(frame_at)):
-            try:
-                disk_guard(directory, reserve=128 * 1024**2)
-                captured.append(capture_at(acquisition, seconds, confined(directory, "frames")))
-            except CampusError:
-                issues.append(f"selected_frame_unresolved_at_{seconds:g}s")
+        captured, frame_issues = capture_frames(
+            acquisition, frame_at, confined(directory, "frames")
+        )
+        issues.extend(frame_issues)
     inventory = inventory.model_copy(update={"captured": tuple(captured)})
     transcript_bytes = (
         b"["

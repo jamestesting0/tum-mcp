@@ -4,8 +4,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from cryptography.fernet import InvalidToken
-from playwright.sync_api import BrowserContext
-from playwright.sync_api import Cookie as BrowserCookie
 from pydantic import ValidationError
 
 from tum_mcp.moodle.auth import Cookie
@@ -15,6 +13,9 @@ from tum_mcp.moodle.secret_files import local_cipher, secure_directory
 from tum_mcp.settings import Frozen, data_path
 
 if TYPE_CHECKING:
+    from playwright.sync_api import BrowserContext
+    from playwright.sync_api import Cookie as BrowserCookie
+
     from tum_mcp.browser_profiles import BrowserProfile
 
 CAMPUS_DOMAINS: Final = {
@@ -62,16 +63,16 @@ def restore_cookies(context: BrowserContext, profile: BrowserProfile) -> None:
         if (item.name, item.domain, item.path) in current:
             continue
         cookies.append(
-            BrowserCookie(
-                name=item.name,
-                value=item.value,
-                domain=item.domain,
-                path=item.path,
-                expires=item.expires,
-                httpOnly=item.httpOnly,
-                secure=item.secure,
-                sameSite=item.sameSite,
-            )
+            {
+                "name": item.name,
+                "value": item.value,
+                "domain": item.domain,
+                "path": item.path,
+                "expires": item.expires,
+                "httpOnly": item.httpOnly,
+                "secure": item.secure,
+                "sameSite": item.sameSite,
+            }
         )
     context.add_cookies(cookies)
 

@@ -88,8 +88,12 @@ export function contentsOutline(reading, enabled = true) {
     toggle.setAttribute('aria-expanded', String(open));
     const name = open ? 'Hide contents' : 'Show contents'; toggle.setAttribute('aria-label', name); toggle.title = name;
   }
+  let currentActive = null;
   function mark(active) {
-    for (const [link] of links) if (link === active) link.setAttribute('aria-current', 'location'); else link.removeAttribute('aria-current');
+    if (active === currentActive) return;
+    currentActive?.removeAttribute('aria-current');
+    currentActive = active;
+    currentActive?.setAttribute('aria-current', 'location');
   }
   function update() {
     frame = 0;
@@ -119,13 +123,17 @@ export function contentsOutline(reading, enabled = true) {
     });
     links.push([link, heading]); return append(node('li'), link);
   }
+  const excludedOutline = '.feedback, .citation-panel, .visually-hidden, [data-comment-ui], dialog, .exam-map-card, .exam-entry-body, .pill-content';
+  const ignoredMutations = '.feedback, .citation-panel, [data-comment-ui], .pill-content';
+  let refreshFrame = 0;
   function refresh() {
+    refreshFrame = 0;
     if (signal.aborted) return;
     // Headings, plus sections a renderer marks with data-contents-entry (such as exercise disclosures).
-    const found = [...reading.querySelectorAll(`${headingSelector}, [data-contents-entry]`)].filter(heading => heading.getClientRects().length && heading.innerText.trim()
-      && !heading.closest('.feedback, .citation-panel, .visually-hidden, [data-comment-ui], dialog, .exam-map-card, .exam-entry-body, .pill-content'));
+    const found = [...reading.querySelectorAll(`${headingSelector}, [data-contents-entry]`)].filter(heading =>
+      !heading.closest(excludedOutline) && heading.textContent.trim() && heading.getClientRects().length);
     if (found.length === headings.length && found.every((heading, index) => heading === headings[index])) return;
-    headings = found; links = []; pinned = null;
+    headings = found; links = []; pinned = null; currentActive = null;
     const list = node('ol'), parents = [];
     for (const heading of found) {
       const level = heading.matches(headingSelector) ? Number(heading.tagName.slice(1)) : Number(heading.dataset.contentsLevel || 2);
@@ -139,9 +147,17 @@ export function contentsOutline(reading, enabled = true) {
     }
     nav.replaceChildren(label, list); apply(); update();
   }
-  const observer = new MutationObserver(() => requestAnimationFrame(refresh));
+  const observer = new MutationObserver(records => {
+    if (refreshFrame) return;
+    const relevant = records.some(record => {
+      const el = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
+      return !el?.closest(ignoredMutations);
+    });
+    if (!relevant) return;
+    refreshFrame = requestAnimationFrame(refresh);
+  });
   observer.observe(reading, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'open'] });
-  signal.addEventListener('abort', () => observer.disconnect());
+  signal.addEventListener('abort', () => { observer.disconnect(); cancelAnimationFrame(refreshFrame); cancelAnimationFrame(frame); });
   const schedule = () => { frame ||= requestAnimationFrame(update); };
   addEventListener('scroll', schedule, { passive: true, signal });
   layout.closest('main')?.addEventListener('scroll', schedule, { passive: true, signal });
@@ -165,7 +181,7 @@ function closePicker(focus = false) {
 document.addEventListener('pointerdown', event => {
   if (openPicker && !openPicker.contains(event.target)) closePicker();
 });
-function workspacePicker(context) {
+export function workspacePicker(context) {
   closePicker();
   const name = value => ({ study: 'Study', exercises: 'Exercises', lectures: 'Lecture', exam: 'Exam', audio: 'Audio' })[value];
   const label = node('span', 'workspace-name', name(context.workspace));

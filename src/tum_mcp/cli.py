@@ -1,6 +1,5 @@
 """Local settings and onboarding commands; never runs automatically on npm install."""
 
-import io
 import json
 import logging
 import os
@@ -14,15 +13,7 @@ from tum_mcp import __version__
 from tum_mcp.commands.discovery import discover
 from tum_mcp.commands.help import configure_help, lazy_groups
 from tum_mcp.errors import CampusError, Code
-from tum_mcp.extensions import (
-    audio_notes_enabled,
-    lecture_enabled,
-    video_notes_enabled,
-)
-from tum_mcp.moodle.browsers import BrowserSetupError
-from tum_mcp.moodle.errors import MoodleError
-from tum_mcp.services import ServiceChoice
-from tum_mcp.settings import preferences
+from tum_mcp.services import ServiceChoice, run_cli
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False, add_completion=False)
 skills_app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
@@ -101,6 +92,12 @@ def status(
 ) -> None:
     """Compatibility alias for doctor; --json retains the previous configuration format."""
     from tum_mcp.diagnostics import collect_services
+    from tum_mcp.extensions import (
+        audio_notes_enabled,
+        lecture_enabled,
+        video_notes_enabled,
+    )
+    from tum_mcp.settings import preferences
 
     if not json_output:
         doctor()
@@ -138,8 +135,8 @@ def connect() -> None:
 
     from tum_mcp.commands.browser_profiles import choose_login_browser
     from tum_mcp.commands.ui import State, heading, hint, select_services, terminal_console
-    from tum_mcp.connect import SIGN_IN_MINUTES, ConnectionResult, connect_services
     from tum_mcp.moodle.browsers import discover_browsers
+    from tum_mcp.services import SIGN_IN_MINUTES, ConnectionResult
 
     console = terminal_console()
     if not sys.stdin.isatty():
@@ -154,6 +151,8 @@ def connect() -> None:
     except (KeyboardInterrupt, EOFError):
         console.print("Cancelled. No browser was opened.")
         raise typer.Exit(130) from None
+    from tum_mcp.connect import connect_services
+
     names = ", ".join(value.label for value in selected)
     console.print()
     console.print(Text(f"Opening {names} in {browser.login_label}."))
@@ -458,27 +457,4 @@ configure_help(app)
 
 
 def main() -> None:
-    if sys.platform == "win32":
-        for stream in (sys.stdout, sys.stderr):
-            if isinstance(stream, io.TextIOWrapper):
-                stream.reconfigure(encoding="utf-8")
-    try:
-        app(prog_name="tum-mcp")
-    except (CampusError, MoodleError) as error:
-        typer.echo(f"Error: {error.message}", err=True)
-        raise SystemExit(2) from None
-    except BrowserSetupError as error:
-        typer.echo(f"Error: {error}", err=True)
-        raise SystemExit(2) from None
-    except OSError as error:
-        reason = error.strerror or type(error).__name__
-        where = f" ({error.filename})" if error.filename else ""
-        typer.echo(
-            f"Error: local files could not be accessed: {reason}{where}. "
-            "Check their permissions and retry.",
-            err=True,
-        )
-        raise SystemExit(2) from None
-    except KeyboardInterrupt:
-        typer.echo("Cancelled. Completed changes were preserved.", err=True)
-        raise SystemExit(130) from None
+    run_cli(lambda: app(prog_name="tum-mcp"))

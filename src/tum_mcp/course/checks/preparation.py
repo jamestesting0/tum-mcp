@@ -8,21 +8,25 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import Field, JsonValue
 
 from tum_mcp.course.app.browser_evidence import browser_choice, browser_identity, read_receipt
-from tum_mcp.course.app.build import current_data, read_content, stale_units
+from tum_mcp.course.app.build import read_content
 from tum_mcp.course.app.visuals import DEFAULT_WIDTHS, interaction_routes, shell_workspace
 from tum_mcp.course.checks.plans import (
-    coverage_reader,
     gate_status,
     gated,
     need_problems,
     plan_problems,
-    read_plan,
 )
-from tum_mcp.course.content.exercise_data import read_exercises, stale_exercises
-from tum_mcp.course.content.exercises import ExerciseContent
+from tum_mcp.course.content.exercise_data import read_exercises
+from tum_mcp.course.content.exercises import Exercise, ExerciseContent, ExerciseSet
 from tum_mcp.course.content.store import present
-from tum_mcp.course.content.study import StudyContent
-from tum_mcp.course.ledger.coverage import CoverageLedger, read_ledger
+from tum_mcp.course.content.study import Block, Question, StudyContent, Unit
+from tum_mcp.course.ledger.coverage import (
+    CoverageLedger,
+    Item,
+    Outcome,
+    SourceCoverage,
+    read_ledger,
+)
 from tum_mcp.course.ledger.preparation import (
     ExerciseDemand,
     Preparation,
@@ -33,7 +37,7 @@ from tum_mcp.course.ledger.preparation import (
 )
 from tum_mcp.course.project.models import Digest, Key
 from tum_mcp.course.project.schedule import read_schedule
-from tum_mcp.course.project.store import confined, load_state, read_bytes
+from tum_mcp.course.project.store import load_state
 from tum_mcp.course.review.items import digest
 from tum_mcp.course.review.models import INVARIANT_FLAGS
 from tum_mcp.settings import Frozen
@@ -113,26 +117,56 @@ class Readiness(Frozen):
 
 
 def _study_problem(
-    demand: StudyDemand, content: StudyContent | None, ledger: CoverageLedger
+    demand: StudyDemand,
+    content: StudyContent | None,
+    ledger: CoverageLedger,
+    *,
+    units: dict[str, Unit] | None = None,
+    sources: dict[str, SourceCoverage] | None = None,
+    outcomes: dict[str, dict[str, Outcome]] | None = None,
+    unit_blocks: dict[str, dict[str | None, Block]] | None = None,
+    unit_questions: dict[str, dict[str, Question]] | None = None,
 ) -> str | None:
     target = demand.target
     if not target or not content:
         return "missing Study teaching and practice mapping."
-    unit = next((unit for unit in content.units if unit.key == target.unit), None)
-    source = next((entry for entry in ledger.sources if entry.source == demand.source), None)
-    outcome = (
-        next((o for o in source.outcomes if o.key == demand.outcome), None) if source else None
+    unit = (
+        units.get(target.unit)
+        if units is not None
+        else next((u for u in content.units if u.key == target.unit), None)
     )
+    source = (
+        sources.get(demand.source)
+        if sources is not None
+        else next((entry for entry in ledger.sources if entry.source == demand.source), None)
+    )
+    if outcomes is not None:
+        outcome = outcomes.get(demand.source, {}).get(demand.outcome)
+    else:
+        outcome = (
+            next((o for o in source.outcomes if o.key == demand.outcome), None) if source else None
+        )
     if unit is None or outcome is None or unit.key not in outcome.units:
         return "teaching unit is missing or does not link this source outcome."
-    blocks = {block.key: block for block in unit.blocks}
+    if unit_blocks is not None:
+        blocks = unit_blocks.get(unit.key)
+        if blocks is None:
+            blocks = {block.key: block for block in unit.blocks}
+            unit_blocks[unit.key] = blocks
+    else:
+        blocks = {block.key: block for block in unit.blocks}
     if set(target.blocks) - blocks.keys() or not any(
         demand.source in blocks[key].sources for key in target.blocks
     ):
         return "the mapped core teaching blocks or their source are missing."
-    question = next(
-        (question for question in unit.questions if question.key == target.question), None
-    )
+    if unit_questions is not None:
+        questions = unit_questions.get(unit.key)
+        if questions is None:
+            questions = {q.key: q for q in unit.questions}
+            unit_questions[unit.key] = questions
+        question = questions.get(target.question)
+    else:
+        question = next((q for q in unit.questions if q.key == target.question), None)
     levels = {"recall": 0, "apply": 1, "reason": 2}
     if (
         question is None
@@ -145,23 +179,44 @@ def _study_problem(
 
 
 def _exercise_problem(
-    demand: ExerciseDemand, content: ExerciseContent | None, ledger: CoverageLedger
+    demand: ExerciseDemand,
+    content: ExerciseContent | None,
+    ledger: CoverageLedger,
+    *,
+    sets: dict[str, ExerciseSet] | None = None,
+    exercises: dict[tuple[str, str], Exercise] | None = None,
+    sources: dict[str, SourceCoverage] | None = None,
+    items_by_source: dict[str, dict[str, Item]] | None = None,
 ) -> str | None:
     target = demand.target
     if not target or not content:
         return "missing original exercise statement, guide and answer mapping."
-    group = next((group for group in content.sets if group.key == target.set), None)
-    exercise = (
-        next((item for item in group.exercises if item.key == target.exercise), None)
-        if group
-        else None
+    group = (
+        sets.get(target.set)
+        if sets is not None
+        else next((g for g in content.sets if g.key == target.set), None)
     )
-    source = next((entry for entry in ledger.sources if entry.source == demand.source), None)
-    item = (
-        next((entry for entry in source.items if entry.label == demand.label), None)
-        if source
-        else None
+    if exercises is not None:
+        exercise = exercises.get((target.set, target.exercise))
+    else:
+        exercise = (
+            next((item for item in group.exercises if item.key == target.exercise), None)
+            if group
+            else None
+        )
+    source = (
+        sources.get(demand.source)
+        if sources is not None
+        else next((entry for entry in ledger.sources if entry.source == demand.source), None)
     )
+    if items_by_source is not None:
+        item = items_by_source.get(demand.source, {}).get(demand.label)
+    else:
+        item = (
+            next((entry for entry in source.items if entry.label == demand.label), None)
+            if source
+            else None
+        )
     if (
         group is None
         or group.sheet != demand.source
@@ -202,15 +257,61 @@ def _draft_items(
     study: StudyContent | None,
     exercises: ExerciseContent | None,
 ) -> tuple[dict[str, list[dict[str, JsonValue]]], dict[str, list[str]]]:
+    units: dict[str, Unit] = {}
+    for unit in study.units if study else ():
+        units.setdefault(unit.key, unit)
+    sets: dict[str, ExerciseSet] = {}
+    exercises_by_key: dict[tuple[str, str], Exercise] = {}
+    for group in exercises.sets if exercises else ():
+        sets.setdefault(group.key, group)
+        for ex in group.exercises:
+            exercises_by_key.setdefault((group.key, ex.key), ex)
+    sources: dict[str, SourceCoverage] = {}
+    outcomes: dict[str, dict[str, Outcome]] = {}
+    items_by_source: dict[str, dict[str, Item]] = {}
+    for entry in ledger.sources:
+        if entry.source not in sources:
+            sources[entry.source] = entry
+            out_map: dict[str, Outcome] = {}
+            for o in entry.outcomes:
+                out_map.setdefault(o.key, o)
+            outcomes[entry.source] = out_map
+            item_map: dict[str, Item] = {}
+            for i in entry.items:
+                item_map.setdefault(i.label, i)
+            items_by_source[entry.source] = item_map
+    unit_blocks: dict[str, dict[str | None, Block]] = {}
+    unit_questions: dict[str, dict[str, Question]] = {}
+    demands_by_exercise: dict[tuple[str, str], set[str | None]] = defaultdict(set)
+
     items: dict[str, list[dict[str, JsonValue]]] = defaultdict(list)
     problems: dict[str, list[str]] = {workspace: [] for workspace in scope.workspaces}
     for demand in scope.demands:
         match demand:
             case StudyDemand(target=target):
-                problem = _study_problem(demand, study, ledger)
+                problem = _study_problem(
+                    demand,
+                    study,
+                    ledger,
+                    units=units,
+                    sources=sources,
+                    outcomes=outcomes,
+                    unit_blocks=unit_blocks,
+                    unit_questions=unit_questions,
+                )
                 key = f"study/{target.unit}" if target else ""
             case ExerciseDemand(target=target):
-                problem = _exercise_problem(demand, exercises, ledger)
+                if target:
+                    demands_by_exercise[(target.set, target.exercise)].add(target.part)
+                problem = _exercise_problem(
+                    demand,
+                    exercises,
+                    ledger,
+                    sets=sets,
+                    exercises=exercises_by_key,
+                    sources=sources,
+                    items_by_source=items_by_source,
+                )
                 key = f"exercises/{target.set}/{target.exercise}" if target else ""
                 if problem and demand.blocked_reason:
                     owner = f"{key}/{demand.id}" if key else f"{demand.source}/{demand.id}"
@@ -224,14 +325,7 @@ def _draft_items(
             key = f"exercises/{group.key}/{exercise.key}"
             if key not in items:
                 continue
-            mapped = {
-                demand.target.part
-                for demand in scope.demands
-                if isinstance(demand, ExerciseDemand)
-                and demand.target
-                and demand.target.set == group.key
-                and demand.target.exercise == exercise.key
-            }
+            mapped = demands_by_exercise.get((group.key, exercise.key), set())
             if missing := set(exercise.parts) - mapped:
                 problems["exercises"].append(
                     f"{key}: missing original part mappings {', '.join(sorted(missing))}."
@@ -250,7 +344,12 @@ def browser_owner(workspace: str) -> str:
     return "lecture" if workspace == "lectures" else workspace
 
 
-def _browser_problems(root: Path, routes: list[str], visuals: set[str]) -> list[BrowserProblem]:
+def _browser_problems(
+    root: Path,
+    routes: list[str],
+    visuals: set[str],
+    context: "Context | None" = None,
+) -> list[BrowserProblem]:
     route_owners = {route: shell_workspace(route) for route in routes}
     visual_owners = {item: item.partition("/")[0] for item in visuals}
     shell_owners = set(route_owners.values())
@@ -266,8 +365,18 @@ def _browser_problems(root: Path, routes: list[str], visuals: set[str]) -> list[
     def command_for(command: str, owner: str) -> str:
         return command + lecture_args if browser_owner(owner) == "lecture" else command
 
-    receipt = read_receipt(root)
-    if receipt is None or receipt.identity != browser_identity(root, browser_choice()):
+    receipt = context.browser_receipt() if context is not None else read_receipt(root)
+    stale_or_missing = receipt is None
+    if not stale_or_missing:
+        if context is not None:
+            if not context._browser_id_loaded:
+                context._browser_id = browser_identity(root, browser_choice())
+                context._browser_id_loaded = True
+            identity = context._browser_id
+        else:
+            identity = browser_identity(root, browser_choice())
+        stale_or_missing = receipt is None or receipt.identity != identity
+    if stale_or_missing:
         status = "missing" if receipt is None else "stale"
         return [
             BrowserProblem(
@@ -332,13 +441,14 @@ def assess(root: Path, identifier: str, context: "Context | None" = None) -> Rea
     scope = read_preparation(root, identifier)
     if scope is None:
         return Readiness(identifier=identifier, problems=("Record the preparation scope first.",))
-    state = load_state(root)
-    ledger = read_ledger(root)
+    scope_fp = scope.fingerprint()
+    state = context.get_state() if context is not None else load_state(root)
+    ledger = context.get_ledger() if context is not None else read_ledger(root)
     schedule = read_schedule(root, state) if scope.cutoff else None
     problems = scope_problems(scope, state, ledger, schedule)
     kwargs = {
         "identifier": identifier,
-        "scope": PreparedScope(identifier=identifier, fingerprint=scope.fingerprint()),
+        "scope": PreparedScope(identifier=identifier, fingerprint=scope_fp),
         "mode": scope.mode,
         "cutoff": scope.cutoff.isoformat() if scope.cutoff else None,
         "dispositions": tuple(entry.model_dump(mode="json") for entry in scope.inventory),
@@ -351,8 +461,12 @@ def assess(root: Path, identifier: str, context: "Context | None" = None) -> Rea
             problems=tuple(problems),
             workspace_problems={workspace: tuple(problems) for workspace in scope.workspaces},
         )
-    study = read_content(root) if present(root, "study") else None
-    exercises = read_exercises(root)
+    study = (
+        context.get_content()
+        if context is not None
+        else (read_content(root) if present(root, "study") else None)
+    )
+    exercises = context.get_exercises() if context is not None else read_exercises(root)
     items, workspace_problems = _draft_items(scope, ledger, study, exercises)
     scope_blocked = bool(problems)
     problems.extend(problem for issues in workspace_problems.values() for problem in issues)
@@ -368,18 +482,27 @@ def assess(root: Path, identifier: str, context: "Context | None" = None) -> Rea
         )
 
     feasible = {key for key in items if not workspace_problems[key.partition("/")[0]]}
-    context = context or load(root, answer_scope=tuple(feasible))
+    context = context or load(
+        root,
+        answer_scope=tuple(feasible),
+        include_course_map=False,
+        include_media=False,
+        state=state,
+        content=study,
+        exercises=exercises,
+        ledger=ledger,
+    )
     outcomes = {outcome.key for entry in ledger.sources for outcome in entry.outcomes}
     verified = {result["item"]: result for result in context.answer_keys}
     provisional = []
-    read_coverage = coverage_reader(root)
+    read_coverage = context.coverage_reader()
     for key, demands in items.items():
         if key not in feasible:
             continue
         for demand in demands:
             if reason := demand.get("blocked_reason"):
                 problems.append(f"{key}/{demand['id']}: blocked: {reason}")
-        plan = read_plan(root, key)
+        plan = context.plan(key)
         status = (
             gate_status(plan, coverage_reader_for_command=read_coverage) if plan else "unchecked"
         )
@@ -388,11 +511,18 @@ def assess(root: Path, identifier: str, context: "Context | None" = None) -> Rea
             if plan is None or plan.item != key:
                 problems.append(f"{key}: write the exercise's part map as its plan.")
             else:
+                needs_check = (
+                    need_problems(
+                        root, plan, context.items[key].value, targets=context.need_targets()
+                    )
+                    if any(part.needs for part in plan.parts)
+                    else []
+                )
                 problems.extend(
                     f"{key}: {problem}"
                     for problem in (
                         *plan_problems(plan, context.items[key].value, outcomes),
-                        *need_problems(root, plan, context.items[key].value),
+                        *needs_check,
                     )
                 )
         elif plan is None or plan.item != key or status == "unchecked":
@@ -425,8 +555,8 @@ def assess(root: Path, identifier: str, context: "Context | None" = None) -> Rea
                 ):
                     problems.append(f"{key}/{demand['id']}: missing or failed answer-key {kind}.")
     stale = {
-        "study": set(stale_units(root, state, study) if study else ()),
-        "exercises": set(stale_exercises(root, state, exercises) if exercises else ()),
+        "study": context.stale_units(),
+        "exercises": context.stale_exercises(),
     }
     problems.extend(
         f"{key}: cited source bytes or revisions changed."
@@ -434,14 +564,23 @@ def assess(root: Path, identifier: str, context: "Context | None" = None) -> Rea
         if key in feasible and key.rsplit("/", 1)[-1] in stale[key.split("/", 1)[0]]
     )
     for problem in problems[mapped_start:]:
-        for key in items:
-            if problem.startswith((f"{key}:", f"{key}/")):
-                workspace_problems[key.partition("/")[0]].append(problem)
-                break
-    data = read_bytes(confined(root, "app/data.mjs"))
+        head = problem.partition(":")[0]
+        owner_key = (
+            head
+            if head in items
+            else (
+                head.rsplit("/", 1)[0]
+                if "/" in head and head.rsplit("/", 1)[0] in items
+                else next(
+                    (key for key in items if problem.startswith((f"{key}:", f"{key}/"))), None
+                )
+            )
+        )
+        if owner_key is not None:
+            workspace_problems[owner_key.partition("/")[0]].append(problem)
     pending_check = None
     browser_commands: dict[str, str] = {}
-    if data is None or data != current_data(root):
+    if not context.built_matches_data():
         problem = "The built app does not match current content. Run study build."
         problems.append(problem)
         pending_check = (problem, "tum-mcp study build . --local-only")
@@ -453,6 +592,7 @@ def assess(root: Path, identifier: str, context: "Context | None" = None) -> Rea
                 root,
                 [route for key, route in routes.items() if key in feasible],
                 feasible & context.visuals.keys(),
+                context,
             )
             browser_commands = record_browser_problems(browser, problems, workspace_problems)
 
@@ -460,7 +600,7 @@ def assess(root: Path, identifier: str, context: "Context | None" = None) -> Rea
     fingerprints = {
         key: digest(
             {
-                "scope": scope.fingerprint(),
+                "scope": scope_fp,
                 "demands": demands,
                 "sources": {demand["source"]: sources[demand["source"]] for demand in demands},
             }

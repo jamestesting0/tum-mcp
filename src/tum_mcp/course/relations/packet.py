@@ -49,9 +49,10 @@ def item_view(node: Node, evidence: EvidenceChecks) -> dict[str, JsonValue]:
             locator["follow_up"] += ["--pages", node.payload["pages"]]
         locators.append(locator)
     if node.workspace == "lectures" and evidence.inputs.lectures:
-        keys = node.payload.get("evidence", []) if isinstance(node.payload, dict) else []
-        for record in evidence.inputs.lectures.evidence:
-            if record.key in keys and record.interval is not None:
+        raw_keys = node.payload.get("evidence", []) if isinstance(node.payload, dict) else []
+        keys = [k for k in raw_keys if isinstance(k, str)] if isinstance(raw_keys, list) else []
+        for record in evidence.timed_records(keys):
+            if record.interval is not None:
                 locators.append(
                     {
                         "kind": "time",

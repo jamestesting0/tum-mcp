@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +95,13 @@ def _rows(glyphs: list[Mobject]) -> list[VGroup]:
     return [VGroup(*row) for row in rows]
 
 
+@lru_cache(maxsize=256)
+def _bezier_basis(steps: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    t = np.linspace(0, 1, steps + 1)[:, None]
+    u = 1 - t
+    return u**3, 3 * u * u * t, 3 * u * t * t, t**3
+
+
 def _along(points: np.ndarray) -> np.ndarray:
     """Points along a path of cubic Bezier segments, about every 0.04 units, so a line through
     even a small label is found: five points a segment missed a ½ set on a 1.5-unit arrow."""
@@ -104,9 +112,9 @@ def _along(points: np.ndarray) -> np.ndarray:
     length = np.linalg.norm(np.diff(segments, axis=1), axis=2).sum(axis=1)
     found = []
     for (p0, p1, p2, p3), size in zip(segments, length, strict=True):
-        t = np.linspace(0, 1, int(min(200, max(4, math.ceil(size / 0.04)))) + 1)[:, None]
-        u = 1 - t
-        found.append(u**3 * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t**3 * p3)
+        steps = int(min(200, max(4, math.ceil(size / 0.04))))
+        b0, b1, b2, b3 = _bezier_basis(steps)
+        found.append(b0 * p0 + b1 * p1 + b2 * p2 + b3 * p3)
     return np.concatenate(found)
 
 
@@ -344,6 +352,10 @@ class NotesScene(Scene):
         # Every storyboard item made in this chapter. Write() leaves an item's glyphs in the
         # scene instead of the item, so the trace finds items through their glyphs.
         self.marked: list[Mobject] = []
+        self._marked_family: dict[int, tuple[frozenset[int], tuple[int, ...]]] = {}
+        self._marked_glyph_set: set[int] | None = None
+        self._marked_glyph_len: int = 0
+        self._along_cache: dict[tuple[tuple[int, ...], bytes], np.ndarray] = {}
 
     def tear_down(self) -> None:
         missing = [key for key in self.beat_order if key not in self.done]
@@ -516,11 +528,47 @@ class NotesScene(Scene):
     def _mark(self, mobject: Mobject, key: str, kind: str, size: float) -> Mobject:
         if hasattr(self, "marked"):
             self.marked.append(mobject)
+        if hasattr(self, "_marked_glyph_set"):
+            self._marked_glyph_set = None
         mobject.vnotes_key = key
         mobject.vnotes_kind = kind
         mobject.vnotes_font = size
         mobject.vnotes_height = max(mobject.height, 1e-6)
         return mobject
+
+    def _item_family(self, item: Mobject) -> tuple[frozenset[int], tuple[int, ...]]:
+        item_id = id(item)
+        cached = self._marked_family.get(item_id)
+        if cached is not None:
+            return cached
+        family = item.get_family()
+        entry = (
+            frozenset(id(member) for member in family),
+            tuple(id(member) for member in family if member.has_points()),
+        )
+        self._marked_family[item_id] = entry
+        return entry
+
+    def _marked_glyphs(self) -> set[int]:
+        if self._marked_glyph_set is None or self._marked_glyph_len != len(self.marked):
+            glyphs: set[int] = set()
+            for item in self.marked:
+                glyphs.update(self._item_family(item)[0])
+            self._marked_glyph_set = glyphs
+            self._marked_glyph_len = len(self.marked)
+        return self._marked_glyph_set
+
+    def _sample_along(self, points: Any) -> np.ndarray:
+        array = np.asarray(points)
+        key = (array.shape, array.tobytes())
+        cached = self._along_cache.get(key)
+        if cached is not None:
+            return cached
+        sampled = _along(array)
+        if len(self._along_cache) >= 512:
+            self._along_cache.clear()
+        self._along_cache[key] = sampled
+        return sampled
 
     def _size(self, kind: str, size: float) -> float:
         if size < style.MIN_FONT[kind]:
@@ -726,54 +774,65 @@ class NotesScene(Scene):
         if region not in style.REGIONS:
             raise VideoNotesError(f"Unknown region '{region}'.")
         texts, points, fills = self._obstacles(mobject)
+        obstacles = [*texts, *fills]
         safe = style.safe_box()
         width, height = mobject.width, mobject.height
+        origin = mobject.get_center()
         candidates: list[np.ndarray] = []
         if near is not None:
             sides = [RIGHT, LEFT, UP, DOWN, UR, UL, DR, DL]
             if prefer is not None:
                 sides.insert(0, np.array(prefer, dtype=float))
+            bases = [
+                (
+                    side,
+                    origin + near.get_critical_point(side) - mobject.get_critical_point(-side),
+                )
+                for side in sides
+            ]
             for gap in (buff, buff + 0.2, buff + 0.45) if beside else (buff,):
-                for side in sides:
-                    probe = mobject.copy().next_to(near, side, buff=gap)
-                    candidates.append(probe.get_center())
-        if beside and candidates:
-            best = min(candidates, key=lambda c: self._cover(c, mobject, texts, points, fills))
-            mobject.move_to(best)
+                for side, base in bases:
+                    candidates.append(base + gap * side)
+        if not (beside and candidates):
+            left, right, bottom, top = style.REGIONS[region]
+            left, right = max(left, safe[0]), min(right, safe[1])
+            bottom, top = max(bottom, safe[2]), min(top, safe[3])
+            xs = (right - width / 2 - 0.1, left + width / 2 + 0.1, (left + right) / 2)
+            ys = (top - height / 2 - 0.1, bottom + height / 2 + 0.1, (top + bottom) / 2)
+            candidates += [np.array([x, y, 0.0]) for y in ys for x in xs]
+        if not candidates:
+            mobject.move_to(origin)
             return mobject
-        left, right, bottom, top = style.REGIONS[region]
-        left, right = max(left, safe[0]), min(right, safe[1])
-        bottom, top = max(bottom, safe[2]), min(top, safe[3])
-        xs = (right - width / 2 - 0.1, left + width / 2 + 0.1, (left + right) / 2)
-        ys = (top - height / 2 - 0.1, bottom + height / 2 + 0.1, (top + bottom) / 2)
-        candidates += [np.array([x, y, 0.0]) for y in ys for x in xs]
-
-        def cost(centre: np.ndarray) -> float:
-            return self._cover(centre, mobject, texts, points, fills)
-
-        best = min(candidates, key=cost) if candidates else mobject.get_center()
-        free = next((c for c in candidates if cost(c) == 0), best)
-        mobject.move_to(free)
+        best = candidates[0]
+        best_cost = float("inf")
+        for centre in candidates:
+            score = self._cover(centre, width, height, safe, obstacles, points)
+            if score == 0:
+                best = centre
+                break
+            if score < best_cost:
+                best_cost = score
+                best = centre
+        mobject.move_to(best)
         return mobject
 
     def _cover(
         self,
         centre: np.ndarray,
-        mobject: Mobject,
-        texts: list[tuple[float, float, float, float]],
+        width: float,
+        height: float,
+        safe: tuple[float, float, float, float],
+        obstacles: list[tuple[float, float, float, float]],
         points: np.ndarray,
-        fills: list,
     ) -> float:
         """How much a mobject centred here would cover: text and fills weigh 100, each point
         of a drawn line 1; outside the safe frame is impossible."""
-        safe = style.safe_box()
-        width, height = mobject.width, mobject.height
         box = (centre[0] - width / 2 - 0.1, centre[0] + width / 2 + 0.1,
                centre[1] - height / 2 - 0.1, centre[1] + height / 2 + 0.1)  # fmt: skip
         if box[0] < safe[0] or box[1] > safe[1] or box[2] < safe[2] or box[3] > safe[3]:
             return float("inf")
         hits = sum(
-            1 for a, b, c, d in [*texts, *fills]
+            1 for a, b, c, d in obstacles
             if min(box[1], b) > max(box[0], a) and min(box[3], d) > max(box[2], c)
         )  # fmt: skip
         inside = (
@@ -868,7 +927,7 @@ class NotesScene(Scene):
             for t in self._texts()
             if id(t) not in mine
         ]
-        glyphs = {id(x) for item in self.marked for x in item.get_family()}
+        glyphs = self._marked_glyphs()
         lines, fills = [], []
         for mobject in self.mobjects:
             for leaf in mobject.get_family():
@@ -882,7 +941,7 @@ class NotesScene(Scene):
                 ):
                     continue
                 if _stroked(leaf):
-                    lines.append(_along(leaf.points))
+                    lines.append(self._sample_along(leaf.points))
                 try:
                     filled = not leaf.submobjects and leaf.get_fill_opacity() > 0.3
                 except (AttributeError, ValueError, IndexError):
@@ -937,12 +996,43 @@ class NotesScene(Scene):
             self._play_now(*earlier, **options)
         self._play_now(*animations, **kwargs)
 
+    def _invalidate_after_play(self, animations: tuple[Any, ...]) -> None:
+        self._along_cache.clear()
+        if not self._marked_family:
+            return
+        touched: set[int] = set()
+        stack = list(animations)
+        while stack:
+            animation = stack.pop()
+            if type(animation).__name__ == "Wait":
+                continue
+            if isinstance(animation, AnimationGroup):
+                stack.extend(animation.animations)
+            for attr in ("mobject", "target_mobject"):
+                mobject = getattr(animation, attr, None)
+                if isinstance(mobject, Mobject):
+                    touched.add(id(mobject))
+        if not touched:
+            return
+        stale = [
+            item_id
+            for item_id, (family_ids, _) in self._marked_family.items()
+            if item_id in touched or not touched.isdisjoint(family_ids)
+        ]
+        if stale:
+            for item_id in stale:
+                self._marked_family.pop(item_id, None)
+            self._marked_glyph_set = None
+
     def _play_now(self, *animations: Any, **kwargs: Any) -> None:
         self._place_tags(animations)
         started = self._now()
         if self.record is not None:
             self._watch(animations)
-        super().play(*animations, **kwargs)
+        try:
+            super().play(*animations, **kwargs)
+        finally:
+            self._invalidate_after_play(animations)
         # Scene.wait plays a Wait; a frozen pause shows nothing new and is not a sentence's step.
         shown = [a for a in animations if type(a).__name__ != "Wait"]
         if self.record is not None and shown:
@@ -953,7 +1043,7 @@ class NotesScene(Scene):
 
     def _watch(self, animations: Any) -> None:
         maths = [m for m in self._shown_items() if m.vnotes_kind == "math"]
-        leaves = {id(m): {id(x) for x in m.get_family()} for m in maths}
+        leaves = {id(m): self._item_family(m)[0] for m in maths}
         for animation in animations:
             mobject = getattr(animation, "mobject", None)
             target = getattr(animation, "target_mobject", None) or getattr(
@@ -982,17 +1072,20 @@ class NotesScene(Scene):
     def _shown_items(self) -> list[Mobject]:
         """Storyboard items with a visible glyph in the scene, however they were added. A
         copy (formula.copy()) carries its original's marks, so it is found as itself."""
-        present = {id(x): x for m in self.mobjects for x in m.get_family() if x.has_points()}
+        present: dict[int, Mobject] = {}
         known = {id(item) for item in self.marked}
         for mobject in self.mobjects:
             for member in mobject.get_family():
+                if member.has_points():
+                    present[id(member)] = member
                 if getattr(member, "vnotes_key", None) is not None and id(member) not in known:
                     self.marked.append(member)
                     known.add(id(member))
+                    self._marked_glyph_set = None
         shown = []
         for item in self.marked:
-            leaves = [x for x in item.get_family() if x.has_points()]
-            if any(id(x) in present and self._visible(present[id(x)]) for x in leaves):
+            _, leaf_ids = self._item_family(item)
+            if any(leaf_id in present and self._visible(present[leaf_id]) for leaf_id in leaf_ids):
                 shown.append(item)
         return shown
 
@@ -1024,7 +1117,7 @@ class NotesScene(Scene):
         boxes = [
             (t.get_left()[0], t.get_right()[0], t.get_bottom()[1], t.get_top()[1]) for t in texts
         ]
-        glyphs = {id(x) for item in self.marked for x in item.get_family()}
+        glyphs = self._marked_glyphs()
         drawn: list[tuple[float, float, float, float]] = []
         for mobject in self.mobjects:
             self._drawn(mobject, boxes, glyphs, drawn)
@@ -1337,9 +1430,9 @@ class NotesScene(Scene):
                 )
         # A label crossed by a drawing's lines (a caption written across a sphere, ½θ across
         # its arrow) is unreadable. Formulas are left out: crossing out working is deliberate.
-        glyphs = {id(x) for item in self.marked for x in item.get_family()}
+        glyphs = self._marked_glyphs()
         strokes = [
-            _along(leaf.points)
+            self._sample_along(leaf.points)
             for mobject in self.mobjects
             for leaf in mobject.get_family()
             if leaf.has_points()
@@ -1381,7 +1474,7 @@ class NotesScene(Scene):
             (t.get_left()[0], t.get_right()[0], t.get_bottom()[1], t.get_top()[1])
             for t in self._texts()
         ]
-        glyphs = {id(x) for item in self.marked for x in item.get_family()}
+        glyphs = self._marked_glyphs()
         drawn = [
             leaf
             for mobject in self.mobjects

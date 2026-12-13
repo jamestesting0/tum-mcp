@@ -7,9 +7,8 @@ from typing import Annotated, Literal, assert_never
 
 import typer
 
-from tum_mcp.clients.hosts import ClientHost
 from tum_mcp.errors import CampusError, Code
-from tum_mcp.extension_management import ExtensionName
+from tum_mcp.services import ClientHost, ExtensionName
 
 
 def install(
@@ -69,29 +68,53 @@ def _install_workflows(
     """Install each workflow and show its row; True when client files need review."""
     from tum_mcp.commands.ui import State, status_rows, terminal_console
     from tum_mcp.extension_management import LABELS
-    from tum_mcp.extensions import (
-        install_lecture,
-        set_audio_notes,
-        set_video_notes,
-    )
+    from tum_mcp.extension_selection import SKILLS, MediaExtension, selection, set_extensions
+    from tum_mcp.extensions import install_lecture
 
     console = terminal_console()
-    reports = []
+    ordered = tuple(dict.fromkeys(selected))
+    media_names: list[MediaExtension] = []
+    for name in ordered:
+        if name == ExtensionName.AUDIO_NOTES:
+            media_names.append("audio-notes")
+        elif name == ExtensionName.VIDEO_NOTES:
+            media_names.append("video-notes")
+    has_lecture = ExtensionName.LECTURE in ordered
+    by_name: dict[ExtensionName, tuple[object, bool]] = {}
+    media_states: dict[MediaExtension, str] = {}
+    if has_lecture and media_names:
+        from tum_mcp.skills import metadata
+        from tum_mcp.skills import selected as selected_skill
+
+        selection()
+        for media_name in media_names:
+            metadata(selected_skill(SKILLS[media_name]))
+        media_updates = dict.fromkeys(media_names, True)
+
+        def write_media() -> None:
+            media_states.update(set_extensions(media_updates, sync_clients=False))
+
+        lecture_report = install_lecture(asr=asr, before_refresh=write_media)
+        by_name[ExtensionName.LECTURE] = (
+            lecture_report,
+            bool(lecture_report["clients"]["needs_review"]),
+        )
+    elif has_lecture:
+        lecture_report = install_lecture(asr=asr)
+        by_name[ExtensionName.LECTURE] = (
+            lecture_report,
+            bool(lecture_report["clients"]["needs_review"]),
+        )
+    elif media_names:
+        media_states = set_extensions(dict.fromkeys(media_names, True))
+    for media_name in media_names:
+        ext_name = ExtensionName(media_name)
+        by_name[ext_name] = ({"extension": ext_name, "state": media_states[media_name]}, False)
+    reports: list[object] = []
     rows: list[tuple[str, State, str]] = []
     needs_review = False
-    for name in dict.fromkeys(selected):
-        match name:
-            case ExtensionName.LECTURE:
-                report = install_lecture(asr=asr)
-                review = bool(report["clients"]["needs_review"])
-            case ExtensionName.AUDIO_NOTES:
-                report = {"extension": name, "state": set_audio_notes(True)}
-                review = False
-            case ExtensionName.VIDEO_NOTES:
-                report = {"extension": name, "state": set_video_notes(True)}
-                review = False
-            case unreachable:
-                assert_never(unreachable)
+    for name in ordered:
+        report, review = by_name[name]
         reports.append(report)
         needs_review |= review
         rows.append(

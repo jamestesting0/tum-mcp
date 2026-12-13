@@ -255,3 +255,18 @@ def test_wsl_persistent_profile_path_survives_python_and_windows_node_normalizat
     )
     resolved = result.stdout.replace("\\\\?\\UNC\\", "\\\\", 1).removeprefix("\\\\?\\")
     assert PureWindowsPath(resolved) == PureWindowsPath(windows_path)
+
+
+def test_profile_root_rejects_symlinked_managed_root_ancestor(tmp_path: Path) -> None:
+    browser = BrowserChoice("Chrome", "chrome")
+    saved = profiles.create_profile(browser, "Study")
+    managed = profile_paths.managed_root(browser)
+    external = tmp_path / "external-profiles"
+    external.mkdir()
+    shutil.move(str(managed), str(external / managed.name))
+    try:
+        managed.symlink_to(external / managed.name, target_is_directory=True)
+    except OSError:
+        pytest.skip("This profile cannot create symlinks.")
+    with pytest.raises(BrowserSetupError, match="ownership"):
+        profile_paths.profile_root(saved)

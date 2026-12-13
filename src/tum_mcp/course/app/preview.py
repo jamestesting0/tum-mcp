@@ -3,16 +3,63 @@
 import gzip
 import io
 import json
+import os
 import re
 import socket
+import stat
 import time
+from collections import OrderedDict
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import BinaryIO
+from threading import Lock
+from typing import BinaryIO, final, override
 from urllib.parse import unquote, urlsplit
 
 from tum_mcp.course.project.store import confined
 from tum_mcp.errors import CampusError, Code
+
+_GZIP_CACHE_ENTRIES = 128
+_GZIP_CACHE_BYTES = 16 * 1024 * 1024
+_UNSET = object()
+
+
+@final
+class _GzipCache:
+    """Thread-safe stat-keyed bounded LRU cache of gzipped static assets."""
+
+    def __init__(
+        self, max_entries: int = _GZIP_CACHE_ENTRIES, max_bytes: int = _GZIP_CACHE_BYTES
+    ) -> None:
+        self._lock = Lock()
+        self._entries: OrderedDict[tuple[Path, int, int], bytes | None] = OrderedDict()
+        self._bytes = 0
+        self._max_entries = max_entries
+        self._max_bytes = max_bytes
+
+    def get(self, key: tuple[Path, int, int]) -> bytes | None | object:
+        with self._lock:
+            if key not in self._entries:
+                return _UNSET
+            self._entries.move_to_end(key)
+            return self._entries[key]
+
+    def put(self, key: tuple[Path, int, int], value: bytes | None) -> None:
+        size = len(value) if value is not None else 0
+        if size > self._max_bytes:
+            return
+        with self._lock:
+            previous = self._entries.pop(key, None)
+            if previous is not None:
+                self._bytes -= len(previous)
+            self._entries[key] = value
+            self._bytes += size
+            while len(self._entries) > self._max_entries or self._bytes > self._max_bytes:
+                _, evicted = self._entries.popitem(last=False)
+                if evicted is not None:
+                    self._bytes -= len(evicted)
+
+
+_REAL_SERVE_FOREVER = ThreadingHTTPServer.serve_forever
 
 
 class PreviewServer(ThreadingHTTPServer):
@@ -22,11 +69,30 @@ class PreviewServer(ThreadingHTTPServer):
     # The app requests ~30 modules at once; Windows refuses connections beyond the
     # listen backlog (default 5) instead of queueing them, so the course fails to load.
     request_queue_size = 128
+    _gzip_cache: _GzipCache | None = None
 
+    @override
     def server_bind(self) -> None:
+        self._gzip_cache = _GzipCache()
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+    @override
+    def serve_forever(self, poll_interval: float = 0.05) -> None:
+        if ThreadingHTTPServer.serve_forever is _REAL_SERVE_FOREVER:
+            super().serve_forever(poll_interval=poll_interval)
+        else:
+            super().serve_forever()
+
+    @override
+    def server_close(self) -> None:
+        ask = getattr(self, "ask", None)
+        try:
+            if ask is not None:
+                ask.close()
+        finally:
+            super().server_close()
 
 
 VIDEO_FOLDERS = frozenset({"tracks", "captions", "chapters", "posters", "narration"})
@@ -96,17 +162,22 @@ class Handler(SimpleHTTPRequestHandler):
         # Early HTTP rejections can leave an in-flight body unread. A hard close
         # then resets Windows TCP and discards the response. Send FIN first and
         # drain only a bounded amount/time before the ordinary socket cleanup.
+        headers = getattr(self, "headers", None)
+        may_have_body = getattr(self, "command", None) not in {"GET", "HEAD"} or (
+            headers is not None and ("Content-Length" in headers or "Transfer-Encoding" in headers)
+        )
         try:
-            self.wfile.flush()
-            self.connection.shutdown(socket.SHUT_WR)
-            budget = 128 * 1024
-            deadline = time.monotonic() + 0.5
-            while budget and (remaining := deadline - time.monotonic()) > 0:
-                self.connection.settimeout(remaining)
-                chunk = self.connection.recv(min(16384, budget))
-                if not chunk:
-                    break
-                budget -= len(chunk)
+            if may_have_body:
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_WR)
+                budget = 128 * 1024
+                deadline = time.monotonic() + 0.5
+                while budget and (remaining := deadline - time.monotonic()) > 0:
+                    self.connection.settimeout(remaining)
+                    chunk = self.connection.recv(min(16384, budget))
+                    if not chunk:
+                        break
+                    budget -= len(chunk)
         except OSError:
             pass  # A disconnected or stalled peer must not prevent cleanup.
         finally:
@@ -179,17 +250,18 @@ class Handler(SimpleHTTPRequestHandler):
         }:
             self.send_error(403)
             return None
-        if urlsplit(self.path).path.startswith("/videos/"):
+        route_path = urlsplit(self.path).path
+        if route_path.startswith("/videos/"):
             return self.video_head()
-        if urlsplit(self.path).path.startswith("/audio/"):
+        if route_path.startswith("/audio/"):
             return _audio_reply(self)
-        if urlsplit(self.path).path.startswith("/materials/"):
+        if route_path.startswith("/materials/"):
             return _material_reply(self)
         base = Path(self.directory).resolve()
         target = Path(self.translate_path(self.path))
         try:
             relative = target.relative_to(base)
-            confined(base, relative.as_posix())
+            confined_target = confined(base, relative.as_posix())
         except (ValueError, CampusError):
             self.send_error(404)
             return None
@@ -199,14 +271,28 @@ class Handler(SimpleHTTPRequestHandler):
         encodings = {
             part.strip().lower() for part in self.headers.get("Accept-Encoding", "").split(",")
         }
-        if "gzip" in encodings and target.suffix in {".css", ".mjs", ".html"}:
+        if "gzip" in encodings and confined_target.suffix in {".css", ".mjs", ".html"}:
             try:
-                if target.is_file() and target.stat().st_size <= 4 * 1024 * 1024:
-                    raw = target.read_bytes()
-                    body = gzip.compress(raw, compresslevel=5, mtime=0)
-                    if len(body) < len(raw):
+                st = confined_target.stat()
+                if stat.S_ISREG(st.st_mode) and st.st_size <= 4 * 1024 * 1024:
+                    cache: _GzipCache | None = getattr(self.server, "_gzip_cache", None)
+                    key = (confined_target, st.st_mtime_ns, st.st_size)
+                    cached_body = cache.get(key) if cache is not None else _UNSET
+                    if cached_body is _UNSET:
+                        with confined_target.open("rb") as stream:
+                            fst = os.fstat(stream.fileno())
+                            if not stat.S_ISREG(fst.st_mode) or fst.st_size > 4 * 1024 * 1024:
+                                return super().send_head()
+                            raw = stream.read()
+                        compressed = gzip.compress(raw, compresslevel=1, mtime=0)
+                        body: bytes | None = compressed if len(compressed) < len(raw) else None
+                        if cache is not None and len(raw) == fst.st_size:
+                            cache.put((confined_target, fst.st_mtime_ns, fst.st_size), body)
+                    else:
+                        body = cached_body if isinstance(cached_body, bytes) else None
+                    if body is not None:
                         self.send_response(200)
-                        self.send_header("Content-Type", self.guess_type(str(target)))
+                        self.send_header("Content-Type", self.guess_type(str(confined_target)))
                         self.send_header("Content-Encoding", "gzip")
                         self.send_header("Content-Length", str(len(body)))
                         self.end_headers()
@@ -240,17 +326,32 @@ def _material_reply(handler: "Handler") -> BinaryIO | None:
     except CampusError:
         path = None
     kind = MATERIAL_TYPES.get(Path(wanted).suffix.lower())
-    if path is None or kind is None or not path.is_file():
+    if path is None or kind is None:
         handler.send_error(404)
         return None
-    body = path.read_bytes()
+    try:
+        stream = path.open("rb")
+    except OSError:
+        handler.send_error(404)
+        return None
+    try:
+        st = os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            stream.close()
+            handler.send_error(404)
+            return None
+        size = st.st_size
+    except OSError:
+        stream.close()
+        handler.send_error(404)
+        return None
     # The browser's PDF viewer is a plugin the app policy forbids; text stays sandboxed text.
     handler.content_policy = None if kind == "application/pdf" else "sandbox; default-src 'none'"
     handler.send_response(200)
     handler.send_header("Content-Type", kind)
-    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Content-Length", str(size))
     handler.end_headers()
-    return io.BytesIO(body)
+    return stream
 
 
 def _json_reply(handler: "Handler", value: object) -> BinaryIO:
@@ -322,7 +423,12 @@ def _file_reply(
     except (CampusError, OSError):
         handler.send_error(404)
         return None
-    size = target.stat().st_size
+    try:
+        size = os.fstat(stream.fileno()).st_size
+    except OSError:
+        stream.close()
+        handler.send_error(404)
+        return None
     span = byte_range(handler.headers.get("Range"), size)
     if span is False:
         stream.close()

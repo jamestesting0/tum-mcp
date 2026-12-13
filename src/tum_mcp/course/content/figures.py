@@ -8,6 +8,7 @@ colours out, and theme classes colour the drawing in light and dark mode.
 import math
 import re
 from collections.abc import Iterator
+from functools import lru_cache
 from pathlib import Path
 from xml.etree.ElementTree import Element, ParseError
 
@@ -124,12 +125,16 @@ Point = tuple[float, float]
 
 
 MATH_LABEL = re.compile(r"\\\((.+)\\\)", re.S)
+_SHOWN_TEXT_CMD = re.compile(r"\\(?:mathrm|text|operatorname|mathbf)\s*\{([^{}]*)\}")
+_SHOWN_CMD = re.compile(r"\\[A-Za-z]+|\\.")
+_SHOWN_STRIP = re.compile(r"[{}_^\s]")
 
 
 def _local(name: str) -> str:
     return name.rsplit("}", 1)[-1]
 
 
+@lru_cache(maxsize=512)
 def safe_svg(markup: str) -> str:
     """Accept a self-contained drawing; reject anything that could run, load or restyle."""
     if "<!" in markup or "<?" in markup:
@@ -274,8 +279,8 @@ def _shown(text: str) -> str:
     math = MATH_LABEL.fullmatch(text)
     if math is None:
         return text
-    shown = re.sub(r"\\(?:mathrm|text|operatorname|mathbf)\s*\{([^{}]*)\}", r"\1", math[1])
-    return re.sub(r"[{}_^\s]", "", re.sub(r"\\[A-Za-z]+|\\.", "M", shown))
+    shown = _SHOWN_TEXT_CMD.sub(r"\1", math[1])
+    return _SHOWN_STRIP.sub("", _SHOWN_CMD.sub("M", shown))
 
 
 def _label_box(element: Element, text: str, dx: float, dy: float, size: float, bold: bool) -> Box:

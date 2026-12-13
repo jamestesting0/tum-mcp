@@ -123,7 +123,7 @@ const continues = block => block.kind === 'definition' || !block.title;
 // untitled section. `depth` shifts every level under an enclosing heading, such as a step's;
 // `inherited` lists the sources that heading already cites, so an untitled section citing
 // nothing more adds no row of its own.
-export function renderReading(unit, { depth = 1, withVideo = true, inherited = [], videoSignal } = {}) {
+export function renderReading(unit, { depth = 1, withVideo = true, inherited = [], videoSignal, skipFiles = false } = {}) {
   const root = node('div');
   const video = withVideo ? videoPanel(unit, videoSignal) : null;
   if (video) root.append(video);
@@ -137,7 +137,7 @@ export function renderReading(unit, { depth = 1, withVideo = true, inherited = [
         if (block.key) item.dataset.block = block.key;
         list.append(item);
       } else {
-        const body = renderBlockBody(block); body.dataset.blockIndex = String(index);
+        const body = renderBlockBody(block, { skipFiles }); body.dataset.blockIndex = String(index);
         if (block.key) body.dataset.block = block.key;
         material.append(body);
       }
@@ -158,7 +158,7 @@ export function renderReading(unit, { depth = 1, withVideo = true, inherited = [
       heading.append(sourcesNote(cited, data.sources, data.course.synthetic, block.title || unit.title || '', {}, block.pages));
       material.append(heading);
     }
-    material.append(block.kind === 'definition' ? append(node('dl', 'definitions'), definitionItem(block)) : renderBlockBody(block));
+    material.append(block.kind === 'definition' ? append(node('dl', 'definitions'), definitionItem(block)) : renderBlockBody(block, { skipFiles }));
     section.append(material); root.append(section);
   }
   return root;
@@ -287,7 +287,7 @@ function calloutBlock(block) {
   return studyText('p', 'callout note', block.text);
 }
 
-export function renderBlockBody(block, { term = true } = {}) {
+export function renderBlockBody(block, { term = true, skipFiles = false } = {}) {
   const root = node('div', 'block-body');
     switch (block.kind) {
       case 'text':
@@ -312,7 +312,7 @@ export function renderBlockBody(block, { term = true } = {}) {
       case 'uml': root.append(renderUml(block)); break;
       case 'plot': root.append(renderPlot(block).root); break;
       case 'code': root.append(codeBlock(block), studyText('p', '', block.explanation)); break;
-      case 'files': root.append(renderFiles(block)); break;
+      case 'files': root.append(skipFiles === true || skipFiles === block ? node('div', 'project') : renderFiles(block)); break;
       case 'tree': root.append(treeBlock(block)); break;
       case 'figure': root.append(figureBlock(block)); break;
       case 'grid': root.append(append(node('div', 'grid-region'), drawGrids(block).svg)); break;

@@ -1,6 +1,7 @@
 """Adopt complete structural additions during repair without extending review authority."""
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from tum_mcp.course.checks.batch import Batch, assess_batch
 from tum_mcp.course.content.exam_data import read_exam
@@ -10,10 +11,20 @@ from tum_mcp.course.review.items import digest
 from tum_mcp.course.review.ledger import read_record
 from tum_mcp.errors import CampusError, Code
 
+if TYPE_CHECKING:
+    from tum_mcp.course.review.loop import Context
 
-def contract(root: Path, identifier: str, sources: tuple[str, ...] | None = None) -> str:
+
+def contract(
+    root: Path,
+    identifier: str,
+    sources: tuple[str, ...] | None = None,
+    *,
+    context: "Context | None" = None,
+) -> str:
     batch = Batch.model_validate_json(private_path(root, f"batches/{identifier}.json").read_bytes())
-    exam = read_exam(root)
+    exam = context.get_exam() if context is not None else read_exam(root)
+    state = context.get_state() if context is not None else load_state(root)
     return digest(
         {
             "request": batch.model_dump(mode="json", exclude={"items"}),
@@ -23,7 +34,7 @@ def contract(root: Path, identifier: str, sources: tuple[str, ...] | None = None
             },
             "sources": sorted(
                 (entry.resource.key, entry.sha256)
-                for entry in load_state(root).resources
+                for entry in state.resources
                 if sources is None or entry.resource.key in sources
             ),
             "past_questions": sorted(
@@ -61,7 +72,9 @@ def repair_scope(root: Path, reason: str) -> dict:
         raise CampusError(
             Code.ACTION_REQUIRED, "Record all review packets before structural repair."
         )
-    if state.batch_contract != contract(context.root, state.batch.identifier, state.batch_sources):
+    if state.batch_contract != contract(
+        context.root, state.batch.identifier, state.batch_sources, context=context
+    ):
         raise CampusError(
             Code.ACTION_REQUIRED,
             "The original request or source requirements changed; use a new task.",

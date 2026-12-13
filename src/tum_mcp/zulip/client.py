@@ -3,9 +3,8 @@
 import hashlib
 import json
 import time
+from html.parser import HTMLParser
 from urllib.parse import quote
-
-from bs4 import BeautifulSoup
 
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.parsing import decode
@@ -23,6 +22,54 @@ from tum_mcp.zulip.models import (
     ServerSettings,
     Topics,
 )
+
+
+class _HtmlTextExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._parts: list[str] = []
+        self._current: list[str] = []
+        self._skip_depth = 0
+
+    def _flush(self) -> None:
+        if self._current:
+            text = "".join(self._current).strip()
+            if text:
+                self._parts.append(text)
+            self._current.clear()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._flush()
+        if tag in {"script", "style"}:
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        self._flush()
+        if tag in {"script", "style"} and self._skip_depth:
+            self._skip_depth -= 1
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._flush()
+
+    def handle_comment(self, data: str) -> None:
+        self._flush()
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip_depth:
+            self._current.append(data)
+
+    def text(self) -> str:
+        self._flush()
+        return "\n".join(self._parts)
+
+
+def _html_to_text(content: str) -> str:
+    if "<" not in content and "&" not in content:
+        return content.strip()
+    parser = _HtmlTextExtractor()
+    parser.feed(content)
+    parser.close()
+    return parser.text()
 
 
 class Zulip:
@@ -136,7 +183,7 @@ class Zulip:
                 )
             if message_id and item.id != message_id:
                 raise CampusError(Code.SCOPE_DENIED, "Server returned a different message.")
-            text = BeautifulSoup(item.content, "html.parser").get_text("\n", strip=True)
+            text = _html_to_text(item.content)
             snippet = text[: min(4000, remaining)]
             remaining -= len(snippet)
             cited.append(

@@ -55,6 +55,7 @@ class TurnResult:
     is_error: bool = False
     error: str = ""
     events: list[dict] = field(default_factory=list)
+    raw_output: str | None = None
 
 
 def clean_environment(
@@ -236,52 +237,77 @@ def parse_claude(events: list[dict]) -> TurnResult:
     return result
 
 
+def _codex_session_info(home: Path, thread_id: str | None) -> tuple[str | None, str]:
+    sessions_dir = home / ".codex" / "sessions"
+    if not thread_id or not sessions_dir.is_dir():
+        return None, ""
+    model: str | None = None
+    questions: list[str] = []
+    for path in sorted(sessions_dir.rglob(f"*{thread_id}*.jsonl")):
+        with path.open(encoding="utf-8", errors="ignore") as stream:
+            for line in stream:
+                need_model = model is None and '"turn_context"' in line
+                maybe_user = '"user"' in line and '"message"' in line
+                maybe_question = '"request_user_input_async"' in line
+                if not (need_model or maybe_user or maybe_question):
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(record, dict):
+                    continue
+                payload = record.get("payload") or {}
+                if not isinstance(payload, dict):
+                    continue
+                if need_model and payload.get("model"):
+                    model = str(payload["model"])
+                if (
+                    maybe_user
+                    and payload.get("type") == "message"
+                    and payload.get("role") == "user"
+                ):
+                    if not any(
+                        part.get("text", "").lstrip().startswith("<hook_prompt ")
+                        for part in payload.get("content", [])
+                    ):
+                        questions.clear()
+                if (
+                    maybe_question
+                    and payload.get("type") == "function_call"
+                    and payload.get("name") == "request_user_input_async"
+                ):
+                    try:
+                        arguments = json.loads(payload.get("arguments", ""))
+                    except ValueError:
+                        continue
+                    for question in arguments.get("questions", []):
+                        title = question.get("title")
+                        if isinstance(title, str) and title.strip():
+                            questions.append(title.strip().rstrip("?") + "?")
+    return model, "\n".join(questions)
+
+
 def codex_session_model(home: Path, thread_id: str | None) -> str | None:
-    if not thread_id:
+    sessions_dir = home / ".codex" / "sessions"
+    if not thread_id or not sessions_dir.is_dir():
         return None
-    for path in sorted((home / ".codex" / "sessions").rglob(f"*{thread_id}*.jsonl")):
-        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if '"turn_context"' not in line:
-                continue
-            try:
-                payload = json.loads(line).get("payload") or {}
-            except ValueError:
-                continue
-            if payload.get("model"):
-                return str(payload["model"])
+    for path in sorted(sessions_dir.rglob(f"*{thread_id}*.jsonl")):
+        with path.open(encoding="utf-8", errors="ignore") as stream:
+            for line in stream:
+                if '"turn_context"' not in line:
+                    continue
+                try:
+                    payload = json.loads(line).get("payload") or {}
+                except ValueError:
+                    continue
+                if payload.get("model"):
+                    return str(payload["model"])
     return None
 
 
 def codex_student_questions(home: Path, thread_id: str | None) -> str:
-    if not thread_id:
-        return ""
-    questions = []
-    for path in sorted((home / ".codex" / "sessions").rglob(f"*{thread_id}*.jsonl")):
-        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            try:
-                payload = json.loads(line).get("payload") or {}
-            except ValueError:
-                continue
-            if payload.get("type") == "message" and payload.get("role") == "user":
-                if not any(
-                    part.get("text", "").lstrip().startswith("<hook_prompt ")
-                    for part in payload.get("content", [])
-                ):
-                    questions.clear()
-            if (
-                payload.get("type") != "function_call"
-                or payload.get("name") != "request_user_input_async"
-            ):
-                continue
-            try:
-                arguments = json.loads(payload.get("arguments", ""))
-            except ValueError:
-                continue
-            for question in arguments.get("questions", []):
-                title = question.get("title")
-                if isinstance(title, str) and title.strip():
-                    questions.append(title.strip().rstrip("?") + "?")
-    return "\n".join(questions)
+    return _codex_session_info(home, thread_id)[1]
 
 
 def parse_codex(events: list[dict], home: Path) -> TurnResult:
@@ -305,8 +331,7 @@ def parse_codex(events: list[dict], home: Path) -> TurnResult:
     if not any(event.get("type") == "turn.completed" for event in events):
         result.is_error = True
         result.error = result.error or "Codex ended without completing the turn."
-    result.model_reported = codex_session_model(home, result.session_id)
-    result.student_questions = codex_student_questions(home, result.session_id)
+    result.model_reported, result.student_questions = _codex_session_info(home, result.session_id)
     return result
 
 
@@ -337,8 +362,9 @@ def run_turn(
             executable=executable,
         )
     raw.parent.mkdir(parents=True, exist_ok=True)
+    events: list[dict] = []
     try:
-        completed = capture_turn(command, workspace, environment, timeout)
+        completed = capture_turn(command, workspace, environment, timeout, events=events)
         output, failure = completed.stdout, ""
         if completed.returncode and (permissions or not output.strip()):
             failure = f"exit {completed.returncode}: {completed.stderr.strip()[-400:]}"
@@ -348,11 +374,11 @@ def run_turn(
             output = output.decode("utf-8", "replace")
         failure = f"turn timed out after {timeout}s"
     raw.write_text(output, encoding="utf-8")
-    events = parse_lines(output)
     if spec.host == "claude":
         result = parse_claude(events)
     else:
         result = parse_codex(events, Path(environment["HOME"]))
+    result.raw_output = output
     if failure:
         result.is_error = True
         result.error = failure
@@ -360,7 +386,12 @@ def run_turn(
 
 
 def capture_turn(
-    command: list[str], workspace: Path, environment: dict, timeout: int
+    command: list[str],
+    workspace: Path,
+    environment: dict,
+    timeout: int,
+    *,
+    events: list[dict] | None = None,
 ) -> subprocess.CompletedProcess:
     """Timestamp streamed events on receipt, before the host's private logs are cleared."""
     lines = []
@@ -381,10 +412,17 @@ def capture_turn(
 
         def receive() -> None:
             for line in process.stdout:
-                events = parse_lines(line)
-                if events:
-                    events[0]["_lab_timestamp"] = datetime.now(UTC).isoformat()
-                    line = json.dumps(events[0], ensure_ascii=False) + "\n"
+                stripped = line.strip()
+                if stripped.startswith("{"):
+                    try:
+                        event = json.loads(stripped)
+                    except ValueError:
+                        event = None
+                    if isinstance(event, dict):
+                        event["_lab_timestamp"] = datetime.now(UTC).isoformat()
+                        if events is not None:
+                            events.append(event)
+                        line = json.dumps(event, ensure_ascii=False) + "\n"
                 lines.append(line)
 
         reader = threading.Thread(target=receive)

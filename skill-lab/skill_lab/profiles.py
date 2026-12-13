@@ -48,16 +48,18 @@ def host_login(host: str, *, offline: bool = False) -> tuple[bool, str]:
     return ok, "logged in" if ok else str(payload.get("result") or payload.get("subtype"))[:200]
 
 
-def check(host: str) -> dict:
-    from skill_lab.runs import campus_states
-
+def check(host: str, campus: dict[str, str] | None = None) -> dict:
     ok, detail = host_login(host)
+    if campus is None:
+        from skill_lab.runs import campus_states
+
+        campus = campus_states()
     return {
         "host": host,
         "login": ok,
         "detail": detail,
         "models": sorted(models.available(host, paths.profile_home(host))),
-        "campus": campus_states(),
+        "campus": dict(campus),
     }
 
 

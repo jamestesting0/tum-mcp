@@ -22,7 +22,7 @@ class Proxy:
         self.blocked = set(blocked)
         self.out = out
         self.list_ids: set[object] = set()
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
 
     def emit(self, message: object) -> None:
         with self.lock:
@@ -36,11 +36,15 @@ class Proxy:
             return line
         if not isinstance(message, dict):
             return line
-        if message.get("method") == "tools/list":
-            self.list_ids.add(message.get("id"))
-        if message.get("method") == "tools/call":
+        method = message.get("method")
+        if method == "tools/list":
+            with self.lock:
+                self.list_ids.add(message.get("id"))
+        elif method == "tools/call":
             name = (message.get("params") or {}).get("name")
-            if name in self.blocked:
+            with self.lock:
+                blocked = name in self.blocked
+            if blocked:
                 self.emit(
                     {
                         "jsonrpc": "2.0",
@@ -55,23 +59,29 @@ class Proxy:
         return line
 
     def from_server(self, line: str) -> str:
+        with self.lock:
+            if not self.list_ids:
+                return line
         try:
             message = json.loads(line)
         except ValueError:
             return line
-        if not isinstance(message, dict) or message.get("id") not in self.list_ids:
+        if not isinstance(message, dict):
             return line
-        self.list_ids.discard(message.get("id"))
-        result = message.get("result")
-        if isinstance(result, dict) and isinstance(result.get("tools"), list):
-            kept = []
-            for tool in result["tools"]:
-                if is_blocked(tool, self.blocked):
-                    self.blocked.add(tool.get("name"))
-                else:
-                    kept.append(tool)
-            result["tools"] = kept
-            return json.dumps(message)
+        with self.lock:
+            if message.get("id") not in self.list_ids:
+                return line
+            self.list_ids.discard(message.get("id"))
+            result = message.get("result")
+            if isinstance(result, dict) and isinstance(result.get("tools"), list):
+                kept = []
+                for tool in result["tools"]:
+                    if is_blocked(tool, self.blocked):
+                        self.blocked.add(tool.get("name"))
+                    else:
+                        kept.append(tool)
+                result["tools"] = kept
+                return json.dumps(message)
         return line
 
 
@@ -97,8 +107,9 @@ def main(argv: list[str]) -> int:
 
     def pump_server() -> None:
         for line in server_out:
+            reply = proxy.from_server(line.rstrip("\n"))
             with proxy.lock:
-                sys.stdout.write(proxy.from_server(line.rstrip("\n")) + "\n")
+                sys.stdout.write(reply + "\n")
                 sys.stdout.flush()
 
     reader = threading.Thread(target=pump_server, daemon=True)

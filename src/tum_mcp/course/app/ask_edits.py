@@ -101,16 +101,25 @@ def problems(root: Path, names: Iterable[str]) -> dict[str, dict[str, str]]:
     Each problem is keyed by its flag and place rather than its wording, so a problem that was
     there before the edit is recognised after it even when the edited text changed.
     """
+    name_list = list(names)
+    if not name_list:
+        return {}
+    from tum_mcp.course.checks.answers import verify
     from tum_mcp.course.cli import lint_item
     from tum_mcp.course.ledger.coverage import read_ledger
     from tum_mcp.course.review import loop
     from tum_mcp.course.review.models import COURSE_WIDE_FLAGS, INVARIANT_FLAGS
 
+    context = loop.load(root, answer_scope=(), include_course_map=False, include_media=False)
+    keys = _items(context.items, name_list)
+    if not keys:
+        return {}
+    context.answer_keys = verify(root, {key: context.items[key] for key in keys})
     ledger = read_ledger(root)
     outcomes = {o.key for s in ledger.sources for o in s.outcomes} if ledger else None
     found: dict[str, dict[str, str]] = {}
-    for key in _items(loop.load(root).items, names):
-        result = lint_item(root, loop.load(root, answer_item=key), key, outcomes)
+    for key in keys:
+        result = lint_item(root, context, key, outcomes)
         current = {
             f"{flag['flag']} at {flag['item']}": str(flag.get("detail", flag["flag"]))
             for flag in result["flags"]
@@ -130,8 +139,10 @@ class Baseline:
         self.root, self.names = root, names
         self.before: dict[str, dict[str, str]] | None = None
         self.seen: dict[str, bytes | None] = {}
-        self.thread = threading.Thread(target=self._find, daemon=True)
-        self.thread.start()
+        self.thread: threading.Thread | None = None
+        if self.names:
+            self.thread = threading.Thread(target=self._find, daemon=True)
+            self.thread.start()
 
     def _read(self) -> dict[str, bytes | None]:
         return {name: read_bytes(confined(self.root, name)) for name in self.names}
@@ -166,7 +177,8 @@ class Baseline:
         None when there are none, when the edit left that item alone, or when the item cannot
         be checked; the build gate still covers every edit.
         """
-        self.thread.join()
+        if self.thread is not None:
+            self.thread.join()
         touched = set(changes) & set(self.names)
         if not touched:
             return None

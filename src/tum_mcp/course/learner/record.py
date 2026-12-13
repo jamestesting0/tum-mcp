@@ -105,7 +105,11 @@ def events(root: Path) -> list[Event]:
     path = _events_path(root)
     if not path.is_file():
         return []
-    return [Event.model_validate_json(line) for line in path.read_text().splitlines() if line]
+    return [
+        Event.model_validate_json(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line
+    ]
 
 
 def _save(root: Path, rows: list[Event]) -> None:

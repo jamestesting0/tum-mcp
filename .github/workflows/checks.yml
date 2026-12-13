@@ -42,6 +42,19 @@ jobs:
           version: "0.12.5"
           download-from-astral-mirror: false
           enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            src/tum_mcp/bundled/*/requirements*.lock
+      - name: Configure Hugging Face cache
+        shell: bash
+        env:
+          CACHE_DIR: ${{ runner.temp }}/hf-hub-cache
+        run: printf 'HF_HUB_CACHE=%s\n' "$CACHE_DIR" >> "$GITHUB_ENV"
+      - name: Cache Hugging Face models
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.HF_HUB_CACHE }}
+          key: ${{ runner.os }}-${{ runner.arch }}-hf-${{ hashFiles('src/tum_mcp/lecture_processing/runtime_spec.py') }}
       - name: Install macOS OCR and video render dependencies
         if: runner.os == 'macOS'
         run: brew install tesseract cairo
@@ -102,6 +115,16 @@ jobs:
           version: "0.12.5"
           download-from-astral-mirror: false
           enable-cache: true
+      - name: Configure uv Python cache
+        shell: bash
+        env:
+          CACHE_DIR: ${{ runner.temp }}/uv-python
+        run: printf 'UV_PYTHON_INSTALL_DIR=%s\n' "$CACHE_DIR" >> "$GITHUB_ENV"
+      - name: Cache managed Python
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.UV_PYTHON_INSTALL_DIR }}
+          key: ${{ runner.os }}-${{ runner.arch }}-uv-python-${{ hashFiles('npm/uv-artifacts.json') }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22.22.2'

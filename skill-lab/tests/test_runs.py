@@ -561,3 +561,90 @@ def test_a_profile_slot_runs_beside_a_live_trial_of_the_same_host(lab, lab_state
     monkeypatch.setenv("SKILL_LAB_SLOT", "../x")
     with pytest.raises(ValueError, match="SKILL_LAB_SLOT"):
         paths.profile_home("codex")
+
+
+def test_offline_run_reuses_prerun_installed_hash_and_keeps_postrun_integrity_check(
+    lab_state, tmp_path, monkeypatch
+):
+    from skill_lab import hosts, profiles, scenarios, variants
+
+    fake = tmp_path / "codex"
+    fake.write_text(f"#!{sys.executable}\nprint('ok')\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    home = paths.profile_home("codex")
+    (home / ".codex").mkdir(parents=True)
+    (home / ".codex/models_cache.json").write_text(
+        json.dumps(
+            {
+                "models": [
+                    {
+                        "slug": "gpt-6.2-sol",
+                        "supported_reasoning_levels": [{"effort": "high"}],
+                    }
+                ]
+            }
+        )
+    )
+    rounds.save(
+        "r-hash",
+        {
+            "id": "r-hash",
+            "scenario": scenarios.FAI_JOURNEY,
+            "confirm_scenario": None,
+            "roles": {
+                "author": {"host": "codex", "model": "gpt-6.2-sol", "effort": "high"},
+                "judge": {"host": "claude", "model": "opus", "effort": "high"},
+            },
+            "confirm_judges": [],
+            "base": {"ref": "WORKTREE", "patches": []},
+            "budget": {"runs": 3, "judge_sessions": 0, "turn_timeout_min": 12},
+        },
+    )
+    variant = paths.round_dir("r-hash") / "variants" / "base"
+    package = variant / "venv/lib/python3.13/site-packages/tum_mcp"
+    package.mkdir(parents=True)
+    target = package / "__init__.py"
+    target.write_text("v = 1\n")
+    (variant / "variant.json").write_text(
+        json.dumps(
+            {
+                "spec": {"ref": "WORKTREE", "patches": []},
+                "installed_hash": variants.installed_hash(variant),
+            }
+        )
+    )
+    monkeypatch.setattr(profiles, "require_offline_login", lambda: None)
+
+    real_hash = variants.installed_hash
+    hash_calls = 0
+
+    def counting_hash(variant_dir):
+        nonlocal hash_calls
+        hash_calls += 1
+        return real_hash(variant_dir)
+
+    monkeypatch.setattr(variants, "installed_hash", counting_hash)
+
+    def tamper_turn(spec, message, *, raw, **_kwargs):
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        raw.write_text("", encoding="utf-8")
+        target.write_text("v = 2\n")
+        return hosts.TurnResult(
+            session_id="s-1",
+            text="Done.",
+            model_reported="gpt-6.2-sol",
+            raw_output="",
+        )
+
+    monkeypatch.setattr(hosts, "run_turn", tamper_turn)
+    record = runs.execute(
+        "r-hash",
+        "base",
+        installer=lambda *_: None,
+        python=Path(sys.executable),
+    )
+    # Exactly 1 pre-run verification hash + 1 post-run integrity check (not 2 pre-run).
+    assert hash_calls == 2
+    assert record["status"] == "invalid-variant"
+    assert "changed during the run" in record["error"]

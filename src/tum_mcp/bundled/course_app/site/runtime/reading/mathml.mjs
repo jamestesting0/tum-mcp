@@ -4,12 +4,30 @@ import './math-fit.mjs';
 const namespace = 'http://www.w3.org/1998/Math/MathML';
 const allowed = new Set('math mrow mi mn mo mtext mfrac msqrt mroot msub msup msubsup mtable mtr mtd munder mover munderover mmultiscripts mprescripts none mspace mstyle menclose'.split(' '));
 const attributes = new Set('display form movablelimits mathvariant displaystyle stretchy linethickness fence separator accent accentunder notation columnalign rowalign columnspacing rowspacing columnlines rowlines scriptlevel width height depth lspace rspace minsize maxsize'.split(' '));
+const CACHE_LIMIT = 1000;
+const mathmlCache = new Map();
+const texCache = new Map();
+let xmlParser = null;
+function cacheSet(map, key, value) {
+  if (map.size >= CACHE_LIMIT) map.delete(map.keys().next().value);
+  map.set(key, value);
+}
 export function parseMath(value) {
-  const parsed = new DOMParser().parseFromString(value, 'application/xml');
+  if (mathmlCache.has(value)) {
+    const cached = mathmlCache.get(value);
+    return cached ? cached.cloneNode(true) : null;
+  }
+  xmlParser ||= new DOMParser();
+  const parsed = xmlParser.parseFromString(value, 'application/xml');
   if (parsed.documentElement.localName !== 'math' || parsed.querySelector('parsererror') || ![...parsed.querySelectorAll('*')].every(element =>
     element.namespaceURI === namespace && allowed.has(element.localName) &&
-    [...element.attributes].every(attribute => attributes.has(attribute.name) || attribute.name === 'xmlns'))) return null;
-  return document.importNode(parsed.documentElement, true);
+    [...element.attributes].every(attribute => attributes.has(attribute.name) || attribute.name === 'xmlns'))) {
+    cacheSet(mathmlCache, value, null);
+    return null;
+  }
+  const template = document.importNode(parsed.documentElement, true);
+  cacheSet(mathmlCache, value, template);
+  return template.cloneNode(true);
 }
 
 // Variable meanings. A formula marks a listed variable wherever it is spelled as listed; the
@@ -236,6 +254,9 @@ export function inlineExpression(latex, mathml = null) {
 export function texElement(latex, { display = false, mathml = null, symbols = null, seen = new Set() } = {}) {
   const katex = globalThis.katex;
   if (katex && latex) {
+    const cacheable = !symbols?.length;
+    const key = cacheable ? (display ? '1:' : '0:') + latex : '';
+    if (cacheable && texCache.has(key)) return texCache.get(key).cloneNode(true);
     const span = document.createElement('span');
     span.className = display ? 'tex tex-display' : 'tex';
     try {
@@ -247,9 +268,16 @@ export function texElement(latex, { display = false, mathml = null, symbols = nu
         // starts flush. Its width keeps the authored \quad or \qquad.
         if (part.gap) { const gap = document.createElement('span'); gap.className = `tex-gap ${part.gap}`; gap.textContent = ' '; span.append(gap); }
       }
+      if (cacheable) { cacheSet(texCache, key, span); return span.cloneNode(true); }
       return span;
     } catch {
-      try { const span = document.createElement('span'); span.className = display ? 'tex tex-display' : 'tex'; span.append(typeset(katex, latex, display)); return span; }
+      try {
+        const fallback = document.createElement('span');
+        fallback.className = display ? 'tex tex-display' : 'tex';
+        fallback.append(typeset(katex, latex, display));
+        if (cacheable) { cacheSet(texCache, key, fallback); return fallback.cloneNode(true); }
+        return fallback;
+      }
       catch { /* fall back to the build's MathML below */ }
     }
   }
@@ -263,24 +291,43 @@ export function texElement(latex, { display = false, mathml = null, symbols = nu
 // it. It needs the drawing on screen to measure.
 const MATH_LABEL = /^\s*\\\(([\s\S]+)\\\)\s*$/;
 export function typesetLabels(svg) {
-  const scale = svg.getScreenCTM()?.a || 1;
+  const entries = [];
+  // Pass 1: read computed styles and coordinates while every <text> is still connected.
   for (const text of svg.querySelectorAll('text')) {
     const latex = MATH_LABEL.exec(text.textContent)?.[1], math = latex && texElement(latex);
     if (!math) continue;
     const at = text.hasAttribute('x') ? text : text.querySelector('tspan') || text;
-    const style = getComputedStyle(at), size = parseFloat(style.fontSize) || 16;
+    const textStyle = getComputedStyle(text);
+    const style = at === text ? textStyle : getComputedStyle(at);
+    const size = parseFloat(style.fontSize) || 16;
     const x = Number(at.getAttribute('x')) || 0, y = Number(at.getAttribute('y')) || 0;
+    const anchor = textStyle.textAnchor || style.textAnchor;
+    const middle = ['middle', 'central'].includes(style.dominantBaseline);
+    entries.push({ text, math, size, x, y, color: textStyle.fill, anchor, middle });
+  }
+  if (!entries.length) return;
+  const scale = svg.getScreenCTM()?.a || 1;
+  // Pass 2: create <foreignObject> wrappers and replace <text> nodes in one write batch.
+  for (const item of entries) {
     const box = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
     const holder = document.createElement('span'), baseline = document.createElement('span');
     holder.className = 'figure-math'; baseline.className = 'figure-baseline';
-    holder.style.fontSize = `${size}px`; holder.style.color = getComputedStyle(text).fill;
-    holder.append(math, baseline); box.append(holder);
-    box.setAttribute('width', String(size * 40)); box.setAttribute('height', String(size * 4));
-    text.replaceWith(box);
-    const outer = holder.getBoundingClientRect(), width = outer.width / scale, height = outer.height / scale;
-    const base = (baseline.getBoundingClientRect().top - outer.top) / scale;
-    const anchor = getComputedStyle(text).textAnchor || style.textAnchor;
-    const middle = ['middle', 'central'].includes(style.dominantBaseline);
+    holder.style.fontSize = `${item.size}px`; holder.style.color = item.color;
+    holder.append(item.math, baseline); box.append(holder);
+    box.setAttribute('width', String(item.size * 40)); box.setAttribute('height', String(item.size * 4));
+    item.text.replaceWith(box);
+    item.box = box; item.holder = holder; item.baseline = baseline;
+  }
+  // Pass 3: measure every holder and baseline in a single layout pass.
+  for (const item of entries) {
+    const outer = item.holder.getBoundingClientRect();
+    item.width = outer.width / scale;
+    item.height = outer.height / scale;
+    item.base = (item.baseline.getBoundingClientRect().top - outer.top) / scale;
+  }
+  // Pass 4: write final geometry in one write batch.
+  for (const item of entries) {
+    const { box, anchor, middle, x, y, width, height, base } = item;
     box.setAttribute('x', String(anchor === 'middle' ? x - width / 2 : anchor === 'end' ? x - width : x));
     box.setAttribute('y', String(middle ? y - height / 2 : y - base));
     box.setAttribute('width', String(width + 1)); box.setAttribute('height', String(height));

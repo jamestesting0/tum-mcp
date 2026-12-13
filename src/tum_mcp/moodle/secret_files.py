@@ -12,10 +12,10 @@ from filelock import FileLock
 
 from tum_mcp.moodle.config import private_write
 from tum_mcp.moodle.errors import ErrorCode, MoodleError
+from tum_mcp.moodle.platforms import is_link
 
 
-@lru_cache(maxsize=64)
-def _secure_windows_path(path: Path) -> None:
+def _run_windows_acl(path: Path) -> None:
     powershell = shutil.which("powershell.exe") or shutil.which("pwsh.exe")
     if not powershell:
         raise MoodleError(ErrorCode.SETUP_REQUIRED, "Windows file protection requires PowerShell.")
@@ -49,7 +49,7 @@ def _secure_windows_path(path: Path) -> None:
                     ),
                 )
             )
-        subprocess.run(  # noqa: S603
+        _ = subprocess.run(  # noqa: S603
             [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
             env=environment,
             capture_output=True,
@@ -62,9 +62,41 @@ def _secure_windows_path(path: Path) -> None:
         ) from None
 
 
+@lru_cache(maxsize=64)
+def _apply_windows_acl(resolved_path: Path, st_ino: int, st_ctime_ns: int) -> None:
+    _ = (st_ino, st_ctime_ns)
+    _run_windows_acl(resolved_path)
+
+
+class _WindowsPathSecurer:
+    def __call__(self, path: Path) -> None:
+        if os.name == "nt":
+            try:
+                resolved = path.resolve()
+                info = resolved.stat()
+            except OSError:
+                raise MoodleError(
+                    ErrorCode.SETUP_REQUIRED, "Could not restrict Windows credential permissions."
+                ) from None
+            _apply_windows_acl(resolved, info.st_ino, info.st_ctime_ns)
+        else:
+            try:
+                info = path.stat()
+            except OSError:
+                _run_windows_acl(path)
+            else:
+                _apply_windows_acl(path.resolve(), info.st_ino, info.st_ctime_ns)
+
+    def cache_clear(self) -> None:
+        _apply_windows_acl.cache_clear()
+
+
+_secure_windows_path = _WindowsPathSecurer()
+
+
 def secure_directory(path: Path) -> None:
     try:
-        if path.is_symlink():
+        if is_link(path):
             raise MoodleError(ErrorCode.SETUP_REQUIRED, "Credential directory cannot be a symlink.")
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         if os.name == "nt":
@@ -88,7 +120,7 @@ def local_cipher(root: Path, *, create: bool = False) -> Fernet:
     secure_directory(root)
     path = root / "session.key"
     with FileLock(str(root / "key.lock")):
-        if path.is_symlink():
+        if is_link(path):
             raise MoodleError(ErrorCode.SETUP_REQUIRED, "Credential key cannot be a symlink.")
         if not path.exists():
             if not create:

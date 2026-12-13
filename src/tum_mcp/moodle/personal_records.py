@@ -91,8 +91,8 @@ class PersonalRecords:
             }
         if course_id is None:
             raise MoodleError(ErrorCode.ACCESS_DENIED, "Choose a Moodle course you can access.")
-        self.service.moodle.require_course(course_id)
         if kind == "grades":
+            self.service.moodle.require_course(course_id)
             url = f"{BASE_URL}/grade/report/user/index.php?id={course_id}"
             html = self.service.http.get(url).text()
             soup = BeautifulSoup(html, "html.parser")
@@ -172,10 +172,10 @@ class PersonalRecords:
         for section in soup.select(".submissionstatustable, .fileuploadsubmission, .feedback"):
             attachments.extend(
                 child.model_copy(update={"kind": "private_file", "id": "private:" + child.id})
-                for child in files_from_html(str(section), item)
+                for child in files_from_html(section, item)
             )
         self.service.library.put_materials(attachments)
-        text = main_text(html)
+        text = main_text(soup)
         return {
             "record": item.model_dump(mode="json"),
             "attachments": [attachment.model_dump(mode="json") for attachment in attachments],

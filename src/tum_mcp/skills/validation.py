@@ -2,15 +2,18 @@
 
 import posixpath
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import anyio
 from pydantic import Field
 
+from tum_mcp import skills
 from tum_mcp.extension_selection import ExtensionSelection
 from tum_mcp.settings import Frozen
-from tum_mcp.skills import bundled, legacy_overrides, metadata, selected
 from tum_mcp.skills.catalog import BUNDLED_SKILLS, OPTIONAL_SKILLS, active_skills
+
+_TOOL_REF = re.compile(r"`((?:moodle|tum|zulip|artemis)_[a-z0-9_]+)`")
+_LINK_REF = re.compile(r"\]\(([^)]+)\)")
 
 
 class ValidationReport(Frozen):
@@ -29,40 +32,47 @@ def validate_skills(
     from tum_mcp.server import LECTURE_TOOLS, server
 
     registered = {tool.name for tool in anyio.run(server.list_tools)}
-    names = BUNDLED_SKILLS if include_optional else active_skills(extensions=extensions)
+    names = set(BUNDLED_SKILLS if include_optional else active_skills(extensions=extensions))
     # Optional declarations are real packaged callables; listing them is not activation proof.
     registered.update(tool.__name__ for tool in LECTURE_TOOLS)
     checked: list[str] = []
     errors: list[str] = []
     characters = 0
     reference_characters = 0
-    for source in sorted(bundled().iterdir()):
+    resolved_roots: dict[str, Path] = {}
+    verified_targets: dict[tuple[str, tuple[str, ...]], bool] = {}
+
+    def skill_root(name: str) -> Path:
+        root = resolved_roots.get(name)
+        if root is None:
+            root = skills.selected(name).resolve()
+            resolved_roots[name] = root
+        return root
+
+    for source in sorted(skills.bundled().iterdir()):
         if not source.is_dir() or source.name not in names:
             continue
-        chosen = selected(source.name)
-        info = metadata(chosen)
+        chosen = skills.selected(source.name)
+        info, _, content = skills._read_skill_entry(chosen)  # noqa: SLF001
         checked.append(info.name)
-        content = (chosen / "SKILL.md").read_text(encoding="utf-8")
         characters += len(content)
-        resources = tuple(chosen.rglob("*.md"))
-        for resource in resources:
-            text = resource.read_text(encoding="utf-8")
-            if resource.name != "SKILL.md":
-                reference_characters += len(text)
-            for tool in re.findall(r"`((?:moodle|tum|zulip|artemis)_[a-z0-9_]+)`", text):
+        entry_file = chosen / "SKILL.md"
+        for resource in chosen.rglob("*.md"):
+            if resource == entry_file:
+                text = content
+            else:
+                text = resource.read_text(encoding="utf-8")
+                if resource.name != "SKILL.md":
+                    reference_characters += len(text)
+            for tool in _TOOL_REF.findall(text):
                 if tool not in registered:
                     errors.append(f"{info.name}: unregistered tool {tool}")
-            for reference in re.findall(r"\]\(([^)]+)\)", text):
+            rel_parent = PurePosixPath(info.name) / resource.relative_to(chosen).parent
+            for reference in _LINK_REF.findall(text):
                 if reference.startswith(("https://", "http://", "#")):
                     continue
                 virtual = PurePosixPath(
-                    posixpath.normpath(
-                        str(
-                            PurePosixPath(info.name)
-                            / resource.relative_to(chosen).parent
-                            / reference.split("#")[0]
-                        )
-                    )
+                    posixpath.normpath(str(rel_parent / reference.split("#")[0]))
                 )
                 if not virtual.parts or virtual.parts[0] not in BUNDLED_SKILLS:
                     errors.append(f"{info.name}: missing or invalid reference {reference}")
@@ -75,15 +85,20 @@ def validate_skills(
                     # Exported packs omit inactive optional skills, so the link would break.
                     errors.append(f"{info.name}: links into optional {virtual.parts[0]}")
                     continue
-                root = selected(virtual.parts[0]).resolve()
-                target = root.joinpath(*virtual.parts[1:]).resolve()
-                if not target.is_relative_to(root) or not target.is_file():
+                target_key = (virtual.parts[0], virtual.parts[1:])
+                valid = verified_targets.get(target_key)
+                if valid is None:
+                    root = skill_root(virtual.parts[0])
+                    target = root.joinpath(*virtual.parts[1:]).resolve()
+                    valid = target.is_relative_to(root) and target.is_file()
+                    verified_targets[target_key] = valid
+                if not valid:
                     errors.append(f"{info.name}: missing or invalid reference {reference}")
-    if legacy_overrides():
+    if skills.legacy_overrides():
         errors.append(
             "Legacy skill customizations need review before exporting the consolidated pack."
         )
-    if set(checked) != set(names):
+    if set(checked) != names:
         errors.append("Expected the registered content and study workflows.")
     if {
         "artemis_submit",

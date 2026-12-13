@@ -7,8 +7,9 @@ from typing import Annotated, Literal
 
 import typer
 
-from tum_mcp.course.review import loop, registry
 from tum_mcp.errors import CampusError, Code
+
+DEFAULT_ROUNDS = 1
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
 
@@ -34,7 +35,7 @@ def _refuse_codex_fresh(provenance: str) -> None:
 @app.command()
 def start(
     project: Path,
-    rounds: Annotated[int, typer.Option(min=1, max=20, help="Round budget.")] = loop.DEFAULT_ROUNDS,
+    rounds: Annotated[int, typer.Option(min=1, max=20, help="Round budget.")] = DEFAULT_ROUNDS,
     workspace: Annotated[
         list[str] | None,
         typer.Option(help="Only study, exercises, exam, lectures or course; repeatable."),
@@ -50,6 +51,8 @@ def start(
     ] = False,
 ) -> None:
     """Fix the scope and the round budget for a new review loop."""
+    from tum_mcp.course.review import loop
+
     state = loop.start(
         project,
         rounds,
@@ -64,12 +67,16 @@ def start(
 @app.command(name="next")
 def next_command(project: Path) -> None:
     """Open the next round and write its checker packets."""
+    from tum_mcp.course.review import loop
+
     _echo(loop.next_round(project))
 
 
 @app.command()
 def verify(project: Path) -> None:
     """Write a fresh verification pass, up to two in the current round."""
+    from tum_mcp.course.review import loop
+
     _echo(loop.verify_round(project))
 
 
@@ -83,6 +90,8 @@ def record(
     ] = "same",
 ) -> None:
     """Validate and save a checker's answers."""
+    from tum_mcp.course.review import loop
+
     _refuse_codex_fresh(provenance)
     try:
         answers = json.loads(file.read_text(encoding="utf-8"))
@@ -101,6 +110,8 @@ def fix(
     ] = None,
 ) -> None:
     """Mark a finding fixed; refused while its passage is unchanged."""
+    from tum_mcp.course.review import loop
+
     updated = loop.fix_many(project, item, tuple(finding), block)
     _echo([entry.model_dump(mode="json") for entry in updated])
 
@@ -113,7 +124,15 @@ def findings(
     json_output: Annotated[bool, typer.Option("--json", help="Show complete records.")] = False,
 ) -> None:
     """List findings by item and block."""
-    context = loop.load(project)
+    from tum_mcp.course.review import loop
+
+    context = loop.load(
+        project,
+        include_flags=False,
+        include_media=False,
+        run_answers=False,
+        include_course_map=(item in {None, "course"}),
+    )
     keys = [loop.resolve_item(context.items, item)] if item else sorted(context.items)
     rows = sorted(
         (
@@ -144,6 +163,8 @@ def reject(
     reason: Annotated[str, typer.Option(help="Why the content is right as written.")],
 ) -> None:
     """Reject a finding with the reason the content is right; checkers see it next round."""
+    from tum_mcp.course.review import loop
+
     _echo(loop.change(project, item, finding, "rejected", reason=reason).model_dump(mode="json"))
 
 
@@ -155,6 +176,8 @@ def keep(
     reason: Annotated[str, typer.Option(help="Why the content cannot fix it.")],
 ) -> None:
     """Keep a score-2 finding the content cannot fix, with the reason."""
+    from tum_mcp.course.review import loop
+
     _echo(loop.change(project, item, finding, "kept", reason=reason).model_dump(mode="json"))
 
 
@@ -167,6 +190,8 @@ def resolve(
     reason: Annotated[str, typer.Option()],
 ) -> None:
     """Record the user's decision on an uncertain check."""
+    from tum_mcp.course.review import loop
+
     loop.resolve(project, item, check, verdict, reason)
     _echo({"item": item, "check": check, "verdict": verdict})
 
@@ -177,6 +202,8 @@ def close_round(
     incomplete: Annotated[bool, typer.Option(help="Close even with unanswered packets.")] = False,
 ) -> None:
     """Compute the gate, save the scorecard and end the round."""
+    from tum_mcp.course.review import loop
+
     _echo(loop.close_round(project, incomplete=incomplete))
 
 
@@ -191,22 +218,34 @@ def repair_scope(project: Path, reason: Annotated[str, typer.Option()]) -> None:
 @app.command()
 def extend(project: Path, rounds: Annotated[int, typer.Option(min=1, max=10)] = 1) -> None:
     """Add rounds after the user agrees to go on."""
+    from tum_mcp.course.review import loop
+
     _echo(loop.extend(project, rounds).model_dump(mode="json"))
 
 
 @app.command()
 def status(project: Path) -> None:
     """Where the loop stands and the one next action."""
+    from tum_mcp.course.review import loop
+
     _echo(loop.status(project))
 
 
 @app.command()
 def scorecard(project: Path) -> None:
     """The current scorecard."""
-    context = loop.load(project)
-    state = loop.read_state(context.root)
+    from tum_mcp.course.review import loop
+
+    root = project.expanduser().resolve()
+    state = loop.read_state(root)
     if state is None:
         raise CampusError(Code.ACTION_REQUIRED, "No review loop yet: tum-mcp review start.")
+    context = loop.load(
+        root,
+        answer_scope=state.scope,
+        include_course_map="course" in state.scope,
+        include_media=True,
+    )
     _echo(loop.scorecard(context, state))
 
 
@@ -227,6 +266,8 @@ def checklist(
 ) -> None:
     """The checks for one kind of item, each with a pass and a fail example."""
     from importlib.resources import files
+
+    from tum_mcp.course.review import registry
 
     exemplars = files("tum_mcp") / "bundled/exemplars"
     # A gate-passing item of this kind to copy the shape from: read it before writing.

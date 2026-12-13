@@ -53,10 +53,17 @@ export function createWorkbench(host, { marks }) {
 
   let last = {};
   function update(view) {
-    element.dataset.focus = view.focus;
-    element.dataset.folder = view.folder ? 'open' : 'none';
-    element.dataset.terminal = view.terminal?.shown.length ? 'used' : 'empty';
-    title.textContent = view.folder ? view.course.folder : PRODUCT[host];
+    const focusChanged = view.focus !== last.focus;
+    if (focusChanged) {
+      last.focus = view.focus;
+      element.dataset.focus = view.focus;
+    }
+    const folderState = view.folder ? 'open' : 'none';
+    if (element.dataset.folder !== folderState) element.dataset.folder = folderState;
+    const terminalState = view.terminal?.shown.length ? 'used' : 'empty';
+    if (element.dataset.terminal !== terminalState) element.dataset.terminal = terminalState;
+    const nextTitle = view.folder ? view.course.folder : PRODUCT[host];
+    if (title.textContent !== nextTitle) title.textContent = nextTitle;
 
     const filesKey = `${view.folder}|${view.files.join(',')}|${[...view.fresh].join(',')}|${view.editor}`;
     if (filesKey !== last.files) {
@@ -83,20 +90,22 @@ export function createWorkbench(host, { marks }) {
     }
 
     const terminalKey = `${view.terminalKey}|${view.terminal?.key}|${view.folder}`;
-    if (terminalKey !== last.terminal) {
+    const terminalChanged = terminalKey !== last.terminal;
+    if (terminalChanged) {
       last.terminal = terminalKey;
       replace(terminal, view.terminal ? terminalLines(view.terminal, { prompt: view.folder ? `${view.course.folder} %` : '~ %' }) : null);
     }
 
     const chatKey = `${view.chatCount}|${view.compose.text}|${view.compose.caret}`;
-    if (chatKey !== last.chat) {
+    const chatChanged = chatKey !== last.chat;
+    if (chatChanged) {
       last.chat = chatKey;
       replace(thread, chatItems(host, view.chat, view.command));
       replace(compose, composer(host, view.compose.text, view.compose.caret));
     }
-    // Panels change size with focus and layout, so keep the newest line in view on every update.
-    terminal.scrollTop = terminal.scrollHeight;
-    thread.scrollTop = thread.scrollHeight;
+    // Panels change size with focus and content, so keep the newest line in view only when they do.
+    if (terminalChanged || focusChanged) terminal.scrollTop = terminal.scrollHeight;
+    if (chatChanged || focusChanged) thread.scrollTop = thread.scrollHeight;
   }
 
   return { element, update };

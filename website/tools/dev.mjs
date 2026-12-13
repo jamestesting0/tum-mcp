@@ -17,7 +17,7 @@ createServer(async (request, response) => {
     return;
   }
   try {
-    await run(process.execPath, [path.join(paths.website, 'tools/build.mjs')], { cwd: paths.website, maxBuffer: 8 * 1024 * 1024 });
+    await run(process.execPath, [path.join(paths.website, 'tools/build.mjs'), '--cache'], { cwd: paths.website, maxBuffer: 8 * 1024 * 1024 });
     const html = await readFile(output);
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(html);
   } catch (error) {

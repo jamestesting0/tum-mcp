@@ -11,11 +11,8 @@ from tum_mcp.course.media.video_sources import read_sources
 
 
 @pytest.fixture
-def demo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "data"))
-    root = tmp_path / "demo"
-    assert CliRunner().invoke(app, ["study", "demo", str(root)]).exit_code == 0
-    return root
+def demo(demo_project: Path) -> Path:
+    return demo_project
 
 
 def test_outline_commands_name_the_next_stage(

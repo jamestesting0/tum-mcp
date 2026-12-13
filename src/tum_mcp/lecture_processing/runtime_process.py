@@ -6,13 +6,10 @@ from pathlib import Path
 
 from tum_mcp.errors import CampusError, Code
 
+MAX_WORKER_OUTPUT = 8 * 1024 * 1024
 
-def isolated_run(
-    argv: tuple[str, ...],
-    payload: bytes = b"",
-    timeout: int = 1200,
-    extra: dict[str, str] | None = None,
-) -> bytes:
+
+def isolated_environment(extra: dict[str, str] | None = None) -> dict[str, str]:
     environment = {
         key: value
         for key, value in os.environ.items()
@@ -36,6 +33,16 @@ def isolated_run(
     }
     environment.update(HF_HUB_DISABLE_TELEMETRY="1", TOKENIZERS_PARALLELISM="false")
     environment.update(extra or {})
+    return environment
+
+
+def isolated_run(
+    argv: tuple[str, ...],
+    payload: bytes = b"",
+    timeout: int = 1200,
+    extra: dict[str, str] | None = None,
+) -> bytes:
+    environment = isolated_environment(extra)
     try:
         # Fixed executable/worker paths and validated local data, with no shell or campus state.
         with subprocess.Popen(  # noqa: S603
@@ -51,7 +58,7 @@ def isolated_run(
                 if child.poll() is None:
                     child.kill()
                     child.wait()
-            if child.returncode or len(output) > 8 * 1024 * 1024:
+            if child.returncode or len(output) > MAX_WORKER_OUTPUT:
                 raise CampusError(
                     Code.CAPABILITY_UNSUPPORTED,
                     "Optional lecture runtime failed; private diagnostics omitted.",

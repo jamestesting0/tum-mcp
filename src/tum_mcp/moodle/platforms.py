@@ -32,3 +32,7 @@ def data_root() -> Path:
 def runtime_python() -> Path:
     executable = "Scripts/python.exe" if system() is System.WINDOWS else "bin/python"
     return app_root() / "runtime" / executable
+
+
+def is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()

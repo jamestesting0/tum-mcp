@@ -7,13 +7,20 @@ export function mathSizeFloor(element, rem) {
   return rem;
 }
 
+const observed = new Set();
+let fontsQueued = false;
+
 function fit(elements) {
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  const rows = elements.filter(element => element.isConnected).map(element => {
+  const rows = [];
+  for (const element of elements) {
+    if (!element.isConnected) { fitter.unobserve(element); observed.delete(element); continue; }
     const expression = element.localName === 'study-inline-math' ? element.firstElementChild : element;
-    expression.style.fontSize = '';
-    return { element, expression };
-  });
+    if (!expression) continue;
+    if (expression.style.fontSize) expression.style.fontSize = '';
+    rows.push({ element, expression });
+  }
+  if (!rows.length) return;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   const sizes = rows.map(({ element, expression }) => {
     const style = getComputedStyle(element);
     const width = element.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
@@ -31,16 +38,36 @@ function fit(elements) {
     const target = Math.max(minimum, fitted);
     return target === size ? '' : `${target}px`;
   });
-  rows.forEach(({ expression }, index) => { expression.style.fontSize = sizes[index]; });
+  rows.forEach(({ expression }, index) => {
+    if (expression.style.fontSize !== sizes[index]) expression.style.fontSize = sizes[index];
+  });
+}
+
+function flushFonts() {
+  fontsQueued = false;
+  const pending = [...observed];
+  observed.clear();
+  const connected = pending.filter(element => element.isConnected);
+  if (connected.length) fit(connected);
+}
+
+export function fitMathElements(elements) {
+  fit(elements);
 }
 
 const fitter = new ResizeObserver(entries => fit(entries.map(entry => entry.target)));
 export function fitMath(element) {
   fitter.observe(element);
-  document.fonts.ready.then(() => fit([element]));
+  if (document.fonts?.status === 'loading') {
+    observed.add(element);
+    if (!fontsQueued) {
+      fontsQueued = true;
+      document.fonts.ready.then(flushFonts);
+    }
+  }
 }
 
 customElements.define('study-inline-math', class extends HTMLElement {
   connectedCallback() { fitMath(this); }
-  disconnectedCallback() { fitter.unobserve(this); }
+  disconnectedCallback() { fitter.unobserve(this); observed.delete(this); }
 });

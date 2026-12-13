@@ -45,8 +45,7 @@ class Moodle:
         )
         return term, selected, unclassified
 
-    def require_course(self, course_id: int) -> Download:
-        """Verify current Moodle access, including courses absent from enrollment discovery."""
+    def _require_course(self, course_id: int) -> tuple[Download, BeautifulSoup]:
         page = self.http.get(f"/course/view.php?id={course_id}")
         location = urlsplit(page.url)
         soup = BeautifulSoup(page.text(), "html.parser")
@@ -57,8 +56,13 @@ class Moodle:
             or soup.select_one(f"body.course-{course_id} .course-content") is None
         ):
             raise MoodleError(ErrorCode.ACCESS_DENIED, "This Moodle course is not accessible.")
+        return page, soup
+
+    def require_course(self, course_id: int) -> Download:
+        """Verify current Moodle access, including courses absent from enrollment discovery."""
+        page, _ = self._require_course(course_id)
         return page
 
     def materials(self, course_id: int) -> list[Material]:
-        page = self.require_course(course_id)
-        return materials_from_html(page.text(), course_id)
+        _, soup = self._require_course(course_id)
+        return materials_from_html(soup, course_id)

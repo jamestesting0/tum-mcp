@@ -1,6 +1,7 @@
 """Read-only inventory of published media, desired work and exact review identities."""
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -9,6 +10,7 @@ from pydantic import JsonValue
 
 from tum_mcp.course.content.exam import ExamContent
 from tum_mcp.course.content.exercise_data import read_exercises
+from tum_mcp.course.content.exercises import ExerciseContent
 from tum_mcp.course.content.study import StudyContent
 from tum_mcp.course.media.audio import (
     AudioChapters,
@@ -19,13 +21,14 @@ from tum_mcp.course.media.audio import (
     AudioValidation,
     category_hash,
 )
-from tum_mcp.course.media.sources import find, part_fingerprint, teaching_hash
+from tum_mcp.course.media.sources import Item, find, part_fingerprint, teaching_hash
 from tum_mcp.course.media.video_content import (
     ExerciseReceipt,
     Manifest,
     PatternReceipt,
     Receipt,
     VideoPlan,
+    VoiceProfile,
     canonical,
     sha256,
     source_key,
@@ -120,12 +123,17 @@ def _bound(record: AudioManifest | AudioPlan | Manifest | VideoPlan, state: Stud
         raise CampusError(Code.SCOPE_DENIED, "Media records belong to another course.")
 
 
+_UNSET = object()
+
+
 def _audio_item(
     root: Path,
     state: StudyState,
     content: StudyContent | None,
     exam: ExamContent | None,
     receipt: AudioReceipt,
+    *,
+    exercises: ExerciseContent | None | object = _UNSET,
 ) -> MediaItem:
     hashes = {
         name: file_hash(root, f"audio/{file.path}", file.sha256, file.size)
@@ -166,10 +174,15 @@ def _audio_item(
         for entry in receipt.coverage
     ):
         technical.append("coverage.chapter")
-    exercises = read_exercises(root)
+    loaded_exercises = read_exercises(root) if exercises is _UNSET else exercises
+    assert loaded_exercises is None or isinstance(loaded_exercises, ExerciseContent)  # noqa: S101
+    resolved: dict[tuple[str, str, str | None], Item | None] = {}
 
-    def source(kind: str, key: str, group: str | None = None):
-        return find(content, exercises, exam, kind, key, group)
+    def source(kind: str, key: str, group: str | None = None) -> Item | None:
+        cache_key = (kind, key, group)
+        if cache_key not in resolved:
+            resolved[cache_key] = find(content, loaded_exercises, exam, kind, key, group)
+        return resolved[cache_key]
 
     current_units = tuple(
         AudioUnit(
@@ -256,6 +269,9 @@ def _video_item(
     state: StudyState,
     receipt: Receipt | ExerciseReceipt | PatternReceipt,
     inventory: VideoSources,
+    *,
+    current_style: str | None = None,
+    voice_profiles: Mapping[str, VoiceProfile] | None = None,
 ) -> MediaItem:
     hashes = {
         name: file_hash(root, f"videos/{file.path}", file.sha256, file.size)
@@ -290,9 +306,14 @@ def _video_item(
         stale.append("teaching_changed")
     if source and receipt.source_references != source.source_references:
         stale.append("source_references_changed")
-    current_style = sha256(staged_bytes(load_style(root)))
-    current_voice = load_voice(root).profiles.get(receipt.voice_profile_key)
-    if receipt.inputs["style"] != current_style:
+    style_hash = (
+        current_style if current_style is not None else sha256(staged_bytes(load_style(root)))
+    )
+    profiles = voice_profiles if voice_profiles is not None else load_voice(root).profiles
+    current_voice = (
+        profiles.get(receipt.voice_profile_key) if receipt.voice_profile_key is not None else None
+    )
+    if receipt.inputs["style"] != style_hash:
         stale.append("style_changed")
     if receipt.voice_profile is not None:
         if current_voice != receipt.voice_profile:
@@ -335,7 +356,7 @@ def _video_item(
         "files": hashes,
         "inputs": current_inputs,
         "assets": assets,
-        "current_style": current_style,
+        "current_style": style_hash,
         "voice": receipt.voice_profile.model_dump(mode="json") if receipt.voice_profile else None,
         "current_voice": current_voice.model_dump(mode="json") if current_voice else None,
         "source_references": [
@@ -458,6 +479,8 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                         "note": str(error),
                     }
                 )
+        exercises_loaded = False
+        exercises: ExerciseContent | None = None
         match manifest:
             case AudioManifest():
                 for key, receipt in manifest.categories.items():
@@ -468,7 +491,10 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                             raise CampusError(
                                 Code.ACTION_REQUIRED, "Study audio requires prepared Study."
                             )
-                        item = _audio_item(root, state, content, exam, receipt)
+                        if not exercises_loaded:
+                            exercises = read_exercises(root)
+                            exercises_loaded = True
+                        item = _audio_item(root, state, content, exam, receipt, exercises=exercises)
                         result.items.append(item)
                         result.structure.append(item.structure)
                     except (CampusError, OSError) as error:
@@ -487,9 +513,22 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                 )
                 result.known.update(f"video/{stem}" for stem in manifest.videos)
                 if source_inventory is not None:
+                    current_style: str | None = None
+                    voice_profiles: Mapping[str, VoiceProfile] | None = None
                     for stem, receipt in manifest.videos.items():
                         try:
-                            item = _video_item(root, state, receipt, source_inventory)
+                            if current_style is None:
+                                current_style = sha256(staged_bytes(load_style(root)))
+                            if voice_profiles is None:
+                                voice_profiles = load_voice(root).profiles
+                            item = _video_item(
+                                root,
+                                state,
+                                receipt,
+                                source_inventory,
+                                current_style=current_style,
+                                voice_profiles=voice_profiles,
+                            )
                             result.items.append(item)
                             result.structure.append(item.structure)
                         except (CampusError, OSError, SyntaxError, UnicodeError) as error:
@@ -502,6 +541,7 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                                     "available": False,
                                 }
                             )
+        items_by_key = {item.item: item for item in result.items}
         match plan:
             case AudioPlan():
                 published = manifest.categories if isinstance(manifest, AudioManifest) else {}
@@ -523,12 +563,16 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                 if exam is not None:
                     known_units.update(f"exam/concepts/{c.key}" for c in exam.concepts)
                     known_units.update(f"exam/patterns/{p.key}" for p in exam.patterns)
-                if (exercises := read_exercises(root)) is not None:
+                if not exercises_loaded:
+                    exercises = read_exercises(root)
+                    exercises_loaded = True
+                if exercises is not None:
                     known_units.update(
                         f"exercises/{group.key}/{exercise.key}"
                         for group in exercises.sets
                         for exercise in group.exercises
                     )
+                order_index = {key: index for index, key in enumerate(plan.category_order)}
                 for key in (
                     *plan.category_order,
                     *(k for k in plan.categories if k not in plan.category_order),
@@ -536,7 +580,7 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                     desired = plan.categories[key]
                     result.planned_stems[f"audio/{desired.stem}"] = f"audio/{key}"
                     old = published.get(key)
-                    actual = next((i for i in result.items if i.item == f"audio/{key}"), None)
+                    actual = items_by_key.get(f"audio/{key}")
                     affected_units = {u.target for u in desired.units}
                     if old:
                         affected_units.update(u.target for u in old.units)
@@ -569,9 +613,7 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                             "item": f"audio/{key}",
                             "targets": [u.target for u in desired.units],
                             "pending": reason,
-                            "order": list(plan.category_order).index(key)
-                            if key in plan.category_order
-                            else None,
+                            "order": order_index.get(key),
                         }
                     )
             case VideoPlan():
@@ -587,7 +629,7 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                         if isinstance(manifest, Manifest)
                         else None
                     )
-                    actual = next((i for i in result.items if i.item == key), None)
+                    actual = items_by_key.get(key)
                     reason = (
                         "missing"
                         if source_inventory is None

@@ -26,13 +26,20 @@ def _page[T: Frozen](
 ) -> tuple[tuple[T, ...], str | None]:
     if not 1 <= limit <= 100:
         raise CampusError(Code.SCOPE_DENIED, "Page limit must be between 1 and 100.")
-    digest = hashlib.sha256(
-        b"\n".join(item.model_dump_json().encode() for item in items)
-    ).hexdigest()
+    digest: str | None = None
+
+    def _digest() -> str:
+        nonlocal digest
+        if digest is None:
+            digest = hashlib.sha256(
+                b"\n".join(item.model_dump_json().encode() for item in items)
+            ).hexdigest()
+        return digest
+
     offset = 0
     if cursor is not None:
         match = re.fullmatch(r"v1:([a-f0-9]{64}):(\d{1,5})", cursor)
-        if match is None or match[1] != digest:
+        if match is None or match[1] != _digest():
             raise CampusError(
                 Code.STALE_RESULT, "Directory changed or cursor is invalid; restart pagination."
             )
@@ -41,7 +48,7 @@ def _page[T: Frozen](
             raise CampusError(Code.SCOPE_DENIED, "Cursor exceeds this directory.")
     selected = tuple(items[offset : offset + limit])
     following = offset + len(selected)
-    return selected, f"v1:{digest}:{following}" if following < len(items) else None
+    return selected, f"v1:{_digest()}:{following}" if following < len(items) else None
 
 
 def _course(value: Course) -> CourseSummary:

@@ -68,9 +68,12 @@ def linkables(
     exercises: ExerciseContent | None,
     exam: ExamContent | None,
     lectures: LectureContent | None,
+    *,
+    present: dict[Target, str] | None = None,
 ) -> list[Linkable]:
     """Each (item, target workspace) pair that needs a decision, and whether it is linked."""
-    present = outlines(study, exercises, exam, lectures)
+    if present is None:
+        present = outlines(study, exercises, exam, lectures)
     listed = {
         (link.set, link.exercise)
         for concept in (exam.concepts if exam else ())
@@ -119,7 +122,7 @@ def undecided(root: Path, study, exercises, exam, lectures) -> list[Linkable]:
     }
     return [
         pair
-        for pair in linkables(study, exercises, exam, lectures)
+        for pair in linkables(study, exercises, exam, lectures, present=present)
         if not pair.linked and (pair.item, pair.target) not in current
     ]
 
@@ -140,14 +143,22 @@ def _titles(study, exercises, exam, lectures, target: Target) -> list[tuple[str,
     return []
 
 
-def hints(title: str, candidates: list[tuple[str, str]]) -> list[str]:
-    """Up to three targets sharing words with the item's title, best first."""
+def _candidate_words(candidates: list[tuple[str, str]]) -> list[tuple[str, frozenset[str]]]:
+    return [(key, frozenset(WORDS.findall(name.lower()))) for key, name in candidates]
+
+
+def _hints_from(title: str, candidates: list[tuple[str, frozenset[str]]]) -> list[str]:
     words = set(WORDS.findall(title.lower()))
     scored = sorted(
-        ((len(words & set(WORDS.findall(name.lower()))), key) for key, name in candidates),
+        ((len(words & candidate_words), key) for key, candidate_words in candidates),
         reverse=True,
     )
     return list(dict.fromkeys(key for score, key in scored if score))[:3]
+
+
+def hints(title: str, candidates: list[tuple[str, str]]) -> list[str]:
+    """Up to three targets sharing words with the item's title, best first."""
+    return _hints_from(title, _candidate_words(candidates))
 
 
 def open_needs(root: Path, study) -> list[dict[str, JsonValue]]:
@@ -156,9 +167,14 @@ def open_needs(root: Path, study) -> list[dict[str, JsonValue]]:
 
     if not study:
         return []
-    titles = _titles(study, None, None, None, "study")
+    titles = _candidate_words(_titles(study, None, None, None, "study"))
     return [
-        {"item": plan.item, "part": part.part, "need": need.idea, "hints": hints(need.idea, titles)}
+        {
+            "item": plan.item,
+            "part": part.part,
+            "need": need.idea,
+            "hints": _hints_from(need.idea, titles),
+        }
         for plan in plans(root)
         if not gated(plan.item)
         for part in plan.parts
@@ -170,13 +186,22 @@ def open_needs(root: Path, study) -> list[dict[str, JsonValue]]:
 def report(root: Path, study, exercises, exam, lectures) -> dict[str, JsonValue]:
     open_pairs = undecided(root, study, exercises, exam, lectures)
     needs = open_needs(root, study)
+    candidates_by_target: dict[Target, list[tuple[str, frozenset[str]]]] = {}
+
+    def target_candidates(target: Target) -> list[tuple[str, frozenset[str]]]:
+        if target not in candidates_by_target:
+            candidates_by_target[target] = _candidate_words(
+                _titles(study, exercises, exam, lectures, target)
+            )
+        return candidates_by_target[target]
+
     return {
         **({"needs": needs} if needs else {}),
         "undecided": [
             {
                 "item": pair.item,
                 "target": pair.target,
-                "hints": hints(pair.title, _titles(study, exercises, exam, lectures, pair.target)),
+                "hints": _hints_from(pair.title, target_candidates(pair.target)),
             }
             for pair in open_pairs
         ],
@@ -192,7 +217,10 @@ def report(root: Path, study, exercises, exam, lectures) -> dict[str, JsonValue]
 
 def record_none(root: Path, study, exercises, exam, lectures, item: str, target: str, reason: str):
     present = outlines(study, exercises, exam, lectures)
-    pairs = {(pair.item, pair.target) for pair in linkables(study, exercises, exam, lectures)}
+    pairs = {
+        (pair.item, pair.target)
+        for pair in linkables(study, exercises, exam, lectures, present=present)
+    }
     if (item, target) not in pairs:
         raise CampusError(Code.ACTION_REQUIRED, f"{item} needs no {target} link decision.")
     kept = [d for d in read_decisions(root).decisions if (d.item, d.target) != (item, target)]

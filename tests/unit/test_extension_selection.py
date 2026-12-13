@@ -97,3 +97,47 @@ def test_course_links_are_not_an_installable_workflow(config: Path) -> None:
     result = CliRunner().invoke(app, ["install", "course-memory", "--json"])
     assert result.exit_code != 0
     assert not (config / "extensions.json").exists()
+
+
+def test_batch_install_prevalidates_all_skills_and_commits_clients_once(
+    config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.clients import installs as client_installs
+
+    install_client("cursor", Path.home(), announce=False)
+    (config / "extensions.json").write_text(
+        '{"schema_version":1,"future_tool":true}', encoding="utf-8"
+    )
+    bad = config / "skills/video-notes/SKILL.md"
+    bad.parent.mkdir(parents=True)
+    bad.write_text("invalid", encoding="utf-8")
+
+    failed = CliRunner().invoke(app, ["install", "audio-notes", "video-notes"])
+    assert failed.exit_code != 0
+    assert json.loads((config / "extensions.json").read_text(encoding="utf-8")) == {
+        "schema_version": 1,
+        "future_tool": True,
+    }
+
+    bad.unlink()
+    bad.parent.rmdir()
+    commits = 0
+    original_commit = client_installs.commit_writes
+
+    def counting_commit(writes: tuple[client_installs.Write, ...]) -> None:
+        nonlocal commits
+        commits += 1
+        original_commit(writes)
+
+    monkeypatch.setattr(client_installs, "commit_writes", counting_commit)
+    result = CliRunner().invoke(app, ["install", "audio-notes", "video-notes", "--json"])
+    assert result.exit_code == 0, result.output or repr(result.exception)
+    assert commits == 1
+    payload = json.loads(result.output)
+    assert [item["extension"] for item in payload] == ["audio-notes", "video-notes"]
+    assert json.loads((config / "extensions.json").read_text(encoding="utf-8")) == {
+        "schema_version": 1,
+        "audio_notes": True,
+        "video_notes": True,
+        "future_tool": True,
+    }

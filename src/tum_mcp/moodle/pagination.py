@@ -26,14 +26,21 @@ def excerpt(
         raise MoodleError(ErrorCode.RESOURCE_UNSUPPORTED, "Use a cursor or page range, not both.")
     if start_page and end_page and start_page > end_page:
         raise MoodleError(ErrorCode.RESOURCE_UNSUPPORTED, "The page range is reversed.")
-    fingerprint = hashlib.sha256(extracted.model_dump_json().encode()).hexdigest()[:16]
+    fingerprint: str | None = None
+
+    def _fingerprint() -> str:
+        nonlocal fingerprint
+        if fingerprint is None:
+            fingerprint = hashlib.sha256(extracted.model_dump_json().encode()).hexdigest()[:16]
+        return fingerprint
+
     offset = 0
     if cursor:
         try:
             digest, low, high, position = base64.urlsafe_b64decode(cursor).decode().split(":")
             offset = int(position)
             start_page, end_page = int(low) or None, int(high) or None
-            if digest != fingerprint or offset < 0:
+            if offset < 0 or digest != _fingerprint():
                 raise ValueError
         except (ValueError, UnicodeDecodeError):
             raise MoodleError(
@@ -66,12 +73,16 @@ def excerpt(
         if remaining <= 0 or len(result) >= 50:
             break
     following = offset + max_chars - remaining
-    token = base64.urlsafe_b64encode(
-        f"{fingerprint}:{start_page or 0}:{end_page or 0}:{following}".encode()
-    ).decode()
+    token = (
+        base64.urlsafe_b64encode(
+            f"{_fingerprint()}:{start_page or 0}:{end_page or 0}:{following}".encode()
+        ).decode()
+        if following < total
+        else None
+    )
     return {
         "pages": result,
         "total_pages": len(extracted.pages),
         "warnings": list(extracted.warnings),
-        "next_cursor": token if following < total else None,
+        "next_cursor": token,
     }

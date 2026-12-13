@@ -54,9 +54,11 @@ def _study(graph: Graph) -> None:
             )
         )
         graph.passages(owner, body["blocks"])
-        for kind, items in (("question", unit.questions), ("flashcard", unit.flashcards)):
-            for item in items:
-                value = item.model_dump(mode="json")
+        for kind, items, dumped_items in (
+            ("question", unit.questions, body["questions"]),
+            ("flashcard", unit.flashcards, body["flashcards"]),
+        ):
+            for item, value in zip(items, dumped_items, strict=True):
                 prompt = value.get("prompt") or value.get("front") or item.key
                 child = graph.add(
                     Node(
@@ -72,8 +74,7 @@ def _study(graph: Graph) -> None:
                     )
                 )
                 graph.connect(Edge(owner.id, child.id, "contains"))
-        for item in unit.explore:
-            value = item.model_dump(mode="json")
+        for item, value in zip(unit.explore, body.get("explore", ()), strict=True):
             child = graph.add(
                 Node(
                     f"{owner.id}/explore/{item.key}",
@@ -122,7 +123,7 @@ def _exercises(graph: Graph) -> None:
                     "owner",
                 )
             )
-            for step in exercise.steps:
+            for step, step_value in zip(exercise.steps, value["steps"], strict=True):
                 child = graph.add(
                     Node(
                         f"{owner.id}/step/{step.key}",
@@ -131,7 +132,7 @@ def _exercises(graph: Graph) -> None:
                         step.purpose,
                         step.prompt,
                         step.prompt,
-                        step.model_dump(mode="json"),
+                        step_value,
                         cited(exercise.sources, step.sources),
                         owner.scope,
                     )
@@ -163,11 +164,12 @@ def _exam(graph: Graph) -> None:
     for sitting in exam.sittings:
         for variant in sitting.variants:
             refs = tuple(SourceVersion(key=s.key, sha256=s.sha256) for s in variant.sources)
+            variant_body = variant.model_dump(mode="json")
             scope = {
                 "role": "core",
                 "origin": "past",
                 "relevance": sitting.relevance,
-                "source_roles": [s.model_dump(mode="json") for s in variant.sources],
+                "source_roles": variant_body["sources"],
             }
             owner = graph.add(
                 Node(
@@ -177,14 +179,13 @@ def _exam(graph: Graph) -> None:
                     sitting.label + ": " + variant.label,
                     "",
                     "",
-                    variant.model_dump(mode="json"),
+                    variant_body,
                     refs,
                     scope,
                     "owner",
                 )
             )
-            for question in variant.questions:
-                value = question.model_dump(mode="json")
+            for question, value in zip(variant.questions, variant_body["questions"], strict=True):
                 child = graph.add(
                     Node(
                         f"{owner.id}/question/{question.key}",
@@ -201,6 +202,7 @@ def _exam(graph: Graph) -> None:
                 )
                 graph.connect(Edge(owner.id, child.id, "contains"))
     for mock in exam.mocks:
+        mock_body = mock.model_dump(mode="json")
         owner = graph.add(
             Node(
                 f"exam/mock/{mock.key}",
@@ -209,14 +211,13 @@ def _exam(graph: Graph) -> None:
                 mock.title,
                 "",
                 "",
-                mock.model_dump(mode="json"),
+                mock_body,
                 mock.sources,
                 {"role": "core", "origin": "synthetic"},
                 "owner",
             )
         )
-        for question in mock.questions:
-            value = question.model_dump(mode="json")
+        for question, value in zip(mock.questions, mock_body["questions"], strict=True):
             child = graph.add(
                 Node(
                     f"{owner.id}/question/{question.key}",
@@ -238,11 +239,12 @@ def _lectures(graph: Graph) -> None:
     if content is None:
         return
     for lecture in content.lectures:
+        lecture_body = lecture.model_dump(mode="json")
         scope = {
             "role": "core",
             "lecture": lecture.key,
-            "recording": lecture.recording.model_dump(mode="json"),
-            "coverage": lecture.coverage.model_dump(mode="json"),
+            "recording": lecture_body["recording"],
+            "coverage": lecture_body["coverage"],
         }
         owner = graph.add(
             Node(
@@ -252,14 +254,14 @@ def _lectures(graph: Graph) -> None:
                 lecture.title,
                 lecture.summary,
                 "",
-                lecture.model_dump(mode="json"),
+                lecture_body,
                 lecture.sources,
                 scope,
                 "owner",
             )
         )
-        for entry in lecture.entries:
-            value = entry.model_dump(mode="json")
+        dumped_entries = [*lecture_body["notes"], *lecture_body["highlights"]]
+        for entry, value in zip(lecture.entries, dumped_entries, strict=True):
             if isinstance(entry, Highlight):
                 title = entry.title
                 body = safe_text([entry.teaches, *entry.points])
@@ -287,17 +289,20 @@ def _links(graph: Graph) -> None:
         definitions: dict[str, str] = {}
         for unit in study.units:
             owner = f"study/unit/{unit.key}"
-            for block in block_records([b.model_dump(mode="json") for b in unit.blocks]):
+            unit_payload = graph.nodes[owner].payload
+            blocks = unit_payload["blocks"] if isinstance(unit_payload, dict) else []
+            for block in block_records(blocks):
                 if block.get("kind") == "definition" and isinstance(block.get("term"), str):
                     ref = f"{owner}/block/{block.get('key')}"
                     definitions[normalized(block["term"])] = ref if ref in graph.nodes else owner
             for lecture in unit.lectures:
                 graph.connect(Edge(owner, f"lectures/lecture/{lecture}", "linked_lecture"))
         for unit in study.units:
-            for term in term_markers(unit.model_dump(mode="json")):
+            owner = f"study/unit/{unit.key}"
+            for term in term_markers(graph.nodes[owner].payload):
                 if target := definitions.get(normalized(term)):
-                    if target != f"study/unit/{unit.key}":
-                        graph.connect(Edge(f"study/unit/{unit.key}", target, "mentions", "lexical"))
+                    if target != owner:
+                        graph.connect(Edge(owner, target, "mentions", "lexical"))
     exercises = {
         exercise.key: f"exercises/set/{group.key}/exercise/{exercise.key}"
         for group in (graph.inputs.exercises.sets if graph.inputs.exercises else ())

@@ -5,6 +5,7 @@ import binascii
 import hashlib
 import json
 import time
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +14,7 @@ from urllib.parse import quote
 
 from pydantic import Field, JsonValue, ValidationError
 
-from tum_mcp.course.app.build import RETIRED_TEMPLATE_FILES, TEMPLATE_FILES
+from tum_mcp.course.app.build import RETIRED_TEMPLATE_FILES, TEMPLATE_FILES, BuildRecord
 from tum_mcp.course.app.github import Commit, GitHub, GitObject, Head, Response, Tree
 from tum_mcp.course.app.publish_media import EMPTY, MEDIA, media_files
 from tum_mcp.course.app.publish_models import GitSha, Publication, course_identity
@@ -21,7 +22,7 @@ from tum_mcp.course.app.publish_projection import assets, project
 from tum_mcp.course.content.figures import FIGURE_IMAGE
 from tum_mcp.course.content.store import present
 from tum_mcp.course.lecture.assets import ASSET
-from tum_mcp.course.project.models import Digest
+from tum_mcp.course.project.models import Digest, StudyState
 from tum_mcp.course.project.paths import app_path
 from tum_mcp.course.project.store import digest, load_state
 from tum_mcp.errors import CampusError, Code
@@ -68,12 +69,13 @@ class Blob(Response):
 
 def blob_sha(content: bytes) -> str:
     """Git object identifiers are SHA-1 by protocol, not a security digest."""
-    return hashlib.sha1(
-        f"blob {len(content)}\0".encode() + content, usedforsecurity=False
-    ).hexdigest()
+    hasher = hashlib.sha1(usedforsecurity=False)
+    hasher.update(f"blob {len(content)}\0".encode())
+    hasher.update(content)
+    return hasher.hexdigest()
 
 
-def _sizes(site: dict[str, bytes], names: list[str]) -> str:
+def _sizes(site: dict[str, bytes], names: Iterable[str]) -> str:
     largest = sorted(names, key=lambda name: len(site[name]), reverse=True)[:3]
     return ", ".join(f"{name} ({len(site[name]) / MiB:.1f} MiB)" for name in largest)
 
@@ -89,7 +91,7 @@ def preflight(site: dict[str, bytes], identity: str) -> SiteMarker:
     marker = SiteMarker(
         course_identity=identity, files={name: blob_sha(value) for name, value in site.items()}
     )
-    media = [name for name in site if MEDIA.fullmatch(name)]
+    media = {name for name in site if MEDIA.fullmatch(name)}
     app = sum(len(value) for name, value in site.items() if name not in media)
     if app + len(marker.model_dump_json(indent=2).encode()) > APP_BUDGET:
         raise CampusError(
@@ -108,6 +110,34 @@ def preflight(site: dict[str, bytes], identity: str) -> SiteMarker:
     return marker
 
 
+def _export_from_payload(
+    root: Path,
+    state: StudyState,
+    payload: dict[str, JsonValue],
+    *,
+    output: dict[str, bytes] | None = None,
+    record: BuildRecord | None = None,
+    media: bool = True,
+) -> dict[str, bytes]:
+    from tum_mcp.course.app.build import installed_template_files
+
+    if output is None:
+        output = {
+            name: app_path(root, name).read_bytes()
+            for name in installed_template_files(root, record)
+        }
+    output.update(assets(root, payload))
+    output["data.mjs"] = (
+        b"const data = "
+        + json.dumps(project(payload), ensure_ascii=True, separators=(",", ":")).encode()
+        + b";\ndata.hosted = true;\nexport default data;\n"
+    )
+    output[".nojekyll"] = b""
+    output.update(media_files(root) if media else EMPTY)
+    preflight(output, course_identity(state.course))
+    return output
+
+
 def export_site(root: Path, *, media: bool = True) -> dict[str, bytes]:
     """Export every prepared workspace without originals, provenance or personal state."""
     from tum_mcp.course.app.build import installed_template_files
@@ -117,22 +147,16 @@ def export_site(root: Path, *, media: bool = True) -> dict[str, bytes]:
         for name in (*installed_template_files(root), "data.mjs")
     }
     data = output["data.mjs"]
-    payload = _checked_payload(root, data)
-    output.update(assets(root, payload))
-    output["data.mjs"] = (
-        b"const data = "
-        + json.dumps(project(payload), ensure_ascii=True, separators=(",", ":")).encode()
-        + b";\ndata.hosted = true;\nexport default data;\n"
-    )
-    output[".nojekyll"] = b""
-    output.update(media_files(root) if media else EMPTY)
-    preflight(output, course_identity(load_state(root).course))
-    return output
-
-
-def _checked_payload(root: Path, data: bytes) -> dict[str, JsonValue]:
-    """Check the complete local payload before removing any source relationships."""
     state = load_state(root)
+    payload = _checked_payload(root, data, state=state)
+    return _export_from_payload(root, state, payload, output=output, media=media)
+
+
+def _checked_payload(
+    root: Path, data: bytes, *, state: StudyState | None = None
+) -> dict[str, JsonValue]:
+    """Check the complete local payload before removing any source relationships."""
+    state = load_state(root) if state is None else state
     from tum_mcp.course.app.build import _app_data, read_content, stale_units
     from tum_mcp.course.content.exam_data import read_exam, stale_exam
     from tum_mcp.course.content.exercise_data import read_exercises, stale_exercises
@@ -148,11 +172,12 @@ def _checked_payload(root: Path, data: bytes) -> dict[str, JsonValue]:
     exercises = read_exercises(root)
     lectures = read_lectures(root)
     exam = read_exam(root)
+    digests: dict[Path, str] = {}
     if (
-        (content and stale_units(root, state, content))
-        or (exercises and stale_exercises(root, state, exercises))
+        (content and stale_units(root, state, content, digests=digests))
+        or (exercises and stale_exercises(root, state, exercises, digests=digests))
         or (lectures and stale_lectures(root, state, lectures))
-        or (exam and stale_exam(root, state, exam))
+        or (exam and stale_exam(root, state, exam, digests=digests))
     ):
         raise CampusError(Code.STALE_RESULT, "Rebuild after refreshing changed source material.")
     expected = _app_data(state, content, exercises, lectures, root, exam)
@@ -258,13 +283,13 @@ def commit_site(
     marker = preflight(site, publication.course_identity)
     head, tree = remote_tree(github, publication)
     previous = verify_marker(github, publication, tree)
-    desired = {**site, MARKER: marker.model_dump_json(indent=2).encode()}
+    marker_body = marker.model_dump_json(indent=2).encode()
+    desired = {**site, MARKER: marker_body}
+    shas = {**marker.files, MARKER: blob_sha(marker_body)}
     actual = {
         item.path: item.sha for item in tree.tree if item.type == "blob" and item.mode == "100644"
     }
-    changed = {
-        name: value for name, value in desired.items() if actual.get(name) != blob_sha(value)
-    }
+    changed = {name: value for name, value in desired.items() if actual.get(name) != shas[name]}
     if set(site).intersection(actual).difference(previous.files if previous else ()):
         raise CampusError(Code.WORKSPACE_CONFLICT, "Unmanaged remote website files need review.")
     obsolete = set(previous.files).difference(site) if previous else set()
@@ -280,7 +305,7 @@ def commit_site(
         try:
             entry["content"] = value.decode("utf-8")
         except UnicodeDecodeError:
-            entry["sha"] = blob_sha(value)
+            entry["sha"] = shas[name]
             binary[entry["sha"]] = value
         entries.append(entry)
     if progress := upload(github, base, binary):

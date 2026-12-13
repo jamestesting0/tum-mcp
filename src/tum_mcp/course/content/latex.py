@@ -93,28 +93,33 @@ def safe_mathml(value: str) -> str:
     return value
 
 
-@lru_cache(maxsize=256)
+_CONTROL = re.compile(r"[\x00-\x08\x09\x0b-\x1f]")
+_FORBIDDEN_MACRO = re.compile(
+    r"\\(?:def|gdef|edef|let|newcommand|renewcommand|input|include|href|url|html\w*|require|write|csname)\b"
+)
+_GROUP_TOKEN = re.compile(r"\\.|[{}]")
+
+
+@lru_cache(maxsize=8192)
 def compile_latex(value: str) -> str:
     if not value.strip() or len(value) > 5000:
         raise ValueError("LaTeX must contain 1–5000 characters.")
     # A single backslash in JSON turns \theta into a tab and \rangle into a carriage return.
-    if control := re.search(r"[\x00-\x08\x09\x0b-\x1f]", value):
+    if control := _CONTROL.search(value):
         raise ValueError(
             f"LaTeX holds the control character {control.group(0)!r}: write each backslash "
             "twice in JSON (\\\\theta, \\\\rangle)."
         )
-    if re.search(
-        r"\\(?:def|gdef|edef|let|newcommand|renewcommand|input|include|href|url|html\w*|require|write|csname)\b",
-        value,
-    ):
+    if _FORBIDDEN_MACRO.search(value):
         raise ValueError("Use mathematical LaTeX without macros, files or links.")
-    depth = 0
-    for group in re.findall(r"\\.|[{}]", value):
-        depth += (group == "{") - (group == "}")
-        if depth < 0 or depth > 64:
-            raise ValueError("LaTeX has unbalanced or excessive grouping.")
-    if depth:
-        raise ValueError("LaTeX has unbalanced grouping.")
+    if "{" in value or "}" in value:
+        depth = 0
+        for group in _GROUP_TOKEN.findall(value):
+            depth += (group == "{") - (group == "}")
+            if depth < 0 or depth > 64:
+                raise ValueError("LaTeX has unbalanced or excessive grouping.")
+        if depth:
+            raise ValueError("LaTeX has unbalanced grouping.")
     try:
         result = convert(value, display="block")
     except PARSE_ERRORS:
@@ -151,11 +156,15 @@ INLINE_SPANS = re.compile(r"`[^`\n]+`|\\\((.*?)\\\)", re.DOTALL)
 
 def inline_math(value: str) -> list[str]:
     """The inline LaTeX expressions of a text, outside inline code."""
+    if r"\(" not in value:
+        return []
     return [match[1] for match in INLINE_SPANS.finditer(value) if match[1] is not None]
 
 
 def validate_inline(value: str) -> str:
     """Inline delimiters are explicit, so currency and literal code stay untouched."""
+    if "\\" not in value:
+        return value
     for expression in inline_math(value):
         compile_latex(expression)
     remaining = INLINE_SPANS.sub("", value)
@@ -180,12 +189,13 @@ _TEXTUAL = {
     "end",
 }
 _DELIMITER_PREFIX = re.compile(r"\\(?:left|right|middle|[bB]igg?[lrm]?)$")
+_WRAPPED_SYMBOL = re.compile(r"\\\((.*)\\\)", re.S)
 
 
 def symbol_latex(symbol: str) -> str:
     """A variable as written in a meaning list, `\\(\\rho\\)` or `\\rho`, as plain LaTeX."""
     text = symbol.strip()
-    inner = re.fullmatch(r"\\\((.*)\\\)", text, re.S)
+    inner = _WRAPPED_SYMBOL.fullmatch(text)
     return (inner.group(1) if inner else text).strip()
 
 
@@ -194,16 +204,25 @@ def symbol_latex(symbol: str) -> str:
 _DECORATIONS = {r"\dagger", "*", r"\ast", "T", r"\top", r"\intercal", r"\prime", r"\star"}
 _ACCENTS = r"bar|hat|tilde|vec|dot|ddot|check|breve|acute|grave|mathring|overline|widehat|widetilde"
 _ACCENT = re.compile(rf"\\(?:{_ACCENTS})(?![A-Za-z])\s*")
+_ACCENT_BRACED = re.compile(rf"(\\(?:{_ACCENTS}))\s*\{{([A-Za-z0-9])\}}")
+_CMD_SPACE_LETTER = re.compile(r"(\\[A-Za-z]+)\s+(?=[A-Za-z])")
+_WHITESPACE = re.compile(r"\s+")
+_SCRIPT_BRACED = re.compile(r"([_^])\{([A-Za-z0-9]|\\[A-Za-z]+)\}")
+_ENDS_CMD = re.compile(r"\\[A-Za-z]+$")
+_COMMAND = re.compile(r"\\[A-Za-z]+|\\.")
+_TEXTUAL_CMD = re.compile(r"\\([A-Za-z]+)\s*\{")
+_SCRIPT_TAIL = re.compile(r"([_^])[^_^]*$")
 
 
+@lru_cache(maxsize=2048)
 def normalize_symbol(symbol: str) -> str:
     """A listed variable as compared: no spaces (but one ending a command before a letter),
     and a script or accent argument of one character or command without braces, so `p_{i}`
     and `p_i`, `K^{\\dagger}` and `K^\\dagger`, `\\bar{a}` and `\\bar a` are the same."""
-    text = re.sub(rf"(\\(?:{_ACCENTS}))\s*\{{([A-Za-z0-9])\}}", r"\1 \2", symbol_latex(symbol))
-    text = re.sub(r"(\\[A-Za-z]+)\s+(?=[A-Za-z])", "\\1\x00", text)
-    text = re.sub(r"\s+", "", text).replace("\x00", " ")
-    return re.sub(r"([_^])\{([A-Za-z0-9]|\\[A-Za-z]+)\}", r"\1\2", text)
+    text = _ACCENT_BRACED.sub(r"\1 \2", symbol_latex(symbol))
+    text = _CMD_SPACE_LETTER.sub("\\1\x00", text)
+    text = _WHITESPACE.sub("", text).replace("\x00", " ")
+    return _SCRIPT_BRACED.sub(r"\1\2", text)
 
 
 def _group_end(latex: str, opening: int) -> int:
@@ -255,7 +274,7 @@ def _match_at(latex: str, start: int, symbol: str) -> int:
         if latex[position : position + 1] != want:
             return -1
         position, k = position + 1, k + 1
-    if re.search(r"\\[A-Za-z]+$", symbol) and latex[position : position + 1].isalpha():
+    if _ENDS_CMD.search(symbol) and latex[position : position + 1].isalpha():
         return -1
     return position
 
@@ -264,15 +283,21 @@ def _script_end(latex: str, at: int) -> int:
     position = _skip_space(latex, at + 1)
     if latex[position : position + 1] == "{":
         return _group_end(latex, position)
-    command = re.match(r"\\[A-Za-z]+|\\.", latex[position:])
-    return position + (len(command.group(0)) if command else 1)
+    command = _COMMAND.match(latex, position)
+    return command.end() if command else position + 1
 
 
 def _decoration_end(latex: str, at: int) -> int:
     """The end of a dagger, star, transpose or prime decorating the variable before `at`."""
-    if latex[at : at + 1] == "'":
-        return len(latex) - len(latex[at:].lstrip("'"))
-    if latex[at : at + 1] != "^":
+    if at >= len(latex):
+        return -1
+    char = latex[at]
+    if char == "'":
+        end = at + 1
+        while end < len(latex) and latex[end] == "'":
+            end += 1
+        return end
+    if char != "^":
         return -1
     end = _script_end(latex, at)
     script = latex[at + 1 : end].strip()
@@ -286,26 +311,36 @@ def _scan(latex: str, symbols: list[str]) -> tuple[list[tuple[int, int, int]], l
         ((index, normalize_symbol(text)) for index, text in enumerate(symbols)),
         key=lambda item: -len(item[1]),
     )
+    by_first: dict[str, list[tuple[int, str]]] = {}
+    for index, symbol in order:
+        if symbol:
+            by_first.setdefault(symbol[0], []).append((index, symbol))
+    if not by_first:
+        return [], []
     marks: list[tuple[int, int, int]] = []
     variants: list[str] = []
     position, previous = 0, ""
-    while position < len(latex):
-        textual = re.match(r"\\([A-Za-z]+)\s*\{", latex[position:])
-        if textual and textual.group(1) in _TEXTUAL:
-            end = _group_end(latex, position + textual.end() - 1)
-            previous, position = latex[position:end], end
-            continue
+    length = len(latex)
+    while position < length:
+        char = latex[position]
+        if char == "\\":
+            textual = _TEXTUAL_CMD.match(latex, position)
+            if textual and textual.group(1) in _TEXTUAL:
+                end = _group_end(latex, textual.end() - 1)
+                previous, position = latex[position:end], end
+                continue
         hit = None
-        if not latex[position].isspace() and not _DELIMITER_PREFIX.search(previous):
-            hit = next(
-                (
-                    (index, symbol, end)
-                    for index, symbol in order
-                    if symbol and (end := _match_at(latex, position, symbol)) >= 0
-                ),
-                None,
-            )
-        accent = None if hit else _ACCENT.match(latex, position)
+        if not char.isspace() and not _DELIMITER_PREFIX.search(previous):
+            if candidates := by_first.get(char):
+                hit = next(
+                    (
+                        (index, symbol, end)
+                        for index, symbol in candidates
+                        if (end := _match_at(latex, position, symbol)) >= 0
+                    ),
+                    None,
+                )
+        accent = _ACCENT.match(latex, position) if not hit and char == "\\" else None
         if hit:
             index, symbol, end = hit
             after = _skip_space(latex, end)
@@ -313,7 +348,7 @@ def _scan(latex: str, symbols: list[str]) -> tuple[list[tuple[int, int, int]], l
                 variants.append(latex[position:decorated])
                 previous, position = latex[position:decorated], decorated
                 continue
-            tail = re.search(r"([_^])[^_^]*$", symbol)
+            tail = _SCRIPT_TAIL.search(symbol)
             if tail and latex[after : after + 1] in ("_", "^") and latex[after] != tail.group(1):
                 end = _script_end(latex, after)
             marks.append((position, end, index))
@@ -323,17 +358,17 @@ def _scan(latex: str, symbols: list[str]) -> tuple[list[tuple[int, int, int]], l
             start = accent.end()
             end = _group_end(latex, start) if latex[start : start + 1] == "{" else start
             if end == start:
-                token = re.match(r"\\[A-Za-z]+|\\.|.", latex[start:], re.S)
-                end = start + (len(token.group(0)) if token else 0)
+                token = _TOKEN.match(latex, start)
+                end = token.end() if token else start
             if _scan(latex[start:end], symbols)[0]:
                 variants.append(latex[position:end])
             previous, position = latex[position:end], end
             continue
-        token = re.match(r"\\[A-Za-z]+|\\.|.", latex[position:], re.S)
-        step = token.group(0) if token else latex[position]
+        token = _TOKEN.match(latex, position)
+        step = token.group(0) if token else char
         if not step.isspace():
             previous = step
-        position += len(step)
+        position = token.end() if token else position + 1
     return marks, variants
 
 
@@ -385,9 +420,11 @@ def top_tokens(latex: str) -> list[tuple[int, str, int]]:
     previous = ""
 
     def ket(index: int) -> bool:
-        rest = latex[index + 1 :]
-        close, bar = rest.find(r"\rangle"), _BAR.search(rest)
-        return close >= 0 and (bar is None or close < bar.start())
+        close = latex.find(r"\rangle", index + 1)
+        if close < 0:
+            return False
+        bar = _BAR.search(latex, index + 1, close)
+        return bar is None
 
     for match in _TOKEN.finditer(latex):
         index, piece = match.start(), match.group()
@@ -427,7 +464,7 @@ def formula_parts(latex: str) -> list[str]:
             continue
         end = (
             index
-            if re.fullmatch(r"\\q?quad", piece) or (index > start and piece in _CONNECTIVES)
+            if piece in (r"\quad", r"\qquad") or (index > start and piece in _CONNECTIVES)
             else index + 1
             if piece == ","
             else None

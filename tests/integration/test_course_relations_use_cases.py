@@ -1,6 +1,7 @@
 """Evidence/side-effect checks support, but cannot grade, proposed tutoring decisions."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -17,9 +18,30 @@ CASES = json.loads(
 pytestmark = pytest.mark.usefixtures("lecture_extension")
 
 
+@pytest.fixture(scope="module")
+def linked_projects(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[frozenset[str]], Path]:
+    cache: dict[frozenset[str], Path] = {}
+
+    def get(workspaces: frozenset[str]) -> Path:
+        root = cache.get(workspaces)
+        if root is None:
+            label = "-".join(sorted(workspaces)) or "empty"
+            root = linked_project(
+                tmp_path_factory.mktemp(f"relations-{label}"), workspaces=workspaces
+            )
+            cache[workspaces] = root
+        return root
+
+    return get
+
+
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["id"])
-def test_tutoring_use_case_evidence_and_read_only_scope(tmp_path: Path, case):
-    root = linked_project(tmp_path, workspaces=frozenset(case["available_workspaces"]))
+def test_tutoring_use_case_evidence_and_read_only_scope(
+    linked_projects: Callable[[frozenset[str]], Path], case
+):
+    root = linked_projects(frozenset(case["available_workspaces"]))
     before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     selector = case["selector"]
     packet = impact(root, selector["source"]) if "source" in selector else context(root, **selector)

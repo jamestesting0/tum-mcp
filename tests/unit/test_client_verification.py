@@ -373,3 +373,136 @@ def test_app_check_runs_beside_the_transport_check_and_never_outlives_it(
         listener.close()
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
+
+
+def test_cursor_native_check_uses_memory_credential_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    captured_env: dict[str, str] = {}
+
+    def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        env = kwargs["env"]
+        assert isinstance(env, dict)
+        captured_env.update(env)
+        return subprocess.CompletedProcess(command, 0, stdout="moodle_list_courses\n", stderr="")
+
+    monkeypatch.setattr(verification.shutil, "which", lambda name: "/synthetic/cursor-agent")
+    monkeypatch.setattr(verification.subprocess, "run", fake_run)
+    state, _ = verification._native_check("cursor", tmp_path, ClientHost.LOCAL, None)  # noqa: SLF001
+    assert state == State.READY
+    assert captured_env["AGENT_CLI_CREDENTIAL_STORE"] == "memory"
+    assert captured_env["HOME"] == str(tmp_path)
+
+
+def test_claude_cache_ignores_session_telemetry_but_tracks_mcp_and_project_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.clients.installs import load_receipt
+
+    home = tmp_path / "claude-profile"
+    install_client("claude", home, announce=False)
+    receipt = load_receipt("claude", ClientHost.LOCAL, home)
+    assert receipt is not None
+    config = home / ".claude.json"
+    baseline = verification_cache.fingerprint(receipt)
+
+    data = json.loads(config.read_bytes())
+    data["numStartups"] = 999
+    data["tipsHistory"] = {"tip": 42}
+    data["projects"] = {str(tmp_path / "other"): {"mcpServers": {"x": {"command": "y"}}}}
+    config.write_text(json.dumps(data), encoding="utf-8")
+    assert verification_cache.fingerprint(receipt) == baseline
+
+    data["projects"][str(home.resolve())] = {"disabledMcpjsonServers": ["tum"]}
+    config.write_text(json.dumps(data), encoding="utf-8")
+    assert verification_cache.fingerprint(receipt) != baseline
+
+    config.write_text("{corrupt", encoding="utf-8")
+    corrupt_fp = verification_cache.fingerprint(receipt)
+    assert corrupt_fp != baseline
+    config.write_text("{corrupt-2", encoding="utf-8")
+    assert verification_cache.fingerprint(receipt) != corrupt_fp
+
+
+def test_codex_setup_skips_batch_write_when_hooks_are_already_trusted(
+    profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definitions = json.loads((profile / ".codex/hooks.json").read_bytes())["hooks"]
+    commands = [entries[0]["hooks"][0]["command"] for entries in definitions.values()]
+    hooks = [
+        {
+            "key": f"native-key-{n}",
+            "source": "user",
+            "sourcePath": str(profile / ".codex/hooks.json"),
+            "command": command,
+            "enabled": True,
+            "currentHash": "sha256:" + str(n) * 64,
+            "trustStatus": "trusted",
+        }
+        for n, command in enumerate(commands)
+    ]
+    methods: list[str] = []
+
+    class Native:
+        def __init__(self, home: Path) -> None:
+            assert home == profile
+
+        def call(self, method: str, params: dict) -> dict:
+            methods.append(method)
+            if method == "hooks/list":
+                return {"data": [{"hooks": hooks}]}
+            return {"plugin": {"summary": {"enabled": True}}}
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(codex_runtime, "Runtime", Native)
+    assert "trusted" in codex_runtime.verify(profile, ClientHost.LOCAL, install=True)
+    assert "config/batchWrite" not in methods
+    assert methods.count("hooks/list") == 1
+
+
+def test_transport_batch_deduplicates_identical_probes_and_propagates_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.clients import install_clients
+
+    home = tmp_path / "multi-profile"
+    calls: list[str] = []
+
+    async def probe(server: dict, root: Path, errors: object) -> None:
+        calls.append(server["command"])
+
+    monkeypatch.setattr(verification, "transport", probe)
+    monkeypatch.setattr(verification.shutil, "which", lambda _: None)
+    monkeypatch.setattr(codex_runtime, "verify", lambda *args, **kwargs: "Codex verified.")
+
+    results = install_clients(
+        [
+            ("claude", home, ClientHost.LOCAL),
+            ("cursor", home, ClientHost.LOCAL),
+            ("antigravity", home, ClientHost.LOCAL),
+            ("codex", home, ClientHost.LOCAL),
+        ],
+        keep_going=False,
+    )
+    assert len(results) == 4
+    # claude/cursor/antigravity share one Python serve probe; codex uses its own node wrapper.
+    assert calls.count(sys.executable) == 1
+    assert calls.count("node") == 1
+
+    calls.clear()
+
+    async def failing_probe(server: dict, root: Path, errors: object) -> None:
+        calls.append(server["command"])
+        raise OSError("synthetic transport failure")
+
+    monkeypatch.setattr(verification, "transport", failing_probe)
+    failed = install_clients(
+        [("claude", home, ClientHost.LOCAL), ("cursor", home, ClientHost.LOCAL)],
+        keep_going=False,
+    )
+    assert all(isinstance(item, tuple) and item[0] == State.ACTION for item in failed)
+    assert calls.count(sys.executable) == 1

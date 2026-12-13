@@ -547,3 +547,125 @@ def test_a_rebuild_keeps_passing_checks_of_unchanged_items_only(project: Path) -
         key: entry.captures
         for key, entry in reusable(project, after, {keys["a"]: "a1", keys["b"]: "b1"}).items()
     } == {keys["a"]: (sheets["a"],)}
+
+
+def test_save_receipt_returns_exact_app_revision_and_rejects_corrupt_pngs(project: Path) -> None:
+    import io
+
+    from tum_mcp.course.app.browser_evidence import BrowserBuild, build_files, save_receipt
+
+    build(project, publish=False)
+    digest, managed = build_files(project)
+    identity = BrowserBuild(
+        build=digest, shell="3" * 64, managed=managed, browser="1" * 64, checks="2" * 64
+    )
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), "white").save(buf, format="PNG")
+    valid_png = buf.getvalue()
+    idat = valid_png.index(b"IDAT")
+    # Flip a byte inside the IDAT CRC (4 bytes right after the chunk payload).
+    idat_len = int.from_bytes(valid_png[idat - 4 : idat], "big")
+    crc_pos = idat + 4 + idat_len
+    bad_crc = bytearray(valid_png)
+    bad_crc[crc_pos] ^= 0xFF
+    # Truncate right before IEND so image.load() alone would miss the missing trailer.
+    truncated_iend = valid_png[: valid_png.index(b"IEND") - 4]
+
+    state = "visual/desktop/study/graphs"
+    relative = ".tum-mcp/visuals/graphs-desktop.png"
+    target = project / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    for corrupt in (bytes(bad_crc), truncated_iend):
+        target.write_bytes(corrupt)
+        with pytest.raises(CampusError, match="missing or invalid contact sheets"):
+            save_receipt(project, identity, {state: True}, captures={state: (relative,)})
+
+    target.write_bytes(valid_png)
+    returned_app = save_receipt(project, identity, {state: True}, captures={state: (relative,)})
+    assert returned_app == visuals.app_revision(project / "app")
+
+
+def test_check_visuals_batches_divergent_width_plans_into_one_measure_call(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.app.browser_evidence import BrowserChoice, browser_identity, save_receipt
+    from tum_mcp.course.app.build import read_content
+    from tum_mcp.course.review.models import revision
+
+    build(project, publish=False)
+    fake_chrome = tmp_path / "chrome"
+    fake_chrome.write_bytes(b"synthetic browser")
+    choice = BrowserChoice("Chrome", str(fake_chrome))
+    monkeypatch.setattr(visuals, "browser_choice", lambda: choice)
+    identity = browser_identity(project, choice)
+
+    # Pre-certify study/graphs at desktop only so phone/narrow need {graphs, dfs}
+    # while desktop needs only {dfs}.
+    content = read_content(project)
+    graphs_unit = next(unit for unit in content.units if unit.key == "graphs")
+    graphs_rev = revision(graphs_unit)
+    desktop_sheet = ".tum-mcp/visuals/graphs-desktop-1.png"
+    (project / desktop_sheet).parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (2, 2), "white").save(project / desktop_sheet)
+    save_receipt(
+        project,
+        identity,
+        {"visual/desktop/study/graphs": True},
+        captures={"visual/desktop/study/graphs": (desktop_sheet,)},
+        revisions={"visual/desktop/study/graphs": graphs_rev},
+    )
+    visuals.report_path(project).write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "app": visuals.app_revision(project / "app"),
+                "items": {
+                    "study/graphs": {
+                        "revision": graphs_rev,
+                        "checked_at": "2026-10-30",
+                        "sheets": [desktop_sheet],
+                        "visuals": [
+                            {
+                                "id": "block:0",
+                                "kind": "diagram",
+                                "title": "Graph",
+                                "widths": {"desktop": {"findings": [], "facts": {}}},
+                            }
+                        ],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    plans: list[dict[str, set[str]]] = []
+
+    def fake_measure(root, site, visits, *args, **kwargs):
+        assert isinstance(visits, dict)
+        plans.append({width: {visit.item for visit in items} for width, items in visits.items()})
+        measured: dict[str, dict[str, visuals.Visual]] = {}
+        sheets: dict[tuple[str, str], tuple[str, ...]] = {}
+        for width, width_visits in visits.items():
+            for visit in width_visits:
+                item_visuals = measured.setdefault(visit.item, {})
+                vis = item_visuals.setdefault(
+                    "block:0", visuals.Visual("block:0", "diagram", "Graph")
+                )
+                vis.widths[width] = {"findings": [], "facts": {}}
+                if width in visuals.SHEET_WIDTHS:
+                    rel = f".tum-mcp/visuals/{visit.item.replace('/', '_')}-{width}-1.png"
+                    Image.new("RGB", (2, 2), "white").save(root / rel)
+                    sheets[visit.item, width] = (rel,)
+        return measured, sheets
+
+    monkeypatch.setattr(visuals, "_measure", fake_measure)
+    result = visuals.check_visuals(project, ("graphs", "dfs"), phone=True)
+    assert result["passed"] is True
+    assert plans == [
+        {
+            "phone": {"study/graphs", "study/dfs"},
+            "narrow": {"study/graphs", "study/dfs"},
+            "desktop": {"study/dfs"},
+        }
+    ]

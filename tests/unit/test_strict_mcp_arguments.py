@@ -74,3 +74,27 @@ def test_listed_output_schemas_drop_generated_titles_but_keep_fields_named_title
     assert tool.input_schema["properties"]["title"]["title"] == "Title"
     assert tool.output_schema is not None and "title" in tool.output_schema["properties"]
     assert "title" not in tool.output_schema["properties"]["title"]
+
+
+def test_tool_list_and_validator_cache_invalidates_on_add_and_remove() -> None:
+    server = StrictMCPServer("Synthetic")
+
+    @server.tool()
+    def alpha(x: int) -> int:
+        return x
+
+    async def exercise() -> None:
+        assert [tool.name for tool in await server.list_tools()] == ["alpha"]
+        assert (await server.call_tool("alpha", {"x": 2})).structured_content == {"result": 2}
+
+        @server.tool()
+        def beta(y: str) -> str:
+            return y
+
+        assert {tool.name for tool in await server.list_tools()} == {"alpha", "beta"}
+        with pytest.raises(ToolError, match="unexpected extra"):
+            await server.call_tool("beta", {"y": "ok", "extra": 1})
+        server.remove_tool("beta")
+        assert [tool.name for tool in await server.list_tools()] == ["alpha"]
+
+    anyio.run(exercise)

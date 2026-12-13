@@ -6,8 +6,9 @@ from typing import Annotated, Literal, get_args
 import yaml
 from pydantic import Field, ValidationError
 
+from tum_mcp.course.content.store import file_digest
 from tum_mcp.course.project.models import Course, Digest, Key, StudyState
-from tum_mcp.course.project.store import confined, digest, private_path
+from tum_mcp.course.project.store import confined, private_path
 from tum_mcp.settings import Frozen
 
 Language = Annotated[str, Field(pattern=r"^[a-z]{2}$")]
@@ -108,44 +109,49 @@ def _header(root: Path) -> ContextHeader | None:
     return ContextHeader.model_validate(yaml.safe_load(text[4:].split("\n---\n", 1)[0]))
 
 
-def workspace_languages(root: Path) -> dict[Workspace, str | None]:
-    """Each workspace's language: its recorded choice, else the course's language."""
+def handbook_context(
+    root: Path,
+) -> tuple[dict[Workspace, str | None], tuple[str | None, str | None], str | None]:
+    """Parse course.md frontmatter once into workspace languages, student/course languages,
+    and any validation problem."""
+    header: ContextHeader | None = None
+    problem: str | None = None
     try:
         header = _header(root)
-    except (UnicodeError, yaml.YAMLError, ValidationError):
-        header = None
-    if header is None:
-        return dict.fromkeys(get_args(Workspace))
-    return {
-        workspace: header.languages.get(workspace, header.content_language)
-        for workspace in get_args(Workspace)
-    }
-
-
-def student_and_course_language(root: Path) -> tuple[str | None, str | None]:
-    """The language the student writes in and the one the course is taught in, when recorded."""
-    try:
-        header = _header(root)
-    except (UnicodeError, yaml.YAMLError, ValidationError):
-        header = None
-    return (header.student_language, header.content_language) if header else (None, None)
-
-
-def handbook_problem(root: Path) -> str | None:
-    """Why course.md's frontmatter is invalid, or None when it is valid or absent."""
-    try:
-        _ = _header(root)
     except ValidationError as error:
-        return "; ".join(
+        problem = "; ".join(
             f"{'.'.join(map(str, item['loc']))}: {item['msg']}"
             for item in error.errors(include_input=False)
         )[:400]
     except (UnicodeError, yaml.YAMLError) as error:
-        return str(error)[:400]
-    return None
+        problem = str(error)[:400]
+    if header is None:
+        return dict.fromkeys(get_args(Workspace)), (None, None), problem
+    languages = {
+        workspace: header.languages.get(workspace, header.content_language)
+        for workspace in get_args(Workspace)
+    }
+    return languages, (header.student_language, header.content_language), None
 
 
-def context_review(root: Path, state: StudyState) -> CourseReview:
+def workspace_languages(root: Path) -> dict[Workspace, str | None]:
+    """Each workspace's language: its recorded choice, else the course's language."""
+    return handbook_context(root)[0]
+
+
+def student_and_course_language(root: Path) -> tuple[str | None, str | None]:
+    """The language the student writes in and the one the course is taught in, when recorded."""
+    return handbook_context(root)[1]
+
+
+def handbook_problem(root: Path) -> str | None:
+    """Why course.md's frontmatter is invalid, or None when it is valid or absent."""
+    return handbook_context(root)[2]
+
+
+def context_review(
+    root: Path, state: StudyState, *, digests: dict[Path, str] | None = None
+) -> CourseReview:
     """A review receipt is local evidence, never a claim of live course completeness."""
     gaps = tuple(item.binding for item in state.coverage if item.status != "complete")
 
@@ -175,12 +181,12 @@ def context_review(root: Path, state: StudyState) -> CourseReview:
         relative = item.path
         if relative is None:
             return True
-        path = confined(root, relative)
+        source_path = confined(root, relative)
         try:
             return (
-                not path.is_file()
-                or path.stat().st_size > 50 * 1024 * 1024
-                or digest(path.read_bytes()) != version
+                not source_path.is_file()
+                or source_path.stat().st_size > 50 * 1024 * 1024
+                or file_digest(source_path, digests) != version
             )
         except OSError:
             return True

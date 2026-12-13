@@ -23,10 +23,8 @@ def invoke(*args: str) -> dict:
 
 
 @pytest.fixture
-def demo(tmp_path: Path) -> Path:
-    project = tmp_path / "demo"
-    assert CliRunner().invoke(app, ["study", "demo", str(project)]).exit_code == 0
-    return project
+def demo(demo_project: Path) -> Path:
+    return demo_project
 
 
 def write_key(project: Path, item: str, output: dict) -> None:

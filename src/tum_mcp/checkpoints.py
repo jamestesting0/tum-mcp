@@ -1,15 +1,17 @@
 """Minimal catch-up checkpoints; no conversation text is persisted."""
 
-import time
+from __future__ import annotations
 
-from filelock import FileLock
+import time
+from typing import TYPE_CHECKING
 
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
 from tum_mcp.parsing import decode
 from tum_mcp.settings import Frozen, data_dir
-from tum_mcp.zulip import Zulip
-from tum_mcp.zulip.models import Query
+
+if TYPE_CHECKING:
+    from tum_mcp.zulip import Zulip
 
 
 class Checkpoint(Frozen):
@@ -32,6 +34,10 @@ def get_checkpoint(provider: Zulip, channel_id: int) -> Checkpoint | None:
 
 
 def save_checkpoint(provider: Zulip, channel_id: int, message_id: int) -> Checkpoint:
+    from filelock import FileLock
+
+    from tum_mcp.zulip.models import Query
+
     page = provider.messages(Query(channel_id=channel_id), message_id=message_id)
     if not page.messages:
         raise CampusError(

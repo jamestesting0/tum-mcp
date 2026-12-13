@@ -34,22 +34,28 @@ function answerControls(check, identity, answer, expected = true, shown = [], hi
   const hints = node('div', 'exercise-hints stack'), actions = node('div', 'cluster exercise-actions');
   // The hint's place joins the step only when it is asked for.
   const hint = hintText && button('Hint', () => { hints.replaceChildren(studyText('p', '', hintText)); actions.before(hints); hint.hidden = true; }, 'secondary');
+  const buildAnswer = () => (typeof answer === 'function' ? answer() : answer);
   if (check?.kind === 'choice') {
+    let builtAnswer = null;
     actions.append(button('Check', () => {
       const result = response.validate();
       if (!result.valid) { feedback.replaceChildren(node('p', 'small', 'Choose an answer first.')); return; }
       response.showResult(true);
+      builtAnswer ||= buildAnswer();
       // The same verdict as Practice and a Guide: the chosen option's feedback, the answer, then Explain.
       feedback.replaceChildren(append(node('section', `feedback${result.correct ? '' : ' incorrect'}`), node('h3', '', result.correct ? 'Correct' : 'Not quite'),
-        ...result.repairs.map(text => studyText('p', '', text)), answer, optionExplanations(shuffled(check.options, identity), check.correct, result.chosen)));
+        ...result.repairs.map(text => studyText('p', '', text)), builtAnswer, optionExplanations(shuffled(check.options, identity), check.correct, result.chosen)));
     }, 'primary'));
   } else {
     // Compare reveals the same Answer box as an Exercises step.
-    const revealed = append(node('section', 'feedback compare'), node('h3', '', 'Answer'));
-    if (check && expected) revealed.append(expectedAnswer(check));
-    revealed.append(answer);
+    let revealed = null;
     const compare = button('Compare', () => {
-      const open = feedback.firstChild !== revealed;
+      const open = !revealed || feedback.firstChild !== revealed;
+      if (open && !revealed) {
+        revealed = append(node('section', 'feedback compare'), node('h3', '', 'Answer'));
+        if (check && expected) revealed.append(expectedAnswer(check));
+        revealed.append(buildAnswer());
+      }
       feedback.replaceChildren(...(open ? [revealed] : []));
       compare.setAttribute('aria-expanded', String(open));
     }, 'primary');
@@ -61,7 +67,8 @@ function answerControls(check, identity, answer, expected = true, shown = [], hi
 }
 
 function solutionPanel(...content) {
-  return pillPanel('Solution', [{ value: 'solution', label: 'Solution', content: append(node('div'), ...content) }]).element;
+  const body = content.length === 1 && typeof content[0] === 'function' ? content[0] : append(node('div'), ...content);
+  return pillPanel('Solution', [{ value: 'solution', label: 'Solution', content: body }]).element;
 }
 
 function drillGuide(item, pattern) {
@@ -88,25 +95,25 @@ function drillItem(item, pattern) {
   const root = node('div', 'exam-drill-item'), identity = `drill-${pattern.key}-${item.key}`;
   root.append(annotateExam(studyText('p', 'exam-drill-prompt', item.prompt), `pattern:${pattern.key}`, pattern.revision, `drill:${item.key}`));
   if (item.blocks?.length) root.append(blocksWithoutTitles(item.blocks));
-  const explanation = studyText('p', '', item.explanation), worked = item.solution?.length ? [blocksWithoutTitles(item.solution)] : [];
+  const buildWorked = () => (item.solution?.length ? [blocksWithoutTitles(item.solution)] : []);
+  const buildFullSolution = () => append(node('div'), ...(item.check ? [expectedAnswer(item.check)] : []), studyText('p', '', item.explanation), ...buildWorked());
   if (item.guide?.length) {
-    if (item.check?.kind === 'choice') root.append(...answerControls(item.check, identity, studyText('p', '', item.explanation)));
+    if (item.check?.kind === 'choice') root.append(...answerControls(item.check, identity, () => studyText('p', '', item.explanation)));
     else root.append(renderResponse(item.check, '', () => {}, identity).root);
-    const solution = append(node('div'), ...(item.check ? [expectedAnswer(item.check)] : []), explanation, ...worked);
     root.append(pillPanel('Help', [
-      { value: 'guide', label: 'Guide', content: drillGuide(item, pattern) },
-      { value: 'solution', label: 'Solution', content: solution },
+      { value: 'guide', label: 'Guide', content: () => drillGuide(item, pattern) },
+      { value: 'solution', label: 'Solution', content: buildFullSolution },
     ]).element);
     return root;
   }
   if (item.check?.kind === 'choice') {
-    root.append(...answerControls(item.check, identity, explanation));
-    if (worked.length) root.append(solutionPanel(...worked));
+    root.append(...answerControls(item.check, identity, () => studyText('p', '', item.explanation)));
+    if (item.solution?.length) root.append(solutionPanel(() => append(node('div'), ...buildWorked())));
     return root;
   }
   // A code, table, graph or plot answer keeps its own input above the Solution.
   const response = renderResponse(item.check, '', () => {}, identity);
-  root.append(response.root, solutionPanel(...(item.check ? [expectedAnswer(item.check)] : []), explanation, ...worked));
+  root.append(response.root, solutionPanel(buildFullSolution));
   return root;
 }
 
@@ -201,7 +208,7 @@ function guidedCard(pattern, step, field, position, total, shownFiles) {
     kind: 'choice', correct: `case-${step.case}`,
     options: pattern.workflow[step.step - 1].cases.map((item, index) => ({ key: `case-${index + 1}`, text: item.when, feedback: step.case_feedback[index] })),
   } : step.check;
-  card.append(...answerControls(check, `practice-${pattern.key}-${field}`, blocksWithoutTitles(step.answer), check?.kind !== 'self_check', (step.code || []).map(ref => ref.path), step.hint || ''));
+  card.append(...answerControls(check, `practice-${pattern.key}-${field}`, () => blocksWithoutTitles(step.answer), check?.kind !== 'self_check', (step.code || []).map(ref => ref.path), step.hint || ''));
   return card;
 }
 
@@ -222,28 +229,41 @@ function exampleView(pattern, example, number) {
     view.append(append(node('ol', 'exam-guided'), ...group.steps.map(({ step, index }, position) =>
       guidedCard(pattern, step, `${number}:${index}`, position, group.steps.length, shownFiles))));
   }
-  view.append(solutionPanel(renderAnswers(solution)));
+  view.append(solutionPanel(() => append(node('div'), renderAnswers(solution))));
   return view;
 }
 
 // Several examples sit behind neutral labels, one at a time, so a label never names the case.
 function workedPractice(pattern) {
-  const views = pattern.examples.map((example, number) => exampleView(pattern, example, number));
+  const views = pattern.examples.map(() => null);
   const root = section('Worked practice');
   root.dataset.patternTarget = 'worked';
-  if (views.length > 1) {
+  const ensure = index => {
+    if (!views[index]) {
+      views[index] = exampleView(pattern, pattern.examples[index], index);
+      root.append(views[index]);
+    }
+    return views[index];
+  };
+  if (pattern.examples.length > 1) {
     const switcher = node('div', 'example-switch'); switcher.setAttribute('role', 'group'); switcher.setAttribute('aria-label', 'Examples');
-    const buttons = views.map((_, index) => button(`Example ${index + 1}`, () => show(index)));
-    const show = shown => views.forEach((view, index) => { view.hidden = index !== shown; buttons[index].setAttribute('aria-pressed', String(index === shown)); });
+    const buttons = pattern.examples.map((_, index) => button(`Example ${index + 1}`, () => show(index)));
+    const show = shown => {
+      ensure(shown);
+      views.forEach((view, index) => { if (view) view.hidden = index !== shown; });
+      buttons.forEach((control, index) => control.setAttribute('aria-pressed', String(index === shown)));
+    };
     switcher.append(...buttons); root.append(switcher); show(0);
+  } else if (pattern.examples.length === 1) {
+    ensure(0);
   }
-  root.append(...views);
   return root;
 }
 
 export function renderPattern(key) {
   const pattern = patterns.get(key);
   if (!pattern) return null;
+  const videoController = new AbortController();
   const item = `pattern:${pattern.key}`, mark = (element, field) => annotateExam(element, item, pattern.revision, field);
   const stats = exam.statistics.patterns[pattern.key];
   const root = node('div', 'exam-pattern');
@@ -256,7 +276,7 @@ export function renderPattern(key) {
   // The pattern is named already, so its concepts can be recalled before the student starts.
   const recall = examRecall(pattern.concepts);
   if (recall) header.append(recall);
-  root.append(header, patternVideo(pattern));
+  root.append(header, patternVideo(pattern, videoController.signal));
   const cited = sourcesNote(pattern.sources.map(source => source.key), data.sources, data.course.synthetic, pattern.title);
   pageCitation(cited, eyebrow); root.dataset.citations = cited.dataset.sources;
   root.append(section('Recognise it', mark(list('exam-cues', pattern.cues), 'cues')));
@@ -289,5 +309,5 @@ export function renderPattern(key) {
     root.append(section('In past exams', region));
   }
   shareCitations(root, eyebrow);
-  return { root, heading, title: plain(pattern.title), items: [item] };
+  return { root, heading, title: plain(pattern.title), items: [item], dispose: () => videoController.abort() };
 }

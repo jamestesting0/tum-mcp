@@ -200,3 +200,38 @@ def test_public_statement_read_does_not_include_own_submission_history(monkeypat
     result = server.artemis_get_exercise(account.id, 9, 4)
     assert result.exercise.student_participations is None
     assert result.exercise.problem_statement == "Read this concept."
+
+
+def test_attachment_passes_page_range_and_caches_extracted_slice_in_memory(
+    lecture_api, tmp_path, monkeypatch
+):
+    from tum_mcp.moodle.extraction import ExtractedPages
+
+    provider, _, calls = lecture_api
+    extractions: list[tuple[int | None, int | None]] = []
+
+    def fake_extract(
+        body: bytes,
+        mime: str,
+        *,
+        page_start: int | None = None,
+        page_end: int | None = None,
+    ) -> ExtractedPages:
+        extractions.append((page_start, page_end))
+        start = page_start or 1
+        end = page_end or 20
+        return ExtractedPages(
+            pages=[TextPage(number=i, text=f"Slice {i}") for i in range(start, end + 1)],
+            total_pages=20,
+        )
+
+    monkeypatch.setattr("tum_mcp.artemis.lectures.run_extraction", fake_extract)
+    first = provider.attachment(9, 11, 14, page_start=5, page_limit=3)
+    second = provider.attachment(9, 11, 14, page_start=5, page_limit=3)
+    assert [p.number for p in first.pages] == [5, 6, 7]
+    assert first.total_pages == 20 and first.truncated
+    assert second.pages == first.pages
+    assert extractions == [(5, 7)]
+    assert not (tmp_path / "downloads").exists()
+    # Both calls still live-checked the lecture and downloaded the PDF.
+    assert sum(1 for _, path in calls if "/student/" in path) == 2

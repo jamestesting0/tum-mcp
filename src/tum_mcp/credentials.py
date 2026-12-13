@@ -7,7 +7,6 @@ from uuid import uuid4
 
 from cryptography.fernet import Fernet, InvalidToken
 from filelock import FileLock
-from keyring.errors import KeyringError
 from pydantic import Field, SecretStr, ValidationError
 
 from tum_mcp.errors import CampusError, Code
@@ -100,6 +99,8 @@ class Vault:
                 return local_cipher(self.root / "local", create=create)
             except MoodleError as error:
                 raise CampusError(Code.AUTH_REQUIRED, error.message) from None
+        from keyring.errors import KeyringError
+
         try:
             backend = auth.system_keyring()
             identity = str(self.root.resolve())

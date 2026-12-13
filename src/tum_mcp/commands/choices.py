@@ -1,9 +1,5 @@
 import os
 
-import questionary
-from prompt_toolkit.output import ColorDepth
-from rich.text import Text
-
 from tum_mcp.commands.terminal_input import numbered_input, with_escape
 from tum_mcp.commands.ui import SINGLE_HINT, hint, selector_style, terminal_console
 
@@ -11,6 +7,8 @@ from tum_mcp.commands.ui import SINGLE_HINT, hint, selector_style, terminal_cons
 def choose[T](title: str, choices: tuple[tuple[T, str], ...]) -> T:
     if not choices:
         raise KeyboardInterrupt
+    from rich.text import Text
+
     console = terminal_console()
     if os.environ.get("TERM") == "dumb":
         console.print(Text(title))
@@ -22,6 +20,9 @@ def choose[T](title: str, choices: tuple[tuple[T, str], ...]) -> T:
             if answer.isdecimal() and 1 <= int(answer) <= len(choices):
                 return choices[int(answer) - 1][0]
             console.print("Choose one of the listed numbers.")
+    import questionary
+    from prompt_toolkit.output import ColorDepth
+
     hint(console, SINGLE_HINT)
     result = with_escape(
         questionary.select(

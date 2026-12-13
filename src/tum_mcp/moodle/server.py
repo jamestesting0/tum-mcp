@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 import anyio
 import anyio.to_thread
 from mcp.types import ToolAnnotations
-from pydantic import Field, JsonValue, TypeAdapter
+from pydantic import Field, JsonValue
 
 from tum_mcp.moodle.auth import SessionStore
 from tum_mcp.moodle.config import Paths
@@ -17,7 +17,6 @@ from tum_mcp.moodle.downloads import list_downloads
 from tum_mcp.moodle.errors import ErrorCode, MoodleError
 from tum_mcp.moodle.http_client import MoodleHTTP
 from tum_mcp.moodle.material_search import moodle_search_materials
-from tum_mcp.moodle.models import Post, TextPage
 from tum_mcp.moodle.pagination import excerpt, offset_of
 from tum_mcp.moodle.personal_records import PersonalRecords
 from tum_mcp.moodle.protocol import StrictMCPServer
@@ -160,9 +159,8 @@ def moodle_read_material(
         "freshness": "Use moodle_refresh for an explicit re-download.",
         "related_materials": [
             item.model_dump(mode="json")
-            for item in service.library.materials(material.course_id)
-            if item.parent_id == material.id
-        ][:50],
+            for item in service.library.children(material.course_id, material.id, limit=50)
+        ],
         **excerpt(content, cursor, max_chars, start_page, end_page),
     }
 
@@ -244,17 +242,24 @@ def moodle_read_discussion(
     discussion_id: str, cursor: str | None = None, max_chars: MaxChars = 12000
 ) -> dict[str, JsonValue]:
     service = Service()
-    result = service.discussion(discussion_id)
-    cached = service.library.content(discussion_id)
-    if cached is None:
-        return result
-    selected = excerpt(cached[0], cursor, max_chars, None, None)
-    original = TypeAdapter(list[Post]).validate_python(result.pop("posts"))
-    pieces = TypeAdapter(list[TextPage]).validate_python(selected.pop("pages"))
-    result["posts"] = [
-        original[piece.number - 1].model_copy(update={"text": piece.text}).model_dump(mode="json")
-        for piece in pieces
-    ]
+    material, posts, extracted, fetched_at = service._discussion(discussion_id)
+    selected = excerpt(extracted, cursor, max_chars, None, None)
+    pieces = selected.pop("pages")
+    formatted_posts: list[JsonValue] = []
+    if isinstance(pieces, list):
+        for piece in pieces:
+            if isinstance(piece, dict):
+                number = piece["number"]
+                text = piece["text"]
+                if isinstance(number, int) and isinstance(text, str):
+                    formatted_posts.append(
+                        posts[number - 1].model_copy(update={"text": text}).model_dump(mode="json")
+                    )
+    result: dict[str, JsonValue] = {
+        "discussion": material.model_dump(mode="json"),
+        "posts": formatted_posts,
+        "fetched_at": fetched_at,
+    }
     result.update(selected)
     return result
 

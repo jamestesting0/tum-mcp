@@ -13,6 +13,7 @@ from tum_mcp.course.app import ask_edits, ask_runtime
 from tum_mcp.course.project.store import Write, apply, confined
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
+from tum_mcp.services import close_process
 
 INSTALL = "Install or update the Antigravity CLI and check that agy acp --help works."
 type Changes = dict[str, tuple[bytes | None, bytes | None]]
@@ -70,9 +71,11 @@ class Client:
         self.process.stdin.flush()
 
     def stop(self) -> None:
-        self.process.kill()
-        with suppress(BrokenPipeError):
-            self.process.stdin.close()
+        with suppress(OSError, ValueError, RuntimeError):
+            self.process.kill()
+        if self.process.stdin is not None:
+            with suppress(OSError, ValueError, RuntimeError):
+                self.process.stdin.close()
 
     def exchange(self, method: str, params: dict, timeout: int) -> Iterator[dict]:
         self.sequence += 1
@@ -141,7 +144,7 @@ def _client(workspace: Path) -> Iterator[Client]:
         "--disable-telemetry",
     ]
     try:
-        with subprocess.Popen(  # noqa: S603
+        process = subprocess.Popen(  # noqa: S603
             command,
             env=_environment(home),
             cwd=workspace,
@@ -150,27 +153,26 @@ def _client(workspace: Path) -> Iterator[Client]:
             stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
-        ) as process:
-            client = Client(process)
-            try:
-                client.call(
-                    "initialize",
-                    {
-                        "protocolVersion": 1,
-                        "clientCapabilities": {},
-                        "clientInfo": {"name": "tum-mcp", "version": __version__},
-                    },
-                    timeout=8,
-                )
-                yield client
-            finally:
-                process.stdin.close()
-                try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        )
+    except OSError as error:
         raise CampusError(Code.ACTION_REQUIRED, INSTALL) from error
+    client = Client(process)
+    try:
+        try:
+            client.call(
+                "initialize",
+                {
+                    "protocolVersion": 1,
+                    "clientCapabilities": {},
+                    "clientInfo": {"name": "tum-mcp", "version": __version__},
+                },
+                timeout=8,
+            )
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise CampusError(Code.ACTION_REQUIRED, INSTALL) from error
+        yield client
+    finally:
+        close_process(process)
 
 
 def _choices(option: dict) -> list[dict]:

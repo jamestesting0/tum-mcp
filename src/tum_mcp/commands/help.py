@@ -5,12 +5,10 @@ from importlib import import_module
 
 import click
 import typer
-from rich.text import Text
 from typer.core import TyperArgument, TyperCommand, TyperGroup, TyperOption
 from typer.models import TyperInfo
 
 from tum_mcp import __version__
-from tum_mcp.commands.ui import detail_rows, section, terminal_console
 
 ROOT_DESCRIPTION = "Campus tools and local study workflows."
 ROOT_GROUPS = (
@@ -103,6 +101,10 @@ def command_groups(
 
 
 def command_help(command: TyperCommand | TyperGroup, context: click.Context) -> None:
+    from rich.text import Text
+
+    from tum_mcp.commands.ui import detail_rows, section, terminal_console
+
     console = terminal_console()
     root = context.parent is None
     console.print(

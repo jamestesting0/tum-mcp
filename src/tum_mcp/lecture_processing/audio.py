@@ -4,6 +4,7 @@ import math
 import shutil
 import tempfile
 import wave
+from contextlib import ExitStack
 from pathlib import Path
 
 from tum_mcp.course.project.store import confined
@@ -31,9 +32,8 @@ def render_audio(segments: tuple[AcquiredSegment, ...], span: Interval, director
     cursor = span.start_s
     with tempfile.TemporaryDirectory(prefix="pcm-", dir=directory) as folder:
         candidate = Path(folder) / "audio.wav"
-        with wave.open(str(candidate), "wb") as destination:
-            destination.setsampwidth(2)
-            destination.setframerate(16000)
+        destination: wave.Wave_write | None = None
+        with ExitStack() as stack:
             for group in periods(segments):
                 first, last = group[0], group[-1]
                 start, end = (
@@ -78,7 +78,10 @@ def render_audio(segments: tuple[AcquiredSegment, ...], span: Interval, director
                         )
                     if channels is None:
                         channels = audio.channels
+                        destination = stack.enter_context(wave.open(str(candidate), "wb"))
                         destination.setnchannels(channels)
+                        destination.setsampwidth(2)
+                        destination.setframerate(16000)
                     if channels != audio.channels:
                         raise CampusError(
                             Code.CAPABILITY_UNSUPPORTED,
@@ -122,6 +125,7 @@ def render_audio(segments: tuple[AcquiredSegment, ...], span: Interval, director
                             "Decoded audio does not cover its declared original-time interval.",
                         )
                     payload = decoded.readframes(min(count, expected))
+                    assert destination is not None  # noqa: S101
                     destination.writeframesraw(
                         payload + b"\0" * (max(0, expected - count) * channels * 2)
                     )
