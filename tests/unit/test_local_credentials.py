@@ -88,6 +88,7 @@ def test_local_key_symlink_is_rejected_without_reading_target(tmp_path: Path) ->
     assert target.read_bytes() == b"do-not-read"
 
 
+@pytest.mark.native_acl
 def test_windows_acl_cache_reapplies_after_file_recreation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -113,10 +114,9 @@ def test_windows_acl_cache_reapplies_after_file_recreation(
     secret_files._secure_windows_path(key)
     assert len(calls) == 1
 
-    # Hold another file at a different inode before recreating so inode/ctime changes reliably.
-    key.unlink()
-    spacer = tmp_path / "spacer"
-    spacer.write_bytes(b"occupy-inode")
-    key.write_bytes(b"second")
+    # Replace via a new file created while the original exists so st_ino changes on every OS/FS.
+    replacement = tmp_path / "session.key.new"
+    replacement.write_bytes(b"second")
+    replacement.replace(key)
     secret_files._secure_windows_path(key)
     assert len(calls) == 2

@@ -94,7 +94,7 @@ def test_preview_server_caches_gzipped_assets_by_stat_and_streams_materials(
     site = project / "app"
     css_file = site / "styles.css"
     first_css = "body { color: navy; }\n" * 200
-    css_file.write_text(first_css, encoding="utf-8")
+    css_file.write_bytes(first_css.encode("utf-8"))
 
     state = load_state(project)
     existing = next(item for item in state.resources if item.status == "current" and item.path)
@@ -148,7 +148,7 @@ def test_preview_server_caches_gzipped_assets_by_stat_and_streams_materials(
                 assert calls == 1
 
                 second_css = "body { color: teal; font-size: 16px; }\n" * 210
-                css_file.write_text(second_css, encoding="utf-8")
+                css_file.write_bytes(second_css.encode("utf-8"))
                 r3 = client.get(base + "/styles.css", headers={"Accept-Encoding": "gzip"})
                 assert r3.text == second_css
                 assert calls == 2
