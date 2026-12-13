@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.33.0 — 2026-12-13
+
+- Much faster CLI startup and diagnostics (`tum-mcp version` and `tum-mcp doctor`),
+  with parallel client and runtime checks and lazy command loading.
+- Faster course authoring, checks, review loops, Course Memory queries, and Study
+  site builds, avoiding redundant manifest, schema, and source scans while keeping
+  generated site output identical.
+- Smoother Study app rendering and navigation: coalesced outline updates, faster
+  LaTeX/diagram/search/revision paths, gzip-cached local preview assets, and a
+  cleaner Exercise view with the separate solution notes panel removed.
+- Faster Video Notes rendering (stream-copy chapter assembly with fallback,
+  batched frame extraction, vectorized audio loudness/peak mastering), faster
+  Audio Notes mastering, and persistent Lecture ASR worker reuse.
+- Shared HTTP/2 connection pooling, conditional caching (`ETag`/`304`), and
+  bounded PDF page-range extraction across Moodle, Artemis, TUMonline, TUM-Live,
+  and Zulip.
+- Cross-platform reliability fixes: centralized Windows NTFS junction checks,
+  clean subprocess shutdown for Preview, Ask, and media workers, macOS Cursor
+  verification without Keychain prompts, CRLF-safe repository snapshot digests,
+  hardened Windows file permission and retry handling, and cleaner Ask, Audio,
+  and Video UI lifecycle teardown.
+
+For existing courses, update TUM MCP, run `tum-mcp study refresh` in the course
+folder and reload the preview. Use the usual publish flow to update a hosted course.
+
 ## 0.32.0 — 2026-12-12
 
 - Ask agent now supports Antigravity through the official CLI. Connect your
