@@ -24,6 +24,7 @@ from typing import Literal
 from uuid import uuid4
 
 from tum_mcp import __version__
+from tum_mcp.clients.discovery import cli_executable
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
 from tum_mcp.services import close_process
@@ -833,7 +834,7 @@ _cursor_models_locks = {False: threading.Lock(), True: threading.Lock()}
 
 
 def _cursor() -> str:
-    return shutil.which("cursor-agent") or "cursor-agent"
+    return cli_executable("cursor") or "cursor-agent"
 
 
 def _cursor_key_path() -> Path:
@@ -914,7 +915,7 @@ def _cursor_rules() -> None:
 
 def cursor_status() -> dict:
     """The Cursor sign-in; a saved API key is a separate profile."""
-    if shutil.which("cursor-agent") is None:
+    if cli_executable("cursor") is None:
         return {"installed": False, "connected": False}
     try:
         result = subprocess.run(  # noqa: S603

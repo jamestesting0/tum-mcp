@@ -11,12 +11,14 @@ import subprocess
 import threading
 from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TextIO
 
 from tum_mcp.clients import hook_config
 from tum_mcp.clients.config import client_config_path, read_client_config
+from tum_mcp.clients.discovery import cli_executable
 from tum_mcp.clients.hosts import ClientHost
 from tum_mcp.clients.installs import Installation, load_receipt, read_owned_file
 from tum_mcp.commands.ui import State
@@ -196,31 +198,40 @@ def _native_check(
         executable = shutil.which("claude")
         command = [executable, "mcp", "get", "tum"] if executable else None
     elif name == "cursor":
-        executable = shutil.which("cursor-agent")
+        executable = cli_executable("cursor")
         command = [executable, "mcp", "list-tools", "tum"] if executable else None
+    elif name == "antigravity" and cli_executable(name):
+        return (
+            State.CONFIGURED,
+            "TUM tools found. Loading inside Antigravity was not checked. "
+            "Open /mcp in Antigravity to check the tum server.",
+        )
     else:
         command = None
     if command is None:
         return (
             State.CONFIGURED,
-            "TUM tools found; loading inside the app was not checked because its CLI is missing.",
+            "TUM tools found; loading inside the app was not checked because its CLI "
+            "was not found on PATH.",
         )
     env = {**os.environ, "HOME": str(home)}
     if name == "cursor":
         # Read-only MCP tool inspection needs no sign-in; keeping credentials off the OS
         # keychain avoids macOS "Keychain Not Found" dialogs for isolated/non-default homes.
         env["AGENT_CLI_CREDENTIAL_STORE"] = "memory"
-    result = subprocess.run(  # noqa: S603
-        command,
-        cwd=home,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=20,
-        check=False,
-    )
+    workspace = TemporaryDirectory() if name == "cursor" else nullcontext(home)
+    with workspace as cwd:
+        result = subprocess.run(  # noqa: S603
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=20,
+            check=False,
+        )
     connected = (
         re.search(r"\bconnected\b", result.stdout, re.IGNORECASE) is not None
         and re.search(r"\bnot\s+connected\b", result.stdout, re.IGNORECASE) is None

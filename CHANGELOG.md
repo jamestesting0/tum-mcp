@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Setup and doctor detect standalone Antigravity and Cursor CLIs. Cursor's
+  global check no longer treats the home folder as a project, and doctor
+  reports Antigravity's verification limits when `agy` is installed.
+
 ## 0.33.0 — 2026-12-13
 
 - Much faster CLI startup and diagnostics (`tum-mcp version` and `tum-mcp doctor`),

@@ -21,6 +21,10 @@ tum-mcp --help
 
 Run `tum-mcp setup` to choose clients interactively, or pass `--client claude`,
 `cursor`, `antigravity`, or `generic` directly. Existing registrations have status dots.
+The standalone CLIs work without desktop apps. Setup and doctor recognize
+`codex`, `claude`, `cursor-agent` (including Cursor's `agent` symlink) and `agy`.
+Each app and its CLI share one setup choice. Restart your terminal after installing
+a CLI so live checks can find it on `PATH`.
 Codex needs the plugin enabled and a restart when prompted. Cursor and
 Antigravity setup installs all five base skills and MCP configuration; restart each
 client afterward. Existing MCP-only setups gain the skills through `tum-mcp update`
@@ -335,13 +339,15 @@ When a fresh check is needed, `doctor` initializes the owned MCP registration an
 request or campus tool call. It checks installed-file ownership before executing
 the launcher. Codex additionally reports native plugin loading and hook trust;
 Claude Code health-checks its TUM registration through `claude mcp get tum`, and
-Cursor uses `cursor-agent mcp list-tools tum` when that CLI is already installed.
+Cursor uses `cursor-agent mcp list-tools tum` in an empty directory so the home
+folder's global configuration isn't also treated as a project configuration.
 Doctor never installs a client CLI, signs in, enables a disabled hook, or writes
 trust entries. Native CLIs may maintain their own normal metadata and cache logs
 while performing these health checks. `--static` launches none of these checks.
 
 A working transport alone is reported as **Not checked** when native host loading
-cannot be checked, including an unavailable Antigravity CLI. WSL can inspect Windows
+cannot be checked. Antigravity's `agy mcp list` shows whether `tum` is enabled.
+Open `/mcp` in Antigravity to check the connection. WSL can inspect Windows
 registration files; run doctor on the Windows host for its native live result.
 These global registration checks do not prove workspace-specific permissions or
 that a model will select the right skill.

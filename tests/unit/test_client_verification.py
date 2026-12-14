@@ -97,6 +97,7 @@ def test_live_transport_cannot_be_reported_as_native_host_activation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "antigravity-profile"
+    monkeypatch.setattr(verification.shutil, "which", lambda _: None)
     install_client("antigravity", home, announce=False)
     called = []
 
@@ -115,6 +116,12 @@ def test_live_transport_cannot_be_reported_as_native_host_activation(
     assert called == [True]
     assert cached_state == State.CONFIGURED and "not checked" in cached_detail
     assert "Cached client check" in cached_detail
+    monkeypatch.setattr(
+        verification.shutil, "which", {"agy": "/synthetic/agy", "agy.exe": "C:/agy.exe"}.get
+    )
+    state, detail = verification.inspect("antigravity", home, ClientHost.LOCAL, live=True)
+    assert called == [True, True]
+    assert state == State.CONFIGURED and "not checked" in detail and "/mcp" in detail
     from tum_mcp.updates import installation_targets
 
     assert installation_targets()[1] == []
@@ -375,7 +382,7 @@ def test_app_check_runs_beside_the_transport_check_and_never_outlives_it(
         os.kill(int(pid_file.read_text()), 0)
 
 
-def test_cursor_native_check_uses_memory_credential_store(
+def test_cursor_native_check_isolates_credentials_and_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import subprocess
@@ -386,6 +393,8 @@ def test_cursor_native_check_uses_memory_credential_store(
         env = kwargs["env"]
         assert isinstance(env, dict)
         captured_env.update(env)
+        workspace = Path(str(kwargs["cwd"]))
+        assert workspace != tmp_path and not any(workspace.iterdir())
         return subprocess.CompletedProcess(command, 0, stdout="moodle_list_courses\n", stderr="")
 
     monkeypatch.setattr(verification.shutil, "which", lambda name: "/synthetic/cursor-agent")

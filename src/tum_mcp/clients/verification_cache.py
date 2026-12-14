@@ -14,6 +14,7 @@ from pydantic import Field, ValidationError
 from tum_mcp import __version__
 from tum_mcp.clients import hook_config
 from tum_mcp.clients.config import client_config_path
+from tum_mcp.clients.discovery import cli_executable
 from tum_mcp.clients.installs import Installation, receipt_path
 from tum_mcp.commands.ui import State
 from tum_mcp.moodle.config import private_write
@@ -107,8 +108,7 @@ def fingerprint(receipt: Installation) -> str:
             raw = path.read_bytes()
             digest.update(_claude_config_fingerprint(raw, home) if path == claude_config else raw)
     executables = {sys.executable, str(receipt.server["command"])}
-    native = {"codex": "codex", "claude": "claude", "cursor": "cursor-agent"}.get(name)
-    if native:
+    if native := cli_executable(name):
         executables.add(native)
     for command in sorted(executables):
         resolved = shutil.which(command)

@@ -59,10 +59,13 @@ try {
   assert.ok(diagnostics.services.every(service => service.state !== 'Ready'));
   const storage = `import os
 from pathlib import Path
+from unittest.mock import patch
 from tum_mcp.moodle import auth
 from tum_mcp.moodle.auth import Cookie,Session,SessionStore
 from tum_mcp.moodle.config import Paths
 from tum_mcp.clients import install_client,client_config_path,read_client_config
+from tum_mcp.clients.discovery import client_installed
+from tum_mcp.clients.hosts import ClientHost
 from tum_mcp.credentials import Credential,Vault
 from tum_mcp.settings import Account,Provider
 from tum_mcp.skills.catalog import CURRENT_SKILLS
@@ -89,6 +92,17 @@ vault.save(account,Credential(account_id=account.id))
 assert vault.load(account).account_id==account.id
 vault.logout(account)
 home=root/'disposable-client-profile'
+commands=root/'cli-only'
+commands.mkdir()
+with patch.dict(os.environ,PATH=str(commands)):
+    for name,command in [('cursor','cursor-agent'),('antigravity','agy')]:
+        binary=commands/(command+'.exe' if os.name=='nt' else command)
+        binary.touch(mode=0o700)
+        assert client_installed(name,home,ClientHost.LOCAL),name
+        if os.name!='nt':
+            assert not client_installed(name,home,ClientHost.WINDOWS),name
+            binary.rename(binary.with_suffix('.exe'))
+            assert client_installed(name,home,ClientHost.WINDOWS),name
 for name in ('cursor','antigravity'):
     install_client(name,home)
     install_client(name,home)

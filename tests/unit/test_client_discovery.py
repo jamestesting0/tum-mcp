@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from pathlib import Path
 from shutil import which
 
@@ -119,17 +120,92 @@ def test_windows_host_does_not_use_a_linux_cli_as_installation_evidence(
     assert not client_discovery.client_installed("codex", profile, ClientHost.WINDOWS)
 
 
+@pytest.mark.parametrize(
+    ("name", "command"),
+    [("claude", "claude"), ("codex", "codex"), ("antigravity", "agy"), ("cursor", "cursor-agent")],
+)
 def test_cli_installations_on_path_are_detected(
-    profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: ClientName, command: str
 ) -> None:
-    binary = tmp_path / "bin" / ("claude.exe" if os.name == "nt" else "claude")
+    from types import SimpleNamespace
+
+    from tum_mcp.commands import lifecycle, ui
+
+    binary = tmp_path / "bin" / (f"{command}.exe" if os.name == "nt" else command)
     binary.parent.mkdir()
     binary.write_bytes(b"synthetic installation marker")
     binary.chmod(0o700)
     monkeypatch.setattr(client_discovery.shutil, "which", which)
     monkeypatch.setenv("PATH", str(binary.parent))
-    assert which("claude") is not None
-    assert client_discovery.client_installed("claude", profile, ClientHost.LOCAL)
+    monkeypatch.setattr(client_discovery, "system", lambda: System(sys.platform))
+    monkeypatch.delenv("PROGRAMFILES", raising=False)
+    monkeypatch.delenv("PROGRAMFILES(X86)", raising=False)
+    assert which(command) is not None
+    assert client_discovery.client_installed(name, profile, ClientHost.LOCAL)
+    assert [key for key, _ in diagnostics.available_client_checks(home=profile)] == [name]
+    monkeypatch.setattr(
+        lifecycle, "sys", SimpleNamespace(stdin=SimpleNamespace(isatty=lambda: True))
+    )
+    menus = []
+    monkeypatch.setattr(
+        ui, "select_many", lambda _, rows, **kw: menus.append([row[0] for row in rows]) or ()
+    )
+    result = CliRunner().invoke(app, ["setup"])
+    assert result.exit_code == 0, result.output
+    assert menus[0] == [name, "generic"]
+
+
+@pytest.mark.parametrize("host", [ClientHost.LOCAL, ClientHost.WINDOWS])
+def test_windows_cli_installations_without_desktop_apps(
+    profile: Path, monkeypatch: pytest.MonkeyPatch, host: ClientHost
+) -> None:
+    platform = System.WINDOWS if host == ClientHost.LOCAL else System.LINUX
+    monkeypatch.setattr(client_discovery, "system", lambda: platform)
+    cli = profile / "AppData/Local/agy/bin/agy.exe"
+    cli.parent.mkdir(parents=True)
+    cli.touch()
+    monkeypatch.setattr(
+        client_discovery.shutil, "which", {"cursor-agent.cmd": "cursor-agent.cmd"}.get
+    )
+    assert client_discovery.client_installed("antigravity", profile, host)
+    assert client_discovery.client_installed("cursor", profile, host)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix installer location and executable bits")
+@pytest.mark.parametrize(("name", "command"), [("antigravity", "agy"), ("cursor", "cursor-agent")])
+def test_fresh_cli_install_before_restarting_shell(
+    profile: Path, monkeypatch: pytest.MonkeyPatch, name: ClientName, command: str
+) -> None:
+    binary = profile / ".local/bin" / command
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    monkeypatch.setattr(client_discovery.shutil, "which", which)
+    monkeypatch.setenv("PATH", str(profile / "empty"))
+    assert not client_discovery.client_installed(name, profile, ClientHost.LOCAL)
+    binary.chmod(0o700)
+    assert client_discovery.client_installed(name, profile, ClientHost.LOCAL)
+    assert not client_discovery.client_installed(name, profile, ClientHost.WINDOWS)
+
+
+def test_only_cursor_owned_agent_alias_counts_as_cursor(
+    profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = profile / "bin/agent"
+    agent.parent.mkdir(parents=True)
+    agent.touch()
+    monkeypatch.setattr(
+        client_discovery.shutil, "which", lambda cmd: str(agent) if cmd == "agent" else None
+    )
+    assert not client_discovery.client_installed("cursor", profile, ClientHost.LOCAL)
+    assert not client_discovery.client_installed("cursor", profile, ClientHost.WINDOWS)
+    if os.name != "nt":
+        agent.unlink()
+        target = profile / "versions/current/cursor-agent"
+        target.parent.mkdir(parents=True)
+        target.touch()
+        agent.symlink_to(target)
+        assert client_discovery.client_installed("cursor", profile, ClientHost.LOCAL)
+        assert not client_discovery.client_installed("cursor", profile, ClientHost.WINDOWS)
 
 
 def test_doctor_contains_extensions_without_duplicating_runtime_entries(

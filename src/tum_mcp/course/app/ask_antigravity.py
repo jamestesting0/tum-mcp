@@ -1,6 +1,5 @@
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -9,6 +8,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from tum_mcp import __version__
+from tum_mcp.clients.discovery import cli_executable
 from tum_mcp.course.app import ask_edits, ask_runtime
 from tum_mcp.course.project.store import Write, apply, confined
 from tum_mcp.errors import CampusError, Code
@@ -118,7 +118,7 @@ class Client:
 
 @contextmanager
 def _client(workspace: Path) -> Iterator[Client]:
-    executable = shutil.which("agy")
+    executable = cli_executable("antigravity")
     if not executable:
         raise CampusError(Code.ACTION_REQUIRED, INSTALL)
     home = ask_runtime.home("antigravity")
@@ -215,7 +215,7 @@ class Account:
                 self.models = _models(result.get("configOptions", []))
 
     def status(self) -> dict:
-        installed = bool(shutil.which("agy"))
+        installed = bool(cli_executable("antigravity"))
         if installed and _connected().exists():
             try:
                 self._check(login=False)
