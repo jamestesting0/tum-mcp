@@ -18,6 +18,9 @@ tum-mcp login     # Sign in with your TUM account
 tum-mcp doctor    # Check that everything works
 ```
 
+Setup also works with standalone CLIs. Choose Antigravity for `agy` or Cursor
+for `cursor-agent` or its `agent` symlink. Each client needs setup only once.
+
 Then create a folder for one course, open an agent chat in it and run `$sync-course`
 (Codex, Antigravity, Cursor) or `/sync-course` (Claude Code). You are all set: the
 agent collects the course's materials and you get your own learning harness for that
