@@ -118,8 +118,10 @@ const SHIM = `(() => {
       const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
       return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
     };
-    try { globalThis.crypto.randomUUID = fallbackUUID; }
-    catch { try { Object.defineProperty(globalThis.crypto, 'randomUUID', { value: fallbackUUID, configurable: true }); } catch {} }
+    try { Object.defineProperty(globalThis.crypto, 'randomUUID', { value: fallbackUUID, configurable: true, writable: true }); }
+    catch {
+      try { Object.defineProperty(Object.getPrototypeOf(globalThis.crypto), 'randomUUID', { value: fallbackUUID, configurable: true, writable: true }); } catch {}
+    }
   }
   // Keep scrollIntoView inside this iframe so the study app never scrolls the outer tour page.
   Element.prototype.scrollIntoView = function scrollIntoView(arg) {

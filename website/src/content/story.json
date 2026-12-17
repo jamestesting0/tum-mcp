@@ -783,17 +783,19 @@
       "appStart": "#dijkstra/content"
     },
     {
-      "key": "ext-lecture",
+      "key": "ext-prepare",
       "chapter": "extensions",
-      "weight": 1.28,
+      "weight": 0.62,
       "caption": {
-        "title": "Lecture",
-        "line": "Notes and highlights with time ranges, from the recording."
+        "title": "Add extensions",
+        "line": "Lecture notes, Audio Notes and Video Notes, in one request."
       },
       "focus": "chat",
       "folder": true,
+      "app": null,
+      "editor": "app/lectures/lectures/dijkstra-lecture.json",
       "chat": {
-        "send": "Prepare notes for the Dijkstra recording.",
+        "send": "Prepare lecture notes for Dijkstra, audio notes for Lecture 1, and a video explainer for Dijkstra.",
         "messages": [
           {
             "role": "tool",
@@ -803,8 +805,15 @@
           },
           {
             "role": "tool",
-            "kind": "edit",
-            "name": "app/lectures/lectures/dijkstra-lecture.json"
+            "kind": "skill",
+            "name": "audio-notes",
+            "result": "5 chapters, 1:58"
+          },
+          {
+            "role": "tool",
+            "kind": "skill",
+            "name": "video-notes",
+            "result": "4 chapters, 1:09"
           },
           {
             "role": "tool",
@@ -814,19 +823,33 @@
           },
           {
             "role": "agent",
-            "text": "Lecture 2 now has 2 notes and 3 highlights, each with its time range and a board frame."
+            "text": "Ready: Lecture 2 notes with time ranges, a 2-minute Audio Notes track for Lecture 1, and a 69-second Video Notes explainer in the Dijkstra lesson."
           }
         ],
         "files": [
           "app/lectures/lectures.json",
-          "app/lectures/lectures/dijkstra-lecture.json"
+          "app/lectures/lectures/dijkstra-lecture.json",
+          "audio/categories/01_breadth-first-search.json",
+          "audio/tracks/01_breadth-first-search.m4a",
+          "videos/storyboards/01_dijkstra-s-algorithm.json",
+          "videos/tracks/01_dijkstra-s-algorithm.mp4"
         ]
+      }
+    },
+    {
+      "key": "ext-lecture",
+      "chapter": "extensions",
+      "weight": 0.85,
+      "caption": {
+        "title": "Lecture",
+        "line": "Notes and highlights with time ranges, from the recording."
       },
+      "focus": "app",
+      "folder": true,
       "app": "#lectures/dijkstra-lecture",
-      "editor": "app/lectures/lectures/dijkstra-lecture.json",
       "guide": [
         {
-          "at": 0.45,
+          "at": 0.14,
           "target": {
             "css": "main a.lecture-time",
             "text": "^1:10$"
@@ -835,7 +858,7 @@
           "line": "Open the recording at that moment."
         },
         {
-          "at": 0.73,
+          "at": 0.56,
           "target": {
             "css": "main button.lecture-recall"
           },
@@ -853,49 +876,17 @@
     {
       "key": "ext-audio",
       "chapter": "extensions",
-      "weight": 1.18,
+      "weight": 0.82,
       "caption": {
         "title": "Audio Notes",
         "line": "Spoken lessons with chapters, for revising on the go."
       },
-      "focus": "chat",
+      "focus": "app",
       "folder": true,
-      "chat": {
-        "send": "Make audio notes for Lecture 1.",
-        "messages": [
-          {
-            "role": "tool",
-            "kind": "skill",
-            "name": "audio-notes",
-            "result": "5 chapters"
-          },
-          {
-            "role": "tool",
-            "kind": "shell",
-            "name": "tum-mcp audio-notes publish . 01_breadth-first-search",
-            "result": "1:58"
-          },
-          {
-            "role": "tool",
-            "kind": "shell",
-            "name": "tum-mcp audio-notes listen . 01_breadth-first-search",
-            "result": "no flags"
-          },
-          {
-            "role": "agent",
-            "text": "Lecture 1 is a 2-minute track with 5 chapters in the Audio workspace."
-          }
-        ],
-        "files": [
-          "audio/categories/01_breadth-first-search.json",
-          "audio/tracks/01_breadth-first-search.m4a"
-        ]
-      },
       "app": "#audio/01_breadth-first-search",
-      "editor": "audio/categories/01_breadth-first-search.json",
       "guide": [
         {
-          "at": 0.46,
+          "at": 0.14,
           "target": {
             "css": "main button.audio-main"
           },
@@ -903,7 +894,7 @@
           "line": "Five chapters, about two minutes."
         },
         {
-          "at": 0.74,
+          "at": 0.56,
           "target": {
             "css": "main a.audio-recall"
           },
@@ -916,55 +907,18 @@
     {
       "key": "ext-video",
       "chapter": "extensions",
-      "weight": 1.25,
+      "weight": 0.9,
       "caption": {
         "title": "Video Notes",
         "line": "Narrated explainers inside the lesson."
       },
-      "focus": "chat",
+      "focus": "app",
       "folder": true,
-      "chat": {
-        "send": "Explain Dijkstra's algorithm in a video.",
-        "messages": [
-          {
-            "role": "tool",
-            "kind": "skill",
-            "name": "video-notes",
-            "result": "4 chapters"
-          },
-          {
-            "role": "tool",
-            "kind": "edit",
-            "name": "videos/storyboards/01_dijkstra-s-algorithm.json"
-          },
-          {
-            "role": "tool",
-            "kind": "shell",
-            "name": "tum-mcp video-notes render . 01_dijkstra-s-algorithm --final",
-            "result": "checked"
-          },
-          {
-            "role": "tool",
-            "kind": "shell",
-            "name": "tum-mcp video-notes publish . 01_dijkstra-s-algorithm",
-            "result": "published"
-          },
-          {
-            "role": "agent",
-            "text": "A 69-second video with chapters and captions now plays in the Dijkstra lesson."
-          }
-        ],
-        "files": [
-          "videos/storyboards/01_dijkstra-s-algorithm.json",
-          "videos/tracks/01_dijkstra-s-algorithm.mp4"
-        ]
-      },
       "app": "#dijkstra/content",
       "appScroll": "main .video-note",
-      "editor": "videos/storyboards/01_dijkstra-s-algorithm.json",
       "guide": [
         {
-          "at": 0.5,
+          "at": 0.14,
           "target": {
             "css": "main .video-note .player-big"
           },
@@ -972,7 +926,7 @@
           "line": "Narrated, in four chapters."
         },
         {
-          "at": 0.76,
+          "at": 0.54,
           "target": [
             {
               "css": "main .video-note .player-captions"

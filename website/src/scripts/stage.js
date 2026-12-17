@@ -77,6 +77,21 @@ export function createStage({ root, story, timeline, marks, appDocument }) {
   let hostKey = story.hosts[0].key;
   let current = null;
   let lastRender = null;
+  let preloadTimer = 0;
+  let closedAt = 0;
+
+  function prewarm(step) {
+    const upcoming = timeline.steps.slice(step.index + 1).find(item => item.state.app != null);
+    if (!upcoming) return;
+    const { beats, start } = stepGuide(upcoming);
+    embed.show(upcoming.state.app, {
+      key: upcoming.key,
+      start,
+      scroll: upcoming.app ? upcoming.appScroll ?? null : null,
+      beats,
+      beat: -1,
+    });
+  }
 
   function instance(key) {
     if (!hosts.has(key)) hosts.set(key, key === 'claude' ? createTerminalApp({ marks }) : createWorkbench(key, { marks }));
@@ -130,14 +145,22 @@ export function createStage({ root, story, timeline, marks, appDocument }) {
 
     const appOpen = step.state.app != null && ms >= steps.appAt;
     const wasOpen = browser.classList.contains('is-open');
-    if (wasOpen && !appOpen) embed.hideGuide();
+    if (wasOpen && !appOpen) {
+      closedAt = performance.now();
+      embed.hideGuide();
+    }
+    if (appOpen && preloadTimer) {
+      clearTimeout(preloadTimer);
+      preloadTimer = 0;
+    }
     browser.classList.toggle('is-open', appOpen);
     root.classList.toggle('has-overlay', appOpen || signinOpen);
     if (!embed.engaged) browser.setAttribute('aria-hidden', String(!appOpen));
     if (step.chapterIndex >= PRELOAD_CHAPTER) embed.load();
     // Wait until a closing browser window has faded out (~240 ms) before switching its page behind
     // the scenes, so the visitor never sees the app reflow or close panels inside a fading window.
-    const hiddenReady = !appOpen && (steps.appAt === 0 || ms >= 250);
+    const fadedOut = performance.now() - closedAt >= 260;
+    const hiddenReady = !appOpen && (fadedOut || (steps.appAt > 0 && ms >= 250));
     if (step.state.app != null && step.chapterIndex >= PRELOAD_CHAPTER && (appOpen || hiddenReady)) {
       const { beats, start } = stepGuide(step);
       const ready = appOpen && ms >= steps.appAt + (steps.appAt ? PACE.appOpen : 0);
@@ -150,6 +173,20 @@ export function createStage({ root, story, timeline, marks, appDocument }) {
         // once the app is ready; the scroll paces only the beats that show the page.
         beat: ready ? Math.min(Math.max(beat, leading(beats)), beats.length - 1) : -1,
       });
+    } else if (step.state.app == null && step.state.appSince != null && step.chapterIndex >= PRELOAD_CHAPTER) {
+      // While the browser is closed for a chat step after Open (such as Extensions' combined
+      // request), close any panel from the previous app step and pre-navigate to the next app
+      // route once the fade-out completes, so opening the showcase has zero flash.
+      if (fadedOut) {
+        if (preloadTimer) { clearTimeout(preloadTimer); preloadTimer = 0; }
+        prewarm(step);
+      } else if (!preloadTimer) {
+        const wait = Math.max(0, 260 - (performance.now() - closedAt));
+        preloadTimer = setTimeout(() => {
+          preloadTimer = 0;
+          if (!browser.classList.contains('is-open') && lastRender?.[0]?.key === step.key) prewarm(step);
+        }, wait);
+      }
     }
   }
 

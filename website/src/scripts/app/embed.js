@@ -566,14 +566,17 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     const w = win();
     const doc = w.document;
     const oldMain = doc.querySelector('main');
-    if (visible && oldMain) {
-      await oldMain.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {});
+    const openDialogs = [...doc.querySelectorAll('dialog[open]')];
+    if (visible && (oldMain || openDialogs.length)) {
+      const fading = [oldMain, ...openDialogs].filter(Boolean);
+      await Promise.all(fading.map(el => el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {})));
       if (id !== run || engaged) {
-        oldMain.getAnimations().forEach(a => a.cancel());
+        fading.forEach(el => el.getAnimations().forEach(a => a.cancel()));
         return { ok: false, beat: -1 };
       }
     }
     dismiss({ includeAsk: true });
+    openDialogs.forEach(el => el.getAnimations().forEach(a => a.cancel()));
     closeSidebar();
     const hash = scene.start ?? scene.hash;
     quiet = true;

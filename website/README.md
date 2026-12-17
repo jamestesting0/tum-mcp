@@ -95,7 +95,8 @@ website/
   `browser` (milliseconds of the sign-in window, `hosts/signin.js`) and `exits` (the command
   returns to the prompt). `app/embed.js` plays guide beats one at a time with a short dwell
   (brief after menu and page-change clicks), clears the guide immediately on scene switch,
-  and transitions cleanly into each extension's page while the browser window is closed.
+  and pre-warms the Extensions showcase while the browser window is closed so Lecture, Audio
+  Notes and Video Notes play back-to-back inside one steady browser frame.
   Step `weight`s follow each scene's content at about 6 s per unit and beat `at`s sit where
   their content plays; recompute both after changing a scene or `PACE`.
 - **Recordings.** `npm run capture-cli` records `tum-mcp setup` for every app and the

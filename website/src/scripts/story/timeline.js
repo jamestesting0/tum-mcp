@@ -13,7 +13,7 @@ export function buildTimeline(story) {
       files: [...state.files, ...(chat.files ?? [])],
       editor: step.editor ?? state.editor,
       folder: step.folder ?? state.folder,
-      app: step.app ?? state.app,
+      app: step.app !== undefined ? step.app : state.app,
       appSince: state.appSince ?? (step.app ? index : null),
     };
     steps.push({

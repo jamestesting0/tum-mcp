@@ -80,8 +80,22 @@
 
 @media (max-width: 760px) {
   .desk { inset: 0; left: 0; top: 0; width: auto; height: auto; transform: none; }
-  .host-slot > * { border-radius: 10px; }
-  .bw, .signin { inset: 0; width: auto; height: auto; left: 0; top: 0; border-radius: 10px; }
+  /* On phones the browser and sign-in sheets replace the agent window edge-to-edge instead of
+     floating over a desktop workbench, so keep crisp hairline frames with no ambient dark shadow
+     bleeding onto the surrounding chrome or caption. */
+  .stage.has-overlay .host-slot, :root[data-theme="dark"] .stage.has-overlay .host-slot,
+  .stage.is-engaged .host-slot { filter: none; }
+  .host-slot > *, .bw, .signin {
+    border-radius: 10px;
+    box-shadow: 0 1px 3px rgb(7 33 64 / .06), 0 0 0 1px rgb(0 0 0 / .12);
+  }
+  :root[data-theme="dark"] .host-slot > *,
+  :root[data-theme="dark"] .bw,
+  :root[data-theme="dark"] .signin {
+    box-shadow: 0 0 0 1px rgb(255 255 255 / .12);
+  }
+  .bw, .signin { inset: 0; width: auto; height: auto; left: 0; top: 0; transform: scale(.992); }
+  .bw.is-open, .signin.is-open { transform: none; }
   .signin { transition: opacity 140ms ease-in, transform 150ms ease-in, visibility 0s linear 150ms; }
   .signin.is-open { transition: opacity 240ms var(--ease-out), transform 280ms var(--ease-out), visibility 0s; }
   .signin .sg-nav, .signin .traffic, .sg-newtab, .sg-menu { display: none; }

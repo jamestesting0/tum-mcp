@@ -2,7 +2,7 @@
   font: 12.5px/1.5 'SF Mono', Menlo, Monaco, Consolas, monospace; color: var(--term-fg);
   white-space: pre; overflow: hidden; display: flex; flex-direction: column;
 }
-.t-line { min-height: 1.5em; }
+.t-line { flex: none; min-height: 1.5em; }
 .t-bold { font-weight: 700; }
 .t-muted { color: var(--term-dim); }
 .t-accent { color: var(--term-cyan); }
@@ -30,17 +30,18 @@
 .tm-screen { flex: 1; min-height: 0; padding: 10px 14px 12px; font-size: 13px; }
 .tm-screen.is-switching { animation: tm-switch 240ms var(--ease-out); }
 @keyframes tm-switch { from { opacity: .25; transform: translateY(5px); } }
-.cc-header { margin: 6px 0 2px; }
+.cc-header { flex: none; margin: 6px 0 2px; }
 .cc-clawd { color: var(--cc-orange); }
 .cc-user { color: var(--term-fg); background: color-mix(in srgb, var(--term-fg) 7%, transparent); margin-right: 30%; }
 .cc-dot { color: var(--term-fg); }
 .cc-dot.is-ok { color: var(--term-green); }
 .cc-say { white-space: pre-wrap; padding-left: 2ch; text-indent: -2ch; }
-.cc-prompt { margin-top: 6px; }
+.cc-prompt { flex: none; margin-top: 6px; }
 .cc-rule { height: 0; margin: 4px 0; border-top: 1px solid var(--cc-rule); }
 .cc-chevron { color: var(--term-fg); }
 
 @media (max-width: 760px) {
   .term { white-space: pre-wrap; word-break: break-word; font-size: 10.5px; line-height: 1.45; }
   .tm-screen { font-size: 10.5px; line-height: 1.45; padding: 8px 10px; }
+  .cc-user { margin-right: 0; padding: 2px 6px; border-radius: 4px; }
 }
