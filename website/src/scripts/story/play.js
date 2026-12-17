@@ -3,21 +3,21 @@
 // fixed, so the pace is the same however fast the visitor scrolls.
 
 export const PACE = {
-  typeChar: 46,
-  typeMin: 560,
-  typeMax: 1500,
-  afterTyping: 320,
-  lines: 650,
-  frame: 1100,
-  sequence: 640,
-  composeChar: 34,
-  composeMin: 760,
-  composeMax: 1800,
-  send: 220,
-  toolRow: 720,
-  answer: 1000,
-  chatHold: 650,
-  appOpen: 520,
+  typeChar: 30,
+  typeMin: 420,
+  typeMax: 1050,
+  afterTyping: 220,
+  lines: 480,
+  frame: 780,
+  sequence: 420,
+  composeChar: 25,
+  composeMin: 560,
+  composeMax: 1200,
+  send: 180,
+  toolRow: 460,
+  answer: 720,
+  chatHold: 440,
+  appOpen: 380,
 };
 
 const typing = text => Math.min(PACE.typeMax, Math.max(PACE.typeMin, text.length * PACE.typeChar));

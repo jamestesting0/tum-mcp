@@ -60,40 +60,51 @@ website/
   preview's agent API from `src/content/ask-demo.json`: the panel opens signed in, a
   scripted turn streams its log, and the edit adds one step to a real lesson, served as an
   edited `data.mjs` so the app applies it in place. It shows Ask agent on phones too, which
-  the app itself does not. A scene played again starts from a fresh frame.
+  the app itself does not, and `app-document.mjs` polyfills `crypto.randomUUID` for
+  non-secure contexts (such as `about:srcdoc` or LAN previews in iOS Safari). Leaving the
+  Ask agent scene aborts any in-flight stream and closes the panel synchronously before the
+  next scene opens; replaying the scene starts from a fresh frame.
 - **Guide.** A step's `guide` beats in `story.json` name a control in the app (`target.css`,
   optional `text` regex and `nth`; a list gives alternatives, such as the phone layout's), a
   label and one line, and whether the tour clicks it (`after` names what the click reveals).
   Workspace switches are beats too: a step's `appStart` is the page it opens on, `route` is
   where a click leads (the guide goes there itself if the click cannot happen), and `opens`
-  marks a beat that opens a menu for the next one. A beat with `type` types its text into
-  the field, `wait` gives a beat longer to find its control (the agent's result), and
-  `before` can click a control to uncover the target before the guide highlights it.
-  `app/embed.js` plays them as the visitor scrolls; `app/guide.js` draws the lens (a disc
-  that travels and widens into the spotlight) and the callout. `npm run check` validates the beats' order and fields.
+  marks a beat that opens a menu for the next one. On narrow screens (`<= 760px`), `stage.js`
+  (`stepGuide`) skips leading sidebar-drawer navigation beats so each workspace opens directly
+  on its features, and follows the open Relaxation entry into the Trace Dijkstra exam pattern
+  instead of highlighting the menu button. A beat with `type` types its text into
+  the field, `wait` gives a beat longer to find its control (the agent's result, aborted
+  immediately if the visitor scrolls away), and `before` can click a control to uncover the
+  target before the guide highlights it. `app/embed.js` plays them as the visitor scrolls
+  (skipping non-mutating intermediate beats when a fast swipe jumps ahead); `app/guide.js`
+  draws the lens (a disc that travels and widens into the spotlight) and the callout.
+  `npm run check` validates the beats' order and fields.
 - **Pacing.** The scroll chooses the scene; the CLI and agent parts of a scene play by
-  themselves at the fixed pace in `story/play.js` (`PACE`), never behind where the scroll has
-  reached within the scene since it came on stage (`main.js` eases toward it), and a scene
+  themselves at the fixed pace in `story/play.js` (`PACE`), easing smoothly ahead when the
+  visitor scrolls inside the scene without fast-forwarding skipped overlays, and a scene
   replays whenever it comes back on stage. While a scene plays and the visitor is idle, `main.js`
-  scrolls the page with it through its own part of the step (`contentEnd`: up to its first
-  guide beat, else the step end), so no dead stretch is left before the next scene. Neighbouring steps swap at once; stepping back needs the scroll clearly
-  inside the earlier step (`BACK_GRACE`), and the playback bar follows the scroll exactly. Terminal blocks are timed events: `command` (typed when `type`), `lines`,
+  eases the page forward with it through its own part of the step (`contentEnd`: up to its first
+  guide beat, else the step end), so no dead stretch is left before the next scene. Neighbouring
+  steps transition directly through CSS pane animations (terminal drawer, agent sidebar, mobile
+  pane slides, browser and sign-in sheets) and soft `<main>` crossfades inside the live app;
+  multi-step jumps and steps back outside the open browser dissolve cleanly, stepping back needs
+  the scroll clearly inside the earlier step (`BACK_GRACE`), and the playback bar follows the
+  scroll exactly. Terminal blocks are timed events: `command` (typed when `type`), `lines`,
   `frame` (a screen that replaces the one before), `sequence` (screens shown one after
   another, built in `content/cli.js` from the recordings, such as a picker's cursor moves),
   `browser` (milliseconds of the sign-in window, `hosts/signin.js`) and `exits` (the command
-  returns to the prompt). `main.js` queues scenes when the visitor scrolls ahead and jumps
-  straight to the target, behind a short soft dip, once more than 8 s of scenes are waiting;
-  `app/embed.js` plays guide beats one at a time with a minimum dwell (brief after menu and
-  page-change clicks) and fades for steps back or long jumps. Step `weight`s follow each scene's content at about
-  6 s per unit and beat `at`s sit where their content plays; recompute both after changing
-  a scene or `PACE`.
+  returns to the prompt). `app/embed.js` plays guide beats one at a time with a short dwell
+  (brief after menu and page-change clicks), clears the guide immediately on scene switch,
+  and transitions cleanly into each extension's page while the browser window is closed.
+  Step `weight`s follow each scene's content at about 6 s per unit and beat `at`s sit where
+  their content plays; recompute both after changing a scene or `PACE`.
 - **Recordings.** `npm run capture-cli` records `tum-mcp setup` for every app and the
   `tum-mcp login` pickers in throwaway homes (`--login` records only the login, which is
   cancelled at the browser list, so no browser opens and no account is used).
 - **Player.** `player.js` owns Play/Pause, the clock and the playback bar; `main.js` gives it
   `limit(position)`, how far the clock may move before the stage has shown the next beat or
   finished the scene, using the guide driver's `embed.shown`.
-- **Scrolling and pages.** Scrolling stays native and the page moves on its own only while Play is on. While Get started shows,
+- **Scrolling and pages.** Scrolling stays native and the page moves on its own only while Play is on. `main.js` maps scroll against a fixed `100lvh` span so mobile address-bar resizes never shift scenes mid-scroll, and the app shim keeps `scrollIntoView` inside the iframe. While Get started shows,
   the tour page stays laid out but invisible and inert, and the guide starts no new step
   (`embed.suspend()`/`resume()`), so coming back finds the tour exactly as it was left.
   Get started is a second page in the same file (`#get-started`), reached with a view

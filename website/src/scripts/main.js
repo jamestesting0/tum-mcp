@@ -1,7 +1,7 @@
 import story from '../content/story.json';
 import marks from 'virtual:marks';
 import { createPlayer } from './player.js';
-import { createStage } from './stage.js';
+import { createStage, stepGuide } from './stage.js';
 import { buildTimeline, locate } from './story/timeline.js';
 import { clamp, h } from './ui/dom.js';
 import { stroke } from './ui/icons.js';
@@ -107,14 +107,16 @@ let lastStep = -1;
 // The scroll chooses the scene; each scene plays by itself at a fixed pace (story/play.js).
 // Scrolling ahead queues scenes, which then follow one another a little faster; when more than
 // JUMP_MS of scenes are waiting, or on any step back, the scene shows finished behind a short fade.
-const DWELL_MS = 160;
-const CATCH_UP = 1.6;
-const JUMP_MS = 8000;
+const DWELL_MS = 0;
+const CATCH_UP = 1.8;
+const JUMP_MS = 3200;
 // The visitor's scroll is a second clock: a scene never plays behind where the scroll has reached
-// in it, easing toward it over FOLLOW_MS.
-const FOLLOW_MS = 260;
-const BACK_GRACE = 0.08;
-const STAY_MS = 450;
+// in it, easing toward it smoothly without strobing skipped overlays.
+const FOLLOW_MS = 300;
+const MAX_FOLLOW_RATE = 4.2;
+const BACK_GRACE = 0.05;
+const FORWARD_GRACE = 0.04;
+const STAY_MS = 320;
 const BEAT_GRACE = 0.035;
 const seen = new Set();
 const beatShown = new Map();
@@ -124,31 +126,49 @@ let lastTick = 0;
 let lastDraw = '';
 
 const duration = index => stage.plan(timeline.steps[index]).duration;
+const keepsAppOpen = (fromIndex, toIndex) => {
+  if (fromIndex < 0 || toIndex < 0) return false;
+  const from = timeline.steps[fromIndex];
+  const to = timeline.steps[toIndex];
+  return Boolean(from.state.app && to.state.app && stage.plan(from).appAt === 0 && stage.plan(to).appAt === 0);
+};
 
 // A scene's own part of its step: up to its first guide beat, or the whole step. Self-play and the
 // visitor's scroll share this one mapping, so when a scene ends the scroll is at the end of its part.
 const contentEnd = step => {
-  const beats = step.app ? step.guide ?? [] : [];
+  const { beats } = stepGuide(step);
   return beats.length ? Math.max(0.05, beats[0].at - 0.012) : 0.994;
 };
+// Measure 100lvh once via a zero-width probe so iOS Safari's dynamic address bar (which changes
+// innerHeight by ~60px during scroll) never shifts the scroll-to-position mapping mid-scene.
+const lvhProbe = h('div', {
+  'aria-hidden': 'true',
+  style: 'position:fixed;inset:0 auto auto 0;width:0;height:100vh;height:100lvh;pointer-events:none;visibility:hidden',
+});
+document.body.append(lvhProbe);
+const trackSpan = box => Math.max(1, box.height - (lvhProbe.offsetHeight || innerHeight));
 const positionY = (position, box = track.getBoundingClientRect()) => (
-  box.top + scrollY + (position / timeline.total) * Math.max(1, box.height - innerHeight)
+  box.top + scrollY + (position / timeline.total) * trackSpan(box)
 );
 // Self-play scrolls the page through its own scene as it plays, so no dead stretch is left to scroll
 // before the next scene. It only moves forward, stops at the scene's end, pauses while the visitor
 // scrolls, and stays off for a scene the visitor has scrolled back in or paused Play in.
-const AUTO_IDLE_MS = 700;
+const AUTO_IDLE_MS = 1000;
 let lastInput = 0;
 let autoY = null;
 let lastY = 0;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 addEventListener('wheel', event => { lastInput = performance.now(); if (event.deltaY < 0) scene.manual = true; }, { passive: true });
+addEventListener('touchstart', () => { lastInput = performance.now(); }, { passive: true });
 addEventListener('touchmove', () => { lastInput = performance.now(); }, { passive: true });
 addEventListener('keydown', event => { if (SCROLL_KEYS.has(event.key)) lastInput = performance.now(); });
+addEventListener('scroll', () => {
+  if (autoY == null || Math.abs(scrollY - autoY) > 6) lastInput = performance.now();
+}, { passive: true });
 
 function measure() {
   const box = track.getBoundingClientRect();
-  const position = clamp(-box.top / Math.max(1, box.height - innerHeight)) * timeline.total;
+  const position = clamp(-box.top / trackSpan(box)) * timeline.total;
   const { step, t } = locate(timeline, Math.min(position, timeline.total - 1e-6));
   // The first scene waits until the stage is mostly on screen.
   // Self-scroll waits until the stage is pinned, so the landing view never scrolls away by itself.
@@ -164,31 +184,46 @@ function waiting(target) {
   return total;
 }
 
-// A skip or a step back dims the stage first, swaps the scene while it is dim, then brightens it,
-// so the change never shows as a cut.
+// A jump across chapters or a step back outside the steady app frame softens into a brief dissolve
+// before swapping, so large state changes never show as an abrupt cut.
 let switching = false;
 // Every scene plays again whenever it comes back on stage. Entered from its end (scrolling back),
 // only the scroll made after entering speeds it up, so the replay is not skipped.
-function apply(index) {
+function apply(index, { settle = false } = {}) {
   const back = index < scene.index;
+  const total = duration(index);
   scene.index = index;
-  scene.ms = reducedMotion.matches ? duration(index) : 0;
+  if (reducedMotion.matches) scene.ms = total;
+  else if (settle && goal.step.index === index && goal.t > 0.35) {
+    const end = contentEnd(timeline.steps[index]);
+    scene.ms = Math.min(total, (goal.t / Math.max(0.05, end)) * total);
+  } else scene.ms = 0;
   scene.waited = 0;
   scene.entered = performance.now();
   scene.entry = back && goal.step.index === index ? goal.t : 0;
   scene.manual = false;
 }
-function enter(index, fade) {
+function enter(index, fade, { settle = false } = {}) {
   if (switching) return;
-  // A neighbouring step swaps at once, like turning a page; only a longer jump dips softly.
-  if (!fade || Math.abs(index - scene.index) <= 1 || reducedMotion.matches || scene.index < 0) { apply(index); return; }
+  // When both scenes stay inside the open browser window, keep the outer frame rock-solid and
+  // let the live app crossfade cleanly inside it.
+  if (!fade || reducedMotion.matches || scene.index < 0 || keepsAppOpen(scene.index, index)) {
+    apply(index, { settle });
+    return;
+  }
   switching = true;
-  stageElement.animate([{ opacity: 1 }, { opacity: 0.6 }], { duration: 110, easing: 'ease-in', fill: 'forwards' }).finished.then(() => {
+  stageElement.animate(
+    [{ opacity: 1, transform: 'none' }, { opacity: 0.08, transform: 'scale(.992)' }],
+    { duration: 140, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' },
+  ).finished.then(() => {
     measure();
-    apply(goal.step.index);
+    apply(goal.step.index, { settle: true });
     switching = false;
     for (const animation of stageElement.getAnimations()) animation.cancel();
-    stageElement.animate([{ opacity: 0.6 }, { opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2, .7, .2, 1)' });
+    stageElement.animate(
+      [{ opacity: 0.08, transform: 'scale(.992)' }, { opacity: 1, transform: 'none' }],
+      { duration: 250, easing: 'cubic-bezier(.22, 1, .36, 1)' },
+    );
     update();
   });
 }
@@ -200,17 +235,27 @@ function tick(now) {
   const elapsed = lastTick ? Math.min(64, now - lastTick) : 0;
   lastTick = now;
   const target = goal.step.index;
+  const currentPlan = scene.index >= 0 ? stage.plan(timeline.steps[scene.index]) : null;
+  const currentTotal = currentPlan?.duration ?? 0;
+  const hasPendingPopup = Boolean(currentPlan?.browser && scene.ms < currentPlan.browser.at + currentPlan.browser.duration);
+  const nearlyDone = currentTotal - scene.ms <= 550 && !hasPendingPopup;
+
   if (scene.index < 0) enter(target, false);
-  // Stepping back one scene needs the scroll clearly inside it and the current scene on stage for a
-  // moment, so quick back-and-forth at a boundary holds instead of flickering.
-  else if (target < scene.index && (scene.index - target > 1 || (goal.position < timeline.steps[scene.index].start - BACK_GRACE && now - scene.entered > STAY_MS))) enter(target, true);
-  else if (target > scene.index && waiting(target) > JUMP_MS) {
-    for (let index = scene.index; index < target; index += 1) seen.add(index);
+  // Stepping back needs the scroll clearly inside the earlier step (or a multi-step jump back).
+  else if (target < scene.index && (scene.index - target > 1 || (goal.position < timeline.steps[scene.index].start - BACK_GRACE && now - scene.entered > STAY_MS))) {
     enter(target, true);
-  } else if (target > scene.index && scene.ms >= duration(scene.index)) {
+  } else if (target > scene.index && (target - scene.index > 1 || waiting(target) > JUMP_MS)) {
+    for (let index = scene.index; index < target; index += 1) seen.add(index);
+    enter(target, true, { settle: true });
+  } else if (target > scene.index && !player.playing && !nearlyDone && goal.position >= timeline.steps[target].start + FORWARD_GRACE) {
+    // Manual scroll moved firmly into the next scene: switch directly instead of fast-forwarding
+    // skipped animations (such as the sign-in popup) in a jarring strobe.
+    seen.add(scene.index);
+    enter(target, false, { settle: true });
+  } else if (target > scene.index && scene.ms >= currentTotal) {
     scene.waited += elapsed;
     if (scene.waited >= DWELL_MS) {
-      // Scenes already watched are not replayed on the way; the stage fades past them.
+      // Scenes already watched are not replayed on the way; the stage dissolves past them.
       let next = scene.index + 1;
       while (next < target && seen.has(next)) next += 1;
       enter(next, next !== scene.index + 1);
@@ -219,20 +264,25 @@ function tick(now) {
   const total = duration(scene.index);
   if (scene.ms < total && goal.started) {
     let next = scene.ms + elapsed * (target > scene.index ? CATCH_UP : 1);
-    const step = timeline.steps[scene.index];
-    const span = Math.max(0.05, contentEnd(step) - scene.entry);
-    const reached = target > scene.index ? total : Math.min(total, (Math.max(0, goal.t - scene.entry) / span) * total);
-    if (reached > next) next += (reached - next) * Math.min(1, elapsed / FOLLOW_MS);
+    if (target === scene.index) {
+      const step = timeline.steps[scene.index];
+      const span = Math.max(0.05, contentEnd(step) - scene.entry);
+      const reached = Math.min(total, (Math.max(0, goal.t - scene.entry) / span) * total);
+      if (reached > next) next += Math.min((reached - next) * Math.min(1, elapsed / FOLLOW_MS), elapsed * MAX_FOLLOW_RATE);
+    }
     scene.ms = Math.min(total, next);
   }
-  // A scroll back the page did not make, or a pause, turns self-scroll off for this scene.
-  if (scrollY < lastY - 2 && (autoY == null || Math.abs(scrollY - autoY) > 3)) scene.manual = true;
+  // A deliberate scroll back the page did not make, or a pause, turns self-scroll off for this scene.
+  // Use an 8 px threshold so iOS Safari 2–3 px momentum jitter never cancels self-scroll.
+  if (scrollY < lastY - 8 && (autoY == null || Math.abs(scrollY - autoY) > 10)) scene.manual = true;
   const own = timeline.steps[scene.index];
   if (goal.pinned && total > 0 && !player.playing && !scene.manual && target === scene.index && now - lastInput > AUTO_IDLE_MS) {
     const end = contentEnd(own);
     const want = own.start + own.weight * (scene.entry + Math.max(0, end - scene.entry) * Math.min(1, scene.ms / total));
     if (want > goal.position + 0.0004) {
-      autoY = positionY(want, trackBox);
+      // Ease toward `want` after idle so the playback bar glides smoothly instead of jumping at 700 ms.
+      const blended = goal.position + (want - goal.position) * Math.min(1, elapsed / 220);
+      autoY = positionY(blended, trackBox);
       scrollTo({ top: autoY, behavior: 'instant' });
     }
   }
@@ -252,7 +302,7 @@ function update() {
 // The beat on screen follows the scroll, and a beat the visitor has just passed stays until
 // they scroll back clearly past it. A scene the visitor has scrolled beyond shows its last beat.
 function beatFor(step) {
-  const beats = step.app ? step.guide ?? [] : [];
+  const { beats } = stepGuide(step);
   if (!beats.length) return -1;
   let beat;
   if (goal.step.index > step.index) beat = beats.length - 1;
@@ -277,13 +327,18 @@ function draw() {
   if (step.index !== lastStep && stage.embed.engaged) stage.embed.disengage();
   lastStep = step.index;
   stage.render(step, scene.ms, beat);
-  if (captionTitle.textContent !== step.caption.title) {
+  const titleChanged = captionTitle.textContent !== step.caption.title;
+  const lineChanged = captionLine.textContent !== step.caption.line;
+  if (titleChanged) {
     captionTitle.textContent = step.caption.title;
-    if (!reducedMotion.matches) caption.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2, .7, .2, 1)' });
+    captionLine.textContent = step.caption.line;
+    if (!reducedMotion.matches) caption.animate([{ opacity: 0, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+  } else if (lineChanged) {
+    captionLine.textContent = step.caption.line;
+    if (!reducedMotion.matches) captionLine.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
   }
-  if (captionLine.textContent !== step.caption.line) captionLine.textContent = step.caption.line;
   // At the end of the story, once its last beat is on screen, the way on rises in over the last frame.
-  const lastBeat = (step.guide?.length ?? 0) - 1;
+  const lastBeat = stepGuide(step).beats.length - 1;
   const ending = scene.index === timeline.steps.length - 1 && beat === lastBeat && goal.position > timeline.total - 0.12;
   if (finish.classList.contains('is-visible') !== ending) {
     finish.classList.toggle('is-visible', ending);
@@ -310,22 +365,24 @@ function draw() {
 // Play: the clock may move only as far as the stage has shown. It waits at each guide beat until
 // the beat before has finished and stayed a moment, and at each step's end until the scene and
 // its last beat are done, so nothing is skipped or rushed however slow the app is.
-const HOLD_MS = 1400;
-const PASSING_HOLD_MS = 250;
-const END_HOLD_MS = 2000;
+const HOLD_MS = 1000;
+const PASSING_HOLD_MS = 140;
+const END_HOLD_MS = 1250;
 let held = { key: '', beat: -2, at: 0 };
 function beatHeld(step, index, hold) {
+  if (scene.index > step.index && !switching) return true;
   const shown = stage.embed.shown;
   const now = performance.now();
   if (shown && (shown.key !== held.key || shown.beat !== held.beat)) held = { ...shown, at: now };
   return Boolean(shown) && shown.key === step.key && shown.beat >= index && (shown.beat > index || now - held.at >= hold);
 }
 function sceneDone(step) {
-  return scene.index === step.index && scene.ms >= duration(step.index) && !switching;
+  if (switching) return false;
+  return scene.index > step.index || (scene.index === step.index && scene.ms >= duration(step.index));
 }
 function limit(position) {
   const { step, t } = locate(timeline, Math.min(position, timeline.total - 1e-6));
-  const beats = step.app ? step.guide ?? [] : [];
+  const { beats } = stepGuide(step);
   const next = beats.findIndex(beat => beat.at > t + 1e-9);
   // Waiting stops a few pixels short, so a rounded scroll position never shows the next beat early.
   const stop = (next >= 0 ? step.start + step.weight * beats[next].at : step.start + step.weight) - 0.006;
@@ -429,6 +486,8 @@ disclaimer.addEventListener('click', event => { if (event.target === disclaimer)
 const schedule = () => { frame ||= requestAnimationFrame(tick); };
 addEventListener('scroll', schedule, { passive: true });
 addEventListener('resize', schedule);
+const mobileLayout = matchMedia('(max-width: 760px)');
+mobileLayout.addEventListener('change', () => { beatShown.clear(); update(); });
 reducedMotion.addEventListener('change', update);
 ready = true;
 update();

@@ -23,11 +23,13 @@
   --cc-orange: #d97757; --cc-rule: #5a5a5e; }
 .tm-titlebar { position: relative; display: flex; align-items: center; justify-content: center; height: 30px; flex: none; background: var(--tm-bar); color: var(--tm-bar-fg); font: 600 12.5px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; border-bottom: 1px solid var(--tm-line); }
 .tm-titlebar .traffic { position: absolute; left: 12px; }
-.tm-tabs { display: flex; flex: none; background: var(--tm-bar); border-bottom: 1px solid var(--tm-line); }
-.tm[data-tabs="no"] .tm-tabs { display: none; }
+.tm-tabs { display: flex; flex: none; height: 28px; overflow: hidden; opacity: 1; background: var(--tm-bar); border-bottom: 1px solid var(--tm-line); transition: height 280ms var(--ease-out), opacity 200ms var(--ease-out), border-color 200ms var(--ease-out); }
+.tm[data-tabs="no"] .tm-tabs { height: 0; opacity: 0; border-bottom-color: transparent; }
 .tm-tab { flex: 1; padding: 6px 0; text-align: center; font: 500 12px/1.2 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: var(--tm-bar-fg); background: var(--tm-tab); border-right: 1px solid var(--tm-line); }
 .tm-tab.is-active { background: var(--tm-tab-active); color: var(--term-fg); }
 .tm-screen { flex: 1; min-height: 0; padding: 10px 14px 12px; font-size: 13px; }
+.tm-screen.is-switching { animation: tm-switch 240ms var(--ease-out); }
+@keyframes tm-switch { from { opacity: .25; transform: translateY(5px); } }
 .cc-header { margin: 6px 0 2px; }
 .cc-clawd { color: var(--cc-orange); }
 .cc-user { color: var(--term-fg); background: color-mix(in srgb, var(--term-fg) 7%, transparent); margin-right: 30%; }
@@ -39,6 +41,6 @@
 .cc-chevron { color: var(--term-fg); }
 
 @media (max-width: 760px) {
-  .term { white-space: pre-wrap; word-break: break-word; font-size: 11px; }
-  .tm-screen { font-size: 11px; padding: 8px 10px; }
+  .term { white-space: pre-wrap; word-break: break-word; font-size: 10.5px; line-height: 1.45; }
+  .tm-screen { font-size: 10.5px; line-height: 1.45; padding: 8px 10px; }
 }

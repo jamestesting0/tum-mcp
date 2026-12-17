@@ -115,7 +115,8 @@ h1 { font-size: clamp(40px, 6vw, 88px); line-height: 0.98; letter-spacing: -0.04
 .bar.is-seeking .seg-fill { transition: transform 240ms var(--ease-out); }
 .bar.is-seeking .bar-knob { transition: transform 240ms var(--ease-out); }
 /* The rail sits on the Play button's centre line; the chapter name hangs below it. */
-.seg { position: relative; display: block; min-width: 6px; }
+.seg { position: relative; display: block; min-width: 56px; }
+@media (max-width: 760px) { .seg { min-width: 6px; } }
 .seg-rail { position: relative; display: block; height: 4px; border-radius: 4px; overflow: hidden; background: var(--line); transition: transform var(--fast) var(--ease); }
 .seg-fill { display: block; position: absolute; inset: 0; border-radius: inherit; background: var(--accent); transform: scaleX(var(--fill, 0)); transform-origin: left; }
 .bar:hover .seg-rail, .bar.is-scrubbing .seg-rail { transform: scaleY(1.5); }

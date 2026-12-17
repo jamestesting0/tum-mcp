@@ -46,9 +46,10 @@ export function createWorkbench(host, { marks }) {
         h('div.wb-editor', {}, tabs, crumbs, editor),
         h('div.wb-panel', {}, terminalHeader, terminal)),
       h('div.wb-aux', {},
-        h('div.wb-aux-head', {}, host === 'cursor' ? h('span.wb-aux-tab', {}, h('span', { text: AGENT_TITLE[host] }), codicon('close')) : h('span.wb-aux-title', { text: AGENT_TITLE[host] }),
-          h('span.wb-aux-actions', {}, codicon('add'), codicon('history'), codicon('ellipsis'))),
-        thread, compose)),
+        h('div.wb-aux-inner', {},
+          h('div.wb-aux-head', {}, host === 'cursor' ? h('span.wb-aux-tab', {}, h('span', { text: AGENT_TITLE[host] }), codicon('close')) : h('span.wb-aux-title', { text: AGENT_TITLE[host] }),
+            h('span.wb-aux-actions', {}, codicon('add'), codicon('history'), codicon('ellipsis'))),
+          thread, compose))),
     h('div.wb-status', {}, h('span', {}, codicon('remote')), h('span', {}, codicon('source-control'), h('span', { text: 'main' })), h('span.wb-status-spacer'), h('span', { text: 'Ln 1, Col 1' }), h('span', { text: 'UTF-8' })));
 
   let last = {};
@@ -67,19 +68,40 @@ export function createWorkbench(host, { marks }) {
 
     const filesKey = `${view.folder}|${view.files.join(',')}|${[...view.fresh].join(',')}|${view.editor}`;
     if (filesKey !== last.files) {
+      const prevFolder = last.folder;
+      const prevEditor = last.editor;
+      const prevFileSet = last.fileSet ?? new Set();
       last.files = filesKey;
+      last.folder = view.folder;
+      last.editor = view.editor;
+      last.fileSet = new Set(view.files);
       replace(explorerHead, h('span', { text: 'EXPLORER' }), h('span.wb-side-actions', {}, codicon('ellipsis')));
       if (!view.folder) {
         replace(explorer, h('div.wb-tree-section', {}, codicon('chevron-down'), h('span', { text: 'NO FOLDER OPENED' })),
           h('p.wb-empty', { text: 'You have not yet opened a folder.' }), h('span.wb-button', { text: 'Open Folder' }));
       } else {
-        replace(explorer, h('div.wb-tree-section', {}, codicon('chevron-down'), h('span', { text: view.course.folder.toUpperCase() })),
-          explorerRows(view.files, { fresh: view.fresh, active: view.editor }));
+        const rows = explorerRows(view.files, { fresh: view.fresh, active: view.editor });
+        if (prevFolder === true) {
+          for (const row of rows) {
+            const name = row.querySelector('.ex-name')?.textContent;
+            if (row.classList.contains('is-fresh') && name && ![...prevFileSet].some(p => p.endsWith(name))) {
+              row.classList.add('is-entering');
+            }
+          }
+        }
+        replace(explorer, h('div.wb-tree-section', {}, codicon('chevron-down'), h('span', { text: view.course.folder.toUpperCase() })), rows);
+      }
+      if (prevFolder !== undefined && prevFolder !== view.folder) {
+        explorer.classList.remove('is-switching');
+        void explorer.offsetWidth;
+        explorer.classList.add('is-switching');
       }
       if (view.editor && view.files.includes(view.editor)) {
         replace(tabs, h('span.wb-tab.is-active', {}, fileIcon(view.editor), h('span', { text: view.editor.split('/').pop() }), codicon('close')));
         replace(crumbs, ...view.editor.split('/').flatMap((part, index, all) => [h('span', { text: part }), index < all.length - 1 ? codicon('chevron-right') : null]));
-        replace(editor, h('div.wb-code', {}, editorLines(view.editor)));
+        const code = h('div.wb-code', {}, editorLines(view.editor));
+        if (prevEditor !== view.editor) code.classList.add('is-entering');
+        replace(editor, code);
         element.dataset.editor = 'file';
       } else {
         replace(tabs); replace(crumbs);
@@ -96,16 +118,43 @@ export function createWorkbench(host, { marks }) {
       replace(terminal, view.terminal ? terminalLines(view.terminal, { prompt: view.folder ? `${view.course.folder} %` : '~ %' }) : null);
     }
 
-    const chatKey = `${view.chatCount}|${view.compose.text}|${view.compose.caret}`;
-    const chatChanged = chatKey !== last.chat;
-    if (chatChanged) {
-      last.chat = chatKey;
-      replace(thread, chatItems(host, view.chat, view.command));
+    // Preserve existing chat nodes when new messages arrive so only newly added messages animate in.
+    const prevChatCount = last.chatCount ?? -1;
+    const chatCountChanged = view.chatCount !== prevChatCount || view.command !== last.command || view.folder !== last.chatFolder;
+    if (chatCountChanged) {
+      if (view.chatCount === 0) {
+        const empty = h('div.ch-empty', {},
+          marks[host](),
+          h('strong', { text: view.folder ? view.course.folder : PRODUCT[host] }),
+          h('span', { text: view.folder ? `Run ${view.command} to import your course.` : 'Open a course folder to start.' }));
+        replace(thread, empty);
+      } else {
+        const items = chatItems(host, view.chat, view.command);
+        if (prevChatCount > 0 && view.chatCount > prevChatCount && view.command === last.command && thread.childElementCount === prevChatCount) {
+          for (const node of items.slice(prevChatCount)) {
+            node.classList.add('is-entering');
+            thread.append(node);
+          }
+        } else {
+          replace(thread, items);
+        }
+      }
+      last.chatCount = view.chatCount;
+      last.command = view.command;
+      last.chatFolder = view.folder;
+    }
+    const composeKey = `${view.compose.text}|${view.compose.caret}`;
+    const composeChanged = composeKey !== last.compose;
+    if (composeChanged) {
+      last.compose = composeKey;
       replace(compose, composer(host, view.compose.text, view.compose.caret));
     }
     // Panels change size with focus and content, so keep the newest line in view only when they do.
     if (terminalChanged || focusChanged) terminal.scrollTop = terminal.scrollHeight;
-    if (chatChanged || focusChanged) thread.scrollTop = thread.scrollHeight;
+    if (chatCountChanged || focusChanged) {
+      thread.scrollTop = thread.scrollHeight;
+      thread.classList.toggle('is-scrolled', thread.scrollTop > 4);
+    }
   }
 
   return { element, update };

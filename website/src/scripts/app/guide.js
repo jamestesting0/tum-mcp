@@ -5,8 +5,8 @@ export const POINTER = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hid
 const GAP = 12;
 const PAD = 6;
 const DISC = 22;
-const TRAVEL_MS = 640;
-const EASE = 'cubic-bezier(.45, 0, .2, 1)';
+const TRAVEL_MS = 440;
+const EASE = 'cubic-bezier(.32, 0, .18, 1)';
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const sameBox = (a, b) => Boolean(a && b) && ['left', 'top', 'width', 'height'].every(key => Math.abs(a[key] - b[key]) <= 0.5);
 
@@ -42,7 +42,7 @@ export function createGuide({ topInset = () => 0, getDocument = () => null } = {
     const fitsAbove = above >= ceiling && above <= floor;
     const fitsBelow = below >= ceiling && below <= floor;
     const prefer = beat.place ?? (beat.click ? 'above' : 'below');
-    const top = fitsBelow && prefer === 'bottom' ? floor
+    const top = prefer === 'bottom' ? Math.max(ceiling, floor)
       : fitsAbove && (prefer === 'above' || !fitsBelow) ? above
       : fitsBelow ? below : Math.max(ceiling, floor);
     const left = Math.min(Math.max(GAP, captionBox.left), element.offsetWidth - box.width - GAP);
@@ -232,13 +232,13 @@ export function createGuide({ topInset = () => 0, getDocument = () => null } = {
     const to = tipOf(rect);
     const wrap = ms => apply(shape('wrap', measure()?.rect ?? rect), ms);
     if (wrapped) {
-      apply(shape('disc', tip), 140);
-      later(140, () => apply(shape('disc', to), 300));
-      later(440, () => wrap(200));
+      apply(shape('disc', tip), 95);
+      later(95, () => apply(shape('disc', to), 205));
+      later(300, () => wrap(140));
       later(TRAVEL_MS, settle);
     } else {
-      apply(shape('disc', to), 380);
-      later(380, () => wrap(220));
+      apply(shape('disc', to), 260);
+      later(260, () => wrap(180));
       later(TRAVEL_MS, settle);
     }
     wrapped = true;
@@ -265,9 +265,9 @@ export function createGuide({ topInset = () => 0, getDocument = () => null } = {
   function press({ quiet = false } = {}) {
     if (quiet || reducedMotion.matches) return;
     const accent = getComputedStyle(element).getPropertyValue('--accent').trim();
-    ring.animate([{}, { backgroundColor: `color-mix(in srgb, ${accent} 22%, transparent)`, offset: 0.35 }, {}], { duration: 460, easing: 'ease-in-out' });
+    ring.animate([{}, { backgroundColor: `color-mix(in srgb, ${accent} 22%, transparent)`, offset: 0.35 }, {}], { duration: 340, easing: 'ease-in-out' });
     if (!current?.route) return;
-    later(120, () => { stop(); wrapped = false; apply(shape('disc', tip), 240); });
+    later(80, () => { stop(); wrapped = false; apply(shape('disc', tip), 170); });
   }
 
   function hide() {

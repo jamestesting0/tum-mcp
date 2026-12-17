@@ -48,6 +48,7 @@ export function createTerminalApp({ marks }) {
     h('div.tm-titlebar', {}, h('span.traffic', {}, h('i'), h('i'), h('i')), title),
     tabs, screen);
   let last = '';
+  let lastMode = null;
 
   function update(view) {
     element.dataset.focus = view.focus;
@@ -60,6 +61,7 @@ export function createTerminalApp({ marks }) {
     replace(tabs, tabNames.map(([name, active]) => h('span.tm-tab', { class: active ? 'is-active' : '', text: name })));
     element.dataset.tabs = tabNames.length ? 'yes' : 'no';
     const folder = view.course.folder;
+    const mode = studyTab || !inClaude ? (studyTab ? 'study' : 'shell') : 'claude';
     if (studyTab || !inClaude) {
       title.textContent = `${view.folder ? folder : '~'} — zsh — 100×32`;
       replace(screen, view.terminal ? terminalLines(view.terminal, { prompt: view.folder ? `${folder} %` : '~ %' }) : null);
@@ -69,6 +71,12 @@ export function createTerminalApp({ marks }) {
         conversation(view.chat, view.command), promptBox(view.compose.text, view.compose.caret),
         h('div.t-line.t-muted', { text: '  ⏵⏵ auto mode on (shift+tab to cycle)' }));
     }
+    if (lastMode !== null && lastMode !== mode) {
+      screen.classList.remove('is-switching');
+      void screen.offsetWidth;
+      screen.classList.add('is-switching');
+    }
+    lastMode = mode;
     screen.scrollTop = screen.scrollHeight;
   }
 

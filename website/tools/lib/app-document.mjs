@@ -106,6 +106,45 @@ async function mediaFiles(project, indexes) {
 
 // Runs before the app: answers the local preview's requests from memory.
 const SHIM = `(() => {
+  // WebKit / iOS Safari srcdoc iframes and non-HTTPS LAN origins are not secure contexts, so
+  // crypto.randomUUID can be undefined. Polyfill it before the demo shim and study app run.
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID !== 'function') {
+    const fallbackUUID = () => {
+      const bytes = new Uint8Array(16);
+      if (typeof globalThis.crypto.getRandomValues === 'function') globalThis.crypto.getRandomValues(bytes);
+      else for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+      return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+    };
+    try { globalThis.crypto.randomUUID = fallbackUUID; }
+    catch { try { Object.defineProperty(globalThis.crypto, 'randomUUID', { value: fallbackUUID, configurable: true }); } catch {} }
+  }
+  // Keep scrollIntoView inside this iframe so the study app never scrolls the outer tour page.
+  Element.prototype.scrollIntoView = function scrollIntoView(arg) {
+    const opts = typeof arg === 'object' && arg ? arg : { block: arg === false ? 'end' : 'start' };
+    const block = opts.block || 'start';
+    const behavior = opts.behavior === 'smooth' ? 'smooth' : 'instant';
+    let box = null;
+    for (let parent = this.parentElement; parent; parent = parent.parentElement) {
+      if (parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY)) { box = parent; break; }
+      if (parent.matches('dialog')) break;
+    }
+    box ||= document.scrollingElement;
+    if (!box) return;
+    const rect = this.getBoundingClientRect();
+    const view = box === document.scrollingElement ? { top: 0, height: innerHeight } : box.getBoundingClientRect();
+    let top = box.scrollTop;
+    if (block === 'center') top += rect.top - view.top - (view.height - rect.height) / 2;
+    else if (block === 'end') top += rect.bottom - (view.top + view.height);
+    else if (block === 'nearest') {
+      if (rect.top < view.top) top += rect.top - view.top;
+      else if (rect.bottom > view.top + view.height) top += rect.bottom - (view.top + view.height);
+      else return;
+    } else top += rect.top - view.top - (parseFloat(getComputedStyle(this).scrollMarginTop) || 0);
+    box.scrollTo({ top: Math.max(0, Math.min(top, box.scrollHeight - box.clientHeight)), behavior });
+  };
   // The tour's app keeps progress for this visit only. A local file shares storage with every
   // other local page, where a stale or unreadable value makes the app warn that progress cannot
   // be saved, and earlier answers would change what the tour shows. Items stay own enumerable

@@ -57,6 +57,7 @@ export function createPlayer({ timeline, button, bar, status, positionY, current
     if (ended(position) || position >= timeline.total - 1e-3) { position = 0; onRestart?.(); }
     playing = true;
     last = 0;
+    quietUntil = performance.now() + 300;
     setIcon('pause');
     status.textContent = 'Playing';
     scrollToPosition(position);
@@ -84,7 +85,7 @@ export function createPlayer({ timeline, button, bar, status, positionY, current
   addEventListener('touchstart', event => { if (!event.target.closest('.player')) pause(); }, { passive: true });
   addEventListener('scroll', () => {
     if (!playing || expectedY == null || performance.now() < quietUntil) return;
-    if (Math.abs(scrollY - expectedY) > 3) pause();
+    if (Math.abs(scrollY - expectedY) > 14) pause();
   }, { passive: true });
   addEventListener('resize', () => { quietUntil = performance.now() + 250; measureLayout(); });
   visualViewport?.addEventListener('resize', () => { quietUntil = performance.now() + 250; measureLayout(); });

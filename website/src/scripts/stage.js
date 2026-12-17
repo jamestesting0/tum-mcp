@@ -10,6 +10,41 @@ import { stroke } from './ui/icons.js';
 
 const DESK = { width: 1280, height: 800 };
 const PRELOAD_CHAPTER = 3;
+const mobileQuery = matchMedia('(max-width: 760px)');
+
+export function stepGuide(step) {
+  const all = step.app ? step.guide ?? [] : [];
+  if (!mobileQuery.matches || !all.length) return { beats: all, start: step.app ? step.appStart ?? null : null };
+  // On phones the sidebar is a full-screen drawer: skip leading drawer/list navigation clicks so
+  // every swipe lands straight on the workspace's features instead of an open menu.
+  let skip = 0;
+  while (skip < all.length - 1 && (all[skip].opens || all[skip].route)) skip += 1;
+  if (!skip) return { beats: all, start: step.appStart ?? null };
+  const kept = all.slice(skip).map(beat => {
+    // On phones the Exam sidebar is hidden behind the menu button; instead of circling the generic
+    // menu icon for Exam patterns, follow the open Relaxation entry's pattern link (or Next card)
+    // straight into the Trace Dijkstra exam pattern page.
+    if (step.key === 'open-exam' && beat.label === 'Exam patterns') {
+      return {
+        ...beat,
+        target: [
+          { css: 'main details[open] a[href^="#exam/patterns/trace-dijkstra"]' },
+          { css: 'main .next-step a[href^="#exam/patterns/"]' },
+        ],
+        click: true,
+        route: '#exam/patterns/trace-dijkstra',
+      };
+    }
+    return beat;
+  });
+  const firstAt = 0.06;
+  const lastAt = kept.length > 1 ? 0.74 : 0.45;
+  const beats = kept.map((beat, index) => ({
+    ...beat,
+    at: kept.length === 1 ? firstAt : firstAt + ((lastAt - firstAt) * index) / (kept.length - 1),
+  }));
+  return { beats, start: step.app };
+}
 
 const leading = beats => {
   let index = -1;
@@ -90,20 +125,25 @@ export function createStage({ root, story, timeline, marks, appDocument }) {
     current.update(view);
     root.dataset.focus = step.focus;
     const browsing = steps.browser ? (ms - steps.browser.at) / steps.browser.duration : -1;
-    signin.update(browsing >= 0 && browsing < 1 ? browsing : null);
+    const signinOpen = browsing >= 0 && browsing < 1;
+    signin.update(signinOpen ? browsing : null);
 
     const appOpen = step.state.app != null && ms >= steps.appAt;
+    const wasOpen = browser.classList.contains('is-open');
+    if (wasOpen && !appOpen) embed.hideGuide();
     browser.classList.toggle('is-open', appOpen);
+    root.classList.toggle('has-overlay', appOpen || signinOpen);
     if (!embed.engaged) browser.setAttribute('aria-hidden', String(!appOpen));
     if (step.chapterIndex >= PRELOAD_CHAPTER) embed.load();
-    // The app is prepared for the scene while its window is still closed, so it opens on the
-    // right page; beats wait until the window has finished opening.
-    if (step.state.app != null && step.chapterIndex >= PRELOAD_CHAPTER) {
-      const beats = step.app ? step.guide ?? [] : [];
+    // Wait until a closing browser window has faded out (~240 ms) before switching its page behind
+    // the scenes, so the visitor never sees the app reflow or close panels inside a fading window.
+    const hiddenReady = !appOpen && (steps.appAt === 0 || ms >= 250);
+    if (step.state.app != null && step.chapterIndex >= PRELOAD_CHAPTER && (appOpen || hiddenReady)) {
+      const { beats, start } = stepGuide(step);
       const ready = appOpen && ms >= steps.appAt + (steps.appAt ? PACE.appOpen : 0);
       embed.show(step.state.app, {
         key: step.key,
-        start: step.app ? step.appStart ?? null : null,
+        start,
         scroll: step.app ? step.appScroll ?? null : null,
         beats,
         // The switch into the scene's page (its leading menu and page-change clicks) plays by itself

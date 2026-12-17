@@ -66,7 +66,7 @@
     {
       "key": "npm",
       "chapter": "install",
-      "weight": 0.4,
+      "weight": 0.28,
       "caption": {
         "title": "Install",
         "line": "Needs Node.js 22.14+ and a Chromium browser."
@@ -94,7 +94,7 @@
               ]
             ],
             "exits": true,
-            "hold": 500
+            "hold": 380
           }
         ]
       }
@@ -102,7 +102,7 @@
     {
       "key": "setup",
       "chapter": "install",
-      "weight": 0.44,
+      "weight": 0.31,
       "caption": {
         "title": "Install",
         "line": "Setup configures the agents you already use."
@@ -123,7 +123,7 @@
                 ]
               ]
             ],
-            "hold": 600
+            "hold": 420
           },
           {
             "frame": "clients"
@@ -134,7 +134,7 @@
     {
       "key": "pick-agent",
       "chapter": "choose",
-      "weight": 0.4,
+      "weight": 0.24,
       "caption": {
         "title": "Choose your agent",
         "line": "Nothing is preselected."
@@ -158,12 +158,12 @@
           },
           {
             "frame": "clients",
-            "hold": 320
+            "hold": 200
           },
           {
             "sequence": "pick-agent",
-            "every": 420,
-            "hold": 700
+            "every": 260,
+            "hold": 440
           }
         ]
       }
@@ -171,7 +171,7 @@
     {
       "key": "pick-workflows",
       "chapter": "choose",
-      "weight": 0.66,
+      "weight": 0.34,
       "caption": {
         "title": "Add workflows",
         "line": "Lecture, Audio Notes and Video Notes are optional."
@@ -195,12 +195,12 @@
           },
           {
             "frame": "clients-picked",
-            "hold": 320
+            "hold": 180
           },
           {
             "sequence": "pick-workflows",
-            "every": 420,
-            "hold": 700
+            "every": 240,
+            "hold": 440
           }
         ]
       }
@@ -208,7 +208,7 @@
     {
       "key": "installed",
       "chapter": "choose",
-      "weight": 0.4,
+      "weight": 0.22,
       "caption": {
         "title": "Add workflows",
         "line": "Restart the agent when setup asks."
@@ -232,12 +232,12 @@
           },
           {
             "frame": "workflows-picked",
-            "hold": 320
+            "hold": 180
           },
           {
             "frame": "installed",
             "exits": true,
-            "hold": 1000
+            "hold": 820
           }
         ]
       }
@@ -245,7 +245,7 @@
     {
       "key": "login",
       "chapter": "choose",
-      "weight": 2.08,
+      "weight": 0.85,
       "caption": {
         "title": "Sign in",
         "line": "Your browser handles TUM sign-in and MFA."
@@ -259,20 +259,20 @@
           },
           {
             "sequence": "login-pick",
-            "every": 820,
-            "hold": 900
+            "every": 320,
+            "hold": 380
           },
           {
             "frame": "login-opening",
-            "hold": 600
+            "hold": 260
           },
           {
-            "browser": 7200
+            "browser": 2600
           },
           {
             "frame": "login-done",
             "exits": true,
-            "hold": 1200
+            "hold": 560
           }
         ]
       }
@@ -280,7 +280,7 @@
     {
       "key": "sync-ask",
       "chapter": "sync",
-      "weight": 0.4,
+      "weight": 0.22,
       "caption": {
         "title": "Sync a course",
         "line": "One folder per course."
@@ -294,7 +294,7 @@
     {
       "key": "sync-run",
       "chapter": "sync",
-      "weight": 0.67,
+      "weight": 0.46,
       "caption": {
         "title": "Sync a course",
         "line": "Sources land in materials/, with a course handbook."
@@ -345,7 +345,7 @@
     {
       "key": "build-ask",
       "chapter": "build",
-      "weight": 0.41,
+      "weight": 0.25,
       "caption": {
         "title": "Build workspaces",
         "line": "Ask in your own words."
@@ -360,7 +360,7 @@
     {
       "key": "build-run",
       "chapter": "build",
-      "weight": 1.15,
+      "weight": 0.78,
       "caption": {
         "title": "Build workspaces",
         "line": "Study, Exercises and Exam, from the course's own sources."
@@ -432,7 +432,7 @@
     {
       "key": "open-run",
       "chapter": "open",
-      "weight": 0.75,
+      "weight": 0.56,
       "caption": {
         "title": "Open the app",
         "line": "Click into it to use it."
@@ -464,7 +464,7 @@
       "app": "#home",
       "guide": [
         {
-          "at": 0.465,
+          "at": 0.46,
           "target": {
             "css": "main a.resume"
           },
@@ -476,7 +476,7 @@
     {
       "key": "open-study",
       "chapter": "open",
-      "weight": 1.48,
+      "weight": 1.54,
       "caption": {
         "title": "Study",
         "line": "Lessons with step-by-step runs, flashcards and practice."
@@ -497,7 +497,7 @@
           "at": 0.04
         },
         {
-          "at": 0.191,
+          "at": 0.2,
           "target": {
             "css": "main a",
             "text": "^Lecture 2 · Dijkstra"
@@ -506,7 +506,7 @@
           "line": "Its lecture, exercise and exam pattern."
         },
         {
-          "at": 0.461,
+          "at": 0.47,
           "target": {
             "css": "main .walk [aria-label=\"Next step\"]"
           },
@@ -516,7 +516,7 @@
           "place": "below"
         },
         {
-          "at": 0.73,
+          "at": 0.74,
           "target": {
             "css": "main button",
             "text": "^Flashcards"
@@ -535,7 +535,7 @@
     {
       "key": "open-exercises",
       "chapter": "open",
-      "weight": 2.05,
+      "weight": 1.96,
       "caption": {
         "title": "Exercises",
         "line": "Guided steps, with the lesson one click away."
@@ -567,7 +567,7 @@
           "route": "#exercises",
           "label": "Exercises",
           "line": "Your weekly sheets.",
-          "at": 0.138
+          "at": 0.13
         },
         {
           "target": {
@@ -578,10 +578,10 @@
           "route": "#exercises/sheet-01/dijkstra-trace",
           "label": "Exercise 2",
           "line": "Open any exercise on the sheet.",
-          "at": 0.276
+          "at": 0.24
         },
         {
-          "at": 0.415,
+          "at": 0.38,
           "target": {
             "css": "main button.recall-chip",
             "text": "^Relaxation$"
@@ -591,7 +591,7 @@
           "line": "The rule from the lesson, right here."
         },
         {
-          "at": 0.61,
+          "at": 0.59,
           "target": {
             "css": "main button.segment",
             "text": "^Guide$"
@@ -601,7 +601,7 @@
           "line": "One step at a time."
         },
         {
-          "at": 0.805,
+          "at": 0.79,
           "target": {
             "css": "main button.segment",
             "text": "^Solution$"
@@ -616,7 +616,7 @@
     {
       "key": "open-exam",
       "chapter": "open",
-      "weight": 2.05,
+      "weight": 1.86,
       "caption": {
         "title": "Exam",
         "line": "A cheatsheet with a semester map, and patterns to practise."
@@ -630,8 +630,8 @@
             "css": "summary.workspace-trigger"
           },
           "click": true,
-          "label": "Exam",
-          "line": "Cheatsheet, patterns and past papers.",
+          "label": "Workspaces",
+          "line": "Next: Exam.",
           "at": 0.04,
           "opens": true,
           "after": {
@@ -648,7 +648,7 @@
           "route": "#exam",
           "label": "Exam",
           "line": "Cheatsheet, patterns and past papers.",
-          "at": 0.138
+          "at": 0.13
         },
         {
           "target": [
@@ -665,10 +665,10 @@
           "route": "#exam/sheet",
           "label": "Cheatsheet",
           "line": "The exam on one sheet.",
-          "at": 0.276
+          "at": 0.24
         },
         {
-          "at": 0.415,
+          "at": 0.38,
           "target": [
             {
               "css": "main .exam-map-frame"
@@ -678,10 +678,11 @@
             }
           ],
           "label": "Semester map",
-          "line": "How the ideas build on each other."
+          "line": "How the ideas build on each other.",
+          "place": "bottom"
         },
         {
-          "at": 0.61,
+          "at": 0.59,
           "target": {
             "css": "main summary.exam-entry-row",
             "text": "^Relaxation"
@@ -691,7 +692,7 @@
           "line": "Each opens to its lesson and practice."
         },
         {
-          "at": 0.805,
+          "at": 0.79,
           "target": [
             {
               "css": "details.unit-group > summary",
@@ -710,7 +711,7 @@
     {
       "key": "open-ask",
       "chapter": "open",
-      "weight": 2.9,
+      "weight": 2.24,
       "caption": {
         "title": "Ask agent",
         "line": "Ask about what you read; the agent edits the page in place."
@@ -733,7 +734,7 @@
           }
         },
         {
-          "at": 0.15,
+          "at": 0.16,
           "target": {
             "css": ".ask-panel textarea"
           },
@@ -743,7 +744,7 @@
           "place": "above"
         },
         {
-          "at": 0.27,
+          "at": 0.3,
           "target": {
             "css": ".ask-panel button[aria-label=\"Send\"]"
           },
@@ -756,7 +757,7 @@
           }
         },
         {
-          "at": 0.6,
+          "at": 0.64,
           "target": {
             "css": ".ask-panel .ask-change"
           },
@@ -765,7 +766,7 @@
           "line": "Checked by a build. Undo puts it back."
         },
         {
-          "at": 0.74,
+          "at": 0.81,
           "before": {
             "css": ".ask-panel:modal button[aria-label=\"Close\"]"
           },
@@ -784,7 +785,7 @@
     {
       "key": "ext-lecture",
       "chapter": "extensions",
-      "weight": 2.41,
+      "weight": 1.28,
       "caption": {
         "title": "Lecture",
         "line": "Notes and highlights with time ranges, from the recording."
@@ -825,43 +826,7 @@
       "editor": "app/lectures/lectures/dijkstra-lecture.json",
       "guide": [
         {
-          "target": {
-            "css": "summary.workspace-trigger"
-          },
-          "click": true,
-          "label": "Lecture",
-          "line": "Notes from each recording.",
-          "at": 0.315,
-          "opens": true,
-          "after": {
-            "css": "details.workspace-picker[open] nav.workspace-menu"
-          },
-          "place": "above"
-        },
-        {
-          "target": {
-            "css": "a.workspace-item",
-            "text": "^Lecture$"
-          },
-          "click": true,
-          "route": "#lectures",
-          "label": "Lecture",
-          "line": "Notes from each recording.",
-          "at": 0.433
-        },
-        {
-          "target": {
-            "css": "main a",
-            "text": "^Lecture 2 · Dijkstra"
-          },
-          "click": true,
-          "route": "#lectures/dijkstra-lecture",
-          "label": "Lecture 2",
-          "line": "Open a lecture’s notes.",
-          "at": 0.55
-        },
-        {
-          "at": 0.668,
+          "at": 0.45,
           "target": {
             "css": "main a.lecture-time",
             "text": "^1:10$"
@@ -870,7 +835,7 @@
           "line": "Open the recording at that moment."
         },
         {
-          "at": 0.834,
+          "at": 0.73,
           "target": {
             "css": "main button.lecture-recall"
           },
@@ -883,12 +848,12 @@
           "place": "below"
         }
       ],
-      "appStart": "#dijkstra/content"
+      "appStart": "#lectures/dijkstra-lecture"
     },
     {
       "key": "ext-audio",
       "chapter": "extensions",
-      "weight": 2.41,
+      "weight": 1.18,
       "caption": {
         "title": "Audio Notes",
         "line": "Spoken lessons with chapters, for revising on the go."
@@ -930,43 +895,7 @@
       "editor": "audio/categories/01_breadth-first-search.json",
       "guide": [
         {
-          "target": {
-            "css": "summary.workspace-trigger"
-          },
-          "click": true,
-          "label": "Audio",
-          "line": "Spoken lessons to listen to.",
-          "at": 0.315,
-          "opens": true,
-          "after": {
-            "css": "details.workspace-picker[open] nav.workspace-menu"
-          },
-          "place": "above"
-        },
-        {
-          "target": {
-            "css": "a.workspace-item",
-            "text": "^Audio$"
-          },
-          "click": true,
-          "route": "#audio",
-          "label": "Audio",
-          "line": "Spoken lessons to listen to.",
-          "at": 0.433
-        },
-        {
-          "target": {
-            "css": "main a",
-            "text": "^Lecture 1 · Breadth-first"
-          },
-          "click": true,
-          "route": "#audio/01_breadth-first-search",
-          "label": "Lecture 1",
-          "line": "Pick a track.",
-          "at": 0.55
-        },
-        {
-          "at": 0.668,
+          "at": 0.46,
           "target": {
             "css": "main button.audio-main"
           },
@@ -974,7 +903,7 @@
           "line": "Five chapters, about two minutes."
         },
         {
-          "at": 0.834,
+          "at": 0.74,
           "target": {
             "css": "main a.audio-recall"
           },
@@ -982,12 +911,12 @@
           "line": "Each chapter opens its lesson."
         }
       ],
-      "appStart": "#lectures/dijkstra-lecture"
+      "appStart": "#audio/01_breadth-first-search"
     },
     {
       "key": "ext-video",
       "chapter": "extensions",
-      "weight": 2.24,
+      "weight": 1.25,
       "caption": {
         "title": "Video Notes",
         "line": "Narrated explainers inside the lesson."
@@ -1031,35 +960,11 @@
         ]
       },
       "app": "#dijkstra/content",
+      "appScroll": "main .video-note",
       "editor": "videos/storyboards/01_dijkstra-s-algorithm.json",
       "guide": [
         {
-          "target": {
-            "css": "summary.workspace-trigger"
-          },
-          "click": true,
-          "label": "Study",
-          "line": "Videos play inside the lesson.",
-          "at": 0.391,
-          "opens": true,
-          "after": {
-            "css": "details.workspace-picker[open] nav.workspace-menu"
-          },
-          "place": "above"
-        },
-        {
-          "target": {
-            "css": "a.workspace-item",
-            "text": "^Study$"
-          },
-          "click": true,
-          "route": "#dijkstra/content",
-          "label": "Study",
-          "line": "Videos play inside the lesson.",
-          "at": 0.517
-        },
-        {
-          "at": 0.644,
+          "at": 0.5,
           "target": {
             "css": "main .video-note .player-big"
           },
@@ -1067,7 +972,7 @@
           "line": "Narrated, in four chapters."
         },
         {
-          "at": 0.822,
+          "at": 0.76,
           "target": [
             {
               "css": "main .video-note .player-captions"
@@ -1081,7 +986,7 @@
           "line": "Follow along in text."
         }
       ],
-      "appStart": "#audio/01_breadth-first-search"
+      "appStart": "#dijkstra/content"
     }
   ]
 }

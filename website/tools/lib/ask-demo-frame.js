@@ -13,6 +13,9 @@
   let original = null;
   let edited = false;
   let chat = null;
+  let startedDemo = false;
+  let streamId = 0;
+  let activeStreams = 0;
   const course = () => original ?? globalThis.__walkthroughData;
   const editedCourse = () => {
     const copy = structuredClone(original);
@@ -21,8 +24,13 @@
     return copy;
   };
   // The tour reloads the frame after the demo ran, so a scene played again starts afresh; a silent
-  // rebuild plays the stream at once.
-  const state = { instant: false, get used() { return chat !== null; } };
+  // rebuild plays the stream at once, and abort() stops an in-flight stream when leaving the scene.
+  const state = {
+    instant: false,
+    get used() { return startedDemo || chat !== null; },
+    get streaming() { return activeStreams > 0; },
+    abort() { streamId += 1; },
+  };
   window.__askDemo = state;
 
   const json = (value, status = 200) => Promise.resolve(new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -49,50 +57,79 @@
   const steps = ['Reading the sources', `Reading ${demo.file}`, `Editing ${demo.file}`];
   const at = () => new Date().toISOString();
   const pieces = text => text.match(/\S+\s*/g) ?? [];
+  const makeId = () => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `demo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
 
   function send(body) {
-    const id = chat?.id ?? crypto.randomUUID();
+    startedDemo = true;
+    const myStream = ++streamId;
+    const alive = () => myStream === streamId;
+    const id = chat?.id ?? makeId();
     const started = Date.now();
     const encoder = new TextEncoder();
     // Waits follow animation frames, so the stream keeps its pace however the browser schedules timers.
     const pause = ms => new Promise(resolve => {
       const end = performance.now() + (state.instant ? 0 : ms);
-      const wait = () => (performance.now() >= end ? resolve() : requestAnimationFrame(wait));
+      const wait = () => (!alive() || performance.now() >= end ? resolve() : requestAnimationFrame(wait));
       wait();
     });
     const stream = new ReadableStream({
       async start(controller) {
-        const put = event => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
-        put({ type: 'chat', id });
-        put({ type: 'thinking', text: '' });
-        await pause(1100);
-        for (const piece of pieces(demo.note)) { put({ type: 'note', text: piece }); await pause(45); }
-        for (const step of steps) { await pause(250); put({ type: 'status', text: step }); await pause(650); }
-        original ??= structuredClone(globalThis.__walkthroughData);
-        edited = true;
-        for (const piece of pieces(demo.answer)) { put({ type: 'note', text: piece }); await pause(30); }
-        put({ type: 'status', text: 'Checking the edit', after: true });
-        await pause(700);
-        const student = { role: 'student', text: body.text, at: at(), quote: body.quote ?? '', section: body.section ?? '', change: null, log: [], worked: 0 };
-        const message = {
-          role: 'agent',
-          text: `${demo.answer}\n\n${demo.summary}`,
-          at: at(),
-          quote: '',
-          section: '',
-          change: { id: 'walkthrough', sections: [demo.section], summary: demo.summary, undone: false, undoable: true },
-          log: [
-            { kind: 'thinking', text: '', seconds: 1 },
-            { kind: 'note', text: demo.note, seconds: 0 },
-            ...steps.map(text => ({ kind: 'step', text, seconds: 0 })),
-            { kind: 'step', text: 'Checking the edit', seconds: 0 },
-          ],
-          worked: Math.max(1, Math.round((Date.now() - started) / 1000)),
-        };
-        chat = { id, provider: 'claude', profile: 'claude-subscription', title: body.text, place: body.place ?? '', route: body.view?.route ?? '', anchor: body.anchor ?? null, context: '', created: at(), updated: at(), messages: [student, message] };
-        put({ type: 'message', message });
-        put({ type: 'done', edited: true });
-        controller.close();
+        activeStreams += 1;
+        const put = event => { if (alive()) controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); };
+        try {
+          put({ type: 'chat', id });
+          put({ type: 'thinking', text: '' });
+          await pause(560);
+          if (!alive()) return;
+          for (const piece of pieces(demo.note)) {
+            if (!alive()) return;
+            put({ type: 'note', text: piece });
+            await pause(24);
+          }
+          for (const step of steps) {
+            if (!alive()) return;
+            await pause(140);
+            if (!alive()) return;
+            put({ type: 'status', text: step });
+            await pause(380);
+          }
+          if (!alive()) return;
+          original ??= structuredClone(globalThis.__walkthroughData);
+          edited = true;
+          for (const piece of pieces(demo.answer)) {
+            if (!alive()) return;
+            put({ type: 'note', text: piece });
+            await pause(18);
+          }
+          if (!alive()) return;
+          put({ type: 'status', text: 'Checking the edit', after: true });
+          await pause(380);
+          if (!alive()) return;
+          const student = { role: 'student', text: body.text, at: at(), quote: body.quote ?? '', section: body.section ?? '', change: null, log: [], worked: 0 };
+          const message = {
+            role: 'agent',
+            text: `${demo.answer}\n\n${demo.summary}`,
+            at: at(),
+            quote: '',
+            section: '',
+            change: { id: 'walkthrough', sections: [demo.section], summary: demo.summary, undone: false, undoable: true },
+            log: [
+              { kind: 'thinking', text: '', seconds: 1 },
+              { kind: 'note', text: demo.note, seconds: 0 },
+              ...steps.map(text => ({ kind: 'step', text, seconds: 0 })),
+              { kind: 'step', text: 'Checking the edit', seconds: 0 },
+            ],
+            worked: Math.max(1, Math.round((Date.now() - started) / 1000)),
+          };
+          chat = { id, provider: 'claude', profile: 'claude-subscription', title: body.text, place: body.place ?? '', route: body.view?.route ?? '', anchor: body.anchor ?? null, context: '', created: at(), updated: at(), messages: [student, message] };
+          put({ type: 'message', message });
+          put({ type: 'done', edited: true });
+        } finally {
+          activeStreams -= 1;
+          controller.close();
+        }
       },
     });
     return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } }));

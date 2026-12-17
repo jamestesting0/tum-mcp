@@ -2,7 +2,9 @@
   position: absolute; left: calc(50% - 640px); top: calc((100% - 800px * var(--desk-scale, 1)) / 2);
   width: 1280px; height: 800px; transform: scale(var(--desk-scale, 1)); transform-origin: top center;
 }
-.host-slot { position: absolute; inset: 0; }
+.host-slot { position: absolute; inset: 0; transition: filter 280ms var(--ease-out); }
+.stage.has-overlay .host-slot { filter: saturate(.88) brightness(.95); }
+:root[data-theme="dark"] .stage.has-overlay .host-slot { filter: saturate(.85) brightness(.86); }
 .host-slot > * { position: absolute; inset: 0; border-radius: 12px; overflow: hidden; box-shadow: var(--shadow-stage), 0 0 0 1px rgb(0 0 0 / .14); }
 :root[data-theme="dark"] .host-slot > * { box-shadow: var(--shadow-stage), 0 0 0 1px rgb(255 255 255 / .1); }
 
@@ -15,11 +17,11 @@
   position: absolute; inset: 0; margin: auto; width: 1060px; height: 704px; z-index: 3;
   display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
   background: var(--canvas); box-shadow: 0 2px 6px rgb(0 0 0 / .12), 0 32px 80px -16px rgb(7 33 64 / .45), 0 0 0 1px rgb(0 0 0 / .16);
-  opacity: 0; transform: translateY(28px) scale(.975); pointer-events: none; visibility: hidden;
-  transition: opacity var(--slow) var(--ease), transform var(--slow) var(--ease-out), visibility 0s linear var(--slow);
+  opacity: 0; transform: translateY(16px) scale(.98); pointer-events: none; visibility: hidden;
+  transition: opacity 210ms ease-in, transform 220ms ease-in, visibility 0s linear 220ms;
 }
 :root[data-theme="dark"] .bw { box-shadow: 0 2px 6px rgb(0 0 0 / .4), 0 32px 80px -16px rgb(0 0 0 / .7), 0 0 0 1px rgb(255 255 255 / .12); }
-.bw.is-open { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition-delay: 0s; }
+.bw.is-open { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition: opacity 340ms var(--ease-out), transform 380ms var(--ease-out), visibility 0s; }
 .bw-bar {
   position: relative; display: flex; align-items: center; gap: 18px; height: 44px; padding: 0 16px; flex: none;
   background: #f4f4f5; border-bottom: 1px solid rgb(0 0 0 / .1); color: #6b6b70;
@@ -34,8 +36,8 @@
 }
 :root[data-theme="dark"] .bw-address { background: rgb(255 255 255 / .08); color: #e5e5ea; }
 .app-slot { position: relative; flex: 1; min-height: 0; background: var(--app-backdrop, transparent); }
-.app-slot > :is(.app-frame, .guide) { transition: opacity 280ms var(--ease-out); }
-.app-slot.is-fading > :is(.app-frame, .guide) { opacity: 0; transition-duration: 180ms; }
+.app-slot > :is(.app-frame, .guide) { transition: opacity 220ms var(--ease-out); }
+.app-slot.is-fading > :is(.app-frame, .guide) { opacity: 0; transition-duration: 150ms; }
 .app-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--canvas); pointer-events: none; }
 .app-shield { position: absolute; inset: 0; z-index: 2; width: 100%; border: 0; padding: 0; background: transparent; cursor: pointer; }
 .app-shield:focus-visible { outline-offset: -4px; }
@@ -46,9 +48,9 @@
   font: 600 14px/1 var(--font-ui); cursor: pointer; box-shadow: 0 8px 24px -8px rgb(7 33 64 / .5);
 }
 .resume .stroke-icon { transform: rotate(180deg); }
-.guide { position: absolute; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity 260ms var(--ease); --guide-dim: rgb(7 33 64 / .08); }
+.guide { position: absolute; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity 120ms ease-out; --guide-dim: rgb(7 33 64 / .08); }
 :root[data-theme="dark"] .guide { --guide-dim: rgb(0 0 0 / .34); }
-.guide.is-on { opacity: 1; }
+.guide.is-on { opacity: 1; transition-duration: 220ms; }
 .guide-ring, .guide-callout { position: absolute; left: 0; top: 0; }
 .guide-ring { will-change: transform, width, height; transition: opacity 360ms ease-in-out 120ms; }
 .guide-ring::after { content: ""; position: absolute; inset: 0; border-radius: inherit; animation: guide-halo 1.9s var(--ease-out) infinite; }
@@ -80,6 +82,8 @@
   .desk { inset: 0; left: 0; top: 0; width: auto; height: auto; transform: none; }
   .host-slot > * { border-radius: 10px; }
   .bw, .signin { inset: 0; width: auto; height: auto; left: 0; top: 0; border-radius: 10px; }
+  .signin { transition: opacity 140ms ease-in, transform 150ms ease-in, visibility 0s linear 150ms; }
+  .signin.is-open { transition: opacity 240ms var(--ease-out), transform 280ms var(--ease-out), visibility 0s; }
   .signin .sg-nav, .signin .traffic, .sg-newtab, .sg-menu { display: none; }
   .sg-tabs { height: 34px; padding: 0 8px; }
   .sg-tab { width: auto; flex: 1; max-width: 240px; }

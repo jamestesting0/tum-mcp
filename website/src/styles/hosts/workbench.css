@@ -34,6 +34,11 @@
 .wb-empty { margin: 10px 20px; font-size: 12.5px; line-height: 1.5; }
 .wb-button { display: block; margin: 0 20px; padding: 5px; border-radius: 2px; background: var(--wb-button); color: var(--wb-button-fg); text-align: center; font-size: 12.5px; }
 .ex-row { display: flex; align-items: center; gap: 4px; height: 22px; padding-left: calc(10px + var(--depth) * 8px); font-size: 13px; white-space: nowrap; overflow: hidden; }
+.ex-row.is-entering { animation: wb-enter 220ms var(--ease-out) both; }
+.wb-tree.is-switching { animation: wb-fade 240ms var(--ease-out); }
+.wb-code.is-entering { animation: wb-enter 240ms var(--ease-out); }
+@keyframes wb-enter { from { opacity: 0; transform: translateY(5px); } }
+@keyframes wb-fade { from { opacity: 0; } }
 .ex-twist { width: 16px; flex: none; font-size: 14px; text-align: center; }
 .ex-row.is-active { background: var(--wb-select); }
 .ex-row.is-fresh .ex-name { color: var(--wb-added); }
@@ -67,9 +72,9 @@
 .wb-watermark dt { text-align: right; }
 .wb-watermark dd { margin: 0; letter-spacing: .08em; }
 
-.wb-panel { height: 34%; flex: none; display: flex; flex-direction: column; background: var(--wb-panel); border-top: 1px solid var(--wb-border); transition: height var(--slow) var(--ease-out); }
+.wb-panel { height: 34%; flex: none; display: flex; flex-direction: column; overflow: hidden; opacity: 1; background: var(--wb-panel); border-top: 1px solid var(--wb-border); transition: height 380ms var(--ease-out), opacity 240ms var(--ease-out), border-color 240ms var(--ease-out); }
 .wb[data-focus="terminal"] .wb-panel { height: 66%; }
-.wb[data-terminal="empty"] .wb-panel { display: none; }
+.wb[data-terminal="empty"] .wb-panel { height: 0; opacity: 0; border-top-color: transparent; pointer-events: none; }
 .wb-panel-tabs { display: flex; align-items: center; gap: 2px; height: 35px; padding: 0 8px; flex: none; font-size: 11px; color: var(--wb-muted); }
 .wb-panel-tab { padding: 4px 10px; }
 .wb-panel-tab.is-active { color: var(--wb-fg); box-shadow: inset 0 -1px 0 var(--wb-fg); }
@@ -78,8 +83,9 @@
 .wb-panel-shell .codicon { font-size: 14px; }
 .wb-terminal { flex: 1; min-height: 0; padding: 4px 20px 10px; }
 
-.wb[data-focus="terminal"] .wb-aux { display: none; }
-.wb-aux { width: 384px; flex: none; display: flex; flex-direction: column; background: var(--wb-aux, var(--wb-side)); border-left: 1px solid var(--wb-border); }
+.wb-aux { width: 384px; flex: none; display: flex; flex-direction: column; overflow: hidden; opacity: 1; background: var(--wb-aux, var(--wb-side)); border-left: 1px solid var(--wb-border); transition: width 380ms var(--ease-out), opacity 240ms var(--ease-out), border-color 240ms var(--ease-out); }
+.wb[data-focus="terminal"] .wb-aux { width: 0; opacity: 0; border-left-color: transparent; pointer-events: none; }
+.wb-aux-inner { width: 384px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .wb-aux-head { display: flex; align-items: center; justify-content: space-between; height: 35px; padding: 0 10px 0 16px; flex: none; font-size: 11px; font-weight: 600; }
 .wb-aux-actions { display: inline-flex; gap: 10px; opacity: .8; }
 .wb-aux-actions .codicon { font-size: 15px; }
@@ -114,9 +120,21 @@
 @media (max-width: 760px) {
   .wb-titlebar .traffic, .wb-title-actions, .wb-activity, .wb-side, .wb-editor, .wb-status, .wb-panel-tabs { display: none; }
   .wb-title-search { width: auto; padding: 0 12px; }
-  .wb[data-focus="terminal"] .wb-aux, .wb[data-focus="app"] .wb-aux { display: none; }
-  .wb[data-focus="chat"] .wb-main { display: none; }
-  .wb-panel, .wb[data-focus="terminal"] .wb-panel { height: 100%; flex: 1; border: 0; }
-  .wb-aux { width: 100%; border: 0; }
+  /* Stack terminal and agent panes on mobile and glide smoothly between them instead of hard display toggles. */
+  .wb-body { position: relative; overflow: hidden; }
+  .wb-main, .wb-aux {
+    position: absolute; inset: 0; width: 100%; border: 0;
+    transition: opacity 240ms var(--ease-out) 50ms, transform 280ms var(--ease-out) 50ms, visibility 0s;
+  }
+  .wb-aux-inner { width: 100%; }
+  .wb[data-focus="terminal"] .wb-aux, .wb[data-focus="app"] .wb-aux {
+    width: 100%; opacity: 0; transform: translateX(18px); visibility: hidden; pointer-events: none;
+    transition: opacity 200ms ease-in, transform 240ms ease-in, visibility 0s linear 240ms;
+  }
+  .wb[data-focus="chat"] .wb-main {
+    opacity: 0; transform: translateX(-18px); visibility: hidden; pointer-events: none;
+    transition: opacity 200ms ease-in, transform 240ms ease-in, visibility 0s linear 240ms;
+  }
+  .wb-panel, .wb[data-focus="terminal"] .wb-panel, .wb[data-terminal="empty"] .wb-panel { height: 100%; flex: 1; opacity: 1; border: 0; }
   .wb-terminal { padding: 8px 10px; }
 }

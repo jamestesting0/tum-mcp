@@ -11,26 +11,27 @@ const TUM_LOGO = '<svg viewBox="0 0 740 390" aria-hidden="true"><path fill="#006
 const USERNAME = 'go42tum';
 const PASSWORD_LENGTH = 11;
 
-// Moments of the window's life, as fractions of its time on screen (8.2 s).
-const FIRST_LOAD = [0, 0.06];
-const TO_LOGIN = 0.25;
-const LOGIN_LOAD = [0.226, 0.262];
-const TYPE_USER = [0.366, 0.476];
-const TYPE_PASSWORD = [0.537, 0.646];
-const SENT = 0.738;
-const CLOSE = 0.951;
-const PRESS = 0.02;
+// Moments of the window's life, as fractions of its time on screen (~2.6 s): brisk enough
+// to read as a quick real sign-in without dragging the tour.
+const FIRST_LOAD = [0, 0.05];
+const TO_LOGIN = 0.24;
+const LOGIN_LOAD = [0.22, 0.26];
+const TYPE_USER = [0.32, 0.45];
+const TYPE_PASSWORD = [0.51, 0.64];
+const SENT = 0.74;
+const CLOSE = 0.92;
+const PRESS = 0.024;
 const PATH = [
-  { at: 0.11, target: 'start' },
-  { at: 0.207, target: 'tum' },
-  { at: 0.27, target: 'tum' },
-  { at: 0.341, target: 'user' },
-  { at: 0.476, target: 'user' },
-  { at: 0.512, target: 'password' },
-  { at: 0.646, target: 'password' },
-  { at: 0.72, target: 'login' },
+  { at: 0.06, target: 'start' },
+  { at: 0.18, target: 'tum' },
+  { at: 0.25, target: 'tum' },
+  { at: 0.30, target: 'user' },
+  { at: 0.45, target: 'user' },
+  { at: 0.49, target: 'password' },
+  { at: 0.64, target: 'password' },
+  { at: 0.71, target: 'login' },
 ];
-const PRESSES = [{ at: 0.22, target: 'tum' }, { at: 0.348, target: 'user' }, { at: 0.518, target: 'password' }, { at: 0.732, target: 'login' }];
+const PRESSES = [{ at: 0.19, target: 'tum' }, { at: 0.305, target: 'user' }, { at: 0.495, target: 'password' }, { at: 0.72, target: 'login' }];
 
 const easeInOut = x => (x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2);
 const easeOut = x => 1 - (1 - x) ** 3;
@@ -155,8 +156,8 @@ export function createSignin() {
     if (userValue.textContent !== typedUser) userValue.textContent = typedUser;
     if (passwordValue.textContent !== nextDots) passwordValue.textContent = nextDots;
     user.classList.toggle('is-filled', typedUser.length > 0);
-    user.classList.toggle('is-focused', p >= 0.348 && p < 0.518);
-    password.classList.toggle('is-focused', p >= 0.518 && p < 0.732);
+    user.classList.toggle('is-focused', p >= 0.305 && p < 0.495);
+    password.classList.toggle('is-focused', p >= 0.495 && p < 0.72);
 
     const { x, y } = pointAt(p);
     pointer.style.transform = `translateX(${x}px)`;

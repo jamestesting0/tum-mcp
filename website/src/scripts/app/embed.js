@@ -3,7 +3,8 @@ import { stroke } from '../ui/icons.js';
 import { createGuide } from './guide.js';
 
 const THEME_KEY = 'study-space:theme';
-const CLICK_CUE_MS = 240;
+const CLICK_CUE_MS = 180;
+const PASSING_CLICK_CUE_MS = 110;
 // Room kept under a walkthrough's control for the guide's callout.
 const CALLOUT_ROOM = 96;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -76,11 +77,21 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     const found = match(target);
     if (found || !timeout) return Promise.resolve(found);
     return new Promise(resolve => {
+      let settled = false;
+      const done = value => {
+        if (settled) return;
+        settled = true;
+        watcher.disconnect();
+        clearTimeout(timer);
+        resolve(value);
+      };
       const watcher = new MutationObserver(() => {
         const item = match(target);
-        if (item) { watcher.disconnect(); clearTimeout(timer); resolve(item); }
+        if (item) done(item);
       });
-      const timer = setTimeout(() => { watcher.disconnect(); resolve(null); }, timeout);
+      const timer = setTimeout(() => done(null), timeout);
+      // Abort long waits (such as Ask agent's 9 s result wait) immediately when the user scrolls away.
+      superseded.then(() => done(null));
       watcher.observe(win().document.body, { childList: true, subtree: true, attributes: true });
     });
   }
@@ -168,9 +179,11 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     const framed = walk
       ? walk.top >= view.top && rect.bottom + CALLOUT_ROOM <= view.top + view.height
       : offset >= view.height * 0.1 && offset + Math.min(rect.height, view.height * 0.4) <= view.height * 0.66;
-    const want = framed ? box.scrollTop : box.scrollTop + (walk ? walk.top - view.top - 8 : offset - view.height * 0.24);
+    // Never micro-scroll a target that is already comfortably framed in view.
+    if (framed) return;
+    const want = box.scrollTop + (walk ? walk.top - view.top - 8 : offset - view.height * 0.24);
     const top = clearRow(box, view, want, rect);
-    if (Math.abs(top - box.scrollTop) < 2) return;
+    if (Math.abs(top - box.scrollTop) < 16) return;
     guide.lift();
     await glide(box, top, smooth, live);
   }
@@ -276,14 +289,21 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     item.click();
   }
 
-  // Closes what the previous beat left open: bubbles close on pointerdown as a click elsewhere
-  // would, and panels such as Recall's lesson panel (a dialog the app closes only on its close
-  // button or a page change) are closed directly, so they never cover the next beat or scene.
-  function dismiss() {
+  // Closes what the previous beat or scene left open. Ask agent must close through its own Close
+  // button so its internal panel reference clears synchronously; calling raw dialog.close() fires
+  // 'close' asynchronously, letting a hashchange ResizeObserver re-open it before the event runs.
+  function closeAskPanel(doc = win().document) {
+    win().__askDemo?.abort?.();
+    const closeBtn = doc.querySelector('.ask-panel[open] button[aria-label="Close"]');
+    if (closeBtn) { closeBtn.click(); return; }
+    doc.querySelectorAll('.ask-panel[open]').forEach(dialog => { dialog.close(); dialog.remove(); });
+  }
+  function dismiss({ includeAsk = false } = {}) {
     const doc = win().document;
     doc.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-    // The Ask agent panel stays open across its scene's beats; a rebuild closes it.
-    doc.querySelectorAll('dialog[open]:not(.ask-panel)').forEach(dialog => dialog.close());
+    if (includeAsk) closeAskPanel(doc);
+    const selector = includeAsk ? 'dialog[open]' : 'dialog[open]:not(.ask-panel)';
+    doc.querySelectorAll(selector).forEach(dialog => dialog.close());
   }
 
   function revealTarget(beat) {
@@ -329,6 +349,9 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
       w.location.hash = route;
       await changed;
       await frames();
+      const main = w.document.querySelector('main');
+      if (main) jump(main, 0);
+      jump(w.document.scrollingElement, 0);
     }
     unpress(route);
   }
@@ -358,14 +381,14 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     if (!toggle || toggle.getAttribute('aria-expanded') === 'true') return null;
     if (animate) {
       await rest(guide.place(measureTarget(toggle), beat, { animate, index: scene.beat, count: scene.beats.length }));
-      await rest(CLICK_CUE_MS);
+      await rest(PASSING_CLICK_CUE_MS);
       if (!live()) return null;
       guide.press({ quiet: false });
     }
     toggle.click();
     openedSidebar = true;
     await frames();
-    await pause(animate ? 280 : 0);
+    await pause(animate ? 160 : 0);
     return find(beat.target);
   }
 
@@ -377,7 +400,7 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
   }
 
   // A beat with `type` types its text into the field, as the visitor would; silent rebuilds fill it at once.
-  // Typing follows the clock frame by frame, at about 30 characters a second.
+  // Typing follows the clock frame by frame, at about 45 characters a second.
   async function typeInto(item, text, animate, live) {
     const put = value => { item.value = value; item.dispatchEvent(new (win().Event)('input', { bubbles: true })); };
     if (!animate || reducedMotion.matches) { put(text); return; }
@@ -385,13 +408,13 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     for (let shown = 0; shown < text.length;) {
       await new Promise(requestAnimationFrame);
       if (!live()) return;
-      const length = Math.min(text.length, Math.floor((performance.now() - start) / 34) + 1);
+      const length = Math.min(text.length, Math.floor((performance.now() - start) / 22) + 1);
       if (length !== shown) { put(text.slice(0, length)); shown = length; }
     }
   }
 
   // Returns false when a newer scene took over before the beat finished.
-  async function playBeat(scene, id, animate) {
+  async function playBeat(scene, id, animate, { onMutate } = {}) {
     const beat = scene.beats[scene.beat];
     const live = () => id === run && !engaged;
     animate = animate && !reducedMotion.matches;
@@ -415,31 +438,59 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     await rest(guide.place(measureTarget(item, beat.target), placement, { animate, index: scene.beat, count: scene.beats.length }));
     if (!live()) return false;
     if (beat.type) {
+      onMutate?.();
       await typeInto(item, beat.type, animate, live);
       if (!live()) return false;
     }
     if (!beat.click) return true;
-    if (animate) await rest(CLICK_CUE_MS);
+    if (animate) await rest(passing(beat) ? PASSING_CLICK_CUE_MS : CLICK_CUE_MS);
     if (!live()) return false;
+    onMutate?.();
     guide.press({ quiet: !animate });
-    // A click that changes page lets the old page fade out first, so the new one fades in from a dip, not a cut.
+    // A click that changes page lets the old page fade out first, then hides <main> while the
+    // new route mounts and settles so intermediate hashes or scroll restores never flash.
+    const doc = win().document;
     if (beat.route && animate) {
-      await pause(240);
-      await win().document.querySelector('main')?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-in', fill: 'forwards' }).finished;
+      await pause(120);
+      await doc.querySelector('main')?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-in', fill: 'forwards' }).finished;
       if (!live()) return false;
     }
-    click(scene.hash, beat.target, item);
-    if (!item.getClientRects().length) guide.lift();
     if (beat.route) {
-      await settleRoute(beat.route);
-      closeSidebar();
-      // A fade-out still holding means no page change happened; the page must not stay hidden.
-      for (const held of win().document.querySelector('main')?.getAnimations() ?? []) if (held.effect?.getTiming().fill === 'forwards') held.cancel();
+      quiet = true;
+      doc.documentElement.classList.add('tour-navigating');
+    }
+    try {
+      click(scene.hash, beat.target, item);
+      if (!item.getClientRects().length) guide.lift();
+      if (beat.route) {
+        await settleRoute(beat.route);
+        closeSidebar();
+        for (const held of doc.querySelector('main')?.getAnimations() ?? []) if (held.effect?.getTiming().fill === 'forwards') held.cancel();
+      }
+    } finally {
+      if (beat.route) {
+        quiet = false;
+        doc.documentElement.classList.remove('tour-navigating');
+      }
+    }
+    if (beat.route) {
       if (!live()) return false;
-      // The control the click used is gone with the old page; the ring moves to the new page's title.
+      const newMain = doc.querySelector('main');
+      if (animate && newMain) {
+        await newMain.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' }).finished.catch(() => {});
+        if (!live()) return false;
+      }
       await landed();
-      const heading = match({ css: 'main h1' }) ?? match({ css: 'main h2' });
-      if (heading && live()) await rest(guide.retarget(measureTarget(heading), beat, animate));
+      // Only pause to retarget the new page heading when this beat is the destination; if another
+      // beat is already queued next, glide straight from the disc to that beat without a detour.
+      const hasMore = wanted && wanted.scene.key === scene.key && wanted.beat > scene.beat;
+      if (!hasMore) {
+        const heading = match({ css: 'main h1' }) ?? match({ css: 'main h2' });
+        if (heading && live()) await rest(guide.retarget(measureTarget(heading), beat, animate));
+      } else {
+        // Hide the transient disc instead of leaving it stranded in mid-screen before the next beat.
+        guide.lift();
+      }
       return live();
     }
     if (!beat.after) {
@@ -467,9 +518,9 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
   // before the next; going back, or more than two beats ahead, fades the app out, rebuilds the
   // state silently and fades it back in, so the visitor never sees the app rewind or race.
   // A new scene that starts on the page the app already shows simply carries on from there.
-  const DWELL_MS = 900;
-  const PASSING_MS = 320;
-  const AHEAD = 2;
+  const DWELL_MS = 650;
+  const PASSING_MS = 140;
+  const AHEAD = 4;
   // Clicks that open a menu or change page are one motion with the beat that follows: they
   // pause only briefly, and do not count when deciding whether the scroll has run far ahead.
   const passing = beat => Boolean(beat?.opens || beat?.route);
@@ -480,15 +531,15 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
   let announce = () => {};
   let changed = new Promise(resolve => { announce = resolve; });
   const renew = () => { changed = new Promise(resolve => { announce = resolve; }); };
+  const isVisible = () => Boolean(!reducedMotion.matches && element.offsetParent && stage.querySelector('.bw.is-open'));
 
   // Fades the app out around silent work. When the scroll has already asked for something
   // else, it stays faded so back-to-back rebuilds never flicker in and out.
   async function fade(work, goal) {
-    const visible = !reducedMotion.matches && element.offsetParent && stage.querySelector('.bw.is-open');
-    if (visible && !element.classList.contains('is-fading')) {
+    if (isVisible() && !element.classList.contains('is-fading')) {
       element.style.setProperty('--app-backdrop', win().getComputedStyle(win().document.body).backgroundColor);
       element.classList.add('is-fading');
-      await pause(180);
+      await pause(150);
     }
     try {
       await work();
@@ -500,7 +551,87 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
   async function unfade() {
     if (!element.classList.contains('is-fading')) return;
     element.classList.remove('is-fading');
-    await pause(280);
+    await pause(220);
+  }
+
+  // Smoothly switches the app to another scene's starting page by fading only <main> (keeping the
+  // sidebar steady) when visible, or silently when the browser window is hidden. Always closes any
+  // open dialogs including Ask agent so panels never bleed into the next scene. When entering a
+  // scene directly at a later beat (such as scrolling back into the end of an earlier section),
+  // intermediate mutating beats and initial alignment finish while <main> is hidden so the page
+  // fades in once at its exact destination with no visible jumping.
+  async function softNavigate(scene, id, targetBeat = -1) {
+    guide.hide();
+    const visible = isVisible();
+    const w = win();
+    const doc = w.document;
+    const oldMain = doc.querySelector('main');
+    if (visible && oldMain) {
+      await oldMain.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {});
+      if (id !== run || engaged) {
+        oldMain.getAnimations().forEach(a => a.cancel());
+        return { ok: false, beat: -1 };
+      }
+    }
+    dismiss({ includeAsk: true });
+    closeSidebar();
+    const hash = scene.start ?? scene.hash;
+    quiet = true;
+    // Keep <main> hidden until the new route mounts, settles any 1-frame app scroll restore,
+    // applies any prerequisite beats, and aligns to its landing target so there is no flash.
+    doc.documentElement.classList.add('tour-navigating');
+    let settledBeat = -1;
+    try {
+      const rendered = new Promise(resolve => w.addEventListener('hashchange', resolve, { once: true }));
+      if (sameRoute(w.location.hash, hash)) w.dispatchEvent(new HashChangeEvent('hashchange'));
+      else w.location.hash = hash;
+      await rendered;
+      await frames();
+      if (id !== run || engaged) return { ok: false, beat: -1 };
+      unpress(hash);
+      const main = doc.querySelector('main');
+      if (main) jump(main, 0);
+      jump(doc.scrollingElement, 0);
+      if (scene.scroll) {
+        const anchor = await find({ css: scene.scroll }, 600);
+        if (id !== run || engaged) return { ok: false, beat: -1 };
+        if (anchor) alignTop(anchor);
+      }
+      if (targetBeat > 0 && scene.key !== 'open-ask') {
+        const prior = scene.beats.slice(0, targetBeat);
+        for (const beat of prior) {
+          if (!beat.before && !beat.click && !beat.type && !beat.route) continue;
+          let item = await find(beat.target, beat.wait ?? (inSidebar(beat) ? 300 : 900));
+          if (!item && inSidebar(beat)) item = await revealSidebar(beat, scene, false, () => id === run && !engaged);
+          if (id !== run || engaged) return { ok: false, beat: -1 };
+          if (item) revealTarget(beat);
+          if (item && beat.type) await typeInto(item, beat.type, false, () => id === run && !engaged);
+          if (item && beat.click) click(scene.hash, beat.target, item);
+          await settleRoute(beat.route);
+          if (beat.route) closeSidebar();
+          await frames();
+          if (id !== run || engaged) return { ok: false, beat: -1 };
+        }
+        dismiss();
+        settledBeat = targetBeat - 1;
+        const landing = scene.beats[targetBeat];
+        const dest = landing && await find(landing.target, 400);
+        if (id !== run || engaged) return { ok: false, beat: -1 };
+        if (dest) await bringIntoView(dest, false, () => id === run && !engaged);
+      }
+    } finally {
+      quiet = false;
+      doc.documentElement.classList.remove('tour-navigating');
+    }
+    const newMain = doc.querySelector('main');
+    newMain?.getAnimations().forEach(a => a.cancel());
+    if (visible && newMain) {
+      await newMain.animate(
+        [{ opacity: 0 }, { opacity: 1 }],
+        { duration: 180, easing: 'ease-out' },
+      ).finished.catch(() => {});
+    }
+    return { ok: id === run && !engaged, beat: settledBeat };
   }
 
   async function rebuildTo(goal, id, beat) {
@@ -527,25 +658,64 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
       while (wanted && !engaged && !suspended) {
         const goal = wanted;
         const id = run;
+        if (goal.scene.key !== 'open-ask') {
+          if (win().__askDemo?.streaming) win().__askDemo.abort();
+          if (win().document.querySelector('.ask-panel[open]')) closeAskPanel();
+        }
         if (applied?.base === goal.base && applied.beat === goal.beat) break;
         renew();
-        if (applied && applied.base !== goal.base && sameRoute(win().location.hash, goal.scene.start ?? goal.scene.hash)) {
-          dismiss();
+        const needsCleanDemo = Boolean(win().__askDemo?.used) && (goal.scene.key === 'open-ask' || goal.scene.key === 'open-study');
+        if (applied && applied.base !== goal.base && !needsCleanDemo && sameRoute(win().location.hash, goal.scene.start ?? goal.scene.hash)) {
+          dismiss({ includeAsk: true });
           guide.hide();
+          if (goal.scene.scroll) {
+            const anchor = await find({ css: goal.scene.scroll }, 600);
+            if (id !== run || engaged) continue;
+            if (anchor) alignTop(anchor);
+          }
           applied = { base: goal.base, beat: -1 };
           continue;
         }
+        // Changing to a new scene's starting page without needing a mid-scene replay: switch
+        // <main> softly instead of blanking the whole iframe (or silently while the window is closed).
         const from = applied?.base === goal.base ? applied.beat : null;
         const beats = goal.scene.beats;
+        if (from == null && !needsCleanDemo && ahead(beats, -1, goal.beat) <= AHEAD) {
+          applied = null;
+          const nav = await softNavigate(goal.scene, id, goal.beat);
+          if (!nav.ok) continue;
+          applied = { base: goal.base, beat: nav.beat };
+          lastBeatAt = performance.now() - DWELL_MS;
+          continue;
+        }
         if (from != null && goal.beat > from && ahead(beats, from, goal.beat) <= AHEAD) {
-          const wait = (from >= 0 && passing(beats[from]) ? PASSING_MS : DWELL_MS) - (performance.now() - lastBeatAt);
+          let next = from + 1;
+          // When a thumb swipe skips past intermediate beats, jump over pure highlight beats that
+          // don't mutate page state and apply mutating intermediate beats silently so the landing
+          // beat animates in right away instead of queuing seconds of skipped animations.
+          while (next < goal.beat && !beats[next].click && !beats[next].type && !beats[next].route && !beats[next].before) next += 1;
+          const intermediate = next < goal.beat;
+          const dwell = from < 0 || intermediate ? 0 : passing(beats[from]) ? PASSING_MS : DWELL_MS;
+          const wait = dwell - (performance.now() - lastBeatAt);
           if (wait > 0) await Promise.race([rest(wait), changed]);
           if (id !== run || engaged) continue;
           if (wanted !== goal) continue;
           await unfade();
-          const scene = { ...goal.scene, beat: from + 1 };
-          applied = null;
-          if (!(await playBeat(scene, id, true))) continue;
+          const scene = { ...goal.scene, beat: next };
+          if (!(await playBeat(scene, id, !intermediate, { onMutate: () => { applied = null; } }))) continue;
+          applied = { base: goal.base, beat: scene.beat };
+          lastBeatAt = performance.now();
+          if (!scene.beats[scene.beat]?.opens) releaseFocus();
+          continue;
+        }
+        // Stepping back within the same page (when no skipped beat changed route or opened Ask):
+        // glide smoothly back to the earlier control instead of blanking and rebuilding the iframe.
+        if (from != null && goal.beat >= 0 && goal.beat < from && goal.scene.key !== 'open-ask'
+            && sameRoute(win().location.hash, goal.scene.hash)
+            && beats.slice(goal.beat + 1, from + 1).every(beat => !beat.route && !beat.type && !beat.opens)) {
+          await unfade();
+          const scene = { ...goal.scene, beat: goal.beat };
+          if (!(await playBeat(scene, id, true, { onMutate: () => { applied = null; } }))) continue;
           applied = { base: goal.base, beat: scene.beat };
           lastBeatAt = performance.now();
           if (!scene.beats[scene.beat]?.opens) releaseFocus();
@@ -555,6 +725,13 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
         const landing = ahead(beats, from ?? -1, goal.beat) > AHEAD ? goal.beat - 1 : goal.beat;
         applied = null;
         let done = false;
+        // Reloading the full 3.9 MB frame takes a moment on phones: do it before fading out so
+        // the user never stares at a blank black window while the document re-parses.
+        if (win().__askDemo?.used) {
+          guide.hide();
+          await reload();
+          if (id !== run || engaged) continue;
+        }
         await fade(async () => { done = await rebuildTo(goal, id, landing); }, goal);
         if (!done) continue;
         applied = { base: goal.base, beat: landing };
@@ -596,6 +773,14 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
   function present(scene) {
     const base = `${scene.key}|${scene.hash}|${scene.scroll ?? ''}`;
     if (wanted?.base === base && wanted.beat === scene.beat) return;
+    // Switching to another scene clears the previous scene's callout immediately so it never lingers.
+    // Reversing direction within the same scene aborts any in-flight downward glide right away.
+    if (wanted && wanted.base !== base) {
+      guide.hide();
+      supersede();
+    } else if (wanted && scene.beat < wanted.beat) {
+      supersede();
+    }
     wanted = { base, beat: scene.beat, scene };
     announce();
     drive();
@@ -643,16 +828,18 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
   function prepare() {
     loaded = true;
     const doc = win().document;
-    doc.head.append(Object.assign(doc.createElement('style'), { textContent: 'html, body, main, .sidebar-body { overscroll-behavior: contain; }' }));
+    doc.head.append(Object.assign(doc.createElement('style'), {
+      textContent: 'html, body, main, .sidebar-body { overscroll-behavior: contain; } html.tour-navigating main { opacity: 0 !important; } @media (max-width: 760px) { .recall-row { position: relative; } .recall-row .recall-tip { position: static; } .recall-tip .term-bubble { left: 0; right: 0; width: auto; max-width: 100%; } }',
+    }));
     win().addEventListener('keydown', event => { if (event.key === 'Escape') disengage(); });
-    // Only a real change of size moves the beat's measurements. A hidden page (Get started) shrinks
-    // the frame to nothing and back, which must leave the app exactly where it was.
-    let size = `${win().innerWidth}x${win().innerHeight}`;
+    // Only refresh when the frame's width changes (layout breakpoint or window width resize).
+    // Height-only changes (such as mobile browser chrome bars sliding in/out) are tracked smoothly
+    // in place by guide's ResizeObserver without resetting the scene.
+    let width = win().innerWidth;
     win().addEventListener('resize', () => {
       if (!win().innerWidth || !win().innerHeight) return;
-      const next = `${win().innerWidth}x${win().innerHeight}`;
-      if (next === size) return;
-      size = next;
+      if (win().innerWidth === width) return;
+      width = win().innerWidth;
       if (applied?.beat >= 0 && !engaged) refresh();
     });
     // Registered after the app's own handler, so it animates the page the app just rendered.
@@ -661,8 +848,8 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
       main?.getAnimations().forEach(animation => animation.cancel());
       if (quiet || reducedMotion.matches) return;
       main?.animate(
-        [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }],
-        { duration: 360, easing: 'cubic-bezier(.2, .7, .2, 1)' },
+        [{ opacity: 0 }, { opacity: 1 }],
+        { duration: 180, easing: 'ease-out' },
       );
     });
     win().localStorage.setItem(THEME_KEY, JSON.stringify(theme));
@@ -714,6 +901,7 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     element,
     load,
     show,
+    hideGuide: () => guide.hide(),
     setTheme(value) { theme = value; applyTheme(); },
     get engaged() { return engaged; },
     // The beat that has finished playing, for the player's clock to wait on.
