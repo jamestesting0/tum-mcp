@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.33.1 — 2026-12-18
+
+- Repair macOS saved browser profiles whose Chromium password store (`Login Data`)
+  contains legacy `v10`-encrypted rows alongside modern `v11` entries, fixing
+  saved passwords failing to persist or autofill across sessions.
+- Fix sign-in window waiting races when multiple tabs close or when TUMonline
+  redirects to the TUM login page while settling.
+- Treat empty or whitespace-only client MCP config files (such as Antigravity's
+  empty `mcp_config.json`) as unconfigured instead of failing with a JSON parse
+  error.
+- Show the specific failure reason and path in `tum-mcp setup` whenever a client
+  is marked `(needs review)`, and explain how to fix symlinked skills folders.
+
 ## 0.33.0 — 2026-12-14
 
 - Setup and doctor detect standalone Antigravity and Cursor CLIs. Cursor's
