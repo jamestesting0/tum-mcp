@@ -48,7 +48,12 @@ def read_client_config(path: Path, *, for_update: bool = False) -> ClientConfigu
     if not path.exists():
         return ClientConfiguration()
     try:
-        return ClientConfiguration.model_validate_json(path.read_bytes())
+        raw = path.read_bytes()
+        return (
+            ClientConfiguration()
+            if not raw.strip()
+            else ClientConfiguration.model_validate_json(raw)
+        )
     except (ValidationError, OSError):
         raise CampusError(
             Code.WORKSPACE_CONFLICT,

@@ -80,7 +80,7 @@ def writes(
     target = home / PATHS[name]
     before = read_owned_file(target, home)
     try:
-        value = json.loads(before) if before else {}
+        value = json.loads(before) if before and before.strip() else {}
     except (ValueError, UnicodeError):
         raise CampusError(
             Code.WORKSPACE_CONFLICT, "Invalid hook settings were preserved."

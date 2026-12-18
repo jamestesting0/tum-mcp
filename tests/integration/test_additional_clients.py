@@ -79,6 +79,37 @@ def test_antigravity_reuses_existing_legacy_config_without_creating_a_competing_
     assert not (tmp_path / ".gemini/config/mcp_config.json").exists()
 
 
+@pytest.mark.parametrize(
+    ("name", "blank"),
+    [
+        ("antigravity", b""),
+        ("antigravity", b"  \n\t "),
+        ("cursor", b""),
+        ("claude", b""),
+        ("generic", b""),
+    ],
+)
+def test_empty_client_config_is_treated_as_unconfigured_and_installed_cleanly(
+    name: str, blank: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp import diagnostics
+    from tum_mcp.commands.ui import State
+
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "campus"))
+    path = client_config_path(name, tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(blank)
+    check = diagnostics.client_check(name, home=tmp_path)
+    assert check.state == State.UNCONFIGURED
+    install_client(name, tmp_path)
+    assert "tum" in json.loads(path.read_text(encoding="utf-8"))["mcpServers"]
+    uninstall_client(name, tmp_path)
+    if name == "generic":
+        assert not path.exists()
+    else:
+        assert "tum" not in json.loads(path.read_text(encoding="utf-8"))["mcpServers"]
+
+
 @pytest.mark.parametrize("name", ["generic", "claude", "cursor", "antigravity"])
 def test_setup_and_uninstall_preserve_invalid_configuration_with_a_clear_error(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -112,6 +143,25 @@ def test_symbolic_client_configuration_is_preserved(
     with pytest.raises(CampusError, match="symbolic link"):
         uninstall_client("cursor", tmp_path)
     assert path.is_symlink() and original.read_text(encoding="utf-8") == '{"mcpServers":{}}'
+
+
+def test_symlinked_skills_directory_reports_the_path_and_fix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "campus"))
+    shared = tmp_path / ".agents/skills"
+    shared.mkdir(parents=True)
+    skills = tmp_path / ".gemini/config/skills"
+    skills.parent.mkdir(parents=True)
+    try:
+        skills.symlink_to(shared, target_is_directory=True)
+    except OSError:
+        pytest.skip("This profile cannot create symlinks.")
+    with pytest.raises(
+        CampusError, match=r"symbolic link at \.gemini/config/skills.*real directory"
+    ):
+        install_client("antigravity", tmp_path)
+    assert skills.is_symlink() and list(shared.iterdir()) == []
 
 
 @pytest.mark.parametrize("name", ["cursor", "antigravity"])

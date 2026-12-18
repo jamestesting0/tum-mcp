@@ -95,13 +95,24 @@ def read_owned_file(
         if checked_dirs is not None and current in checked_dirs:
             continue
         if current.is_symlink() or current.is_junction():
+            rel = current.relative_to(home).as_posix()
+            if rel in MANAGED_ROOTS.values():
+                raise CampusError(
+                    Code.WORKSPACE_CONFLICT,
+                    f"A symbolic link at {rel} was preserved. Replace it with a real directory "
+                    "(linking individual non-TUM skills inside it if needed) and retry setup.",
+                )
             raise CampusError(
-                Code.WORKSPACE_CONFLICT, "A symbolic link in client paths was preserved."
+                Code.WORKSPACE_CONFLICT,
+                f"A symbolic link in client paths ({rel}) was preserved.",
             )
         if checked_dirs is not None:
             checked_dirs.add(current)
     if parts and (path.is_symlink() or path.is_junction()):
-        raise CampusError(Code.WORKSPACE_CONFLICT, "A symbolic link in client paths was preserved.")
+        raise CampusError(
+            Code.WORKSPACE_CONFLICT,
+            f"A symbolic link in client paths ({relative.as_posix()}) was preserved.",
+        )
     if path.exists() and not path.is_file():
         raise CampusError(Code.WORKSPACE_CONFLICT, "A client file path is occupied by a directory.")
     return path.read_bytes() if path.is_file() else None

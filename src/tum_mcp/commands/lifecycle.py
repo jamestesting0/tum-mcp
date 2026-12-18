@@ -192,6 +192,21 @@ def setup(
                 "Antigravity and run setup again, or use tum-mcp setup --client generic."
             )
         else:
+            failed = [check for _, check in checks if check.state == State.FAILED]
+            if failed:
+                status_rows(
+                    console,
+                    [
+                        (
+                            check.label,
+                            check.state,
+                            f"{check.detail} ({check.location})"
+                            if check.location
+                            else check.detail,
+                        )
+                        for check in failed
+                    ],
+                )
             try:
                 picked = select_many(
                     "Which coding apps should use TUM MCP?",

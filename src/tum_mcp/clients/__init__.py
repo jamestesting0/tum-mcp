@@ -239,7 +239,11 @@ def prepare_client(
         path = base / ".agents/plugins/marketplace.json"
         old_catalog = read_owned_file(path, base)
         try:
-            market = Marketplace.model_validate_json(old_catalog) if old_catalog else Marketplace()
+            market = (
+                Marketplace.model_validate_json(old_catalog)
+                if old_catalog and old_catalog.strip()
+                else Marketplace()
+            )
         except ValidationError:
             raise CampusError(
                 Code.WORKSPACE_CONFLICT, "Invalid plugin marketplace preserved."

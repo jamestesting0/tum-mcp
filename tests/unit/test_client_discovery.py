@@ -257,3 +257,31 @@ def test_status_alias_preserves_script_output_and_uses_doctor_for_people(profile
     human = runner.invoke(app, ["status"])
     assert human.exit_code == 0, human.output
     assert human.output == runner.invoke(app, ["doctor"]).output
+
+
+def test_setup_shows_failure_details_before_disabling_a_client_for_review(
+    profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from tum_mcp.commands import lifecycle, ui
+
+    broken = profile / ".gemini/config/mcp_config.json"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("{broken", encoding="utf-8")
+    seen_rows: list[tuple[str, str, str | None, bool | str]] = []
+    monkeypatch.setattr(
+        lifecycle, "sys", SimpleNamespace(stdin=SimpleNamespace(isatty=lambda: True))
+    )
+
+    def capture(title: str, rows: tuple[tuple[str, str, str | None, bool | str], ...], **_: object):
+        if title == "Which coding apps should use TUM MCP?":
+            seen_rows.extend(rows)
+        return ()
+
+    monkeypatch.setattr(ui, "select_many", capture)
+    result = CliRunner().invoke(app, ["setup"])
+    assert result.exit_code == 0, result.output
+    assert "Client configuration is invalid" in result.output
+    assert str(broken) in "".join(result.output.split())
+    assert ("antigravity", "Antigravity", "set up", "needs review") in seen_rows
