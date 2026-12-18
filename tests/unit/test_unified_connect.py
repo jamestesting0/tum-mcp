@@ -294,3 +294,65 @@ def test_slow_saved_profile_launch_keeps_the_full_settling_window(
     assert result.service == ServiceChoice.TUMONLINE and result.account is not None
     assert refreshes[0] == 1000 + launch + 3
     context.close.assert_called_once()
+
+
+def test_tumonline_manual_login_during_settling_waits_for_window_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.tumonline import onboarding
+    from tum_mcp.tumonline.identity import account_for_subject
+
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "campus"))
+    saved = browser_profiles.create_profile(BrowserChoice("Synthetic", "unused"), "TUM")
+    manager = MagicMock()
+    engine = manager.return_value.__enter__.return_value.chromium
+    context = engine.launch_persistent_context.return_value
+    page = MagicMock()
+    page.url = "https://login.tum.de/idp/profile/oidc/authorize"
+    context.pages = [page]
+    context.cookies.return_value = []
+    monkeypatch.setattr(connect, "sync_playwright", manager)
+    account = account_for_subject("synthetic")
+    monkeypatch.setattr(
+        onboarding,
+        "connect_context",
+        MagicMock(side_effect=["settling", account]),
+    )
+    waited = []
+
+    def close_window(event: str, *, timeout: float) -> None:
+        assert event == "close" and timeout == 0
+        waited.append(True)
+        context.pages = []
+
+    page.wait_for_event.side_effect = close_window
+    (result,) = connect.connect_services((ServiceChoice.TUMONLINE,), browser=saved)
+    assert result.account == account
+    assert waited == [True]
+    context.close.assert_called_once()
+
+
+def test_wait_for_windows_to_close_continues_after_a_raced_tab_close() -> None:
+    from playwright._impl._errors import TargetClosedError
+
+    from tum_mcp.profile_session import _wait_for_windows_to_close
+
+    context = MagicMock()
+    context.browser.is_connected.return_value = True
+    first, second = MagicMock(), MagicMock()
+    context.pages = [first, second]
+    closed: list[str] = []
+
+    def first_raced(event: str, *, timeout: float) -> None:
+        context.pages = [second]
+        raise TargetClosedError("Target page closed")
+
+    def second_close(event: str, *, timeout: float) -> None:
+        assert event == "close" and timeout == 0
+        closed.append("second")
+        context.pages = []
+
+    first.wait_for_event.side_effect = first_raced
+    second.wait_for_event.side_effect = second_close
+    _wait_for_windows_to_close(context)
+    assert closed == ["second"]

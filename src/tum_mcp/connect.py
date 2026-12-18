@@ -124,6 +124,14 @@ def _connect_campus_services(
                                 )
                             account = connect_context(context, attempt, settle_until=settle_until)
                             if account == "settling":
+                                for page in context.pages:
+                                    url: object = page.url
+                                    if isinstance(url, str) and urlsplit(url).hostname in {
+                                        "login.tum.de",
+                                        "idp.tum.de",
+                                    }:
+                                        waited_for_login = True
+                                        break
                                 continue
                             if account is None:
                                 waited_for_login = True

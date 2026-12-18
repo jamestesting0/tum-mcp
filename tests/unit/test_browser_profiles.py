@@ -270,3 +270,167 @@ def test_profile_root_rejects_symlinked_managed_root_ancestor(tmp_path: Path) ->
         pytest.skip("This profile cannot create symlinks.")
     with pytest.raises(BrowserSetupError, match="ownership"):
         profile_paths.profile_root(saved)
+
+
+def _create_login_db(path: Path, rows: list[tuple[str, bytes]]) -> None:
+    import sqlite3
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute(
+            "CREATE TABLE logins ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "origin_url VARCHAR NOT NULL, "
+            "password_value BLOB, "
+            "blacklisted_by_user INTEGER NOT NULL DEFAULT 0)"
+        )
+        connection.execute(
+            "CREATE TABLE insecure_credentials ("
+            "parent_id INTEGER REFERENCES logins(id) ON DELETE CASCADE, "
+            "insecurity_type INTEGER NOT NULL)"
+        )
+        connection.execute(
+            "CREATE TABLE password_notes ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "parent_id INTEGER NOT NULL REFERENCES logins(id) ON DELETE CASCADE, "
+            "value BLOB)"
+        )
+        connection.execute(
+            "CREATE TABLE sync_entities_metadata ("
+            "storage_key INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "metadata VARCHAR NOT NULL)"
+        )
+        for origin, blob in rows:
+            cursor = connection.execute(
+                "INSERT INTO logins (origin_url, password_value, blacklisted_by_user) "
+                "VALUES (?, ?, ?)",
+                (origin, blob, 1 if blob == b"" else 0),
+            )
+            login_id = cursor.lastrowid
+            connection.execute(
+                "INSERT INTO insecure_credentials (parent_id, insecurity_type) VALUES (?, 0)",
+                (login_id,),
+            )
+            connection.execute(
+                "INSERT INTO password_notes (parent_id, value) VALUES (?, ?)",
+                (login_id, blob),
+            )
+            connection.execute(
+                "INSERT INTO sync_entities_metadata (storage_key, metadata) VALUES (?, 'meta')",
+                (login_id,),
+            )
+
+
+def _create_cookie_db(path: Path, prefixes: list[bytes]) -> None:
+    import sqlite3
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path) as connection:
+        connection.execute("CREATE TABLE cookies (encrypted_value BLOB)")
+        for prefix in prefixes:
+            connection.execute(
+                "INSERT INTO cookies (encrypted_value) VALUES (?)", (prefix + b"xx",)
+            )
+
+
+def test_repair_macos_login_stores_preserves_v10_only_profiles(tmp_path: Path) -> None:
+    import sqlite3
+
+    from tum_mcp.profile_session import repair_macos_login_stores
+
+    profile_dir = tmp_path / "Profile #1" / "Default"
+    login_db = profile_dir / "Login Data"
+    _create_login_db(login_db, [("https://login.tum.de/", b"v10" + b"a" * 32)])
+    _create_cookie_db(profile_dir / "Cookies", [b"v10"])
+    assert not repair_macos_login_stores(profile_dir)
+    with sqlite3.connect(login_db) as connection:
+        assert connection.execute("SELECT count(*) FROM logins").fetchone()[0] == 1
+
+
+def test_repair_macos_login_stores_prunes_v10_rows_when_v11_is_active(tmp_path: Path) -> None:
+    import sqlite3
+
+    from tum_mcp.profile_session import repair_macos_login_stores
+
+    # Mixed v10 + v11 + declined-site row: only v10 rows and their dependent rows are removed.
+    profile_dir = tmp_path / "Profile #2" / "Default"
+    login_db = profile_dir / "Login Data"
+    _create_login_db(
+        login_db,
+        [
+            ("https://campus.tum.de/", b"v10" + b"a" * 32),
+            ("https://login.tum.de/", b"v11" + b"b" * 32),
+            ("https://never.invalid/", b""),
+        ],
+    )
+    assert repair_macos_login_stores(profile_dir)
+    with sqlite3.connect(login_db) as connection:
+        origins = [
+            row[0] for row in connection.execute("SELECT origin_url FROM logins ORDER BY id")
+        ]
+        assert origins == ["https://login.tum.de/", "https://never.invalid/"]
+        assert connection.execute("SELECT count(*) FROM insecure_credentials").fetchone()[0] == 2
+        assert connection.execute("SELECT count(*) FROM password_notes").fetchone()[0] == 2
+        assert connection.execute("SELECT count(*) FROM sync_entities_metadata").fetchone()[0] == 2
+
+    # Second run is a clean no-op.
+    assert not repair_macos_login_stores(profile_dir)
+
+    # A profile with only legacy v10 passwords but v11 cookies is also repaired.
+    cookie_only_dir = tmp_path / "Profile #3" / "Default"
+    cookie_login_db = cookie_only_dir / "Login Data"
+    _create_login_db(cookie_login_db, [("https://campus.tum.de/", b"v10" + b"a" * 32)])
+    _create_cookie_db(cookie_only_dir / "Cookies", [b"v11"])
+    assert repair_macos_login_stores(cookie_only_dir)
+    with sqlite3.connect(cookie_login_db) as connection:
+        assert connection.execute("SELECT count(*) FROM logins").fetchone()[0] == 0
+
+
+def test_repair_macos_login_stores_ignores_symlinks(tmp_path: Path) -> None:
+    import sqlite3
+
+    from tum_mcp.profile_session import repair_macos_login_stores
+
+    profile_dir = tmp_path / "Default"
+    profile_dir.mkdir()
+    external = tmp_path / "external-login-data"
+    _create_login_db(
+        external,
+        [
+            ("https://campus.tum.de/", b"v10" + b"a" * 32),
+            ("https://login.tum.de/", b"v11" + b"b" * 32),
+        ],
+    )
+    try:
+        (profile_dir / "Login Data").symlink_to(external)
+    except OSError:
+        pytest.skip("This profile cannot create symlinks.")
+    assert not repair_macos_login_stores(profile_dir)
+    with sqlite3.connect(external) as connection:
+        assert connection.execute("SELECT count(*) FROM logins").fetchone()[0] == 2
+
+
+def test_login_context_repairs_macos_login_stores_before_launch_and_after_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from tum_mcp import profile_session
+
+    saved = profiles.create_profile(BrowserChoice("Chrome", "chrome"), "Study")
+    events: list[str] = []
+    engine = MagicMock()
+    context = engine.launch_persistent_context.return_value
+    context.browser.is_connected.return_value = False
+    engine.launch_persistent_context.side_effect = lambda **_: events.append("launch") or context
+    context.close.side_effect = lambda: events.append("close")
+    monkeypatch.setattr(profile_session.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        profile_session,
+        "repair_macos_login_stores",
+        lambda path: events.append(f"repair:{path.name}") or False,
+    )
+    with profile_session.login_context(engine, saved, headless=True):
+        events.append("body")
+    assert events == ["repair:Default", "launch", "body", "close", "repair:Default"]
