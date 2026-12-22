@@ -495,7 +495,16 @@ by Codex.
 
 A card above the message box shows what the agent will see. While the panel is open,
 it follows the page: the text you select, or the section in view when nothing is
-selected. Its x sends the next message without it. The agent also gets where the
+selected. Its x sends the next message without it.
+
+While an Audio Note or Video Note is playing, or paused after you used its player, the
+card shows that moment instead, such as "Paused 4:12 · Bayes' rule". The agent gets the
+track, the timestamp and chapter, what was said just before that point, what the video
+shows up to that point, and the Study passage, exercise answer or Exam item behind it.
+It can then answer about the exact moment and cite times as `[mm:ss]`. Selecting a
+sentence in Read-Along asks about that sentence. Paused media from another page does
+not replace the section you are reading until you use its player again. Follow-up
+messages send only what changed since the last one. The agent also gets where the
 passage lives in the course, its sources and the course items that build on it. Two
 menus under the message box choose the model and the reasoning effort. While the agent
 works, a log above its answer shows its thinking, the notes it writes and each step; it

@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.34.0 — 2026-12-22
+
+- Ask agent knows which Audio Note or Video Note you are playing or paused on. It
+  receives the timestamp, chapter, the words spoken just before that moment, what the
+  video shows so far, and the Study passage, exercise answer or Exam item behind it,
+  and cites times as `[mm:ss]`. Selecting a Read-Along sentence asks about that
+  sentence, and follow-ups send only what changed.
+- Audio Notes come in Study, Revision and Walkthrough modes. Study tracks open with
+  the big picture before the details, explain terms before using them, and pace
+  speech by difficulty: faster for context, slower for formulas and worked steps,
+  with pauses where a listener needs time to think. Revision tracks walk through
+  worked examples instead of listing definitions.
+- Audio scripts are written for listening: maths, code and numbers are spoken in
+  full, and new checks catch cold jargon, symbol soup and steps a listener cannot
+  follow without a screen. Kokoro synthesis caches unchanged sentences, so small
+  edits re-render quickly.
+- One-time sign-in windows open without Chromium's automated-test banner, and
+  closing a finished tab no longer stops the remaining sign-ins.
+- Uninstall cleans up stale runtime lock files, empty Codex marketplace files and
+  Cursor's leftover empty `hooks.json`.
+
+For existing courses, update TUM MCP, run `tum-mcp study refresh` in the course
+folder and reload the preview. Republish Audio Notes to use the new modes.
+
 ## 0.33.1 — 2026-12-18
 
 - Repair macOS saved browser profiles whose Chromium password store (`Login Data`)

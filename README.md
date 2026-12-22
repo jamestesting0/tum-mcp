@@ -65,6 +65,7 @@ Zulip channel.
   Press Ctrl+C in the terminal that started the preview to stop it.
 - In the local preview, select a passage and use [Ask agent](docs/study.md#ask-agent)
   to ask a question or request an edit with Claude Code, Codex, Cursor or Antigravity.
+  While an Audio or Video Note plays or is paused, Ask knows the moment you are at.
 - After upgrading, run `tum-mcp study refresh` in an existing course folder and
   reload the preview to pick up the new interface.
 - Ask the agent to refresh the app when sources change, or to address comments you
