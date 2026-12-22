@@ -1008,7 +1008,9 @@ button.ask-launch[hidden] { display: none; }
 .ask-context-place, .ask-context-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ask-context-place { color: var(--muted); font-size: 13px; }
 .ask-context-line .ask-context-title { color: var(--ink); font-weight: 500; }
+.ask-context:is(.is-audio, .is-video) .ask-context-title { font-variant-numeric: tabular-nums; }
 .ask-context-line .ask-context-place::before { content: '·'; margin-inline: 6px; }
+.ask-context-line .ask-context-place[hidden] { display: none; }
 .ask-context .icon-button { flex-basis: 32px; width: 32px; min-height: 32px; padding: 6px; color: var(--muted); }
 .ask-context .icon-button svg { width: 16px; height: 16px; }
 .ask-thread > .ask-context.is-sent { width: auto; max-width: min(85%, 44rem); margin: 0 0 calc(var(--s2) - var(--s5)) auto; padding: 0; gap: var(--s2); border: 0; background: none; animation: none; }

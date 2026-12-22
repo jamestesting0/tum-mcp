@@ -2084,6 +2084,7 @@ def preview_index(root: Path) -> dict:
         if not present:
             continue
         entry = {
+            "stem": receipt.stem,
             "title": receipt.title,
             "language": receipt.language,
             "duration": receipt.duration,

@@ -47,6 +47,7 @@ class Message(BaseModel):
     at: datetime
     quote: Annotated[str, Field(max_length=2000)] = ""
     section: Annotated[str, Field(max_length=200)] = ""
+    context_kind: Literal["", "selection", "section", "audio", "video"] = ""
     change: Change | None = None
     log: tuple[Step, ...] = ()
     worked: int = 0

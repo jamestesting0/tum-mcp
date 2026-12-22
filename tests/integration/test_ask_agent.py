@@ -601,3 +601,723 @@ def test_an_anthropic_key_stays_out_of_arguments_and_rejects_login_tokens(
     assert settings["apiKeyHelper"].endswith("-m tum_mcp.course.app.ask_runtime")
     assert settings["promptCacheTtl"] == "1h"
     assert started["env"]["CLAUDE_CONFIG_DIR"] == str(ask_runtime.agent_dir() / "claude")
+
+
+def _install_sample_media(project: Path) -> tuple[str, str]:
+    """Install one published Audio Note and one Study Video Note using real media fixtures."""
+    import hashlib
+    from datetime import UTC, datetime
+
+    from tum_mcp.course.app.build import read_content
+    from tum_mcp.course.media.audio import (
+        AudioCoverage,
+        AudioFile,
+        AudioManifest,
+        AudioReceipt,
+        AudioUnit,
+        AudioValidation,
+        MediaFile,
+        TeachingReviewFile,
+        category_hash,
+    )
+    from tum_mcp.course.media.video_content import (
+        BeatTiming,
+        ChapterBound,
+        Cue,
+        FileReceipt,
+        Locator,
+        Manifest,
+        Receipt,
+        SourceVersion,
+        VoiceProfile,
+        unit_revision,
+    )
+    from tum_mcp.course.project.store import load_state
+
+    fixtures = Path(__file__).parents[1] / "fixtures"
+    course_key = load_state(project).course.key
+    content = read_content(project)
+    graphs = next(u for u in content.units if u.key == "graphs")
+    rev = unit_revision(graphs)
+    zero_sha = "0" * 64
+
+    # 1. Audio Note using structures.m4a (10.45s) across two chapters.
+    audio_stem = "01_graphs-audio"
+
+    def write_audio(rel: str, raw: bytes) -> AudioFile:
+        path = project / "audio" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        return AudioFile(path=rel, sha256=hashlib.sha256(raw).hexdigest(), size=len(raw))
+
+    audio_chapters = [
+        {"key": "intro-ch", "title": "Connections", "start": 0.0, "end": 5.0},
+        {"key": "paths-ch", "title": "Paths and cycles", "start": 5.0, "end": 10.4},
+    ]
+    audio_sentences = [
+        {
+            "chapter": "intro-ch",
+            "sentence": 1,
+            "start": 0.0,
+            "end": 2.4,
+            "text": "Graphs model vertices and edges.",
+        },
+        {
+            "chapter": "intro-ch",
+            "sentence": 2,
+            "start": 2.5,
+            "end": 4.8,
+            "text": "Neighbors share an edge.",
+        },
+        {
+            "chapter": "paths-ch",
+            "sentence": 1,
+            "start": 5.0,
+            "end": 7.4,
+            "text": "A path follows edges step by step.",
+        },
+        {
+            "chapter": "paths-ch",
+            "sentence": 2,
+            "start": 7.6,
+            "end": 10.4,
+            "text": "A cycle returns to its start.",
+        },
+    ]
+    a_script_lines = ["Graphs Audio Walkthrough", ""]
+    for ch in audio_chapters:
+        a_script_lines.extend(
+            [ch["title"], *(s["text"] for s in audio_sentences if s["chapter"] == ch["key"]), ""]
+        )
+    a_script = write_audio(f"scripts/{audio_stem}.txt", "\n".join(a_script_lines).encode())
+    a_track = write_audio(
+        f"tracks/{audio_stem}.m4a", (fixtures / "audio/structures.m4a").read_bytes()
+    )
+    a_chapters = write_audio(f"chapters/{audio_stem}.json", json.dumps(audio_chapters).encode())
+    a_timeline = write_audio(
+        f".build/{audio_stem}/timeline.json",
+        json.dumps({"total": 10.4, "sentences": audio_sentences}).encode(),
+    )
+    a_probe = write_audio(f".build/{audio_stem}/probe.json", b"{}")
+    a_signal = write_audio(f".build/{audio_stem}/signal.txt", b"ok\n")
+    a_review = write_audio(f".build/{audio_stem}/candidate-review.md", b"# Review\n")
+    a_measurements = AudioValidation(
+        artifact_sha256=a_track.sha256,
+        tool={"name": "ffmpeg", "version": "6"},
+        duration=10.4,
+        codec="aac",
+        container="mp4",
+        sample_rate=24000,
+        channels=1,
+        decoded=True,
+        loudness_lufs=-16.0,
+        true_peak_dbtp=-2.0,
+        probe=MediaFile(path=a_probe.path, sha256=a_probe.sha256),
+        decode=MediaFile(path=a_signal.path, sha256=a_signal.sha256),
+        loudness=MediaFile(path=a_signal.path, sha256=a_signal.sha256),
+    )
+    a_validation = write_audio(
+        f".build/{audio_stem}/validation.json", a_measurements.model_dump_json().encode()
+    )
+    a_units = (AudioUnit(unit="graphs", semantic_sha256=rev),)
+    a_receipt = AudioReceipt(
+        key="graphs-audio",
+        stem=audio_stem,
+        title="Graphs Audio Walkthrough",
+        rules=2,
+        mode="study",
+        units=a_units,
+        category_sha256=category_hash("Graphs Audio Walkthrough", a_units),
+        coverage=(
+            AudioCoverage(
+                unit="graphs",
+                locator=Locator(kind="block", ref="blocks[0]", fingerprint=zero_sha),
+                section="intro",
+                chapter="intro-ch",
+                mode="spoken",
+            ),
+            AudioCoverage(
+                unit="graphs",
+                locator=Locator(kind="block", ref="blocks[1]", fingerprint=zero_sha),
+                section="paths",
+                chapter="paths-ch",
+                mode="spoken",
+            ),
+        ),
+        source_references=(SourceVersion(key="slides", sha256=zero_sha),),
+        script=a_script,
+        track=a_track,
+        chapters=a_chapters,
+        timeline_sha256=a_timeline.sha256,
+        voice=VoiceProfile(
+            route="local-cpu", provider="kokoro", voice="af_heart", language="en-us"
+        ),
+        chunk_inputs=({"key": "intro-ch", "sha256": a_script.sha256},),
+        duration=10.4,
+        teaching_review=TeachingReviewFile(
+            path=a_review.path, sha256=a_review.sha256, guidance_sha256=zero_sha
+        ),
+        validation=MediaFile(path=a_validation.path, sha256=a_validation.sha256),
+    )
+    a_manifest = AudioManifest(course_key=course_key, categories={"graphs-audio": a_receipt})
+    (project / "audio/manifest.json").write_text(
+        a_manifest.model_dump_json(indent=1), encoding="utf-8"
+    )
+
+    # 2. Study Video Note on unit `graphs` using clip.mp4 (2.0s) + matching storyboard.
+    video_stem = "01_graphs-video"
+
+    def write_video(rel: str, raw: bytes) -> FileReceipt:
+        path = project / "videos" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        return FileReceipt(path=rel, sha256=hashlib.sha256(raw).hexdigest(), size=len(raw))
+
+    vtt = (
+        b"WEBVTT\n\n"
+        b"1\n00:00:00.000 --> 00:00:01.000\nVertices hold states.\n\n"
+        b"2\n00:00:01.000 --> 00:00:02.000\nDirected edges carry weights.\n"
+    )
+    v_files = {
+        "track": write_video(
+            f"tracks/{video_stem}.mp4", (fixtures / "video/clip.mp4").read_bytes()
+        ),
+        "captions": write_video(f"captions/{video_stem}.vtt", vtt),
+        "chapters": write_video(f"chapters/{video_stem}.vtt", b"WEBVTT\n"),
+        "chapter_index": write_video(f"chapters/{video_stem}.json", b"[]"),
+        "poster": write_video(
+            f"posters/{video_stem}.jpg", (fixtures / "video/poster.jpg").read_bytes()
+        ),
+        "transcript": write_video(
+            f"narration/{video_stem}.txt", b"Vertices hold states.\nDirected edges carry weights.\n"
+        ),
+    }
+    sb_raw = json.dumps(
+        {
+            "chapters": [
+                {
+                    "key": "c02",
+                    "beats": [
+                        {
+                            "key": "b02",
+                            "kind": "mechanism",
+                            "point": "Directed edge weight notation",
+                            "intent": "Show weighted edge label on screen.",
+                            "locators": [{"kind": "block", "ref": "blocks[1]"}],
+                            "on_screen": [
+                                {"kind": "math", "typst": "w(u,v)", "source_latex": r"w(u, v) > 0"}
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+    ).encode()
+    sb_path = project / "videos" / f"storyboards/{video_stem}.json"
+    sb_path.parent.mkdir(parents=True, exist_ok=True)
+    sb_path.write_bytes(sb_raw)
+    sb_sha = hashlib.sha256(sb_raw).hexdigest()
+    v_receipt = Receipt(
+        stem=video_stem,
+        title="Graphs Visual Walkthrough",
+        language="en",
+        made_for_revision=rev,
+        inputs={
+            "storyboard": sb_sha,
+            "scene": zero_sha,
+            "style": zero_sha,
+            "timing": zero_sha,
+            "voice": zero_sha,
+        },
+        render_profile="standard",
+        narrated=True,
+        duration=2.0,
+        files=v_files,
+        checks=("ok",),
+        teaching_review="ok",
+        visual_review="performed",
+        run="r-abcdef01",
+        published_at=datetime.now(UTC),
+        unit="graphs",
+        unit_hash=zero_sha,
+        chapters=(
+            ChapterBound(key="c01", title="Nodes", start=0.0, end=1.0),
+            ChapterBound(key="c02", title="Weighted edges", start=1.0, end=2.0),
+        ),
+        objectives=(graphs.objectives[0].key,) if graphs.objectives else ("o1",),
+        beats=(
+            BeatTiming(
+                key="b01",
+                chapter="c01",
+                start=0.0,
+                duration=1.0,
+                cues=(Cue(start=0.0, end=0.9, text="Vertices hold states."),),
+            ),
+            BeatTiming(
+                key="b02",
+                chapter="c02",
+                start=1.0,
+                duration=1.0,
+                cues=(Cue(start=1.0, end=2.0, text="Directed edges carry weights."),),
+            ),
+        ),
+    )
+    v_manifest = Manifest(course_key=course_key, videos={video_stem: v_receipt})
+    (project / "videos/manifest.json").write_text(
+        v_manifest.model_dump_json(indent=1), encoding="utf-8"
+    )
+    return audio_stem, video_stem
+
+
+def test_audio_media_follow_ups_deduplicate_refresh_on_seek_and_reload_chapter_source(
+    preview: str, project: Path, tmp_path: Path
+) -> None:
+    from uuid import UUID
+
+    from tum_mcp.course.app import ask_threads
+
+    audio_stem, _ = _install_sample_media(project)
+    token = call(preview, "status")["token"]
+    prompt_file = tmp_path / "prompt.txt"
+
+    # Turn 1: paused at 1.0s (Ch 1, sentence 0) -> full packet + blocks[0].
+    m1 = {"kind": "audio", "stem": audio_stem, "time_s": 1.0, "paused": True}
+    chat = send(
+        preview,
+        token,
+        {
+            "text": "What does that mean?",
+            "media": m1,
+            "scope": "audio",
+            "section": "0:01 · Connections · Graphs Audio Walkthrough",
+            "place": "Graphs Audio Walkthrough",
+        },
+    )[0]["id"]
+    p1 = prompt_file.read_text(encoding="utf-8")
+    assert "course:" in p1
+    assert ">>> [0:00] Graphs model vertices and edges." in p1
+    assert "underlying authored source (app/study/units/graphs.json · blocks[0]):" in p1
+
+    # Turn 2a: exact same second and paused state (1.4s) -> deduplicated cleanly (no context).
+    m2a = {"kind": "audio", "stem": audio_stem, "time_s": 1.4, "paused": True}
+    send(
+        preview,
+        token,
+        {
+            "chat": chat,
+            "text": "Say that simpler.",
+            "media": m2a,
+            "scope": "audio",
+            "section": "0:01 · Connections · Graphs Audio Walkthrough",
+        },
+    )
+    assert "<course-app-context>" not in prompt_file.read_text(encoding="utf-8")
+
+    # Turn 2b: same sentence, but resumed playback at 0:02 -> compact playback-only update
+    # without repeating the transcript window or underlying authored source.
+    m2b = {"kind": "audio", "stem": audio_stem, "time_s": 2.1, "paused": False}
+    send(
+        preview,
+        token,
+        {
+            "chat": chat,
+            "text": "Keep going.",
+            "media": m2b,
+            "scope": "audio",
+            "section": "0:02 · Connections · Graphs Audio Walkthrough",
+        },
+    )
+    p2b = prompt_file.read_text(encoding="utf-8")
+    assert "playback: playing at 0:02 / 0:10" in p2b
+    assert ">>>" not in p2b
+    assert "underlying authored source" not in p2b
+
+    # Turn 3: moved to sentence 1 (3.0s, still Ch 1) -> brief packet without repeated blocks[0].
+    m3 = {"kind": "audio", "stem": audio_stem, "time_s": 3.0, "paused": True}
+    send(
+        preview,
+        token,
+        {
+            "chat": chat,
+            "text": "Why neighbors?",
+            "media": m3,
+            "scope": "audio",
+            "section": "0:03 · Connections · Graphs Audio Walkthrough",
+        },
+    )
+    p3 = prompt_file.read_text(encoding="utf-8")
+    assert "course:" not in p3
+    assert ">>> [0:02] Neighbors share an edge." in p3
+    assert "underlying authored source" not in p3
+
+    # Turn 4: scrubbed into Ch 2 (6.0s) -> brief packet WITH Ch 2's blocks[1].
+    m4 = {"kind": "audio", "stem": audio_stem, "time_s": 6.0, "paused": True}
+    send(
+        preview,
+        token,
+        {
+            "chat": chat,
+            "text": "Explain paths.",
+            "media": m4,
+            "scope": "audio",
+            "section": "0:06 · Paths and cycles · Graphs Audio Walkthrough",
+        },
+    )
+    p4 = prompt_file.read_text(encoding="utf-8")
+    assert ">>> [0:05] A path follows edges step by step." in p4
+    assert "underlying authored source (app/study/units/graphs.json · blocks[1]):" in p4
+
+    # Verify saved thread metadata records context_kind="audio" and replays timestamps.
+    saved = call(preview, f"chats/{chat}", token=token)
+    student_msgs = [m for m in saved["messages"] if m["role"] == "student"]
+    assert all(m["context_kind"] == "audio" for m in student_msgs)
+    found = ask_threads.read(project, UUID(chat))
+    ask_threads.save(project, found.model_copy(update={"provider": "codex", "session": ""}))
+    send(preview, token, {"chat": chat, "text": "Summarize."})
+    replayed = prompt_file.read_text(encoding="utf-8")
+    assert "(at 0:06 · Paths and cycles · Graphs Audio Walkthrough)" in replayed
+
+
+def test_video_media_context_reaches_agent_with_on_screen_notes_and_updates_on_seek(
+    preview: str, project: Path, tmp_path: Path
+) -> None:
+    _, video_stem = _install_sample_media(project)
+    token = call(preview, "status")["token"]
+    prompt_file = tmp_path / "prompt.txt"
+
+    first = send(
+        preview,
+        token,
+        {
+            "text": "What is on screen here?",
+            "media": {"kind": "video", "stem": video_stem, "time_s": 1.4, "paused": True},
+            "scope": "video",
+            "section": "0:01 · Weighted edges · Graphs Visual Walkthrough",
+            "place": "Graphs Visual Walkthrough",
+        },
+    )
+    p1 = prompt_file.read_text(encoding="utf-8")
+    assert "workspace: Video Notes (Study Video Explainer) · Graphs Visual Walkthrough" in p1
+    assert "playback: paused at 0:01 / 0:02" in p1
+    assert ">>> [0:01] Directed edges carry weights." in p1
+    assert r"math: w(u, v) > 0" in p1
+    assert "underlying authored source (app/study/units/graphs.json · blocks[1]):" in p1
+
+    # Scrubbing back to beat 1 (0.4s) sends fresh brief packet for beat 1.
+    send(
+        preview,
+        token,
+        {
+            "chat": first[0]["id"],
+            "text": "And earlier?",
+            "media": {"kind": "video", "stem": video_stem, "time_s": 0.4, "paused": True},
+            "scope": "video",
+            "section": "0:00 · Nodes · Graphs Visual Walkthrough",
+        },
+    )
+    p2 = prompt_file.read_text(encoding="utf-8")
+    assert ">>> [0:00] Vertices hold states." in p2
+    assert r"math: w(u, v) > 0" not in p2
+
+
+def test_video_same_chapter_beat_switch_reloads_new_authored_block(
+    preview: str, project: Path, tmp_path: Path
+) -> None:
+    import hashlib
+    from datetime import UTC, datetime
+
+    from tum_mcp.course.app.build import read_content
+    from tum_mcp.course.media.video_content import (
+        BeatTiming,
+        ChapterBound,
+        Cue,
+        FileReceipt,
+        Manifest,
+        Receipt,
+        unit_revision,
+    )
+    from tum_mcp.course.project.store import load_state
+
+    fixtures = Path(__file__).parents[1] / "fixtures"
+    course_key = load_state(project).course.key
+    graphs = next(u for u in read_content(project).units if u.key == "graphs")
+    rev = unit_revision(graphs)
+    zero_sha = "0" * 64
+    stem = "02_same-ch-video"
+
+    def write_video(rel: str, raw: bytes) -> FileReceipt:
+        path = project / "videos" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        return FileReceipt(path=rel, sha256=hashlib.sha256(raw).hexdigest(), size=len(raw))
+
+    v_files = {
+        "track": write_video(f"tracks/{stem}.mp4", (fixtures / "video/clip.mp4").read_bytes()),
+        "captions": write_video(f"captions/{stem}.vtt", b"WEBVTT\n"),
+        "chapters": write_video(f"chapters/{stem}.vtt", b"WEBVTT\n"),
+        "chapter_index": write_video(f"chapters/{stem}.json", b"[]"),
+        "poster": write_video(f"posters/{stem}.jpg", (fixtures / "video/poster.jpg").read_bytes()),
+        "transcript": write_video(f"narration/{stem}.txt", b"Intro then paths.\n"),
+    }
+    sb_raw = json.dumps(
+        {
+            "chapters": [
+                {
+                    "key": "c01",
+                    "beats": [
+                        {
+                            "key": "b01",
+                            "kind": "hook",
+                            "locators": [{"kind": "block", "ref": "blocks[0]"}],
+                        },
+                        {
+                            "key": "b02",
+                            "kind": "mechanism",
+                            "locators": [{"kind": "block", "ref": "blocks[1]"}],
+                        },
+                    ],
+                }
+            ]
+        }
+    ).encode()
+    sb_path = project / "videos" / f"storyboards/{stem}.json"
+    sb_path.parent.mkdir(parents=True, exist_ok=True)
+    sb_path.write_bytes(sb_raw)
+    receipt = Receipt(
+        stem=stem,
+        title="Same Chapter Beats",
+        language="en",
+        made_for_revision=rev,
+        inputs={
+            "storyboard": hashlib.sha256(sb_raw).hexdigest(),
+            "scene": zero_sha,
+            "style": zero_sha,
+            "timing": zero_sha,
+            "voice": zero_sha,
+        },
+        render_profile="standard",
+        narrated=True,
+        duration=2.0,
+        files=v_files,
+        checks=("ok",),
+        teaching_review="ok",
+        visual_review="performed",
+        run="r-abcdef02",
+        published_at=datetime.now(UTC),
+        unit="graphs",
+        unit_hash=zero_sha,
+        chapters=(ChapterBound(key="c01", title="Overview", start=0.0, end=2.0),),
+        objectives=(graphs.objectives[0].key,) if graphs.objectives else ("o1",),
+        beats=(
+            BeatTiming(
+                key="b01",
+                chapter="c01",
+                start=0.0,
+                duration=1.0,
+                cues=(Cue(start=0.0, end=0.9, text="First beat covers block zero."),),
+            ),
+            BeatTiming(
+                key="b02",
+                chapter="c01",
+                start=1.0,
+                duration=1.0,
+                cues=(Cue(start=1.0, end=2.0, text="Second beat moves to block one."),),
+            ),
+        ),
+    )
+    (project / "videos/manifest.json").write_text(
+        Manifest(course_key=course_key, videos={stem: receipt}).model_dump_json(indent=1),
+        encoding="utf-8",
+    )
+
+    token = call(preview, "status")["token"]
+    prompt_file = tmp_path / "prompt.txt"
+    first = send(
+        preview,
+        token,
+        {
+            "text": "Explain beat 1",
+            "media": {"kind": "video", "stem": stem, "time_s": 0.3, "paused": True},
+            "scope": "video",
+            "section": "0:00 · Overview · Same Chapter Beats",
+            "place": "Same Chapter Beats",
+        },
+    )
+    assert "underlying authored source (app/study/units/graphs.json · blocks[0]):" in (
+        prompt_file.read_text(encoding="utf-8")
+    )
+
+    # Moving to beat 2 within the SAME chapter reloads blocks[1] because source_label changed.
+    send(
+        preview,
+        token,
+        {
+            "chat": first[0]["id"],
+            "text": "Now beat 2?",
+            "media": {"kind": "video", "stem": stem, "time_s": 1.4, "paused": True},
+            "scope": "video",
+            "section": "0:01 · Overview · Same Chapter Beats",
+        },
+    )
+    p2 = prompt_file.read_text(encoding="utf-8")
+    assert ">>> [0:01] Second beat moves to block one." in p2
+    assert "underlying authored source (app/study/units/graphs.json · blocks[1]):" in p2
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_ask_tracks_audio_note_pause_read_along_and_video_note_in_browser(
+    preview: str, project: Path, tmp_path: Path, course_browser: Browser
+) -> None:
+    audio_stem, _ = _install_sample_media(project)
+    prompt_file = tmp_path / "prompt.txt"
+
+    with course_browser.new_page(viewport={"width": 1200, "height": 760}) as page:
+        # 1. Dedicated Audio Note page: seek/pause mid-sentence at ~6.2s (sentence starts at 5.0s)
+        # -> Ask preserves exact playback timestamp 0:06 while anchoring transcript to [0:05].
+        page.goto(f"{preview}/#audio/{audio_stem}")
+        expect(page.locator(".audio-player")).to_be_visible()
+        page.locator(".audio-chapter-go").nth(1).click()
+        page.locator(".audio-player .audio-main").click()
+        seek_box = page.locator(".audio-player .audio-seek").bounding_box()
+        assert seek_box is not None
+        page.mouse.click(
+            seek_box["x"] + seek_box["width"] * (6.3 / 10.4),
+            seek_box["y"] + seek_box["height"] / 2,
+        )
+        page.get_by_role("button", name="Ask agent", exact=True).click()
+        ctx = page.locator(".ask-context-slot .ask-context.is-audio")
+        expect(ctx).to_be_visible()
+        expect(ctx).to_contain_text("Paused 0:06")
+        expect(ctx).to_contain_text("Paths and cycles")
+
+        box = page.get_by_role("textbox", name="Message")
+        box.fill("Explain paths here")
+        box.press("Enter")
+        expect(page.locator(".ask-thread .ask-context.is-audio.is-sent")).to_contain_text(
+            "0:06 · Paths and cycles"
+        )
+        expect(page.locator(".ask-answer")).to_be_visible()
+        prompt = prompt_file.read_text(encoding="utf-8")
+        assert "workspace: Audio Notes (Study Lesson) · Graphs Audio Walkthrough" in prompt
+        assert "playback: paused at 0:06 / 0:10" in prompt
+        assert ">>> [0:05] A path follows edges step by step." in prompt
+
+        # 2. Read-Along text selection on Audio page pins exact quote + timestamp without playing;
+        # closing Ask without sending and collapsing selection clears stale selection on reopen.
+        page.evaluate(
+            """() => {
+              const span = document.querySelectorAll('.audio-sentence')[3];
+              const range = document.createRange();
+              range.selectNodeContents(span);
+              const sel = getSelection();
+              sel.removeAllRanges();
+              sel.addRange(range);
+              document.dispatchEvent(new Event('selectionchange'));
+            }"""
+        )
+        expect(page.locator(".ask-context-slot .ask-context-quote")).to_contain_text(
+            "A cycle returns to its start."
+        )
+        expect(page.locator(".ask-context-slot .ask-context-place")).to_contain_text("0:07")
+        page.get_by_role("button", name="Close", exact=True).click()
+        page.evaluate("() => getSelection().removeAllRanges()")
+        page.get_by_role("button", name="Ask agent", exact=True).click()
+        expect(page.locator(".ask-context-slot .ask-context-quote")).to_have_count(0)
+        expect(page.locator(".ask-context-slot .ask-context.is-audio")).to_contain_text(
+            "Paused 0:06"
+        )
+
+        # 3. Embedded Study Video Note + paused mini-player dock priority on a reading page:
+        # Navigating from the paused Audio track to #graphs/content yields to the Study section
+        # (neither the stale paused dock nor the untouched video hijacks the reading view).
+        page.goto(f"{preview}/#graphs/content")
+        expect(page.locator(".video-note video")).to_be_visible()
+        expect(page.locator(".audio-dock")).to_be_visible()
+        page.get_by_role("button", name="New chat", exact=True).click()
+        expect(page.locator(".ask-context-slot .ask-context.is-section")).to_be_visible()
+
+        # Clicking the Audio mini-player dock (Play then Pause) immediately hands Ask back to Audio.
+        page.locator(".audio-dock .audio-main").click()
+        page.locator(".audio-dock .audio-main").click()
+        expect(page.locator(".ask-context-slot .ask-context.is-audio")).to_be_visible()
+
+        # Pause/seek video at 1.4s -> composer card updates live to Video 0:01 · Weighted edges.
+        page.evaluate(
+            """() => {
+              const video = document.querySelector('.video-note video');
+              video.load();
+              return new Promise(resolve => {
+                const finish = () => {
+                  video.currentTime = 1.4;
+                  video.dispatchEvent(new Event('seeked'));
+                  video.dispatchEvent(new Event('pause'));
+                  resolve();
+                };
+                if (video.readyState >= 1) finish();
+                else video.addEventListener('loadedmetadata', finish, { once: true });
+              });
+            }"""
+        )
+        vctx = page.locator(".ask-context-slot .ask-context.is-video")
+        expect(vctx).to_be_visible()
+        expect(vctx).to_contain_text("Paused 0:01")
+        expect(vctx).to_contain_text("Weighted edges")
+
+        box = page.get_by_role("textbox", name="Message")
+        box.fill("Why do edges carry weights?")
+        box.press("Enter")
+        expect(page.locator(".ask-thread .ask-context.is-video.is-sent")).to_contain_text(
+            "0:01 · Weighted edges"
+        )
+        expect(page.locator(".ask-answer")).to_be_visible()
+        vprompt = prompt_file.read_text(encoding="utf-8")
+        assert (
+            "workspace: Video Notes (Study Video Explainer) · Graphs Visual Walkthrough" in vprompt
+        )
+        assert ">>> [0:01] Directed edges carry weights." in vprompt
+        assert r"math: w(u, v) > 0" in vprompt
+
+        # 4. Reloading #graphs/content with saved Audio playback (> 5s, triggering async restore
+        # seek on loadedmetadata) must NOT hijack Ask away from the Study section.
+        page.evaluate(
+            """(stem) => {
+              const key = Object.keys(localStorage).find(
+                k => k.includes(':audio') && !k.endsWith(':prefs')
+              );
+              const saved = JSON.parse(localStorage.getItem(key) || '{"tracks":{}}');
+              saved.last = stem;
+              saved.closed = false;
+              saved.tracks[stem] = { ...(saved.tracks[stem] || {}), time: 8, done: false };
+              localStorage.setItem(key, JSON.stringify(saved));
+            }""",
+            audio_stem,
+        )
+        page.reload()
+        expect(page.locator(".audio-dock")).to_be_visible()
+        # Waiting for "Paths and cycles" (starts at 5.0s) proves the async restore seek (8 - 3 = 5s)
+        # has actually completed on loadedmetadata; Ask must still keep the Study section.
+        expect(page.locator(".audio-dock")).to_contain_text("Paths and cycles")
+        page.get_by_role("button", name="Ask agent", exact=True).click()
+        expect(page.locator(".ask-context-slot .ask-context.is-section")).to_be_visible()
+
+        # Navigating to #home with that stale paused dock open must not reattach paused audio —
+        # even when Ask was closed during navigation and reopened on #home.
+        page.get_by_role("button", name="Close", exact=True).click()
+        page.locator(".audio-dock .audio-main").click()
+        page.locator(".audio-dock .audio-main").click()
+        page.goto(f"{preview}/#home")
+        page.get_by_role("button", name="Ask agent", exact=True).click()
+        expect(page.locator(".ask-context-slot .ask-context")).to_have_count(0)
+
+        # Closing the dock, replaying that same track from its page, and navigating away while
+        # playing reopens the dock and preserves live playing Audio context in Ask.
+        page.locator(".audio-dock").get_by_role("button", name="Close player").click()
+        expect(page.locator(".audio-dock")).to_be_hidden()
+        page.goto(f"{preview}/#audio/{audio_stem}")
+        page.locator(".audio-player .audio-main").click()
+        page.goto(f"{preview}/#home")
+        expect(page.locator(".audio-dock")).to_be_visible()
+        expect(page.locator(".ask-context-slot .ask-context.is-audio")).to_be_visible()
+        page.locator(".audio-dock .audio-main").click()

@@ -17,9 +17,18 @@ const dockMin = 760;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const EFFORTS = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 let token = null, panel = null, view = null, status = null, chat = null, pending = null, running = null, watch = null, lexer = null;
-// The context sent with the next message: the pinned selection, else the section in view.
-// `dropped` hides it until the student selects other text.
-const live = { source: null, selection: null, section: null, dropped: false };
+// The context sent with the next message: pinned selection, else active/recent Audio or Video
+// moment, else the text section in view. `dropped` hides it until the next user action.
+const live = {
+  source: null,
+  selection: null,
+  section: null,
+  mediaSources: new Set(),
+  dropped: false,
+  pageInteractedAt: 0,
+  navigatedAt: 0,
+};
+let mediaPaintTimer = 0;
 
 async function readJson(response) {
   if (!response.ok) {
@@ -145,28 +154,94 @@ function markdown(text) {
   return blocks(root, lexer(source, { gfm: true }));
 }
 
+function formatClock(seconds) {
+  const whole = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}` : `${minutes}:${String(secs).padStart(2, '0')}`;
+}
+
+function activeMedia() {
+  let best = null;
+  for (const get of live.mediaSources) {
+    let item = null;
+    try { item = get(); } catch { continue; }
+    if (!item?.stem) continue;
+    if (item.dedicated) return item;
+    if (!item.visible && !item.playing) continue;
+    if (!best) { best = item; continue; }
+    if (item.interactedAt !== best.interactedAt) {
+      if (item.interactedAt > best.interactedAt) best = item;
+    } else if (item.playing && !best.playing) {
+      best = item;
+    }
+  }
+  return best;
+}
+
 function current() {
   if (live.dropped) return null;
-  if (live.selection) return { kind: 'selection', ...live.selection };
-  return live.section && { kind: 'section', ...live.section };
+  if (live.selection) return { kind: live.selection.kind || 'selection', ...live.selection };
+  const media = activeMedia();
+  if (media?.dedicated) return media;
+  const section = live.section && { kind: 'section', ...live.section };
+  // Playing background media stays eligible across route changes until the student scrolls to
+  // read another section; paused media from a previous page yields to a newly opened page until
+  // the student interacts with the player again.
+  const mediaFresh = Boolean(
+    media && (
+      media.playing
+        ? media.interactedAt >= live.pageInteractedAt
+        : media.interactedAt > 0 && media.interactedAt >= Math.max(live.pageInteractedAt, live.navigatedAt)
+    )
+  );
+  if (mediaFresh) return media;
+  return section || null;
 }
-const placeOf = item => [item.title !== item.unit ? item.title : '', item.unit].filter(Boolean).join(' · ');
 
-// One card for a context: a selection shows its quote clamped to two lines over its section; the
-// section in view shows one line. Sent messages keep a smaller copy without the remove button.
+const isMediaKind = kind => kind === 'audio' || kind === 'video';
+const contextIcon = kind => (kind === 'audio' ? 'headphones' : kind === 'video' ? 'play' : kind);
+const placeOf = item => {
+  if (!item) return '';
+  if (isMediaKind(item.kind)) return [item.title, item.partLabel].filter(Boolean).join(' · ');
+  return [item.title !== item.unit ? item.title : '', item.unit].filter(Boolean).join(' · ');
+};
+function mediaLiveLabels(item) {
+  const stamp = formatClock(item.time);
+  const verb = item.paused ? 'Paused' : 'Playing';
+  if (item.quote) {
+    const place = [stamp, item.chapter, item.title !== item.chapter ? item.title : ''].filter(Boolean).join(' · ');
+    return { quote: item.quote.replace(/\s+/g, ' ').trim(), place };
+  }
+  const title = item.chapter ? `${verb} ${stamp} · ${item.chapter}` : `${verb} ${stamp} · ${item.title}`;
+  const sub = item.chapter ? [item.title !== item.chapter ? item.title : '', item.partLabel].filter(Boolean).join(' · ') : (item.partLabel || '');
+  return { title, place: sub };
+}
+function mediaSentLabel(item) {
+  return [formatClock(item.time), item.chapter, item.title !== item.chapter ? item.title : ''].filter(Boolean).join(' · ').slice(0, 200);
+}
+
+// One card for a context: a selection shows its quote clamped to two lines over its section;
+// a section or live Audio/Video moment shows one line. Sent messages keep a smaller copy.
 function contextCard(item, removable) {
   const card = node('div', `ask-context is-${item.kind}${removable ? '' : ' is-sent'}`);
-  const icon = node('span', 'ask-context-icon'); icon.append(iconGlyph(item.kind));
+  const icon = node('span', 'ask-context-icon'); icon.append(iconGlyph(contextIcon(item.kind)));
   const body = node('div', 'ask-context-body');
-  if (item.kind === 'selection') {
+  if (item.quote) {
     const quote = item.quote.replace(/\s+/g, ' ').trim();
-    append(body, node('p', 'ask-context-quote', quote), node('p', 'ask-context-place', item.place));
+    append(body, node('p', 'ask-context-quote', quote), node('p', 'ask-context-place', item.place || ''));
     card.title = quote;
   } else {
     const line = node('p', 'ask-context-line');
-    append(line, node('span', 'ask-context-title', item.title), item.unit && item.unit !== item.title ? node('span', 'ask-context-place', item.unit) : '');
+    const primary = item.displayTitle ?? item.title ?? '';
+    const secondary = item.displayPlace ?? (item.unit && item.unit !== item.title ? item.unit : '');
+    const titleEl = node('span', 'ask-context-title', primary);
+    const placeEl = node('span', 'ask-context-place', secondary);
+    if (!secondary) placeEl.hidden = true;
+    append(line, titleEl, placeEl);
     body.append(line);
-    card.title = placeOf(item);
+    card.title = [primary, secondary].filter(Boolean).join(' · ');
   }
   append(card, icon, body);
   if (removable) card.append(iconButton('Remove context', 'close', () => { live.dropped = true; paintContext(); panel?.querySelector('.ask-input textarea')?.focus({ preventScroll: true }); }));
@@ -174,7 +249,17 @@ function contextCard(item, removable) {
 }
 
 function contextKey(item) {
-  return item ? `${item.kind}:${item.quote || ''}:${JSON.stringify(item.anchor)}` : '';
+  if (!item) return '';
+  if (isMediaKind(item.kind)) {
+    return `${item.kind}:${item.stem}:${item.quote || ''}:${Math.floor(item.time || 0)}:${item.paused ? 'p' : 'r'}:${item.chapter || ''}`;
+  }
+  return `${item.kind}:${item.quote || ''}:${JSON.stringify(item.anchor)}`;
+}
+
+function structKeyOf(item) {
+  if (!item) return '';
+  if (isMediaKind(item.kind)) return `${item.kind}:${item.stem}:${item.quote ? 'q' : 'm'}`;
+  return contextKey(item);
 }
 
 function paintContext() {
@@ -182,16 +267,54 @@ function paintContext() {
   const item = current(), key = contextKey(item);
   if (slot.dataset.key === key) return;
   slot.dataset.key = key;
-  slot.replaceChildren(item ? contextCard({ ...item, quote: item.quote || item.anchor.quote, place: placeOf(item) }, true) : '');
+  const structKey = structKeyOf(item);
+  if (!item) {
+    slot.dataset.structKey = '';
+    slot.replaceChildren();
+    return;
+  }
+  // Update live Audio/Video timestamp & chapter in place so ticking never replays card animation.
+  if (isMediaKind(item.kind) && !item.quote && slot.dataset.structKey === structKey) {
+    const existing = slot.firstElementChild;
+    const titleEl = existing?.querySelector('.ask-context-title');
+    const placeEl = existing?.querySelector('.ask-context-place');
+    if (existing && titleEl && placeEl) {
+      const labels = mediaLiveLabels(item);
+      titleEl.textContent = labels.title;
+      placeEl.textContent = labels.place;
+      placeEl.hidden = !labels.place;
+      existing.title = [labels.title, labels.place].filter(Boolean).join(' · ');
+      return;
+    }
+  }
+  slot.dataset.structKey = structKey;
+  if (isMediaKind(item.kind)) {
+    const labels = mediaLiveLabels(item);
+    slot.replaceChildren(contextCard({
+      kind: item.kind,
+      quote: labels.quote || '',
+      place: labels.place || '',
+      displayTitle: labels.title,
+      displayPlace: labels.place,
+    }, true));
+  } else {
+    slot.replaceChildren(contextCard({ ...item, quote: item.quote || item.anchor?.quote || '', place: placeOf(item) }, true));
+  }
 }
 
 function sentContext(message) {
+  const kind = message.context_kind || (message.quote ? 'selection' : 'section');
+  if (isMediaKind(kind)) {
+    if (message.quote) return contextCard({ kind, quote: message.quote, place: message.section }, false);
+    return message.section ? contextCard({ kind, displayTitle: message.section, displayPlace: '' }, false) : null;
+  }
   if (message.quote) return contextCard({ kind: 'selection', quote: message.quote, place: message.section }, false);
   return message.section ? contextCard({ kind: 'section', title: message.section, unit: '' }, false) : null;
 }
 
 // While the panel is open, the context follows the page: a new selection pins itself, a click
-// elsewhere on the page clears it, and scrolling updates the section in view.
+// elsewhere on the page clears it, scrolling updates the section in view, and media events
+// keep Audio/Video timestamps fresh.
 function watchPage() {
   if (watch) return;
   watch = new AbortController();
@@ -200,29 +323,73 @@ function watchPage() {
   document.addEventListener('selectionchange', () => { clearTimeout(timer); timer = setTimeout(selectionChanged, 120); }, { signal });
   document.addEventListener('scroll', event => {
     if (frame || panel?.contains(event.target)) return;
-    frame = requestAnimationFrame(() => { frame = null; sectionChanged(); });
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      const before = live.section ? contextKey({ kind: 'section', ...live.section }) : '';
+      sectionChanged(false);
+      const after = live.section ? contextKey({ kind: 'section', ...live.section }) : '';
+      if (after && after !== before) {
+        live.pageInteractedAt = performance.now();
+        live.dropped = false;
+      }
+      paintContext();
+    });
   }, { signal, capture: true, passive: true });
 }
 
 function selectionChanged() {
-  if (!panel || !live.source || panel.contains(document.activeElement)) return;
+  if (!panel || !live.source) return;
+  const selection = getSelection();
+  if (selection?.anchorNode && panel.contains(selection.anchorNode)) return;
   const found = live.source.selection();
   if (found) { Object.assign(live, { selection: found, dropped: false }); paintContext(); return; }
-  const selection = getSelection();
-  if (live.selection && selection?.isCollapsed && !panel.contains(selection.anchorNode)) { live.selection = null; sectionChanged(); }
+  if (live.selection && selection?.isCollapsed && !panel.contains(document.activeElement)) { live.selection = null; sectionChanged(); }
 }
 
-function sectionChanged() {
+function sectionChanged(paint = true) {
   if (!panel || live.selection) return;
   live.section = live.source?.section() || null;
-  paintContext();
+  if (paint) paintContext();
 }
 
 // The reading view in front registers how to find its selection and its section in view.
 export function trackAsk(source, signal) {
-  Object.assign(live, { source, selection: null });
-  signal.addEventListener('abort', () => { if (live.source === source) live.source = null; });
-  if (panel) requestAnimationFrame(sectionChanged);
+  Object.assign(live, { source, selection: null, navigatedAt: performance.now() });
+  signal?.addEventListener('abort', () => {
+    if (live.source === source) {
+      live.source = null;
+      live.section = null;
+      live.selection = null;
+      if (panel) paintContext();
+    }
+  }, { once: true });
+  if (panel) requestAnimationFrame(() => sectionChanged());
+}
+
+// Audio and Video players register a snapshot getter and notify on playback/seek/pause changes.
+export function trackMedia(getter, signal) {
+  live.mediaSources.add(getter);
+  signal?.addEventListener('abort', () => {
+    live.mediaSources.delete(getter);
+    if (panel) paintContext();
+  }, { once: true });
+  if (panel) paintContext();
+}
+
+// `interacted` is true for explicit user actions (play/pause/seek/track switch) and false for
+// passive playback ticks, so ticking time never re-opens a context card the user dismissed.
+export function notifyMedia(interacted = false) {
+  if (interacted) live.dropped = false;
+  if (!panel) return;
+  if (interacted) {
+    clearTimeout(mediaPaintTimer);
+    mediaPaintTimer = 0;
+    paintContext();
+    return;
+  }
+  if (!mediaPaintTimer) {
+    mediaPaintTimer = setTimeout(() => { mediaPaintTimer = 0; if (panel) paintContext(); }, 450);
+  }
 }
 
 function messageNode(message) {
@@ -699,7 +866,23 @@ async function ask(text, setRunning) {
   const thread = panel.querySelector('.ask-thread');
   thread.querySelector('.ask-mark')?.remove();
   const item = current();
-  const message = { role: 'student', text, quote: item?.kind === 'selection' ? item.quote || item.anchor.quote : '', section: item ? (item.kind === 'section' ? item.title : placeOf(item)) : '' };
+  const isMedia = Boolean(item && isMediaKind(item.kind));
+  const mediaPayload = isMedia
+    ? {
+        kind: item.kind,
+        stem: item.stem,
+        time_s: Math.max(0, Number(item.time) || 0),
+        paused: Boolean(item.paused),
+        ...(Number.isInteger(item.sentenceIndex) ? { sentence_index: item.sentenceIndex } : {}),
+      }
+    : null;
+  const message = {
+    role: 'student',
+    text,
+    context_kind: item ? item.kind : '',
+    quote: isMedia ? (item.quote || '') : (item?.kind === 'selection' ? item.quote || item.anchor.quote : ''),
+    section: isMedia ? mediaSentLabel(item) : (item ? (item.kind === 'section' ? item.title : placeOf(item)) : ''),
+  };
   const card = sentContext(message); if (card) thread.append(card);
   thread.append(node('div', 'ask-user', text));
   const reply = node('div', 'ask-reply'), answer = node('div', 'ask-answer');
@@ -712,7 +895,17 @@ async function ask(text, setRunning) {
   const work = workTrail(follow);
   append(reply, work.element, answer); thread.append(reply);
   thread.scrollTop = thread.scrollHeight;
-  const body = { chat: chat?.id || null, text, anchor: item?.anchor || null, scope: item?.kind || 'selection', quote: message.quote, section: message.section, view: viewState(item), place: item ? placeOf(item) : '' };
+  const body = {
+    chat: chat?.id || null,
+    text,
+    anchor: isMedia ? null : (item?.anchor || null),
+    media: mediaPayload,
+    scope: item?.kind || 'selection',
+    quote: message.quote,
+    section: message.section,
+    view: viewState(item),
+    place: item ? placeOf(item) : '',
+  };
   if (item) pending = item;
   Object.assign(live, { selection: null, dropped: false }); sectionChanged();
   running = true; setRunning(true);
@@ -880,6 +1073,8 @@ function close() {
   const dialog = panel; panel = null;
   if (launcher) launcher.hidden = false;
   watch?.abort(); watch = null;
+  clearTimeout(mediaPaintTimer); mediaPaintTimer = 0;
+  live.selection = null;
   dialog.close(); dialog.remove();
   pending?.focus?.()?.focus({ preventScroll: true });
 }
@@ -928,8 +1123,9 @@ function ensurePanel() {
 
 // Opens the panel; a passage from the selection toolbar becomes the pinned context.
 export async function openAsk(item = null) {
-  if (item) { Object.assign(live, { selection: item, dropped: false }); pending = item; }
   const opened = Boolean(panel);
+  if (!opened) { live.dropped = false; if (!item) live.selection = null; }
+  if (item) { Object.assign(live, { selection: item, dropped: false }); pending = item; }
   ensurePanel(); watchPage();
   if (launcher) launcher.hidden = true;
   live.section = live.source?.section() || null;
@@ -955,6 +1151,15 @@ async function restore() {
 // Ask agent buttons exist only in the local desktop preview. They keep the page's text
 // selection, which becomes the chat's context.
 const askable = !data.hosted && !matchMedia('(pointer: coarse)').matches;
+// Track route navigation independently of whether the Ask panel is open, so paused background
+// media from an earlier route cannot hijack a newly opened route (e.g. #home) on panel open.
+if (askable) addEventListener('hashchange', () => {
+  live.selection = null;
+  live.dropped = false;
+  live.navigatedAt = performance.now();
+  if (panel) requestAnimationFrame(() => { sectionChanged(); });
+});
+
 // Ctrl/Command+Alt+K opens the panel on every page, as the button does.
 if (askable) addEventListener('keydown', event => {
   if (event.key.toLowerCase() !== 'k' || !event.altKey || !(event.ctrlKey || event.metaKey) || event.defaultPrevented) return;

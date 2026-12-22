@@ -6,6 +6,9 @@ import { cycleIndex, iconGlyph } from '../shell/navigation.mjs';
 // beside the app rather than holding it back, so a busy server only delays the video panel.
 let videos = null;
 let index = null;
+const askableVideo = !data.hosted && !matchMedia('(pointer: coarse)').matches;
+let askModule = null;
+const loadAsk = () => (askModule ||= import('../ask/ask.mjs'));
 function loadIndex() {
   if (!index) {
     const options = { signal: AbortSignal.timeout(30000) };
@@ -100,6 +103,7 @@ function seriesPanel(parts, unit, signal) {
   function activate(index) {
     const next = items[index];
     if (active === next) return;
+    const switched = Boolean(active);
     if (active) {
       active.note.video.pause();
       active.tab.setAttribute('aria-selected', 'false');
@@ -109,9 +113,10 @@ function seriesPanel(parts, unit, signal) {
     active.tab.setAttribute('aria-selected', 'true');
     active.pane.hidden = false;
     if (!active.note) {
-      active.note = player(active.part, unit, `Part ${active.part.part}`, { series: true, signal });
+      active.note = player(active.part, unit, `Part ${active.part.part}`, { series: true, partCount: parts.length, signal });
       active.pane.append(active.note.section);
     } else active.note.syncPreferences();
+    if (switched) active.note.touch?.();
   }
   tabs.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -176,6 +181,7 @@ export function exerciseVideo(exercise, identity, solution = null, signal = unde
         made = player(entry, { ...exercise, revision: exercise.videoRevision }, solution ? 'Video solution' : null, { signal }).section;
         if (solution) slot.append(made); else details.append(append(node('div', 'disclosure-panel'), made));
       } else if (!details.open && made) made.querySelector('video')?.pause();
+      if (askableVideo) loadAsk().then(({ notifyMedia }) => { if (!signal?.aborted) notifyMedia(false); }).catch(() => {});
     }
     details.addEventListener('toggle', toggle, { signal });
     toggle();
@@ -183,7 +189,7 @@ export function exerciseVideo(exercise, identity, solution = null, signal = unde
   return slot;
 }
 
-function player(entry, item, title, { series = false, signal } = {}) {
+function player(entry, item, title, { series = false, partCount = 0, signal } = {}) {
   const section = node('section', 'video-note');
   if (title && !series) {
     const heading = node('h2', '', title);
@@ -205,7 +211,8 @@ function player(entry, item, title, { series = false, signal } = {}) {
   video.append(source, track);
   const transcript = node('a', '', 'Transcript'); transcript.href = entry.transcript;
   const more = series ? append(node('details', 'disclosure plain video-more'), moreSummary(), transcript) : null;
-  const { root, error, syncPreferences } = controlled(video, source, track, entry, signal, more);
+  const partLabel = series && entry.part && partCount > 1 ? `Part ${entry.part} of ${partCount}` : '';
+  const { root, error, syncPreferences, touch } = controlled(video, source, track, entry, signal, more, partLabel);
   const previewNote = 'Synthetic preview without narration';
   if (more) {
     if (!entry.narrated) (ideas || more).append(node('p', 'small video-preview-note', previewNote));
@@ -216,7 +223,7 @@ function player(entry, item, title, { series = false, signal } = {}) {
     if (!entry.narrated) links.append(` · ${previewNote}`);
     section.append(root, error, links);
   }
-  return { section, video, syncPreferences };
+  return { section, video, syncPreferences, touch };
 }
 
 function moreSummary() {
@@ -258,7 +265,7 @@ function setControl(element, label, icon) { element.setAttribute('aria-label', l
 
 // A minimal player: the picture, a seek bar split at the chapters and one row of controls that fades
 // while the video plays. Captions are drawn by the app so they rise above the controls.
-function controlled(video, source, track, entry, signal, more) {
+function controlled(video, source, track, entry, signal, more, partLabel = '') {
   const root = node('div', 'player'); root.tabIndex = -1;
   const length = () => (video.duration > 0 && Number.isFinite(video.duration) ? video.duration : entry.duration);
   // A video without chapters plays as one whole segment.
@@ -334,6 +341,37 @@ function controlled(video, source, track, entry, signal, more) {
   }
 
   let scrubbing = false, scrubTime = 0, shown = '', chapter = -1, frame = 0, pendingSeek = 0, idle = 0, captions = false, hovered = -1;
+  let interactedAt = 0, lastNotifiedSecond = -1;
+  const notifyAsk = (interacted = false) => {
+    if (signal?.aborted || !entry.stem || !askableVideo) return;
+    if (interacted) interactedAt = performance.now();
+    loadAsk().then(({ notifyMedia }) => { if (!signal?.aborted) notifyMedia(interacted); }).catch(() => {});
+  };
+  if (askableVideo && entry.stem) {
+    const snapshot = () => {
+      if (!root.isConnected || root.closest('[hidden]') || root.closest('details:not([open])')) return null;
+      const rect = root.getBoundingClientRect();
+      const visible = rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight;
+      const now = scrubbing ? scrubTime : (Number.isFinite(video.currentTime) ? video.currentTime : 0);
+      const playing = !video.paused && !video.ended;
+      const ch = titled ? chapters[at(now)] : null;
+      return {
+        kind: 'video',
+        stem: entry.stem,
+        title: entry.title,
+        partLabel,
+        chapter: ch?.title || '',
+        time: now,
+        duration: length(),
+        paused: !playing,
+        playing,
+        dedicated: false,
+        visible,
+        interactedAt,
+      };
+    };
+    loadAsk().then(({ trackMedia }) => { if (!signal?.aborted) trackMedia(snapshot, signal); }).catch(() => {});
+  }
   function paint() {
     const now = scrubbing ? scrubTime : video.currentTime, total = length();
     seek.style.setProperty('--played', now / entry.duration);
@@ -343,6 +381,11 @@ function controlled(video, source, track, entry, signal, more) {
       shown = text; time.textContent = text;
       seek.setAttribute('aria-valuenow', Math.floor(now));
       seek.setAttribute('aria-valuetext', `${clock(now)} of ${clock(total)}${titled ? `, ${chapters[at(now)].title}` : ''}`);
+      const whole = Math.floor(now);
+      if (!video.paused && whole !== lastNotifiedSecond) {
+        lastNotifiedSecond = whole;
+        notifyAsk(false);
+      }
     }
     if (at(now) !== chapter) {
       chapter = at(now);
@@ -355,7 +398,7 @@ function controlled(video, source, track, entry, signal, more) {
     paint();
     frame = requestAnimationFrame(loop);
   }
-  function seekTo(seconds) { video.currentTime = Math.max(0, Math.min(length(), seconds)); paint(); }
+  function seekTo(seconds) { video.currentTime = Math.max(0, Math.min(length(), seconds)); paint(); notifyAsk(true); }
   function setIdle() {
     if (video.paused || scrubbing) return;
     root.dataset.idle = '';
@@ -387,10 +430,17 @@ function controlled(video, source, track, entry, signal, more) {
   video.addEventListener('play', () => {
     root.dataset.started = ''; root.dataset.playing = ''; setControl(play, 'Pause', 'pause');
     wake();
+    notifyAsk(true);
     if (!frame) frame = requestAnimationFrame(loop);
   }, events);
-  video.addEventListener('pause', () => { delete root.dataset.playing; delete root.dataset.waiting; setControl(play, 'Play', 'play'); wake(); paint(); }, events);
-  for (const name of ['timeupdate', 'seeked', 'durationchange']) video.addEventListener(name, () => { if (video.paused || 'idle' in root.dataset) paint(); }, events);
+  video.addEventListener('pause', () => {
+    delete root.dataset.playing; delete root.dataset.waiting; setControl(play, 'Play', 'play'); wake(); paint();
+    if (!signal?.aborted && !video.ended && !root.closest('[hidden], details:not([open])') && ('started' in root.dataset || video.currentTime > 0)) notifyAsk(true);
+  }, events);
+  for (const name of ['timeupdate', 'seeked', 'durationchange']) video.addEventListener(name, () => {
+    if (video.paused || 'idle' in root.dataset) paint();
+    if (name === 'seeked' && !signal?.aborted && (video.currentTime > 0 || 'started' in root.dataset)) notifyAsk(true);
+  }, events);
   video.addEventListener('waiting', () => { root.dataset.waiting = ''; }, events);
   for (const name of ['playing', 'canplay', 'seeked']) video.addEventListener(name, () => { delete root.dataset.waiting; }, events);
   source.addEventListener('error', showError, events);
@@ -483,5 +533,5 @@ function controlled(video, source, track, entry, signal, more) {
   }
   syncPreferences();
   paint();
-  return { root, error, syncPreferences };
+  return { root, error, syncPreferences, touch: () => notifyAsk(true) };
 }

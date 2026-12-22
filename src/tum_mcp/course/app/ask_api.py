@@ -22,7 +22,16 @@ from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from tum_mcp.course.app import ask_antigravity, ask_edits, ask_runtime, ask_threads
-from tum_mcp.course.app.ask_context import ANCHOR, View, anchor_file, location, packet
+from tum_mcp.course.app.ask_context import (
+    ANCHOR,
+    MediaContext,
+    View,
+    anchor_file,
+    location,
+    packet,
+    previous_media_state,
+    resolve_media,
+)
 from tum_mcp.course.app.comment_api import reply, same_origin
 from tum_mcp.course.project.store import private_path
 from tum_mcp.errors import CampusError, Code
@@ -39,9 +48,10 @@ class Send(BaseModel):
     chat: UUID | None = None
     text: str = Field(min_length=1, max_length=8000)
     anchor: dict | None = None
+    media: MediaContext | None = None
     view: View = View()
     place: str = Field(default="", max_length=200)
-    scope: Literal["selection", "section"] = "selection"
+    scope: Literal["selection", "section", "audio", "video"] = "selection"
     quote: str = Field(default="", max_length=2000)
     section: str = Field(default="", max_length=200)
 
@@ -458,32 +468,92 @@ class Service:
             if stale is not None:
                 threading.Thread(target=stale.close, daemon=True).start()
         chat = chat.model_copy(update={"profile": self.active or ""})
-        # A follow-up repeats no context it already sent: a new selection or section in view
-        # gets a brief packet, and the same section again gets none.
+        # A follow-up repeats no context it already sent: a new selection, section in view, or
+        # updated Audio/Video moment gets a brief packet, and the exact same moment gets none.
         section = request.scope == "section"
-        where = location(anchor) if anchor else ""
-        if first:
-            context = packet(
-                self.root, anchor, request.view, [], section=section, quote=request.quote
+        resolved_media = resolve_media(self.root, request.media) if request.media else None
+        if resolved_media is not None:
+            where = resolved_media.signature
+            prev = previous_media_state(chat.context)
+            prev_window = (
+                (
+                    str(prev["media"]),
+                    str(prev.get("stem", "")),
+                    str(prev.get("chapter", "")),
+                    prev.get("index"),
+                    str(prev.get("beat", "")),
+                    prev.get("cue"),
+                )
+                if prev is not None
+                else None
             )
-        elif anchor and not (section and where == chat.context):
-            context = packet(
-                self.root,
-                anchor,
-                request.view,
-                [],
-                section=section,
-                quote=request.quote,
-                brief=True,
+            same_window = prev_window == resolved_media.window_key
+            same_source = (
+                prev is not None
+                and str(prev.get("media", "")) == resolved_media.kind
+                and str(prev.get("stem", "")) == resolved_media.stem
+                and str(prev.get("source", "")) == resolved_media.source_label
             )
-        else:
-            context = ""
-        if anchor:
+            has_quote = bool(request.quote)
+            if first:
+                context = packet(
+                    self.root,
+                    None,
+                    request.view,
+                    [],
+                    resolved_media=resolved_media,
+                    quote=request.quote,
+                )
+            elif has_quote or where != chat.context:
+                context = packet(
+                    self.root,
+                    None,
+                    request.view,
+                    [],
+                    resolved_media=resolved_media,
+                    quote=request.quote,
+                    brief=True,
+                    include_media_window=has_quote or not same_window,
+                    include_media_source=not same_source,
+                )
+            else:
+                context = ""
             chat = chat.model_copy(update={"context": where})
+        else:
+            where = location(anchor) if anchor else ""
+            if first:
+                context = packet(
+                    self.root, anchor, request.view, [], section=section, quote=request.quote
+                )
+            elif anchor and not (section and where == chat.context):
+                context = packet(
+                    self.root,
+                    anchor,
+                    request.view,
+                    [],
+                    section=section,
+                    quote=request.quote,
+                    brief=True,
+                )
+            else:
+                context = ""
+            if anchor:
+                chat = chat.model_copy(update={"context": where})
         prompt = f"{context}\n\n{request.text}" if context else request.text
         if first and chat.messages:
             prompt = f"{_history(chat)}\n\n{prompt}"
         now = datetime.now(UTC)
+        saved_kind: Literal["", "selection", "section", "audio", "video"] = ""
+        saved_quote = ""
+        saved_section = ""
+        if resolved_media is not None:
+            saved_kind = resolved_media.kind
+            saved_quote = request.quote
+            saved_section = request.section
+        elif anchor is not None:
+            saved_kind = "section" if section else "selection"
+            saved_quote = (request.quote or anchor.quote) if not section else ""
+            saved_section = request.section
         chat = ask_threads.append(
             self.root,
             chat,
@@ -491,15 +561,20 @@ class Service:
                 role="student",
                 text=request.text,
                 at=now,
-                quote=(request.quote or anchor.quote) if anchor and not section else "",
-                section=request.section if anchor else "",
+                quote=saved_quote,
+                section=saved_section,
+                context_kind=saved_kind,
             ),
         )
         yield {"type": "chat", "id": str(chat.id)}
         # The anchored item's lint problems before the turn, computed while the agent works,
         # so the edit gate blocks only the problems the edit introduced.
         anchored = anchor or (ANCHOR.validate_python(chat.anchor) if chat.anchor else None)
-        names = [anchor_file(anchored)] if anchored else []
+        names: list[str] = []
+        if resolved_media is not None and resolved_media.source_file:
+            names.append(resolved_media.source_file)
+        elif anchored is not None:
+            names.append(anchor_file(anchored))
         yield from self._run(chat, provider, prompt, ask_edits.Baseline(self.root, names))
 
     def _run(
@@ -708,7 +783,14 @@ def _history(chat: ask_threads.Chat) -> str:
     lines: list[str] = []
     room = HISTORY
     for item in reversed(chat.messages):
-        about = f' (about "{item.quote[:300]}")' if item.quote else ""
+        if item.quote and item.context_kind in {"audio", "video"} and item.section:
+            about = f' (at {item.section}, about "{item.quote[:240]}")'
+        elif item.quote:
+            about = f' (about "{item.quote[:300]}")'
+        elif item.context_kind in {"audio", "video"} and item.section:
+            about = f" (at {item.section})"
+        else:
+            about = ""
         line = f"{item.role}{about}: {item.text[:4000]}"
         if len(line) > room:
             break

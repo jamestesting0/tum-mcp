@@ -74,13 +74,17 @@ export function renderCommentedView(unit, view, activity, activate) {
   let lastSectionEl = null, lastSectionContext = null;
   function sectionInView() {
     if (!root.isConnected || root.closest('[hidden]')) return null;
-    let chosen = null;
+    let chosen = null, first = null, lastAbove = null;
     for (const material of reading.querySelectorAll('[data-comment-target]')) {
       const box = material.getBoundingClientRect();
-      if (!box.height || box.bottom < 0 || box.top > innerHeight) continue;
+      if (!box.height) continue;
+      if (!first) first = material;
+      if (box.bottom < 0) { lastAbove = material; continue; }
+      if (box.top > innerHeight) continue;
       if (chosen && box.top > innerHeight * 0.3) break;
       chosen = material;
     }
+    chosen ||= lastAbove || first;
     if (!chosen) { lastSectionEl = null; lastSectionContext = null; return null; }
     if (chosen === lastSectionEl && chosen.isConnected) return lastSectionContext;
     const walker = document.createTreeWalker(chosen, NodeFilter.SHOW_TEXT);
