@@ -20,8 +20,15 @@ from tum_mcp.course.media.audio import (
     AudioUnit,
     AudioValidation,
     category_hash,
+    publication_hash,
 )
-from tum_mcp.course.media.sources import Item, find, part_fingerprint, teaching_hash
+from tum_mcp.course.media.sources import (
+    Item,
+    find,
+    part_fingerprint,
+    required_parts_for_mode,
+    teaching_hash,
+)
 from tum_mcp.course.media.video_content import (
     ExerciseReceipt,
     Manifest,
@@ -85,6 +92,7 @@ class MediaInventory:
     unreadable: set[str] = field(default_factory=set)
     planned_stems: dict[str, str] = field(default_factory=dict)
     published_stems: dict[str, str] = field(default_factory=dict)
+    series_members: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def requested(self, ref: str) -> MediaItem | str:
         """Resolve a requested stem and retain the inventory's reason for blocking it."""
@@ -151,6 +159,11 @@ def _audio_item(
         raise CampusError(Code.INVALID_RESPONSE, "Audio chapter or validation record is missing.")
     for evidence in (validation.probe, validation.decode, validation.loudness):
         file_hash(root, f"audio/{evidence.path}", evidence.sha256)
+    from tum_mcp.course.media.audio_project import read_verified_timeline
+
+    timeline_path = confined(root, f"audio/.build/{receipt.stem}/timeline.json")
+    if receipt.rules >= 2 or timeline_path.exists() or timeline_path.is_symlink():
+        read_verified_timeline(root, receipt)
     technical = []
     if validation.artifact_sha256 != hashes["track"]:
         technical.append("signal.artifact_identity")
@@ -215,7 +228,7 @@ def _audio_item(
     if references != {(source.key, source.sha256) for source in receipt.source_references}:
         stale.append("source_references_changed")
     guide = guidance_hash("audio")
-    projection = {
+    projection: dict[str, JsonValue] = {
         "rubric": MEDIA_RUBRIC_VERSION,
         "profile": "audio",
         "key": receipt.key,
@@ -231,7 +244,13 @@ def _audio_item(
         "teaching_guidance": receipt.teaching_review.guidance_sha256,
         "guidance": guide,
     }
-    structure = {
+    if receipt.rules >= 2:
+        projection["rules"] = receipt.rules
+        projection["mode"] = receipt.mode
+        projection["series"] = receipt.series.model_dump(mode="json") if receipt.series else None
+        projection["assigned"] = [part.model_dump(mode="json") for part in receipt.assigned]
+        projection["timeline_sha256"] = receipt.timeline_sha256
+    structure: dict[str, JsonValue] = {
         "item": f"audio/{receipt.key}",
         "targets": [u.target for u in receipt.units],
         "chapters": [{"key": c.key, "title": c.title} for c in chapters.root],
@@ -247,6 +266,10 @@ def _audio_item(
         ],
         "available": True,
     }
+    if receipt.mode is not None:
+        structure["mode"] = receipt.mode
+    if receipt.series is not None:
+        structure["series"] = receipt.series.model_dump(mode="json")
     return MediaItem(
         f"audio/{receipt.key}",
         "audio",
@@ -260,7 +283,7 @@ def _audio_item(
         tuple(technical),
         guidance_sha256=guide,
         locations=tuple((chapter.key, "") for chapter in chapters.root),
-        publication_sha256=sha256(canonical(receipt.model_dump(mode="json"))),
+        publication_sha256=publication_hash(receipt),
     )
 
 
@@ -545,20 +568,28 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
         match plan:
             case AudioPlan():
                 published = manifest.categories if isinstance(manifest, AudioManifest) else {}
-                previous_homes = {
-                    u.target: key for key, category in published.items() for u in category.units
-                }
-                desired_homes = {
-                    u.target: key
-                    for key, category in plan.categories.items()
-                    if category.pending != "removed"
-                    for u in category.units
-                }
-                moved = {
-                    unit
-                    for unit, home in desired_homes.items()
-                    if unit in previous_homes and previous_homes[unit] != home
-                }
+                previous_homes: dict[tuple[str, str], set[str]] = {}
+                for key, category in published.items():
+                    mode_scope = category.mode or "legacy"
+                    for u in category.units:
+                        previous_homes.setdefault((u.target, mode_scope), set()).add(key)
+                desired_homes: dict[tuple[str, str], set[str]] = {}
+                active_series: dict[str, list[tuple[int, str, str]]] = {}
+                for key, category in plan.categories.items():
+                    if category.pending == "removed":
+                        continue
+                    mode_scope = category.mode or "legacy"
+                    for u in category.units:
+                        desired_homes.setdefault((u.target, mode_scope), set()).add(key)
+                    if category.series is not None:
+                        active_series.setdefault(category.series.key, []).append(
+                            (category.series.part, key, f"audio/{category.stem}")
+                        )
+                for members in active_series.values():
+                    members.sort()
+                    stems_tuple = tuple(stem for _, _, stem in members)
+                    for _, _, stem in members:
+                        result.series_members[stem] = stems_tuple
                 known_units = {f"study/{unit.key}" for unit in content.units} if content else set()
                 if exam is not None:
                     known_units.update(f"exam/concepts/{c.key}" for c in exam.concepts)
@@ -572,7 +603,48 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                         for group in exercises.sets
                         for exercise in group.exercises
                     )
+                # Precompute live source teaching hashes and required sets for C1 plan staleness.
+                live_sources: dict[str, Item | None] = {}
+
+                def _live(
+                    kind: str,
+                    unit_key: str,
+                    group: str | None,
+                    cache: dict[str, Item | None] = live_sources,
+                    ex_doc: ExerciseContent | None = exercises,
+                ) -> Item | None:
+                    tid = (
+                        f"exercises/{group}/{unit_key}"
+                        if kind == "exercise"
+                        else (f"study/{unit_key}" if kind == "unit" else f"exam/{kind}s/{unit_key}")
+                    )
+                    if tid not in cache:
+                        cache[tid] = find(content, ex_doc, exam, kind, unit_key, group)
+                    return cache[tid]
+
+                stale_series_keys: set[str] = set()
+                for series_key, members in active_series.items():
+                    first_entry = plan.categories[members[0][1]]
+                    for u in first_entry.units:
+                        live_item = _live(u.kind, u.unit, u.set)
+                        if live_item is None:
+                            stale_series_keys.add(series_key)
+                            continue
+                        if teaching_hash(live_item) != u.semantic_sha256:
+                            stale_series_keys.add(series_key)
+                            continue
+                        current_req = set(required_parts_for_mode(live_item, first_entry.mode))
+                        union_req = {
+                            part.pair
+                            for _, member_key, _ in members
+                            for part in plan.categories[member_key].assigned
+                            if part.target == u.target
+                        }
+                        if union_req != current_req:
+                            stale_series_keys.add(series_key)
+
                 order_index = {key: index for index, key in enumerate(plan.category_order)}
+                planned_reasons: dict[str, str] = {}
                 for key in (
                     *plan.category_order,
                     *(k for k in plan.categories if k not in plan.category_order),
@@ -581,24 +653,62 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                     result.planned_stems[f"audio/{desired.stem}"] = f"audio/{key}"
                     old = published.get(key)
                     actual = items_by_key.get(f"audio/{key}")
-                    affected_units = {u.target for u in desired.units}
-                    if old:
-                        affected_units.update(u.target for u in old.units)
+                    mode_scope = desired.mode or "legacy"
+                    plan_stale = False
+                    if desired.pending != "removed":
+                        if desired.series is not None:
+                            if desired.series.key in stale_series_keys:
+                                plan_stale = True
+                        elif desired.assigned:
+                            assigned_by_t: dict[str, set[tuple[str, str]]] = {}
+                            for p in desired.assigned:
+                                assigned_by_t.setdefault(p.target, set()).add(p.pair)
+                            for u in desired.units:
+                                live_item = _live(u.kind, u.unit, u.set)
+                                if live_item is None:
+                                    continue
+                                if teaching_hash(live_item) != u.semantic_sha256:
+                                    plan_stale = True
+                                    break
+                                current_req = set(required_parts_for_mode(live_item, desired.mode))
+                                if assigned_by_t.get(u.target, set()) != current_req:
+                                    plan_stale = True
+                                    break
+                    moved_here = False
+                    if old is None and desired.pending != "removed":
+                        for u in desired.units:
+                            prev_keys = previous_homes.get((u.target, mode_scope), set())
+                            curr_keys = desired_homes.get((u.target, mode_scope), set())
+                            if not prev_keys or prev_keys == curr_keys:
+                                continue
+                            same_series = desired.series is not None and any(
+                                published[pk].series is not None
+                                and published[pk].series.key == desired.series.key
+                                for pk in prev_keys
+                                if pk in published
+                            )
+                            if not same_series:
+                                moved_here = True
+                                break
                     if (
                         desired.pending == "removed"
                         or not {u.target for u in desired.units} <= known_units
                     ):
                         reason = "removed"
-                    elif moved & affected_units:
+                    elif moved_here:
                         reason = "moved"
                     elif old is None:
                         reason = "new"
                     elif actual is None:
                         reason = "missing"
                     elif (
-                        old.category_sha256 != desired.category_sha256
-                        or old.coverage != desired.coverage
+                        plan_stale
+                        or old.category_sha256 != desired.category_sha256
+                        or (desired.coverage and old.coverage != desired.coverage)
                         or old.stem != desired.stem
+                        or old.mode != desired.mode
+                        or old.series != desired.series
+                        or old.assigned != desired.assigned
                         or (desired.voice is not None and old.voice != desired.voice)
                         or actual.stale
                         or actual.technical
@@ -606,14 +716,32 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                         reason = "changed"
                     else:
                         reason = "none"
+                    planned_reasons[key] = reason
                     if reason != "none":
                         result.pending.append({"item": f"audio/{key}", "reason": reason})
+                    entry_struct: dict[str, JsonValue] = {
+                        "item": f"audio/{key}",
+                        "targets": [u.target for u in desired.units],
+                        "pending": reason,
+                        "order": order_index.get(key),
+                    }
+                    if desired.mode is not None:
+                        entry_struct["mode"] = desired.mode
+                    if desired.series is not None:
+                        entry_struct["series"] = desired.series.model_dump(mode="json")
+                    result.structure.append(entry_struct)
+                # Propagate series-level completeness into structure for study report visibility.
+                for series_key, members in active_series.items():
+                    incomplete = [
+                        f"audio/{k}" for _, k, _ in members if planned_reasons.get(k) != "none"
+                    ]
                     result.structure.append(
                         {
-                            "item": f"audio/{key}",
-                            "targets": [u.target for u in desired.units],
-                            "pending": reason,
-                            "order": order_index.get(key),
+                            "series": series_key,
+                            "parts": [f"audio/{k}" for _, k, _ in members],
+                            "stems": [stem for _, _, stem in members],
+                            "complete": not incomplete,
+                            "incomplete_parts": incomplete,
                         }
                     )
             case VideoPlan():

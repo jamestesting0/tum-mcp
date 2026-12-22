@@ -12,7 +12,15 @@ from pydantic import JsonValue
 from tum_mcp.course.content.exam import Pattern
 from tum_mcp.course.content.exercises import Exercise
 from tum_mcp.course.content.study import StudyContent, Unit
-from tum_mcp.course.media.sources import Item, find, part_fingerprint, required_parts, teaching_hash
+from tum_mcp.course.media.audio import CURRENT_AUDIO_RULES, AudioMode, AudioPlan
+from tum_mcp.course.media.sources import (
+    Item,
+    find,
+    mode_source_error,
+    part_fingerprint,
+    required_parts_for_mode,
+    teaching_hash,
+)
 from tum_mcp.course.media.speech import PLACEHOLDER, unwritten
 from tum_mcp.errors import CampusError, Code
 
@@ -480,11 +488,119 @@ def _source(value: str) -> tuple[str, str, str | None]:
     return kind, key, group or None
 
 
+def _infer_audio_mode(kinds: set[str]) -> AudioMode:
+    if kinds == {"unit"}:
+        return "study"
+    if kinds <= {"concept", "pattern"}:
+        return "revision"
+    if kinds == {"exercise"}:
+        return "walkthrough"
+    raise CampusError(
+        Code.INVALID_RESPONSE,
+        "Cannot infer one audio mode for mixed sources; specify --mode study|revision|walkthrough "
+        "with compatible sources.",
+    )
+
+
+def _slug_key(text: str, fallback: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")[:80]
+    if not slug or not slug[0].isalnum():
+        slug = fallback
+    return slug
+
+
+def _unit_audio_chapters(
+    unit: Unit,
+    ref: Json,
+    wanted_pairs: list[tuple[str, str]],
+    used_chapter_keys: set[str],
+) -> list[Json]:
+    """Group a Study unit's assigned blocks by section headings (with heavy walkthroughs split
+    into their own chapters) instead of lumping all blocks into one giant chapter."""
+    from tum_mcp.course.content.study import WalkthroughBlock
+
+    wanted_blocks: dict[int, tuple[str, str]] = {}
+    wanted_other: list[tuple[str, str]] = []
+    for part_kind, part_ref in wanted_pairs:
+        if part_kind == "block" and part_ref.startswith("blocks[") and part_ref.endswith("]"):
+            wanted_blocks[int(part_ref[7:-1])] = (part_kind, part_ref)
+        else:
+            wanted_other.append((part_kind, part_ref))
+
+    groups: list[tuple[str, str, list[tuple[str, str]]]] = []
+    for sec_idx, block_indices in enumerate(sections(unit), 1):
+        sec_blocks = [i for i in block_indices if i in wanted_blocks]
+        if not sec_blocks:
+            continue
+        sec_title = str(
+            getattr(unit.blocks[sec_blocks[0]], "title", None)
+            or getattr(unit.blocks[block_indices[0]], "title", None)
+            or f"{unit.title} — Section {sec_idx}"
+        )[:150]
+        bucket: list[tuple[str, str]] = []
+        for bi in sec_blocks:
+            blk = unit.blocks[bi]
+            if isinstance(blk, WalkthroughBlock) and len(blk.steps) > 8:
+                if bucket:
+                    groups.append(
+                        (_slug_key(sec_title, f"{unit.key}-s{sec_idx}"), sec_title, bucket)
+                    )
+                    bucket = []
+                wt_title = str(blk.title or f"{sec_title} Walkthrough")[:150]
+                groups.append(
+                    (
+                        _slug_key(wt_title, f"{unit.key}-walk-{bi}"),
+                        wt_title,
+                        [wanted_blocks[bi]],
+                    )
+                )
+            else:
+                bucket.append(wanted_blocks[bi])
+        if bucket:
+            groups.append((_slug_key(sec_title, f"{unit.key}-s{sec_idx}"), sec_title, bucket))
+
+    if not groups:
+        groups.append((unit.key, str(unit.title)[:150], list(wanted_pairs)))
+    elif wanted_other:
+        # Attach objectives/summary to the final chapter (or first if single chapter) so every
+        # required part is covered by construction without creating an empty meta-chapter.
+        groups[-1][2].extend(wanted_other)
+
+    chapters: list[Json] = []
+    for base_key, ch_title, pairs in groups:
+        covers = [ref | {"locator": _locator(unit, k, r)} for k, r in pairs]
+        for n, chunk in enumerate(_chunks(covers, 200), 1):
+            ckey = f"{base_key}-{n}"[:100] if len(covers) > 200 else base_key[:100]
+            suffix = 2
+            while ckey in used_chapter_keys:
+                ckey = f"{base_key[:95]}-{suffix}"
+                suffix += 1
+            used_chapter_keys.add(ckey)
+            chapters.append(
+                {
+                    "key": ckey,
+                    "title": ch_title,
+                    "covers": chunk,
+                    "sentences": [
+                        f"{PLACEHOLDER} open by naming {ch_title}, then teach each covered part."
+                    ],
+                }
+            )
+    return chapters
+
+
 def audio(
-    root: Path, stem: str, sources: list[str], title: str | None = None
+    root: Path,
+    stem: str,
+    sources: list[str] | None = None,
+    title: str | None = None,
+    *,
+    mode: AudioMode | None = None,
+    key: str | None = None,
 ) -> dict[str, JsonValue]:
     from tum_mcp.course.media.audio_project import CategoryScript, _documents
     from tum_mcp.course.media.audio_project import audio as folder
+    from tum_mcp.course.media.video_project import _read
 
     path = folder(root, f"categories/{stem}.json")
     if path.exists():
@@ -493,22 +609,122 @@ def audio(
             f"audio/categories/{stem}.json exists; an outline is only a new draft.",
         )
     study, exam, exercises = _documents(root)
+    plan_record = _read(folder(root, "plan.json"), AudioPlan)
+    planned = (
+        next(
+            (
+                entry
+                for entry in plan_record.categories.values()
+                if entry.pending != "removed" and entry.stem == stem
+            ),
+            None,
+        )
+        if plan_record
+        else None
+    )
+
+    parsed_sources: list[tuple[str, str, str | None]] = []
+    if planned is not None:
+        if mode is not None and planned.mode is not None and mode != planned.mode:
+            raise CampusError(
+                Code.WORKSPACE_CONFLICT,
+                f"Planned stem '{stem}' has mode '{planned.mode}', not '{mode}'.",
+            )
+        if key is not None and key != planned.key:
+            raise CampusError(
+                Code.WORKSPACE_CONFLICT,
+                f"Planned stem '{stem}' has key '{planned.key}', not '{key}'.",
+            )
+        parsed_sources = [(u.kind, u.unit, u.set) for u in planned.units]
+        if sources:
+            requested = [_source(v) for v in sources]
+            if requested != parsed_sources:
+                raise CampusError(
+                    Code.WORKSPACE_CONFLICT,
+                    f"Planned stem '{stem}' owns sources different from --source; "
+                    "update the plan first.",
+                )
+        resolved_mode: AudioMode = (
+            planned.mode or mode or _infer_audio_mode({k for k, _, _ in parsed_sources})
+        )
+        resolved_key = planned.key
+        resolved_title = title or planned.title
+        series_payload = planned.series.model_dump(mode="json") if planned.series else None
+    else:
+        if not sources:
+            raise CampusError(
+                Code.ACTION_REQUIRED,
+                "Pass at least one --source (or plan this stem with audio-notes plan first).",
+            )
+        parsed_sources = [_source(v) for v in sources]
+        kind_list = [kind for kind, _, _ in parsed_sources]
+        kinds = set(kind_list)
+        resolved_mode = mode or _infer_audio_mode(kinds)
+        if err := mode_source_error(resolved_mode, kind_list):
+            raise CampusError(Code.INVALID_RESPONSE, err)
+        slug = stem.split("_", 1)[-1]
+        if key is not None:
+            resolved_key = key
+        elif resolved_mode == "revision" and kinds == {"unit"} and not slug.endswith("-revision"):
+            resolved_key = f"{slug}-revision"[:100]
+        else:
+            resolved_key = slug
+        resolved_title = title or ""
+        series_payload = None
+
+    assigned_by_target: dict[str, list[tuple[str, str]]] = {}
+    if planned is not None and planned.assigned:
+        for entry in planned.assigned:
+            assigned_by_target.setdefault(entry.target, []).append(entry.pair)
+
+    planned_hashes = (
+        {u.target: u.semantic_sha256 for u in planned.units}
+        if planned is not None and (planned.assigned or planned.series is not None)
+        else {}
+    )
     units: list[Json] = []
     chapters: list[Json] = []
+    used_chapter_keys: set[str] = set()
     first_title = ""
-    for value in sources:
-        kind, key, group = _source(value)
-        item = find(study, exercises, exam, kind, key, group)
+    for kind, item_key, group in parsed_sources:
+        item = find(study, exercises, exam, kind, item_key, group)
         if item is None:
-            raise CampusError(Code.STALE_RESULT, f"'{value}' is not a prepared source.")
+            label = f"{kind}:{group}/{item_key}" if group else f"{kind}:{item_key}"
+            raise CampusError(Code.STALE_RESULT, f"'{label}' is not a prepared source.")
         first_title = first_title or str(item.title)
-        ref: Json = {"kind": kind, "unit": key, **({"set": group} if group else {})}
+        ref: Json = {"kind": kind, "unit": item_key, **({"set": group} if group else {})}
         units.append(ref)
-        covers = [ref | {"locator": _locator(item, k, r)} for k, r in required_parts(item)]
+        target_id = (
+            f"exercises/{group}/{item_key}"
+            if kind == "exercise"
+            else (f"study/{item_key}" if kind == "unit" else f"exam/{kind}s/{item_key}")
+        )
+        if target_id in planned_hashes and teaching_hash(item) != planned_hashes[target_id]:
+            raise CampusError(
+                Code.STALE_RESULT,
+                f"Source '{target_id}' changed since audio/plan.json was written; run "
+                "`tum-mcp audio-notes plan` again before outlining.",
+            )
+        wanted_pairs = (
+            assigned_by_target[target_id]
+            if target_id in assigned_by_target
+            else list(required_parts_for_mode(item, resolved_mode))
+        )
+        if isinstance(item, Unit):
+            chapters.extend(_unit_audio_chapters(item, ref, wanted_pairs, used_chapter_keys))
+            continue
+        covers = [ref | {"locator": _locator(item, k, r)} for k, r in wanted_pairs]
+        base_chapter_key = f"{kind}-{item_key}" if kind in {"concept", "pattern"} else item_key
         for n, chunk in enumerate(_chunks(covers, 200), 1):
+            ckey = f"{base_chapter_key}-{n}"[:100] if len(covers) > 200 else base_chapter_key[:100]
+            suffix = 2
+            while ckey in used_chapter_keys:
+                ckey = f"{base_chapter_key[:95]}-{suffix}"
+                suffix += 1
+            used_chapter_keys.add(ckey)
             chapters.append(
                 {
-                    "key": f"{key}-{n}"[:100] if len(covers) > 200 else key,
+                    "key": ckey,
                     "title": str(item.title)[:150],
                     "covers": chunk,
                     "sentences": [
@@ -516,25 +732,40 @@ def audio(
                     ],
                 }
             )
-    voices = folder(root, "voice.json")
-    profiles = (
-        json.loads(voices.read_text(encoding="utf-8")).get("profiles", {})
-        if voices.is_file()
-        else {}
-    )
-    script = {
-        "key": stem.split("_", 1)[-1],
+    from tum_mcp.course.media.video_content import VoiceFile
+
+    voice_file = _read(folder(root, "voice.json"), VoiceFile)
+    profiles = voice_file.profiles if voice_file else {}
+    selected_voice = next(iter(profiles), "narrator")
+    if planned is not None:
+        if planned.voice_key is not None:
+            selected_voice = planned.voice_key
+        elif planned.voice is not None:
+            matched_voice = next(
+                (vkey for vkey, vprof in profiles.items() if vprof == planned.voice), None
+            )
+            if matched_voice is not None:
+                selected_voice = matched_voice
+    script: Json = {
+        "rules": CURRENT_AUDIO_RULES,
+        "mode": resolved_mode,
+        "key": resolved_key,
         "stem": stem,
-        "title": (title or first_title)[:150],
-        "voice": next(iter(profiles), "narrator"),
+        "title": (resolved_title or first_title)[:150],
+        "voice": selected_voice,
         "units": units,
         "chapters": chapters,
     }
+    if series_payload is not None:
+        script["series"] = series_payload
     CategoryScript.model_validate(script)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.write_text(json.dumps(script, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return {
         "script": f"audio/categories/{stem}.json",
+        "key": resolved_key,
+        "mode": resolved_mode,
+        "rules": CURRENT_AUDIO_RULES,
         "chapters": len(chapters),
         "to_write": len(unwritten(script)),
     }

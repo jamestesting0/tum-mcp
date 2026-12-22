@@ -18,10 +18,29 @@ export async function loadAudio() {
 }
 export const hasAudio = () => tracks.length > 0;
 
-const shelves = [['study', 'Lectures'], ['exercises', 'Exercises'], ['exam', 'Exam']];
-const shelfName = track => ({ study: 'Lecture', exercises: 'Exercise' })[track.kind] || 'Exam';
+const shelves = [['study', 'Study Lessons'], ['exam', 'Quick Revision'], ['exercises', 'Exercises']];
+function shelfName(track) {
+  if (track.mode === 'study') return 'Study Lesson';
+  if (track.mode === 'revision') return 'Quick Revision';
+  if (track.mode === 'walkthrough') return 'Exercise Walkthrough';
+  return ({ study: 'Study Lesson', exercises: 'Exercise' })[track.kind] || 'Quick Revision';
+}
+const partLabel = track => (track.series ? `Part ${track.series.part} of ${track.series.total}` : '');
 const trackLink = track => `#audio/${encodeURIComponent(track.stem)}`;
 const shelfOf = track => tracks.filter(item => item.kind === track.kind);
+function seriesOf(track) {
+  if (!track?.series?.key) return [];
+  return tracks.filter(item => item.series?.key === track.series.key).sort((a, b) => a.series.part - b.series.part);
+}
+function nextTrack(track) {
+  const parts = seriesOf(track);
+  if (parts.length > 1) {
+    const afterPart = parts.find(item => item.series.part === track.series.part + 1);
+    if (afterPart) return afterPart;
+  }
+  const shelf = shelfOf(track);
+  return shelf[shelf.indexOf(track) + 1] || null;
+}
 function clock(seconds) {
   const whole = Math.max(0, Math.floor(seconds));
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
@@ -145,7 +164,7 @@ player.addEventListener('pause', () => { remember(); paint(); });
 for (const name of ['seeked', 'durationchange', 'loadedmetadata', 'ratechange']) player.addEventListener(name, paint);
 player.addEventListener('ended', () => {
   const finished = current; remember(true);
-  const shelf = shelfOf(finished), next = shelf[shelf.indexOf(finished) + 1];
+  const next = nextTrack(finished);
   if (next) play(next, heard(next) && !heard(next).done ? undefined : 0); else paint();
 });
 
@@ -270,7 +289,9 @@ function libraryPage(missing) {
     section.append(append(node('div', 'section-heading'), title, all));
     const list = node('ul', 'topic-list');
     const rows = shelf.map(track => {
-      const row = topicRow(trackLink(track), track.title, [`${minutes(track.duration)} · ${plural(track.chapters.length, 'chapter')}`], trackStatus(track));
+      const part = partLabel(track);
+      const detail = `${part ? `${part} · ` : ''}${minutes(track.duration)} · ${plural(track.chapters.length, 'chapter')}`;
+      const row = topicRow(trackLink(track), track.title, [detail], trackStatus(track));
       row.dataset.audioRow = track.stem;
       return row;
     });
@@ -294,9 +315,23 @@ function trackPage(track) {
   const heading = studyText('h1', '', track.title), header = node('div', 'unit-header');
   const download = node('a', 'audio-download small'); download.href = track.track; download.download = '';
   download.append(iconGlyph('download'), node('span', '', 'Download'));
-  header.append(node('p', 'eyebrow', shelfName(track)), heading,
+  const eyebrowText = [shelfName(track), partLabel(track)].filter(Boolean).join(' · ');
+  header.append(node('p', 'eyebrow', eyebrowText), heading,
     append(node('p', 'small audio-meta'), node('span', '', `${minutes(track.duration)} · ${plural(track.chapters.length, 'chapter')}`), download));
   if (updated(track)) header.append(node('p', 'notice', 'Updated since you last listened.'));
+  const parts = seriesOf(track);
+  if (parts.length > 1) {
+    const nav = node('nav', 'audio-series');
+    nav.setAttribute('aria-label', 'Series parts');
+    for (const part of parts) {
+      const link = node('a', 'audio-series-part small', `Part ${part.series.part}`);
+      link.href = trackLink(part);
+      link.title = part.title;
+      if (part.stem === track.stem) link.setAttribute('aria-current', 'page');
+      nav.append(link);
+    }
+    header.append(nav);
+  }
   root.append(header);
 
   const panel = node('section', 'audio-player'); panel.setAttribute('aria-label', 'Player');
@@ -319,6 +354,17 @@ function trackPage(track) {
     event.preventDefault(); action();
   });
   root.append(panel);
+
+  if (Array.isArray(track.concepts) && track.concepts.length) {
+    const box = node('details', 'audio-concepts');
+    box.append(node('summary', 'small', `Key ideas before you listen (${track.concepts.length})`));
+    const list = node('dl', 'audio-concepts-list');
+    for (const concept of track.concepts) {
+      list.append(studyText('dt', '', concept.term), studyText('dd', 'small', concept.meaning));
+    }
+    box.append(list);
+    root.append(box);
+  }
 
   const chapterItems = track.chapters.map(chapter => {
     const item = node('li', 'audio-chapter');
@@ -370,8 +416,11 @@ function trackPage(track) {
     });
     root.append(append(node('section', 'read-section'), node('h2', '', 'Read along'), transcript));
   }
-  const shelf = shelfOf(track), following = shelf[shelf.indexOf(track) + 1];
-  if (following) root.append(nextStep({ href: trackLink(following), title: following.title, detail: `${shelfName(following)} · ${minutes(following.duration)}` }));
+  const following = nextTrack(track);
+  if (following) {
+    const detail = [partLabel(following) || shelfName(following), minutes(following.duration)].join(' · ');
+    root.append(nextStep({ href: trackLink(following), title: following.title, detail }));
+  }
 
   let shownChapter = -1, shownSentence = null, shownText = '', activeSentenceIndex = -1;
   function findSentence(now) {
@@ -430,7 +479,8 @@ export function audioOutline(currentStem = '') {
   const nav = node('nav', 'unit-list'); nav.setAttribute('aria-label', 'Audio');
   for (const track of shelves.flatMap(([kind]) => tracks.filter(item => item.kind === kind))) {
     const link = node('a', 'unit-link'); link.href = trackLink(track);
-    link.append(node('span', 'small', `${shelfName(track)} · ${minutes(track.duration)}`), studyText('span', 'unit-title', track.title));
+    const meta = [partLabel(track) || shelfName(track), minutes(track.duration)].join(' · ');
+    link.append(node('span', 'small', meta), studyText('span', 'unit-title', track.title));
     if (track.stem === currentStem) link.setAttribute('aria-current', 'page');
     nav.append(link);
   }

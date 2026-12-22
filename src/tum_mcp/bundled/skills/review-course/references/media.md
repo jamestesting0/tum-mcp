@@ -81,7 +81,7 @@ misrepresents meaning. One serious defect sets the dimension's score, not an ave
 | intuition | `reasons`: important moves have reasons; `limits`: applicability and failure conditions are clear. |
 | organization | `media_sequence`: dependency order holds; `chapters`: boundaries support orientation and navigation. |
 | redundancy | `media_filler`: no stock intro or repeated explanation adding nothing; `caption_exception`: captions may repeat speech for access, not penalized as duplicate teaching. |
-| delivery | `intelligible`, `pronunciation`, `complete`, `joins`, `pace`: from `listen` - every sentence recognisable, technical terms, numbers and negations heard, no unplanned silence, a pace near 130-190 words per minute. |
+| delivery | `intelligible`, `pronunciation`, `complete`, `joins`, `pace`: from `listen` - every sentence recognisable, technical terms, numbers and negations heard, no unplanned silence, a calm pace near 115-165 words per minute (and within 100-185 WPM bounds). |
 | representation (video) | `fidelity`, `form`, `layout`, `legibility`, `focus`, `convention`: apply the six visual criteria; `shown_not_described`: show actual objects; `state_fidelity`: every intermediate state is valid. |
 | synchronization (video) | `referent`: speech points to the current object; `captions`: timed and correct; `reveal`: reasoning and result appear at the right moment. |
 
@@ -93,14 +93,18 @@ ordinary listening or viewing needs no invented interactive question.
 The report selects the profile from the actual source receipt, not a label supplied
 by the reviewer. Do not impose concept-lesson shape on a worked solution.
 
-**Audio revision**, additional checks:
-`clarity.audio_independence` (no unseen “this”); `organization.audio_rejoin`
-(chapter starts restore subject/referents); `intuition.revision_decision`
-(distinguish confusable rules and their use); `redundancy.useful_reinforcement`
-(keep orientation and useful contrast); `delivery.condition_emphasis` (negations,
-exceptions and conditions are audible). Test the full track hands-free and directly
-enter first/middle/last noninitial chapters. Study-required construction is a
-disclosed limit, not proof of audio-only completeness.
+**Audio (`study`, `revision` and `walkthrough`)**, additional checks:
+`clarity.audio_independence` (no unseen “this”);
+`clarity.quantities_before_notation` (quantities, roles and outside-in formula shape before symbols; no bare upper/lowercase spoken homophones or print-only font cues);
+`cognitive_load.mental_canvas` (spatial frame established before walking steps; multi-step numbers streamed without overloading auditory working memory);
+`intuition.first_time_scaffold` (concrete examples ground abstract definitions and algebraic bridges precede prediction or generalization in `study` tracks);
+`organization.audio_rejoin` (chapter starts restore subject/referents);
+`intuition.revision_decision` (distinguish confusable rules and their use);
+`redundancy.useful_reinforcement` (keep orientation and useful contrast);
+`delivery.condition_emphasis` (negations, exceptions, inequalities and conditions are audible);
+`delivery.deliberate_pauses` (natural breathing gaps plus digestion pauses placed strictly AFTER completed concepts/equations—never after empty intro signposts—and gentle hands-free predict pauses with immediate same-chapter answers in `study` tracks; zero quiz holds in `revision` tracks).
+Test the full track hands-free as a **struggling, zero-prior walking student** (not an expert filling in skipped prerequisites) in ~60-second windows, and directly enter first/middle/last noninitial chapters.
+For `study` tracks, fail if the first 90 seconds dump an overview table/jargon before explaining one concrete idea, if raw LaTeX symbol soup is spoken aloud, or if technical labels precede plain-English meaning. For `revision` tracks, fail mindless vocabulary/formula dumping: the track must calmly walk through how the concepts connect and work while preserving exact rules, objective-level distinctions (including comparison tables), and pitfalls without cross-chapter duplication. Study-required construction is a disclosed limit, not proof of audio-only completeness.
 
 **Concept video**, additional checks:
 `intuition.visual_construction` (visible reasoning establishes why);

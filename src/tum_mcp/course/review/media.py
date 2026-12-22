@@ -35,8 +35,10 @@ synchronization.referent synchronization.captions synchronization.reveal
 PROFILE_CHECKS = {
     "audio": frozenset(
         """
-clarity.audio_independence organization.audio_rejoin intuition.revision_decision
-redundancy.useful_reinforcement delivery.condition_emphasis
+clarity.audio_independence clarity.quantities_before_notation
+cognitive_load.mental_canvas intuition.first_time_scaffold
+organization.audio_rejoin intuition.revision_decision
+redundancy.useful_reinforcement delivery.condition_emphasis delivery.deliberate_pauses
 """.split()
     ),
     "concept": frozenset(

@@ -1,6 +1,6 @@
 ---
 name: audio-notes
-description: Create or update hands-free revision audio from the prepared course - explanation tracks from Study, spoken-summary tracks from the Exam cheatsheet and patterns, and spoken walkthroughs of prepared Exercises - one track per category, with chapter re-entry, conditions and checked coverage. Use prepare-study, prepare-exercises or prepare-exams for source authoring. Excludes recording transcription and voice cloning.
+description: Create or update dual-mode hands-free audio from the prepared course - teach-from-scratch Study lessons (single or multi-part series) from Study, crisp Quick Revision refreshers from Exam decision families or explicitly requested Study units, and spoken walkthroughs of prepared Exercises - with deliberate pauses, chapter re-entry, checked coverage and machine listening. Use prepare-study, prepare-exercises or prepare-exams for source authoring. Excludes recording transcription and voice cloning.
 ---
 
 This optional workflow is enabled with `tum-mcp install audio-notes`. Voice
@@ -23,71 +23,88 @@ or downloaded course code. When website and audio are both requested, finish the
 workspace first and carry its changed items forward. An audio-only request does not
 refresh campus sources or rebuild the website.
 
-## Kinds of track
+## Modes of track
 
-| Request | Source | Job of the track |
-| --- | --- | --- |
-| "audio notes for the lecture content / Study" | `app/study/` units | Re-explain how the ideas work: mechanisms, worked examples, conditions, contrasts. |
-| "audio notes of the cheatsheet / for exam revision" | `app/exam/` cheatsheet entries and patterns | A spoken summary to revise on the go: each entry's rule or formula said aloud with its condition, one short example and the trap; each pattern's cues, steps with the formula each applies, cases and pitfalls. |
-| "audio notes for problem 1.2.2" | `app/exercises/` exercises | Talk through the solution: what each part asks, the method and why it fits, each step's reason and every part's answer. |
+| Request | `mode` | Source | Job of the track |
+| --- | --- | --- | --- |
+| "study audio notes / teach me unit X by ear" (default for Study units) | `study` | `app/study/` units (planned into `part: 1..N` when heavy) | Teach from scratch for a walking listener with no screen using a **Zoom-Lens Macro-to-Micro Opening** (first ~25–35 s brisk: real-world question naming the topic + 2–3 plain-English big-picture pillars with zero formulas/Big-O, never a boring syllabus list or unanchored cold story drop-in), then vivid story zoom-in, concrete tiny numbers before every rule, meaning before jargon, role-based spoken math (zero subscript spelling), 1-sentence zoom-out bridges between chapters, smart adaptive prosodic pacing (brisk `~0.99x` / `0.24 s` gap on story & context, steady `~0.91x` / `0.36 s` on explanations, measured `~0.84x` / `0.54 s` on complex math & derivations; `1.8 s` chapter breaks; `1.2–1.8 s` digestion pauses only after completed ideas), and 1–2 gentle `2.5–3.0 s` intuition checks. Never spoil Study practice `questions`. |
+| "revision / cheatsheet / exam prep audio" (default for Exam; explicit request for Study-unit revision) | `revision` | **Default:** `app/exam/` decision families (~6–11 min). **Explicit request:** one `app/study/` unit (never mix Study & Exam or silently substitute Study for a requested cheatsheet) | Crisp, guided conceptual refresher (never a vocabulary or raw-LaTeX dump): carry one concrete mental anchor through every concept and pattern (concrete numbers before every formula/recipe), role-based spoken math, smart adaptive prosody (brisk `~1.02x` / `0.22 s` gap on framing & recaps, steady `~0.94x` / `0.32 s` on refreshers, measured `~0.86x` / `0.48 s` on equations & traps; `1.6 s` chapter breaks; `1.2–1.6 s` digestion pauses), zero cross-chapter duplication, zero `predict` holds. |
+| "audio walkthrough for exercise 2.5" | `walkthrough` | `app/exercises/` exercises | Talk through the prepared solution: givens, what each part asks, why the method fits, step-by-step state updates, and verified answers in order. |
 
-A track may combine kinds, such as a pattern and an exercise it solves. Design each kind with
-[revision design](references/revision-design.md) and write speech with
-[narration](references/narration.md).
+Design `study` tracks with [study design](references/study-design.md), `revision` and
+`walkthrough` tracks with [revision design](references/revision-design.md), and write speech
+with [narration](references/narration.md).
 
 ## Workflow
 
 All commands print JSON; prefix them with `tum-mcp audio-notes`.
 
-1. **Sources.** `sources PROJECT` lists each Study unit, exercise, cheatsheet entry
-   and pattern with its required parts. Read only what the requested categories use.
-   Inventory existing `audio/` records first. An audio request records no study batch,
-   even where the course AGENTS.md asks for one: batch readiness belongs to authoring
-   Study, Exercises, Exam or Lecture.
-2. **Category script.** For each track, `outline PROJECT STEM --source unit:KEY`
-   writes `audio/categories/STEM.json` as a draft with every required part already in
-   a chapter. Repeat `--source`; it also takes `exercise:SET/KEY`, `pattern:KEY` and
-   `concept:KEY`. The stem looks like `01_search-and-agents`. Replace every sentence
-   that starts with `Write:`; `check` refuses it. Split, merge and reorder chapters
-   freely. A part the track does not say moves to `left_to_page` with the reason the
-   page serves it better (`schema --example left-to-page`). One category per Study
-   unit group or per Exam topic; an exercise track holds the exercises asked for. The draft's `voice` is the first profile in
-   `audio/voice.json`, else `narrator`; set it to the profile you use in step 4.
-   Register each track with `tum-mcp study task start PROJECT --media audio/STEM --owner
-   OWNER` (the owner comes from the hook context). `study task finish` passes once the
-   exact stem is published, current and checked with `listen`.
-3. **Check.** `check PROJECT STEM` rejects stale or missing coverage and sentences
-   with symbols a voice cannot say; it warns about production wording and chapters
-   that open with a pronoun. Then review the script as continuous speech
-   ([teaching check](references/narration.md#teaching-check-before-synthesis)) and
-   write `audio/.build/STEM/teaching-review.md`.
-4. **Narration.** Add the voice to `audio/voice.json` (`schema voice`, profile
-   fields provider, route, voice, language, model, settings). `narration PROJECT
-   STEM` lists one file per sentence; synthesize the missing ones with the voice in
-   [voices](references/voices.md) (local Kokoro: [shared runtime](references/kokoro.md)).
-5. **Publish.** `publish PROJECT STEM --teaching-review FILE` measures the chunks,
-   assembles one M4A with chapters at -16 LUFS, checks codec, decoding, loudness,
-   true peak and chapters, installs the track, script and chapters under `audio/`
-   and writes the manifest receipt, plan and playlist. It needs the shared media
-   runtime (`tum-mcp video-notes runtime status`).
-6. **Listen.** `listen PROJECT STEM` transcribes the published track, aligns each
-   sentence with the script and timing, re-listens to doubtful sentences alone and
-   flags unclear speech, changed numbers, signs and negation, timing slips,
-   unplanned silences and pace. Repair actual speech and timing problems, publish
-   again and rerun `listen`. To explain a recognizer quirk in the current report,
-   run `listen PROJECT STEM --dispose 'SENTENCE=REASON'` using its flagged sentence
-   key. Repeat `--dispose` for each affected sentence. The report retains the flags
-   and new listening runs require fresh reasons. This records an author judgment
-   about recognition. Human listening and formal review are separate.
-7. **Published site.** When the request's tracks are installed and the course has a
-   published site, run `tum-mcp study publish sync PROJECT --automatic` once. It
-   respects a paused site and the review gate. Never upload after each track.
-8. **Report.** Name created, updated and reused tracks, durations, the actual voice,
-   the checks that ran (including `listen` results), the parts left to the page, and
-   absolute paths under `audio/tracks/`; the tracks play in the app's Audio
-   workspace, locally (`tum-mcp study`) and on a published site. A requested track ends published; machine
-   listening does not judge how natural the voice sounds, so say a person has not
-   listened yet.
+1. **Sources & Spoiler-Safe Brief.** `sources PROJECT [--unit KEY | --topic KEY]` lists Study
+   units (with both full `required` and Study-unit `revision_required` locators, never practice
+   questions), exercises, and Exam entries and patterns. Filter with `--unit` or `--topic` so
+   you read only what the request needs. Inventory existing `audio/` records first. An audio
+   request records no study batch.
+2. **Plan (required for multi-part Study series; recommended for Exam decision families and
+   dual-mode units).** Write a plan spec (`schema plan` / `schema --example plan`) and run
+   `plan PROJECT SPEC.json`. The plan owns series membership (`part: 1..N`), disjoint
+   per-part block assignments (broad objectives may span parts), decision-family membership,
+   planned voice, and unified playback order across local app, hosted export, and playlists.
+   Register **all** planned stems of the request together in one `tum-mcp study task start
+   PROJECT --media audio/STEM1 --media audio/STEM2 --owner OWNER` call (`study task finish`
+   rejects incomplete series).
+3. **Brief & Compact Draft (preferred) or Section-Grouped Outline.**
+   - Run `brief PROJECT --stem STEM` (or `--source ... --mode ...`) to get a compact,
+     spoiler-free teaching brief (excluding practice questions, Explore, Exam drills, raw SVGs
+     and citations) with compact aliases (`b0`, `b0..b4`, `o1`, `c:KEY`, `p:KEY`), Walkthrough
+     Planning Skeletons for multi-step procedures, Equation Prep Checklists, and `source_hashes`.
+   - Write a compact draft JSON (`schema draft`) using those aliases, inline pauses
+     (`{"say": "...", "pause": ["predict", 3.0]}`), optional sparse inline pace overrides
+     (`{"say": "...", "pace": "measured"}` — omit when automatic adaptive pacing is already right),
+     optional `walkthrough_plan` step treatments (`explicit` / `grouped` / `visual_lookup`), and
+     optional `concepts` glosses, then run `compile PROJECT DRAFT.json` to expand exact
+     fingerprints and validate in one step.
+   - Alternatively, `outline PROJECT STEM [--source ...] [--mode ...]` creates a section-grouped
+     `rules: 2` draft in `audio/categories/STEM.json` honoring the planned voice; replace every
+     `Write:` placeholder and run `check PROJECT STEM`.
+   - Study tracks may never defer learning objectives to `left_to_page`; Study-unit Revision
+     does not defer non-required blocks. Set `voice` to the profile in `audio/voice.json`
+     (recommended Kokoro base speeds with adaptive prosody: `af_heart` `0.91` for `study`,
+     `0.94` for `revision`, `0.92` for `walkthrough`; adaptive pacing automatically runs context
+     briskly near `0.99–1.02`, explanations at base, and dense math smoothly at `0.84–0.86`).
+4. **Check & Pre-TTS Review.** `check PROJECT STEM` (also run by `compile`) validates `rules: 2`,
+   `mode`, plan/series alignment, fresh semantic hashes and fingerprints, pause bounds
+   (rejecting terminal or revision `predict` pauses, and warning on distracting pauses after
+   empty signposts), and speakable prose (catching raw code operators, symbol soup, bare
+   `"order 1/t"` phrasing, sentences over 28 words, spoken homophones, print-only font cues,
+   leaked authoring prose, possible practice-question spoilers, and long dense procedural
+   stretches). Then run the two-pass pre-synthesis review ([teaching check](references/narration.md#teaching-check-before-synthesis)
+   — struggling-student minute-by-minute ear test + source-key fidelity pass) and save
+   `audio/.build/STEM/candidate-review.md` (NEVER overwrite `teaching-review.md`, which
+   `publish` installs on commit).
+5. **Narration & Synthesis.** Add profiles to `audio/voice.json` (`schema voice`). For local
+   Kokoro, run `synthesize PROJECT STEM [STEM ...]` to synthesize all missing chunks across one
+   or more stems in a single FP32 CPU runtime session with course-local text-keyed chunk-cache
+   reuse (`audio/.build/.chunk-cache/`). For other providers, use `narration PROJECT STEM` and
+   [voices](references/voices.md). Pause-only edits reuse all existing TTS chunks.
+6. **Publish.** `publish PROJECT STEM --teaching-review audio/.build/STEM/candidate-review.md`
+   measures chunks, applies unified single-gap pause scheduling (explicit pauses replace default
+   gaps), assembles one M4A at -16 LUFS with chapters, validates codec/decode/loudness/peak/
+   chapters, and installs tracks, scripts, chapters, `.build` evidence (including
+   `teaching-review.md` and `timeline.json`), `manifest.json`, `plan.json`, and `playlist.m3u`
+   via same-filesystem staged renames with rollback on failure.
+7. **Listen.** `listen PROJECT STEM [STEM ...]` transcribes one or more published tracks (sharing
+   one Whisper session when batched), verifies `timeline.json` against the receipt, aligns every
+   sentence, re-listens to doubtful sentences in isolation without duplicating neighbors, checks
+   numbers, negations, ordered meaning-bearing spans (`only if`, `at least`/`at most`,
+   `before`/`after`, conditional direction across clauses, quantifiers, raw vs. adjusted clocks),
+   planned pauses (`>= 0.5 s` + terminal) directly from decoded PCM silence, and both
+   articulation and elapsed WPM. Repair real issues, republish, and rerun `listen`; record
+   genuine recognizer quirks with `--dispose 'SENTENCE=REASON'`.
+8. **Published site & Report.** Once all requested tracks (and full series) pass `listen`,
+   run `tum-mcp study publish sync PROJECT --automatic` once if a hosted site exists, then
+   finish the task with `study task finish` and report paths, modes, series parts, durations,
+   actual voice/speed, `listen` results, and any `left_to_page` entries. Always note that
+   machine listening checks intelligibility and alignment, not human ear audition.
 
 Details on layout, change handling and coverage: [workflow](references/workflow.md).
 

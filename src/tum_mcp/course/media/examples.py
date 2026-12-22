@@ -9,7 +9,13 @@ from tum_mcp.errors import CampusError, Code
 
 
 def _models() -> dict[str, dict[str, type[BaseModel]]]:
-    from tum_mcp.course.media.audio_project import LeftToPage, ScriptChapter, SourceRef
+    from tum_mcp.course.media.audio import SpeechPause
+    from tum_mcp.course.media.audio_project import (
+        AudioPlanInput,
+        LeftToPage,
+        ScriptChapter,
+        SourceRef,
+    )
     from tum_mcp.course.media.video_content import (
         Beat,
         Concept,
@@ -31,7 +37,13 @@ def _models() -> dict[str, dict[str, type[BaseModel]]]:
             "concept": Concept,
             "selection": SelectionFile,
         },
-        "audio": {"chapter": ScriptChapter, "left-to-page": LeftToPage, "source": SourceRef},
+        "audio": {
+            "chapter": ScriptChapter,
+            "left-to-page": LeftToPage,
+            "source": SourceRef,
+            "pause": SpeechPause,
+            "plan": AudioPlanInput,
+        },
     }
 
 

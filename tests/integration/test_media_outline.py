@@ -87,9 +87,16 @@ def test_every_outline_covers_its_source_and_only_waits_for_writing(
             outline.video(demo, entry.stem)
 
     group, key = exercise.split("/")[1:]
-    written = outline.audio(
-        demo, "01_practice", [f"exercise:{group}/{key}", f"pattern:{pattern.split('/')[2]}"]
-    )
-    errors = audio_project.check(demo, "01_practice")["errors"]
-    assert errors and len(errors) == written["to_write"]
-    assert all(error.startswith("outline.unwritten") for error in errors), errors
+    for stem, srcs in (
+        ("01_exercise", [f"exercise:{group}/{key}"]),
+        ("02_pattern", [f"pattern:{pattern.split('/')[2]}"]),
+    ):
+        written = outline.audio(demo, stem, srcs)
+        errors = audio_project.check(demo, stem)["errors"]
+        assert errors and len(errors) == written["to_write"]
+        assert all(error.startswith("outline.unwritten") for error in errors), errors
+
+    with pytest.raises(Exception, match="mixed sources|Walkthrough audio"):
+        outline.audio(
+            demo, "03_mixed", [f"exercise:{group}/{key}", f"pattern:{pattern.split('/')[2]}"]
+        )

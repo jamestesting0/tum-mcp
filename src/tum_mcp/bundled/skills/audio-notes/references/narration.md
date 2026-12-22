@@ -1,19 +1,24 @@
 # Teaching through sound
 
-Aim for a self-contained hands-free revision explanation that preserves the prepared
-learning objectives, reasoning and distinctions. Use [revision design](revision-design.md).
-Adapt for a listener without a screen;
-do not turn every website block into its own spoken paragraph. An unclear or
-contradictory source needs a reported content issue, not a guessed correction.
-Do not add new subject-matter claims, invented examples or exercises.
+Choose the design guide matching the track's `mode`:
+- **`mode: "study"`** (teach a prepared Study unit from scratch to a first-time walking listener): follow [study design](study-design.md).
+- **`mode: "revision"`** (crisp refresher for Exam decision families or explicitly requested Study-unit revision) or **`mode: "walkthrough"`** (worked Exercise): follow [revision design](revision-design.md).
+
+Adapt for a listener without a screen; do not turn every website block into its own spoken
+paragraph. An unclear or contradictory source needs a reported content issue, not a guessed
+correction. Do not add new subject-matter claims, invented examples, or extra exercises (in
+`study` mode, you may include one tiny mathematically entailed sanity check of a stated
+source equation clearly labelled as an illustration when the written unit lacks an
+ear-friendly numerical check).
 
 ## Plan meaning, then write speech
 
-Outline the affected category before drafting. Collect its definitions, mechanisms,
-worked examples, comparisons and conditions, including distinct teaching in correct
-practice feedback. Merge duplicates across blocks, cards and questions. Several
-source locators can map to one explanation; preserve any detail that changes the
-reasoning, result or applicability. Keep prerequisites and the prepared topic order.
+Outline the affected category before drafting (or run `audio-notes plan` first for multi-part
+Study series and Exam decision families). Collect definitions, mechanisms, worked examples,
+comparisons, and conditions. **Never spoil a Study unit's practice `questions`:** do NOT
+narrate a practice question's scenario, numbers, or worked solution as a lecture example in
+the audio! (You may state a general misconception abstractly as a pitfall, never the quiz
+problem itself.) Keep prerequisites and the prepared topic order.
 
 A useful default is a plain definition, an existing concrete example, the important
 qualification and a brief recall or comparison. Adapt that order to the concept;
@@ -53,11 +58,15 @@ with conditions intact; use only a course's own concepts and examples in its aud
 
 Do not impose a percentage reduction, equal chapter lengths or a duration cap.
 After cutting repetition, check that the listener can still follow the reasoning.
-Estimate listening time from script words and the actual course voice. Around
-130–150 spoken words/minute is a starting point, not a comprehension test. Shape
-dense reasoning with phrasing and local pauses; avoid uniformly stretching speech
-or increasing speed to compensate for a verbose script. Spell out ambiguous
-symbols/acronyms for synthesis and maintain their pronunciation map in voice.json.
+Estimate listening time from script words, planned pauses, and the actual course voice.
+With local Kokoro, set base voice speeds to **`0.91` for `study`**, **`0.94` for `revision`**, and **`0.92` for `walkthrough`** (`af_heart`, `bm_george`, or `am_michael`). On `rules: 2` tracks, adaptive prosodic pacing automatically runs context/story/framing briskly (`~0.99–1.02x`, `0.22–0.24 s` gaps), holds normal explanations steady (`~0.91–0.94x`, `0.32–0.36 s` gaps), and eases down smoothly onto dense formulas, calculations, and traps (`~0.84–0.86x`, `0.48–0.54 s` gaps), with `1.8 s` (`study`) / `1.6 s` (`revision`, `walkthrough`) chapter breaks and smooth ramping so speed never ping-pongs abruptly (add sparse inline `"pace"` overrides only where needed, or set `adaptive_pacing: false` on a voice profile for fixed speed). Built-in Kokoro synthesis also patches common espeak-ng CS/math mispronunciations (such as *stochastic*, *Bayesian*, *Viterbi*, *Poisson*, *eigenvalue*, *Fourier*, *Laplace*, *Lagrange*) without altering scripts or transcripts. Shape dense concepts with short sentences (10–24 words; `check` warns above 28 words) and explicit chapter `pauses` (`1.2–1.8 s` `equation`/`reset`, `2.5–3.0 s` `predict`) placed **only after a completed idea, formula, or takeaway**—never after an intro or setup signpost (`pause.after_signpost`), never right before a chapter's closing line (`pause.penultimate`), and never sandwiching a single line between two explicit pauses (`pause.choppy_double`). Explicit pauses replace the default boundary gap rather than stacking onto it, and pause-only edits reuse existing TTS chunks. Spell out ambiguous symbols, acronyms, and multi-dot numbers for synthesis:
+- Write multi-dot section numbers in words (`"Part two point five point one"`, not `"Part 2.5.1"`).
+- Always explain Big-O scaling in plain words first (`"constant memory, or big O of one"`, `"linear time in the number of steps, big O of t"`); never say bare `"order 1 space"` or `"order t time"`, which sounds like *"first order"* by ear.
+- Rewrite raw code operators, indexing, Big-O, and identifiers into natural speech (`!=` → *"is not equal to"*, `<=` → *"at most"*, `arr[i]` → *"entry i of the array"*, `O(t)` → *"big O of t"*, split `camelCase`/`snake_case`—raw `!=` can drop its negation in neural TTS).
+- Never stack raw LaTeX notation or spell visual subscripts aloud (`speech.symbol_soup`, `speech.subscript_jargon`): speak the exact mathematical role in plain words (*"tomorrow's belief"*, *"the forecast k days ahead"*, *"next round's utilities"*) instead of `"f from one to t plus one"`, `"p hat at t plus k"`, or `"U i plus one"`, keeping every matrix letter, operator, sign, and condition 100% accurate.
+- Avoid short consonant-cluster slurs with single letters (`"pop node C reached through node A"`, not `"pop C via A at"`), avoid starting a sentence with `"Pause before..."` immediately after a planned pause (say `"Before combining, take stock:"` instead), and never refer to chapters by number (`"Chapter One"`) since chapter numbers are not spoken aloud (say `"earlier, when we built one-step prediction"`).
+- Prefer `"one thousand"` over `"a thousand"` when giving per-thousand counts alongside decimals so TTS and ASR align cleanly.
+Maintain any recurring course pronunciations in `voice.json`.
 
 ## Adapt each content type
 
@@ -66,13 +75,13 @@ symbols/acronyms for synthesis and maintain their pronunciation map in voice.jso
 | Bullets | Explain the relationship between items; label steps and distinguish independent cases. |
 | Comparison table | Name the shared comparison criterion, then explain how each concept differs under it. |
 | Inline LaTeX | Interpret the expression in `\( ... \)` as mathematical meaning; speak the variable or relationship naturally, never delimiters or backslash commands. |
-| Formula | Explain the purpose, symbols and conditions, state the expression unambiguously, then follow any existing worked example. |
-| Code | Name the inputs and state, follow the relevant operations/branches and explain the result using the prepared example. Avoid long punctuation readings. |
+| Formula | Explain the purpose, symbols and conditions, park nested sub-expressions under a name, state the outer shape with ClearSpeak-style boundaries only where ambiguous, then follow any existing worked example. |
+| Code | Teach in 4 execution-flow beats: contract (inputs/outputs), phase skeleton, plain-English execution narrative with explicit loop/branch exits (never line-by-line punctuation), and complexity/edge cases. Rewrite operators and identifiers into speakable English. |
 | Diagram | Establish the starting state and edge meanings; introduce components as needed while walking through frames in order. Replace "here/above/this arrow" with explicit names. |
 | Cheatsheet entry | Trigger, the rule or formula with audible grouping and symbol meanings, one short sheet example, the trap. See [cheatsheet tracks](revision-design.md#cheatsheet-tracks-a-spoken-summary). |
 | Exam pattern | Cues that identify the question, the ordered steps with the formula each applies, each case of a decision step, the pitfalls. |
 | Exercise | What each part asks and its givens, the method and why it fits, each step with its reason, every part's answer. See [exercise tracks](revision-design.md#exercise-tracks-a-spoken-walkthrough). |
-| Flashcard/practice | Reuse distinct teaching from correct feedback. A source-backed recall prompt is optional, continues to its answer automatically, and requires no response. Consolidate duplicate feedback and label misconceptions. |
+| Flashcard/practice | Never narrate a Study practice question's scenario, numbers, or solution aloud; you may mention a general misconception abstractly as a pitfall. In `study` mode, use 1–2 short hands-free `predict` pauses (3.0 s) on the next logical step or boundary case, followed immediately by the spoken answer in the same chapter; in `revision` mode, use zero quiz holds. |
 
 Retain the source's exact relationships, qualifications, numeric results and
 logical direction. Verify that verbalizing a formula has not reversed an
@@ -83,13 +92,14 @@ independently perform it. Disclose a genuine visual/practical dependency instead
 of claiming audio-only mastery or silently reducing coverage.
 
 Use one consistent tutor narrator by default. Skip background music, theatrical
-dialogue, sound effects and voice switching unless requested. Where the prepared
-content offers useful recall prompts, they may follow the relevant teaching,
-rather than immediately restating the answer as another lecture paragraph. A
-roughly 3–5 second thinking pause is a starting setting to test, not an evidence-based
-optimum. Record it as intentional silence in synthesis/chapter inputs. Continue
-with the correct answer automatically; require no speaking, tapping or screen use.
-Do not imply that background listening proves recall or practical competence.
+dialogue, sound effects and voice switching unless requested. In `study` mode, place
+inline `pauses` on the chapter (`{"after": N, "seconds": 1.4, "kind": "equation"}` after
+major formulas, `{"after": N, "seconds": 1.2, "kind": "reset"}` at major transitions, and
+1–2 `{"after": N, "seconds": 3.0, "kind": "predict"}` checks per track). A `predict` pause
+cannot sit on the final sentence of a chapter (`check` rejects it): the automatic answer and
+*why* must follow immediately in the same chapter, requiring no speaking, tapping, or screen.
+In `revision` mode, use zero `predict` pauses and only brief `1.0–1.2 s` `equation` pauses
+after genuinely dense formulas. Do not imply that listening alone proves practical exam skill.
 
 Keep raw URLs, citations, Markdown, production notes and metadata out of spoken
 text. Store titles and chapter markers separately; headings that should be heard
@@ -98,24 +108,37 @@ separate its synthesis input from the plain narration and record both fingerprin
 
 ## Teaching check before synthesis
 
-Review the complete affected script as continuous speech, then repair failures:
+Review the complete affected script as continuous speech **before** synthesizing TTS, using
+two distinct passes (a fresh subagent or isolated read-through when available):
 
-- Coverage: map each distinct source idea and objective to an explanation, including
-  required steps, conditions and outcomes. Naming a concept is insufficient.
-- Fidelity: trace every technical claim back to prepared content; check negations,
-  ownership, logical direction and other conditions that compression could lose.
-- Listenability: terms and referents are introduced in time, transitions are clear,
-  and spoken explanations stand alone. Any remaining visual/practical dependency
-  is disclosed and reflected in coverage.
-- Purpose: each section teaches or restores orientation; remove filler, but keep
-  reminders and complementary explanations that make continuous listening possible.
-- Recall: any selected source question has a deliberate pause and an automatic
-  correct answer; the prompt and lead-in do not give away the answer before the pause.
+1. **Struggling-student ear test (spoken sentences + exact gap/pause timings ONLY, no source or titles):**
+   Adopt the persona of a **tired, struggling student who finds technical subjects hard**,
+   walking outside with headphones and **zero permission to fill in unstated meaning from
+   outside knowledge**. Walk through the script in ~60-second listening windows and fail the
+   draft if ANY of these occur:
+   - **Missing big-picture frame OR upfront table overwhelm:** Either drops cold into a story/detail without telling the listener what topic they are learning and the 2–3 plain-English pillars (no Zoom-Lens macro frame), OR dumps an upfront comparison table, index formulas, or Big-O complexities before explaining one concrete idea in plain English.
+   - **Cold jargon:** Uses a technical term (`exact inference`, `stochastic`, `contraction`,
+     `order 1 space`, `priority ceiling`) before explaining its everyday meaning.
+   - **Symbol soup / LaTeX read aloud:** Stacks variables, primes, subscripts, or nested
+     sums/maxima into one breath instead of plain-English recipe first + short symbolic pieces.
+   - **Bad or missing pauses:** Drops a long pause after an empty setup/signpost sentence
+     (*"Let us map..."*, *"Now watch..."*) OR rushes dense ideas with no digestion beat.
+   - **Revision vocab dump:** In `revision` mode, throws dictionary definitions, exam metadata
+     openers, or rapid formulas instead of calmly walking through how the concepts connect and work.
+2. **Source-key fidelity & coverage audit (script compared against prepared sources):**
+   - Coverage: every assigned block/objective/concept/pattern/exercise part maps to real
+     explanation (zero Study objectives deferred; in Study-unit Revision, check that every
+     objective's constituent decisions—including comparison tables—are spoken).
+   - Fidelity: trace every formula, sign, negation, inequality (`only if`, `at least`/`at most`,
+     `before`/`after`, conditional direction), assumption, and numerical step back to source.
+   - Spoilers & pauses: confirm zero Study practice questions were spoiled; confirm every
+     `predict` pause has an immediate same-chapter spoken answer and `revision` has zero
+     `predict` pauses.
 
-Recheck repaired sections and their dependencies before handing text to synthesis.
-Record a brief review with the script and guidance fingerprints as described in
-[workflow and coverage](workflow.md). Check audio delivery separately after
-generation. A passed script review, transcript match or signal check does not
-prove learning effectiveness or an auditioned voice. Report content gaps back to the
-source workspace's skill (prepare-study for Study, prepare-exercises for Exercises,
-prepare-exams for Exam); do not expand the syllabus during conversion.
+Repair every found failure, rerun `audio-notes check`, and record a concise candidate review at
+`audio/.build/STEM/candidate-review.md` (NEVER overwrite `teaching-review.md` directly—`publish`
+installs `candidate-review.md` to `teaching-review.md` on commit) noting the script/source scope,
+blind-listener findings repaired, walkthrough treatment decisions, any parts left to the page,
+and word/pause counts. Check audio delivery separately after synthesis with `audio-notes listen`.
+Report source content gaps back to the owning workspace skill (`prepare-study`, `prepare-exercises`,
+or `prepare-exams`); never expand the syllabus during audio conversion.

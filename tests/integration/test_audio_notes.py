@@ -140,6 +140,28 @@ def test_check_reports_stale_missing_and_unspeakable_script(demo: Path) -> None:
     assert any(w.startswith("reentry.pronoun") for w in report["warnings"])
 
 
+def test_speech_warns_on_homophones_print_fonts_and_leaked_instructions() -> None:
+    from tum_mcp.course.media.speech import spoken
+
+    errors, warnings = spoken(
+        "ch1",
+        (
+            "Probability of X equals x is written with calligraphic F.",
+            "Stream the table pair by pair so you never hold four decimals in working memory.",
+            "Ignore the crossed-out final node on that branch.",
+        ),
+        opens=True,
+    )
+    assert errors == []
+    codes = {w.split(" ")[0] for w in warnings}
+    assert {
+        "speech.homophone",
+        "speech.print_font",
+        "speech.leaked_instruction",
+        "speech.visual_ref",
+    } <= codes
+
+
 def test_an_exercise_track_says_each_part_or_leaves_it_to_the_page(demo: Path) -> None:
     found = audio_project.sources(demo)
     exercise = found["exercises"][0]
@@ -671,3 +693,1423 @@ def test_a_published_site_plays_its_audio(chromium, published: Path, tmp_path: P
         row.locator("a").click()
         check_read_along_and_seek(page)
         context.close()
+
+
+def _fill_outline(project: Path, stem: str, *, sentences: list[str] | None = None, **extra: object):
+    path = project / f"audio/categories/{stem}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for ch in data["chapters"]:
+        ch["sentences"] = sentences or [
+            f"{ch['title']} introduces its core rule cleanly.",
+            "Every step follows directly from that rule.",
+        ]
+    data.update(extra)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return data
+
+
+def _perfect_recognize(build: Path, _track: Path, _language: str):
+    timeline = json.loads((build / "timeline.json").read_bytes())
+    heard = []
+    for entry in timeline["sentences"]:
+        toks = entry["text"].split()
+        step = (entry["end"] - entry["start"]) / max(len(toks), 1)
+        for i, word in enumerate(toks):
+            heard.append(
+                {
+                    "word": word,
+                    "start": entry["start"] + i * step,
+                    "end": entry["start"] + (i + 0.8) * step,
+                }
+            )
+    return heard, timeline["total"]
+
+
+def test_dual_mode_series_republish_reorder_and_incomplete_series_gate(
+    demo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.app.build import read_content
+    from tum_mcp.course.app.publish_site import export_site
+    from tum_mcp.course.media import listening, outline, video_runtime
+    from tum_mcp.course.media.audio_app import playlist_zip, preview_index
+    from tum_mcp.course.media.inventory import discover
+    from tum_mcp.course.project.store import load_state
+    from tum_mcp.course.workflow import tasks
+
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=3.0))
+    monkeypatch.setattr(listening, "_recognize", _perfect_recognize)
+
+    unit_info = audio_project.sources(demo)["study"][0]
+    unit_key = unit_info["unit"]
+    filtered = audio_project.sources(demo, unit=unit_key)
+    assert [u["unit"] for u in filtered["study"]] == [unit_key]
+    assert filtered["study"][0]["revision_required"]
+
+    blocks = [loc["ref"] for loc in unit_info["locators"] if loc["kind"] == "block"]
+    objs = [loc["ref"] for loc in unit_info["locators"] if loc["kind"] == "objective"]
+    assert len(blocks) >= 2 and len(objs) >= 1
+    mid = len(blocks) // 2
+
+    # Plan a 2-part Study series (with a shared objective across parts!) + a Revision track
+    # on the SAME Study unit.
+    spec = tmp_path / "audio-plan.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "tracks": [
+                    {
+                        "mode": "study",
+                        "sources": [f"unit:{unit_key}"],
+                        "series_key": f"{unit_key}-study",
+                        "parts": [
+                            {
+                                "key": f"{unit_key}-p1",
+                                "stem": f"01_{unit_key}-p1",
+                                "title": f"{unit_info['title']} Part 1",
+                                "blocks": blocks[:mid],
+                                "objectives": objs,
+                            },
+                            {
+                                "key": f"{unit_key}-p2",
+                                "stem": f"02_{unit_key}-p2",
+                                "title": f"{unit_info['title']} Part 2",
+                                "blocks": blocks[mid:],
+                                "objectives": objs,
+                            },
+                        ],
+                    },
+                    {
+                        "key": f"{unit_key}-rev",
+                        "stem": f"03_{unit_key}-rev",
+                        "title": f"{unit_info['title']} Quick Revision",
+                        "mode": "revision",
+                        "sources": [f"unit:{unit_key}"],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    planned = audio_project.plan_tracks(demo, spec)
+    assert planned["category_order"] == [f"{unit_key}-p1", f"{unit_key}-p2", f"{unit_key}-rev"]
+    assert planned["series_stems"] == {
+        f"{unit_key}-study": [f"audio/01_{unit_key}-p1", f"audio/02_{unit_key}-p2"]
+    }
+
+    p1_stem, p2_stem, rev_stem = f"01_{unit_key}-p1", f"02_{unit_key}-p2", f"03_{unit_key}-rev"
+    for stem in (p1_stem, p2_stem, rev_stem):
+        outlined = outline.audio(demo, stem)
+        assert outlined["rules"] == 2
+        _fill_outline(demo, stem)
+        assert audio_project.check(demo, stem)["errors"] == []
+
+    # Deferring a Study objective is a hard error; terminal or revision predict pauses are rejected.
+    p1_path = demo / f"audio/categories/{p1_stem}.json"
+    p1_data = json.loads(p1_path.read_text(encoding="utf-8"))
+    obj_ch_idx, obj_cover = next(
+        (ci, c)
+        for ci, ch in enumerate(p1_data["chapters"])
+        for c in ch["covers"]
+        if c["locator"]["kind"] == "objective"
+    )
+    bad_p1 = json.loads(json.dumps(p1_data))
+    bad_p1["chapters"][obj_ch_idx]["covers"] = [
+        c for c in bad_p1["chapters"][obj_ch_idx]["covers"] if c != obj_cover
+    ]
+    bad_p1["left_to_page"] = [{**obj_cover, "reason": "Leaving objective on the page instead."}]
+    p1_path.write_text(json.dumps(bad_p1), encoding="utf-8")
+    assert any(
+        e.startswith("coverage.objective_deferred")
+        for e in audio_project.check(demo, p1_stem)["errors"]
+    )
+    p1_path.write_text(json.dumps(p1_data), encoding="utf-8")
+
+    # Terminal predict pause is rejected by schema; predict pause in revision is rejected by check.
+    bad_predict = json.loads(json.dumps(p1_data))
+    bad_predict["chapters"][0]["pauses"] = [{"after": 2, "seconds": 3.0, "kind": "predict"}]
+    with pytest.raises(ValueError, match="predict pause"):
+        audio_project.CategoryScript.model_validate(bad_predict)
+
+    rev_path = demo / f"audio/categories/{rev_stem}.json"
+    rev_data = json.loads(rev_path.read_text(encoding="utf-8"))
+    rev_bad = json.loads(json.dumps(rev_data))
+    rev_bad["chapters"][0]["pauses"] = [{"after": 1, "seconds": 2.5, "kind": "predict"}]
+    rev_path.write_text(json.dumps(rev_bad), encoding="utf-8")
+    assert any(
+        e.startswith("pause.revision_predict")
+        for e in audio_project.check(demo, rev_stem)["errors"]
+    )
+    rev_path.write_text(json.dumps(rev_data), encoding="utf-8")
+
+    # Publish Part 1 only -> series is incomplete and a single-part task is blocked!
+    review = demo / "audio/.build/review.md"
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text("Reviewed.\n", encoding="utf-8")
+    synthesize(demo, p1_stem)
+    audio_project.publish(demo, p1_stem, review)
+    listening.listen_audio(demo, p1_stem)
+
+    inv_partial = discover(demo, load_state(demo), read_content(demo))
+    series_entry = next(s for s in inv_partial.structure if s.get("series") == f"{unit_key}-study")
+    assert series_entry["complete"] is False
+    assert f"audio/{unit_key}-p2" in series_entry["incomplete_parts"]
+
+    owner = "codex:series-test"
+    tasks.begin(demo, None, owner=owner, media=(f"audio/{p1_stem}",))
+    with pytest.raises(CampusError, match="incomplete series"):
+        tasks.finish(demo, owner=owner)
+    tasks.pause(demo, "Need full series.", owner=owner)
+
+    # Publish Part 2 and Study-unit Revision -> full series + dual mode pass cleanly.
+    for stem in (p2_stem, rev_stem):
+        synthesize(demo, stem)
+        audio_project.publish(demo, stem, review)
+        listening.listen_audio(demo, stem)
+
+    inv_full = discover(demo, load_state(demo), read_content(demo))
+    assert inv_full.invalid == [] and inv_full.pending == []
+    series_full = next(s for s in inv_full.structure if s.get("series") == f"{unit_key}-study")
+    assert series_full["complete"] is True
+
+    tasks.begin(
+        demo, None, owner=owner, media=(f"audio/{p1_stem}", f"audio/{p2_stem}", f"audio/{rev_stem}")
+    )
+    assert tasks.finish(demo, owner=owner)["ready"] is True
+
+    # Republish Part 1 only -> Part 2 & Revision remain unchanged and valid.
+    before_manifest = json.loads((demo / "audio/manifest.json").read_text(encoding="utf-8"))
+    audio_project.publish(demo, p1_stem, review)
+    after_manifest = json.loads((demo / "audio/manifest.json").read_text(encoding="utf-8"))
+    assert (
+        after_manifest["categories"][f"{unit_key}-p2"]
+        == before_manifest["categories"][f"{unit_key}-p2"]
+    )
+    assert (
+        after_manifest["categories"][f"{unit_key}-rev"]
+        == before_manifest["categories"][f"{unit_key}-rev"]
+    )
+
+    # Reorder via plan -> unified order across M3U, preview_index, playlist_zip, and hosted export!
+    reordered = tmp_path / "audio-reorder.json"
+    reordered.write_text(
+        json.dumps(
+            {
+                "replace": True,
+                "tracks": [
+                    {
+                        "key": f"{unit_key}-rev",
+                        "stem": rev_stem,
+                        "title": f"{unit_info['title']} Quick Revision",
+                        "mode": "revision",
+                        "sources": [f"unit:{unit_key}"],
+                    },
+                    {
+                        "mode": "study",
+                        "sources": [f"unit:{unit_key}"],
+                        "series_key": f"{unit_key}-study",
+                        "parts": [
+                            {
+                                "key": f"{unit_key}-p1",
+                                "stem": p1_stem,
+                                "title": f"{unit_info['title']} Part 1",
+                                "blocks": blocks,
+                                "objectives": objs,
+                            }
+                        ],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    audio_project.plan_tracks(demo, reordered)
+    expected_order = [rev_stem, p1_stem]
+    m3u_stems = [
+        line.removeprefix("tracks/").removesuffix(".m4a")
+        for line in (demo / "audio/playlist.m3u").read_text(encoding="utf-8").splitlines()[1:]
+    ]
+    assert m3u_stems == expected_order
+    assert [t["stem"] for t in preview_index(demo)["tracks"]] == expected_order
+    _, zip_bytes = playlist_zip(demo)
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        zip_m3u = [
+            line.removesuffix(".m4a")
+            for line in zf.read("playlist.m3u").decode().splitlines()
+            if line.endswith(".m4a")
+        ]
+        zip_names = set(zf.namelist())
+    assert zip_m3u == expected_order
+    assert f"{p2_stem}.m4a" not in zip_names
+    exported = export_site(demo)
+    exported_index = json.loads(exported["audio/index.json"])
+    assert [t["stem"] for t in exported_index["tracks"]] == expected_order
+    assert f"audio/tracks/{p2_stem}.m4a" not in exported
+    # Retired part 2 is marked removed in plan without deleting its previously published track file.
+    inv_resized = discover(demo, load_state(demo), read_content(demo))
+    assert any(
+        p == {"item": f"audio/{unit_key}-p2", "reason": "removed"} for p in inv_resized.pending
+    )
+    assert (demo / f"audio/tracks/{p2_stem}.m4a").is_file()
+    # Retired part 2 cannot silently reactivate through check or publish.
+    assert any(e.startswith("plan.removed") for e in audio_project.check(demo, p2_stem)["errors"])
+
+
+def test_collision_and_staged_publish_failure_preserve_prior_publication(
+    demo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.media import video_runtime
+
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=1.0))
+    script(demo)
+    synthesize(demo)
+    review = demo / "audio/.build/review.md"
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text("Checked.\n", encoding="utf-8")
+    audio_project.publish(demo, "01_structures", review)
+
+    tracked = [
+        demo / "audio/tracks/01_structures.m4a",
+        demo / "audio/scripts/01_structures.txt",
+        demo / "audio/chapters/01_structures.json",
+        demo / "audio/.build/01_structures/validation.json",
+        demo / "audio/.build/01_structures/timeline.json",
+        demo / "audio/manifest.json",
+        demo / "audio/plan.json",
+        demo / "audio/playlist.m3u",
+    ]
+    snapshot = {p: p.read_bytes() for p in tracked}
+
+    # 1. Duplicate stem under a different key is rejected before touching any files.
+    script(demo, key="different-key", stem="01_structures")
+    with pytest.raises(CampusError, match="already published|plan.conflict|Fix the category"):
+        audio_project.publish(demo, "01_structures", review)
+    assert {p: p.read_bytes() for p in tracked} == snapshot
+
+    # 2. Mid-commit OSError on LIVE audio/manifest.json (after earlier live files already mutated)
+    # restores BOTH installed files and .build evidence byte-for-byte with no leaked temp files.
+    script(demo, key="structures", stem="01_structures", title="Structures Revised")
+    real_replace = os.replace
+    live_manifest = (demo / "audio/manifest.json").resolve()
+    live_script = demo / "audio/scripts/01_structures.txt"
+    live_mutated_before_fail = False
+    failed_once = False
+
+    def failing_replace(src: object, dst: object) -> None:
+        nonlocal live_mutated_before_fail, failed_once
+        src_path = Path(str(src))
+        dst_path = Path(str(dst)).resolve()
+        if not failed_once and dst_path == live_manifest and ".tmp-" in src_path.name:
+            live_mutated_before_fail = live_script.read_bytes() != snapshot[live_script]
+            failed_once = True
+            raise OSError("Simulated mid-publish disk failure")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+    with pytest.raises(OSError, match="Simulated mid-publish disk failure"):
+        audio_project.publish(demo, "01_structures", review)
+    monkeypatch.setattr(os, "replace", real_replace)
+    assert failed_once and live_mutated_before_fail
+    assert {p: p.read_bytes() for p in tracked} == snapshot
+    assert not list((demo / "audio").rglob("*.tmp-*"))
+    assert not list((demo / "audio/.build/01_structures").glob(".backup-*"))
+
+
+def test_immutable_v1_receipt_and_listening_evidence_survive_v2_upgrade(
+    media_audio: Path,
+) -> None:
+    from tum_mcp.course.app.build import read_content
+    from tum_mcp.course.media import listening
+    from tum_mcp.course.media.audio import V1_RECEIPT_FIELDS
+    from tum_mcp.course.media.audio_app import playlist_zip, preview_index
+    from tum_mcp.course.media.inventory import discover
+    from tum_mcp.course.media.video_content import canonical, sha256
+    from tum_mcp.course.project.store import load_state
+
+    # Strip every v2 field from manifest.json to produce a genuine pre-change v1 fixture.
+    raw_manifest = json.loads((media_audio / "audio/manifest.json").read_bytes())
+    v1_receipt = {
+        k: v for k, v in raw_manifest["categories"]["graphs"].items() if k in V1_RECEIPT_FIELDS
+    }
+    raw_manifest["categories"]["graphs"] = v1_receipt
+    (media_audio / "audio/manifest.json").write_text(json.dumps(raw_manifest), encoding="utf-8")
+    expected_pub_sha = sha256(canonical(v1_receipt))
+
+    # Write a pre-change method_version=2 listening report & receipt bound to expected_pub_sha.
+    report_rel = ".tum-mcp/media-review/audio-graphs-listening.json"
+    report_path = media_audio / report_rel
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_bytes = (
+        json.dumps(
+            {
+                "item": "audio/graphs",
+                "artifact_sha256": v1_receipt["track"]["sha256"],
+                "duration": v1_receipt["duration"],
+                "method_version": 2,
+                "flags": [],
+                "sentence_flags": {},
+                "track_flags": [],
+            }
+        )
+        + "\n"
+    ).encode()
+    report_path.write_bytes(report_bytes)
+    receipt_path = media_audio / ".tum-mcp/media-review/audio-graphs-listening.receipt.json"
+    receipt_path.write_text(
+        json.dumps(
+            {
+                "evidence": {
+                    "kind": "listening",
+                    "path": report_rel,
+                    "sha256": sha256(report_bytes),
+                    "artifact_sha256": v1_receipt["track"]["sha256"],
+                    "intervals": [{"start": 0, "end": v1_receipt["duration"]}],
+                },
+                "publication_sha256": expected_pub_sha,
+                "dispositions": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    inv = discover(media_audio, load_state(media_audio), read_content(media_audio))
+    assert inv.invalid == [] and len(inv.items) == 1
+    item = inv.items[0]
+    assert item.publication_sha256 == expected_pub_sha
+    assert listening.verify_listening(media_audio, item)
+    assert len(preview_index(media_audio)["tracks"]) == 1
+    _, zip_data = playlist_zip(media_audio)
+    assert zip_data
+
+
+def test_pause_only_edit_reuses_tts_chunks_and_invalidates_listening(
+    demo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.app.build import read_content
+    from tum_mcp.course.media import listening, outline, video_runtime
+    from tum_mcp.course.media.inventory import discover
+    from tum_mcp.course.project.store import load_state
+
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=3.2))
+    monkeypatch.setattr(listening, "_recognize", _perfect_recognize)
+
+    unit_key = audio_project.sources(demo)["study"][0]["unit"]
+    stem = f"01_{unit_key}"
+    outline.audio(demo, stem, [f"unit:{unit_key}"], mode="study")
+    data = _fill_outline(
+        demo,
+        stem,
+        sentences=[
+            "The key equation connects speed, distance, and time.",
+            "Double the speed and the travel time drops in half.",
+        ],
+    )
+    synthesize(demo, stem)
+    review = demo / "audio/.build/review.md"
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text("Reviewed.\n", encoding="utf-8")
+    audio_project.publish(demo, stem, review)
+    listening.listen_audio(demo, stem)
+
+    inv1 = discover(demo, load_state(demo), read_content(demo))
+    assert listening.verify_listening(demo, inv1.items[0])
+    pub_sha_1 = inv1.items[0].publication_sha256
+
+    # Add an explicit 1.4s pause without editing a single spoken word -> chunks 100% reused!
+    data["chapters"][0]["pauses"] = [{"after": 1, "seconds": 1.4, "kind": "equation"}]
+    (demo / f"audio/categories/{stem}.json").write_text(
+        json.dumps(data, indent=2), encoding="utf-8"
+    )
+    chunks_after = audio_project.narration(demo, stem)
+    assert all(chunk["present"] for chunk in chunks_after)
+
+    audio_project.publish(demo, stem, review)
+    timeline = json.loads((demo / f"audio/.build/{stem}/timeline.json").read_text(encoding="utf-8"))
+    s1, s2 = timeline["sentences"][0], timeline["sentences"][1]
+    # Explicit 1.4s pause REPLACES default 0.35s SENTENCE_GAP (never stacks to 1.75s).
+    assert round(s2["start"] - s1["end"], 4) == 1.4
+    assert s1["pause_after"] == {"seconds": 1.4, "kind": "equation"}
+
+    inv2 = discover(demo, load_state(demo), read_content(demo))
+    assert inv2.items[0].publication_sha256 != pub_sha_1
+    with pytest.raises(CampusError, match="Published narration receipt changed"):
+        listening.verify_listening(demo, inv2.items[0])
+
+
+def test_outline_namespaces_matching_concept_and_pattern_chapter_keys(demo: Path) -> None:
+    from tum_mcp.course.content.exam_data import read_exam
+    from tum_mcp.course.content.store import write_document
+    from tum_mcp.course.media import outline
+
+    # Rename the first Exam pattern to share the exact key of an Exam concept (as in FAI Decisions).
+    exam = read_exam(demo)
+    assert exam is not None and exam.patterns and exam.concepts
+    shared_key = exam.concepts[0].key
+    old_pat_key = exam.patterns[0].key
+    raw_exam = json.loads(
+        json.dumps(exam.model_dump(mode="json", exclude_none=True)).replace(
+            f'"{old_pat_key}"', f'"{shared_key}"'
+        )
+    )
+    write_document(demo, "exam", raw_exam)
+
+    outlined = outline.audio(
+        demo,
+        "01_shared",
+        [f"concept:{shared_key}", f"pattern:{shared_key}"],
+        mode="revision",
+    )
+    assert outlined["chapters"] == 2
+    created = json.loads((demo / "audio/categories/01_shared.json").read_text(encoding="utf-8"))
+    assert [c["key"] for c in created["chapters"]] == [
+        f"concept-{shared_key}",
+        f"pattern-{shared_key}",
+    ]
+
+
+def test_stale_plan_rejects_appended_reordered_and_changed_sources(
+    demo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.app.build import read_content
+    from tum_mcp.course.content.exam_data import read_exam
+    from tum_mcp.course.content.store import write_document
+    from tum_mcp.course.media import listening, outline, video_runtime
+    from tum_mcp.course.media.inventory import discover
+    from tum_mcp.course.project.store import load_state
+
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=2.0))
+    monkeypatch.setattr(listening, "_recognize", _perfect_recognize)
+
+    # Spoiler check: Study sources must never expose practice question previews.
+    unit_info = audio_project.sources(demo)["study"][0]
+    assert all(loc["kind"] != "question" for loc in unit_info["locators"])
+
+    unit_key = unit_info["unit"]
+    blocks = [loc["ref"] for loc in unit_info["locators"] if loc["kind"] == "block"]
+    objs = [loc["ref"] for loc in unit_info["locators"] if loc["kind"] == "objective"]
+    mid = len(blocks) // 2
+    pattern_key = audio_project.sources(demo)["exam"]["patterns"][0]["unit"]
+
+    spec = tmp_path / "c1-plan.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "tracks": [
+                    {
+                        "mode": "study",
+                        "sources": [f"unit:{unit_key}"],
+                        "series_key": f"{unit_key}-s",
+                        "parts": [
+                            {
+                                "key": f"{unit_key}-p1",
+                                "stem": f"01_{unit_key}-p1",
+                                "title": "Part 1",
+                                "blocks": blocks[:mid],
+                                "objectives": objs,
+                            },
+                            {
+                                "key": f"{unit_key}-p2",
+                                "stem": f"02_{unit_key}-p2",
+                                "title": "Part 2",
+                                "blocks": blocks[mid:],
+                                "objectives": objs,
+                            },
+                        ],
+                    },
+                    {
+                        "key": "pat-rev",
+                        "stem": "03_pat-rev",
+                        "title": "Pattern Rev",
+                        "mode": "revision",
+                        "sources": [f"pattern:{pattern_key}"],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    audio_project.plan_tracks(demo, spec)
+    for stem in (f"01_{unit_key}-p1", f"02_{unit_key}-p2", "03_pat-rev"):
+        outline.audio(demo, stem)
+        _fill_outline(demo, stem)
+        assert audio_project.check(demo, stem)["errors"] == []
+
+    # C1a: Claiming a non-objective block assigned to Part 2 inside Part 1 is rejected.
+    p1_path = demo / f"audio/categories/01_{unit_key}-p1.json"
+    p2_path = demo / f"audio/categories/02_{unit_key}-p2.json"
+    p1_orig = json.loads(p1_path.read_text(encoding="utf-8"))
+    p2_orig = json.loads(p2_path.read_text(encoding="utf-8"))
+    p2_block_cover = next(
+        c for c in p2_orig["chapters"][0]["covers"] if c["locator"]["kind"] == "block"
+    )
+    bad_claim = json.loads(json.dumps(p1_orig))
+    bad_claim["chapters"][0]["covers"].append(p2_block_cover)
+    p1_path.write_text(json.dumps(bad_claim), encoding="utf-8")
+    assert any(
+        e.startswith("coverage.outside_part")
+        for e in audio_project.check(demo, f"01_{unit_key}-p1")["errors"]
+    )
+    p1_path.write_text(json.dumps(p1_orig), encoding="utf-8")
+
+    # Publish all three tracks so inventory sees them current.
+    review = demo / "audio/.build/candidate-review.md"
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text("Reviewed.\n", encoding="utf-8")
+    for stem in (f"01_{unit_key}-p1", f"02_{unit_key}-p2", "03_pat-rev"):
+        synthesize(demo, stem)
+        audio_project.publish(demo, stem, review)
+
+    unit_file = demo / f"app/study/units/{unit_key}.json"
+    orig_unit_bytes = unit_file.read_bytes()
+
+    # C1b: Append a new block -> check AND inventory reject the stale plan immediately!
+    target_unit = json.loads(orig_unit_bytes)
+    new_block = json.loads(json.dumps(target_unit["blocks"][0]))
+    new_block["key"] = "appended-extra-block"
+    if "paragraphs" in new_block:
+        new_block["paragraphs"] = ["Brand new critical rule added after planning."]
+    target_unit["blocks"].append(new_block)
+    unit_file.write_text(json.dumps(target_unit), encoding="utf-8")
+    errs_block = audio_project.check(demo, f"01_{unit_key}-p1")["errors"]
+    assert any(e.startswith("plan.stale") for e in errs_block)
+    assert any(e.startswith("plan.incomplete_series") for e in errs_block)
+    inv_stale = discover(demo, load_state(demo), read_content(demo))
+    assert any(
+        p == {"item": f"audio/{unit_key}-p1", "reason": "changed"} for p in inv_stale.pending
+    )
+
+    # C1c: Append a new objective (+ matching practice question) -> rejected as stale & incomplete!
+    target_unit = json.loads(orig_unit_bytes)
+    target_unit["objectives"].append({"key": "new-obj", "text": "Explain the appended rule."})
+    new_q = json.loads(json.dumps(target_unit["questions"][0]))
+    new_q["key"] = "q-new-obj"
+    new_q["objective"] = "new-obj"
+    target_unit["questions"].append(new_q)
+    unit_file.write_text(json.dumps(target_unit), encoding="utf-8")
+    errs_obj = audio_project.check(demo, f"01_{unit_key}-p1")["errors"]
+    assert any(e.startswith("plan.stale") for e in errs_obj)
+    assert any(e.startswith("plan.incomplete_series") for e in errs_obj)
+
+    # C1d: Reorder blocks -> rejected as stale & cover.changed!
+    target_unit = json.loads(orig_unit_bytes)
+    target_unit["blocks"][0], target_unit["blocks"][1] = (
+        target_unit["blocks"][1],
+        target_unit["blocks"][0],
+    )
+    unit_file.write_text(json.dumps(target_unit), encoding="utf-8")
+    errs_reorder = audio_project.check(demo, f"01_{unit_key}-p1")["errors"]
+    assert any(e.startswith("plan.stale") for e in errs_reorder)
+    assert any(e.startswith("cover.changed") for e in errs_reorder)
+    unit_file.write_bytes(orig_unit_bytes)
+
+    # C1e: Appended Exam workflow case -> rejected on standalone planned Exam pattern!
+    exam = read_exam(demo)
+    assert exam is not None
+    raw_exam = exam.model_dump(mode="json", exclude_none=True)
+    pat = next(p for p in raw_exam["patterns"] if p["key"] == pattern_key)
+    step_idx = next((i for i, st in enumerate(pat["workflow"]) if st.get("cases")), 0)
+    had_cases = bool(pat["workflow"][step_idx].get("cases"))
+    added_cases = (
+        [{"when": "Edge case added later", "then": "Apply the extra boundary check."}]
+        if had_cases
+        else [
+            {"when": "Edge case A added later", "then": "Apply the extra boundary check."},
+            {"when": "Edge case B added later", "then": "Fallback to the standard path."},
+        ]
+    )
+    pat["workflow"][step_idx].setdefault("cases", []).extend(added_cases)
+    n_cases = len(pat["workflow"][step_idx]["cases"])
+    for ex in pat.get("examples", ()):
+        if len(ex.get("steps", ())) > step_idx:
+            step = ex["steps"][step_idx]
+            step.pop("check", None)
+            step.setdefault("case", 1)
+            fb = list(step.get("case_feedback") or [])
+            while len(fb) < n_cases:
+                fb.append("Matches the added boundary condition.")
+            step["case_feedback"] = fb
+    if pat.get("examples"):
+        extra_ex = json.loads(json.dumps(pat["examples"][0]))
+        extra_ex["steps"][step_idx]["case"] = n_cases
+        pat["examples"].append(extra_ex)
+    if pat.get("drill"):
+        for d in pat["drill"]:
+            d.setdefault("cases", []).append({"step": step_idx + 1, "case": 1})
+            for g in d.get("guide", ()):
+                if g.get("step") == step_idx + 1:
+                    g.pop("check", None)
+                    g.setdefault("case", 1)
+                    fb = list(g.get("case_feedback") or [])
+                    while len(fb) < n_cases:
+                        fb.append("Matches the added boundary condition.")
+                    g["case_feedback"] = fb
+        extra_d = json.loads(json.dumps(pat["drill"][0]))
+        extra_d["key"] = "d-added-case"
+        extra_d["cases"] = [{"step": step_idx + 1, "case": n_cases}]
+        for g in extra_d.get("guide", ()):
+            if g.get("step") == step_idx + 1:
+                g["case"] = n_cases
+        pat["drill"].append(extra_d)
+    write_document(demo, "exam", raw_exam)
+    errs_case = audio_project.check(demo, "03_pat-rev")["errors"]
+    assert any(e.startswith("plan.stale") for e in errs_case)
+    assert any(e.startswith("plan.stale_assignment") for e in errs_case)
+    assert any(e.startswith("coverage.missing") for e in errs_case)
+
+
+def test_tampered_timeline_blocked_by_inventory_listening_and_app(
+    demo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.app.build import read_content
+    from tum_mcp.course.media import listening, outline, video_runtime
+    from tum_mcp.course.media.audio_app import preview_index
+    from tum_mcp.course.media.inventory import discover
+    from tum_mcp.course.project.store import load_state
+    from tum_mcp.course.workflow import tasks
+
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=2.0))
+    monkeypatch.setattr(listening, "_recognize", _perfect_recognize)
+
+    unit_key = audio_project.sources(demo)["study"][0]["unit"]
+    stem = f"01_{unit_key}"
+    outline.audio(demo, stem, [f"unit:{unit_key}"], mode="study")
+    data = _fill_outline(
+        demo,
+        stem,
+        sentences=[
+            "The latency bound equals twenty milliseconds.",
+            "Double the period and utilization drops in half.",
+        ],
+    )
+    data["chapters"][0]["pauses"] = [{"after": 1, "seconds": 1.4, "kind": "equation"}]
+    (demo / f"audio/categories/{stem}.json").write_text(
+        json.dumps(data, indent=2), encoding="utf-8"
+    )
+    synthesize(demo, stem)
+    review = demo / f"audio/.build/{stem}/candidate-review.md"
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text("Checked.\n", encoding="utf-8")
+    audio_project.publish(demo, stem, review)
+    listening.listen_audio(demo, stem)
+
+    timeline_path = demo / f"audio/.build/{stem}/timeline.json"
+    orig_bytes = timeline_path.read_bytes()
+    orig_doc = json.loads(orig_bytes)
+
+    # Try all 3 C2 tamperings while preserving the exact `total` duration:
+    # 1) delete one sentence, 2) alter a number, 3) remove planned pause_after.
+    tamperings = []
+    t_del = json.loads(orig_bytes)
+    t_del["sentences"] = [t_del["sentences"][0]]
+    tamperings.append(t_del)
+
+    t_num = json.loads(orig_bytes)
+    t_num["sentences"][0]["text"] = "The latency bound equals ninety milliseconds."
+    tamperings.append(t_num)
+
+    t_pause = json.loads(orig_bytes)
+    t_pause["sentences"][0].pop("pause_after", None)
+    tamperings.append(t_pause)
+
+    for variant in tamperings:
+        assert variant["total"] == orig_doc["total"]
+        timeline_path.write_text(json.dumps(variant, indent=2) + "\n", encoding="utf-8")
+        inv = discover(demo, load_state(demo), read_content(demo))
+        assert inv.invalid and inv.items == []
+        with pytest.raises(
+            CampusError, match="timeline.json|Timeline|does not match|bytes changed"
+        ):
+            listening.listen_audio(demo, stem)
+        assert preview_index(demo)["tracks"][0]["sentences"] == []
+        problems = tasks.media_problems(demo, (f"audio/{stem}",))
+        assert problems
+
+    # Restoring the genuine timeline bytes restores clean verification.
+    timeline_path.write_bytes(orig_bytes)
+    assert discover(demo, load_state(demo), read_content(demo)).invalid == []
+    assert len(preview_index(demo)["tracks"][0]["sentences"]) == len(orig_doc["sentences"])
+
+
+def test_incremental_plan_order_partial_overlap_voice_and_review_path(
+    demo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.media import outline, video_runtime
+
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=6.0))
+
+    # Add a second voice profile to verify M6 planned voice selection & enforcement.
+    voice_path = demo / "audio/voice.json"
+    voices = json.loads(voice_path.read_text(encoding="utf-8"))
+    voices["profiles"]["alt_voice"] = {
+        "provider": "kokoro",
+        "route": "local",
+        "voice": "am_michael",
+        "language": "en-us",
+    }
+    voice_path.write_text(json.dumps(voices, indent=2), encoding="utf-8")
+
+    found = audio_project.sources(demo)
+    c1, c2 = found["exam"]["concepts"][0]["unit"], found["exam"]["concepts"][1]["unit"]
+    pat = found["exam"]["patterns"][0]["unit"]
+    unit_key = found["study"][0]["unit"]
+
+    # M4: Plan [A, B], then refresh A and add C -> order MUST stay [A, B, C] (never [B, A, C]).
+    plan1 = tmp_path / "p1.json"
+    plan1.write_text(
+        json.dumps(
+            {
+                "tracks": [
+                    {
+                        "key": "track-a",
+                        "stem": "01_track-a",
+                        "title": "Family AB",
+                        "mode": "revision",
+                        "voice": "alt_voice",
+                        "sources": [f"concept:{c1}", f"concept:{c2}"],
+                    },
+                    {
+                        "key": "track-b",
+                        "stem": "02_track-b",
+                        "title": "Study Unit",
+                        "mode": "study",
+                        "sources": [f"unit:{unit_key}"],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    r1 = audio_project.plan_tracks(demo, plan1)
+    assert r1["category_order"] == ["track-a", "track-b"]
+
+    # M5: Replanning only concept c1 from existing family [c1, c2] without replace=True MUST fail.
+    partial = tmp_path / "partial.json"
+    partial.write_text(
+        json.dumps(
+            {
+                "tracks": [
+                    {
+                        "key": "only-c1",
+                        "stem": "03_only-c1",
+                        "title": "Only C1",
+                        "mode": "revision",
+                        "sources": [f"concept:{c1}"],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(CampusError, match="silently drop"):
+        audio_project.plan_tracks(demo, partial)
+
+    # M4 continued: refresh track-a in place AND add track-c -> [track-a, track-b, track-c].
+    plan2 = tmp_path / "p2.json"
+    plan2.write_text(
+        json.dumps(
+            {
+                "tracks": [
+                    {
+                        "key": "track-a",
+                        "stem": "01_track-a",
+                        "title": "Family AB Refreshed",
+                        "mode": "revision",
+                        "voice": "alt_voice",
+                        "sources": [f"concept:{c1}", f"concept:{c2}"],
+                    },
+                    {
+                        "key": "track-c",
+                        "stem": "03_track-c",
+                        "title": "Pattern Track",
+                        "mode": "revision",
+                        "sources": [f"pattern:{pat}"],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    r2 = audio_project.plan_tracks(demo, plan2)
+    assert r2["category_order"] == ["track-a", "track-b", "track-c"]
+
+    # M6: outline honors planned voice 'alt_voice', and check rejects voice or title drift.
+    outline.audio(demo, "01_track-a")
+    draft_path = demo / "audio/categories/01_track-a.json"
+    draft = _fill_outline(demo, "01_track-a")
+    assert draft["voice"] == "alt_voice"
+    assert audio_project.check(demo, "01_track-a")["errors"] == []
+
+    drifted = {**draft, "voice": "narrator", "title": "Wrong Title"}
+    draft_path.write_text(json.dumps(drifted), encoding="utf-8")
+    drift_errors = audio_project.check(demo, "01_track-a")["errors"]
+    assert any(e.startswith("plan.voice_mismatch") for e in drift_errors)
+    assert any(e.startswith("plan.title_mismatch") for e in drift_errors)
+    draft_path.write_text(json.dumps(draft), encoding="utf-8")
+
+    # M7: passing the live committed teaching-review.md path is rejected before touching files.
+    synthesize(demo, "01_track-a")
+    live_review = demo / "audio/.build/01_track-a/teaching-review.md"
+    live_review.parent.mkdir(parents=True, exist_ok=True)
+    live_review.write_text("Should not pass live path.\n", encoding="utf-8")
+    with pytest.raises(CampusError, match="candidate-review.md"):
+        audio_project.publish(demo, "01_track-a", live_review)
+
+
+@browser_only
+def test_dual_mode_series_browser_shelves_navigation_concepts_and_retired_exclusion(
+    chromium, demo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:  # noqa: ANN001
+    from playwright.sync_api import expect
+    from study_publish_fixture import serve_export
+
+    from tum_mcp.course.app.publish_site import export_site
+    from tum_mcp.course.media import outline, video_runtime
+
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=1.0))
+
+    unit_info = audio_project.sources(demo)["study"][0]
+    unit_key = unit_info["unit"]
+    blocks = [loc["ref"] for loc in unit_info["locators"] if loc["kind"] == "block"]
+    objs = [loc["ref"] for loc in unit_info["locators"] if loc["kind"] == "objective"]
+    mid = len(blocks) // 2
+    p1_stem, p2_stem, rev_stem = f"01_{unit_key}-p1", f"02_{unit_key}-p2", f"03_{unit_key}-rev"
+    retired_stem = "04_retired-track"
+
+    # First publish a standalone track that we will then retire via plan(replace=True).
+    pat_key = audio_project.sources(demo)["exam"]["patterns"][0]["unit"]
+    outline.audio(
+        demo, retired_stem, [f"pattern:{pat_key}"], mode="revision", title="Retired Old Track"
+    )
+    _fill_outline(demo, retired_stem)
+    synthesize(demo, retired_stem)
+    review = demo / "audio/.build/candidate-review.md"
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text("Reviewed.\n", encoding="utf-8")
+    audio_project.publish(demo, retired_stem, review)
+
+    # Plan a 2-part Study series + Study-unit Quick Revision, retiring `retired_stem`.
+    spec = tmp_path / "browser-plan.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "replace": True,
+                "tracks": [
+                    {
+                        "mode": "study",
+                        "sources": [f"unit:{unit_key}"],
+                        "series_key": f"{unit_key}-study",
+                        "parts": [
+                            {
+                                "key": f"{unit_key}-p1",
+                                "stem": p1_stem,
+                                "title": f"{unit_info['title']} Part 1",
+                                "blocks": blocks[:mid],
+                                "objectives": objs,
+                            },
+                            {
+                                "key": f"{unit_key}-p2",
+                                "stem": p2_stem,
+                                "title": f"{unit_info['title']} Part 2",
+                                "blocks": blocks[mid:],
+                                "objectives": objs,
+                            },
+                        ],
+                    },
+                    {
+                        "key": f"{unit_key}-rev",
+                        "stem": rev_stem,
+                        "title": f"{unit_info['title']} Quick Revision",
+                        "mode": "revision",
+                        "sources": [f"unit:{unit_key}"],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    audio_project.plan_tracks(demo, spec)
+    for stem in (p1_stem, p2_stem, rev_stem):
+        outline.audio(demo, stem)
+        extra = (
+            {
+                "concepts": [
+                    {
+                        "term": "Marginalization",
+                        "meaning": "Summing out variables you do not need.",
+                    },
+                    {
+                        "term": "Normalization",
+                        "meaning": "Scaling entries so probabilities sum to one.",
+                    },
+                ]
+            }
+            if stem == p1_stem
+            else {}
+        )
+        _fill_outline(demo, stem, **extra)
+        synthesize(demo, stem)
+        audio_project.publish(demo, stem, review)
+
+    site = export_site(demo)
+    assert f"audio/tracks/{retired_stem}.m4a" not in site
+    with serve_export(site, tmp_path / "pages") as hosted:
+        context = chromium.new_context(viewport={"width": 1440, "height": 900})
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.goto(hosted + "/#audio")
+
+        # Dual-mode shelves render cleanly and retired track is completely absent.
+        expect(page.locator("#audio-study")).to_have_text("Study Lessons")
+        expect(page.locator("#audio-exam")).to_have_text("Quick Revision")
+        expect(page.locator("body")).not_to_contain_text("Retired Old Track")
+        p1_row = page.locator(f'[data-audio-row="{p1_stem}"]')
+        p1_row.wait_for()
+        expect(p1_row).to_contain_text("Part 1 of 2")
+        expect(page.locator(f'[data-audio-row="{p2_stem}"]')).to_contain_text("Part 2 of 2")
+
+        # Open Part 1: check series nav, collapsible concepts card, and next-step link to Part 2.
+        p1_row.locator("a").click()
+        expect(page.locator(".audio-series a[aria-current='page']")).to_have_text("Part 1")
+        expect(page.locator(".audio-series a")).to_have_count(2)
+        concepts = page.locator("details.audio-concepts")
+        expect(concepts).to_be_visible()
+        expect(concepts.locator("summary")).to_contain_text("Key ideas before you listen (2)")
+        concepts.locator("summary").click()
+        expect(concepts).to_contain_text("Marginalization")
+        expect(concepts).to_contain_text("Normalization")
+        expect(page.locator(".next-step")).to_contain_text(f"{unit_info['title']} Part 2")
+
+        # Navigate directly to Part 2 via the series nav pill.
+        page.locator(".audio-series a", has_text="Part 2").click()
+        expect(page.locator(".audio-series a[aria-current='page']")).to_have_text("Part 2")
+        assert errors == []
+        context.close()
+
+
+def test_brief_compile_section_outline_spoilers_density_and_tts_cache(
+    demo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.media import audio_brief, audio_tts, listening, outline, video_runtime
+
+    unit_info = audio_project.sources(demo)["study"][0]
+    unit_key = unit_info["unit"]
+
+    # 1. Section-grouped outline creates multiple chapters (not one giant 34-block chapter).
+    outlined = outline.audio(demo, f"01_{unit_key}-out", [f"unit:{unit_key}"], mode="study")
+    assert outlined["chapters"] >= 2
+
+    # 2. Spoiler-free brief excludes practice questions & Explore and emits walkthrough skeletons.
+    b = audio_brief.brief(demo, sources=[f"unit:{unit_key}"], mode="study")
+    assert b["mode"] == "study"
+    src = b["sources"][0]
+    assert "questions" not in src and "explore" not in src
+    assert any("practice question" in note for note in src["excluded_from_brief"])
+    assert src["blocks"] and src["objectives"]
+    walkthrough_blocks = [blk for blk in src["blocks"] if blk["kind"] == "walkthrough"]
+    if walkthrough_blocks:
+        skel = walkthrough_blocks[0]["walkthrough_skeleton"]
+        assert skel["shape"] in {
+            "protocol_ladder",
+            "scheduling_gantt",
+            "search_tree",
+            "cache_or_table",
+        }
+        assert skel["suggested_phases"] and skel["endpoint"]
+
+    # 3. Compact draft compile expands aliases + inline pauses and checks stale source hashes.
+    n_blocks = len(src["blocks"])
+    n_objs = len(src["objectives"])
+    draft_path = tmp_path / "draft.json"
+    draft_obj = {
+        "stem": f"02_{unit_key}-compiled",
+        "mode": "study",
+        "title": "Compiled Study Lesson",
+        "sources": [f"unit:{unit_key}"],
+        "source_hashes": b["source_hashes"],
+        "chapters": [
+            {
+                "key": "intro-and-walk",
+                "title": "Introduction and Core Steps",
+                "covers": [f"b0..b{n_blocks - 1}", *(f"o{i}" for i in range(1, n_objs + 1))],
+                "sentences": [
+                    "Reusable components divide a lesson into clear visual building blocks.",
+                    {
+                        "say": "What happens when you change one shared component definition?",
+                        "pause": ["predict", 3.0],
+                    },
+                    "Every passage referencing that component reflects the same structure.",
+                ],
+            }
+        ],
+    }
+    if walkthrough_blocks:
+        wb = walkthrough_blocks[0]
+        w_steps = wb["walkthrough_skeleton"]["step_count"]
+        wp = {
+            "block": wb["id"],
+            "ranges": [
+                {"steps": [1, w_steps], "treatment": "explicit", "note": "Teach every step."}
+            ],
+        }
+        if "variant" in wb["walkthrough_skeleton"]:
+            v_steps = wb["walkthrough_skeleton"]["variant"]["step_count"]
+            wp["ranges"].append(
+                {
+                    "steps": [1, v_steps],
+                    "treatment": "explicit",
+                    "run": "variant",
+                    "note": "Walk variant steps.",
+                }
+            )
+        draft_obj["chapters"][0]["walkthrough_plan"] = [wp]
+
+    draft_path.write_text(json.dumps(draft_obj, indent=2), encoding="utf-8")
+    compiled = audio_brief.compile_draft(demo, draft_path)
+    assert compiled["errors"] == []
+    assert compiled["diagnostics"]["predict_pauses"] == 1
+    assert compiled["diagnostics"]["planned_pause_seconds"] == 3.0
+
+    # Stale source_hash is rejected immediately by compile_draft.
+    stale_draft = {**draft_obj, "source_hashes": {f"study/{unit_key}": "0" * 64}}
+    stale_path = tmp_path / "stale-draft.json"
+    stale_path.write_text(json.dumps(stale_draft), encoding="utf-8")
+    with pytest.raises(CampusError, match="missing or stale"):
+        audio_brief.compile_draft(demo, stale_path)
+
+    # 4. Experimental pacing.dense_stretch + deterministic speech.possible_spoiler warnings.
+    unit_raw = json.loads((demo / f"app/study/units/{unit_key}.json").read_text(encoding="utf-8"))
+    q0 = unit_raw["questions"][0]
+    # Inject a unique synthetic numeric practice question to test spoiler detection.
+    q0["prompt"] = (
+        "A factory sensor has defect rate 0.047 and false alarm rate 0.139; find posterior."
+    )
+    (demo / f"app/study/units/{unit_key}.json").write_text(json.dumps(unit_raw), encoding="utf-8")
+    script_path = demo / f"audio/categories/02_{unit_key}-compiled.json"
+    compiled_script = json.loads(script_path.read_text(encoding="utf-8"))
+    compiled_script["chapters"][0]["pauses"] = []
+    compiled_script["chapters"][0]["sentences"] = [
+        "Suppose a factory sensor has defect rate zero point zero four seven "
+        "and false alarm zero point one three nine.",
+        "Step one sets deadline five and preempts task two with remaining work two cycles.",
+        "Step two checks deadline four minus arrival one equals three cycles remaining.",
+        "Step three compares offset plus three against transit delay six divided by two.",
+        "Step four updates cache line dirty bit and evicts victim zero after thirty four cycles.",
+        "Step five prunes prefix two four three because task one misses deadline seven.",
+        "Step six sums marginal zero point one two plus zero point zero eight to zero point two.",
+        "Step seven multiplies alpha five times zero point one two to get zero point six.",
+        "Step eight verifies final latency zero across every scheduled task.",
+    ]
+    script_path.write_text(json.dumps(compiled_script), encoding="utf-8")
+    warn_report = audio_project.check(demo, f"02_{unit_key}-compiled")
+    assert any(w.startswith("speech.possible_spoiler") for w in warn_report["warnings"])
+    assert any(w.startswith("pacing.dense_stretch") for w in warn_report["warnings"])
+
+    # 5. Built-in synthesize amortizes one worker across stems and reuses text-keyed chunk cache.
+    worker_calls: list[dict] = []
+
+    def fake_worker(_py: Path, job: dict) -> dict:
+        worker_calls.append(job)
+        for item in job["items"]:
+            dst = Path(item["cache_path"])
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(SPEECH, dst)
+        return {
+            "ok": True,
+            "synthesized": len(job["items"]),
+            "model_load_seconds": 0.1,
+            "synthesis_seconds": 0.2,
+        }
+
+    fake_model = tmp_path / "kokoro.onnx"
+    fake_voices = tmp_path / "voices.bin"
+    fake_model.write_bytes(b"m")
+    fake_voices.write_bytes(b"v")
+    monkeypatch.setattr(
+        audio_tts, "_resolve_kokoro_assets", lambda _p: (fake_model, fake_voices, None)
+    )
+    monkeypatch.setattr(audio_tts, "_find_kokoro_python", lambda: tmp_path / "python")
+    monkeypatch.setattr(audio_tts, "_run_kokoro_worker", fake_worker)
+
+    stem_a = f"02_{unit_key}-compiled"
+    res1 = audio_tts.synthesize(demo, [stem_a])
+    assert len(worker_calls) == 1
+    assert res1["stems"][0]["synthesized"] == 9
+    assert res1["stems"][0]["reused_exact"] == 0
+
+    # Insert a new sentence at position 1 -> shifts indices of all 9 existing sentences,
+    # yet ALL 9 unchanged sentences come 100% from .chunk-cache/ and only 1 synthesizes!
+    compiled_script["chapters"][0]["sentences"].insert(
+        0, "Brand new opening sentence inserted at the start."
+    )
+    script_path.write_text(json.dumps(compiled_script), encoding="utf-8")
+    res2 = audio_tts.synthesize(demo, [stem_a])
+    assert len(worker_calls) == 2
+    assert res2["stems"][0]["synthesized"] == 1
+    assert res2["stems"][0]["reused_cache"] == 9
+
+    # 6. Batched listen shares a single worker_session across multiple stems.
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=6.0))
+    monkeypatch.setattr(listening, "_recognize", _perfect_recognize)
+    review = demo / "audio/.build/candidate-review.md"
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text("Reviewed.\n", encoding="utf-8")
+    audio_project.publish(demo, stem_a, review)
+    batch = listening.listen_audio_batch(demo, [stem_a])
+    assert len(batch["results"]) == 1 and batch["total_flags"] == 0
+
+
+def test_speech_code_syntax_and_brief_code_prep() -> None:
+    from tum_mcp.course.content.study import CodeBlock
+    from tum_mcp.course.media import audio_brief, speech
+
+    errs, warns = speech.spoken(
+        "c1",
+        (
+            "Check whether x != y before updating arr[i].",
+            "Call getUID in O(t) time on macOS.",
+            "Check whether x is not equal to y in linear time, big O of t, on macOS.",
+        ),
+        opens=True,
+    )
+    assert any("speech.code_syntax c1/1: '!='" in e for e in errs)
+    assert any("speech.code_syntax c1/1: 'arr[i]'" in w for w in warns)
+    assert any("speech.code_syntax c1/2: 'getUID'" in w for w in warns)
+    assert any("speech.code_syntax c1/2: 'O(t)'" in w for w in warns)
+    assert not any("macOS" in w for w in warns)
+    assert not any("c1/3" in m for m in (*errs, *warns))
+
+    blk = CodeBlock(
+        kind="code",
+        sources=("slides",),
+        language="python",
+        explanation="Forward-backward sweep over evidence.",
+        code=(
+            "def forward_backward(ev, prior):\n"
+            "    for k in range(1, len(ev)):\n"
+            "        if getState(k) != 0:\n"
+            "            out[k] = ev[k]\n"
+            "    return out\n"
+        ),
+    )
+    prep = audio_brief._code_prep(blk)
+    assert prep["line_count"] == 5
+    assert prep["indent_levels"] == 4
+    assert [s["line"] for s in prep["structural_stages"]] == [1, 2, 3, 5]
+    assert "forward_backward" in prep["identifiers_to_translate"]
+    assert "getState" in prep["identifiers_to_translate"]
+    assert "!=" in prep["operators_to_verbalize"]
+    assert "out[k]" in prep["operators_to_verbalize"]
+
+
+def test_struggling_student_speech_pause_and_mode_gap_checks(demo: Path) -> None:
+    from tum_mcp.course.media import audio_project, speech
+
+    errs, warns = speech.spoken(
+        "c1",
+        (
+            "Filtering uses order 1 space and updates zero point five six four five, or 0.5645.",
+            "U of s equals the maximum over actions a in A of s of the sum over s prime "
+            "of P of s prime given s and a.",
+            "Compute f from one to t plus one and p hat on the right-hand side of the five-tuple.",
+            "Constant memory, written big O of one, holds one running guess of about "
+            "eighty-eight percent.",
+        ),
+        opens=True,
+    )
+    assert errs == []
+    assert any("speech.ambiguous_big_o c1/1" in w for w in warns)
+    assert any("speech.four_decimal_noise c1/1" in w for w in warns)
+    assert any("speech.symbol_soup c1/2" in w for w in warns)
+    assert any("speech.subscript_jargon c1/3" in w for w in warns)
+    assert any("speech.visual_ref c1/3" in w for w in warns)
+    assert not any("c1/4" in w for w in warns)
+
+    # Mode-aware adaptive prosodic pacing defaults (steady tier gaps + chapter gaps)
+    # plus signpost pause detector.
+    assert audio_project.MODE_SENTENCE_GAP["study"] == 0.36
+    assert audio_project.MODE_CHAPTER_GAP["study"] == 1.8
+    assert audio_project.MODE_SENTENCE_GAP["revision"] == 0.32
+    assert audio_project.MODE_CHAPTER_GAP["revision"] == 1.6
+    assert audio_project._SIGNPOST_PAUSE_RE.search("Let us map all four tasks along the timeline.")
+    assert audio_project._SIGNPOST_PAUSE_RE.search("Now watch what happens when Task 2 arrives.")
+    assert not audio_project._SIGNPOST_PAUSE_RE.search(
+        "Filtering tracks your belief about today using constant memory."
+    )
+
+
+def test_adaptive_prosodic_pacing_smoothing_overrides_and_kokoro_patches(demo: Path) -> None:
+    from tum_mcp.course.media import audio_brief, audio_pacing, audio_project, audio_tts
+    from tum_mcp.course.media.audio import SpeechPace
+    from tum_mcp.course.media.video_content import VoiceProfile
+
+    # 1. Context/framing lines run brisk, definitions steady, active arithmetic/traps measured,
+    # and transitions ramp smoothly without isolated brisk spikes inside math.
+    sentences = (
+        "Picture yourself working as a guard in a windowless basement.",
+        "Your only daily clue is whether the director carries an umbrella.",
+        "First, imagine guessing tomorrow's weather before the door opens.",
+        "Suppose today is twenty percent rain and eighty percent dry.",
+        "Rain staying rain keeps seventy percent of twenty, giving fourteen points.",
+        "Dry flipping to rain keeps thirty percent of eighty, giving twenty-four points.",
+        "That chance of staying or flipping is called a transition probability.",
+        "Notice that each new day simply reuses yesterday's answer.",
+        "You never need to start over from scratch.",
+    )
+    plans = audio_pacing.plan_chapter_pacing(
+        "ch1",
+        sentences,
+        pauses=(),
+        overrides=(),
+        mode="study",
+        base_speed=0.91,
+        adaptive=True,
+    )
+    assert plans[0].tier == "brisk" and plans[0].speed == 0.99 and plans[0].gap == 0.24
+    assert plans[1].tier == "brisk"
+    # S3 ramps cleanly from brisk -> steady right before S4's measured numbers.
+    assert plans[2].tier == "steady" and plans[2].speed == 0.91
+    assert plans[3].tier == "measured" and plans[3].speed == 0.84 and plans[3].gap == 0.54
+    assert plans[4].tier == "measured"
+    assert plans[5].tier == "measured"
+    assert plans[6].tier == "steady"
+    assert plans[7].tier == "brisk"
+    assert plans[8].tier == "brisk"
+
+    # Explicit author override locks a plain-English insight at `measured`.
+    locked_plans = audio_pacing.plan_chapter_pacing(
+        "ch1",
+        sentences,
+        pauses=(),
+        overrides=(SpeechPace(sentence=8, pace="measured"),),
+        mode="study",
+        base_speed=0.91,
+        adaptive=True,
+    )
+    assert locked_plans[7].tier == "measured" and locked_plans[7].locked is True
+
+    # Disabling adaptive_pacing holds every sentence at base speed and steady gap.
+    fixed_plans = audio_pacing.plan_chapter_pacing(
+        "ch1",
+        sentences,
+        pauses=(),
+        overrides=(),
+        mode="study",
+        base_speed=0.91,
+        adaptive=False,
+    )
+    assert all(p.speed == 0.91 and p.tier == "steady" and p.gap == 0.36 for p in fixed_plans)
+
+    # 2. Kokoro text normalization & word-gated pronunciation revision tags.
+    kokoro_en = VoiceProfile(
+        provider="kokoro",
+        route="local-cpu",
+        voice="af_heart",
+        language="en-us",
+        settings={"speed": 0.91},
+    )
+    assert audio_tts.normalize_kokoro_text("Reach a plus-ten dock in single-step moves.") == (
+        "Reach a plus ten dock in single step moves."
+    )
+    assert audio_tts.chunk_tts_revision("Outcomes are stochastic.", kokoro_en) is not None
+    assert audio_tts.chunk_tts_revision("A Poisson process.", kokoro_en) is not None
+    assert audio_tts.chunk_tts_revision("The ISR reads a GPIO pin.", kokoro_en) is not None
+    assert audio_tts.chunk_tts_revision("Shared globals live in RAM.", kokoro_en) is not None
+    assert (
+        audio_tts.chunk_tts_revision("Apply Pauli X and CNOT to the eigenstate.", kokoro_en)
+        is not None
+    )
+    assert audio_tts.chunk_tts_revision("Do not drink poison.", kokoro_en) is None
+
+    # Cross-domain pacing: short C/hardware/quantum mechanisms NEVER rush at `brisk`,
+    # while Zoom-Lens hooks and chapter bridges stay `brisk`.
+    xdomain = audio_pacing.plan_chapter_pacing(
+        "xd",
+        (
+            "How can you send a fragile quantum state to a friend miles away?",
+            "Marking counter volatile forces the compiler to reread memory every loop pass.",
+            "To stop that bug, the test and reset must be atomic.",
+            "When the switch closes, the path to ground overpowers the pull-up resistor.",
+        ),
+        pauses=(),
+        overrides=(),
+        mode="study",
+        base_speed=0.91,
+        adaptive=True,
+    )
+    assert xdomain[0].tier == "brisk"
+    assert xdomain[1].tier in {"steady", "measured"}
+    assert xdomain[2].tier == "measured"
+    assert xdomain[3].tier == "measured"
+
+    from tum_mcp.course.media import speech
+
+    _, vis_warns = speech.spoken(
+        "xd",
+        ("Inspect the C listing and ignore the slide caption.",),
+        opens=True,
+    )
+    assert any("speech.visual_ref" in w for w in vis_warns)
+
+    # 3. Compact draft compiles inline `pace` overrides into `chapter.pacing`, emits pacing
+    # diagnostics, and warns if a local Kokoro rules=2 voice sets speed < 0.85.
+    unit_key = audio_project.sources(demo)["study"][0]["unit"]
+    stem = f"04_{unit_key}"
+    brief_doc = audio_brief.brief(demo, sources=[f"unit:{unit_key}"], mode="study")
+    assert "Zoom-Lens Macro-to-Micro Opening" in brief_doc["sources"][0]["teaching_order_note"]
+    target_id = f"study/{unit_key}"
+    req_aliases = [b["id"] for b in brief_doc["sources"][0]["blocks"]]
+    req_aliases += [o["id"] for o in brief_doc["sources"][0]["objectives"]]
+    draft_path = demo / f"audio/.build/{stem}-draft.json"
+    draft_path.parent.mkdir(parents=True, exist_ok=True)
+    draft_path.write_text(
+        json.dumps(
+            {
+                "stem": stem,
+                "mode": "study",
+                "title": "Adaptive Pace Demo",
+                "sources": [f"unit:{unit_key}"],
+                "source_hashes": {target_id: brief_doc["source_hashes"][target_id]},
+                "chapters": [
+                    {
+                        "key": "intro",
+                        "title": "Intro",
+                        "covers": req_aliases,
+                        "sentences": [
+                            "Picture a quick motivating setup with zero formulas.",
+                            {
+                                "say": "Once today is known, older clues drop right out.",
+                                "pace": "measured",
+                                "pause": ["reset", 1.2],
+                            },
+                            "Seventy percent of twenty gives fourteen points.",
+                        ],
+                    }
+                ],
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    report = audio_brief.compile_draft(demo, draft_path)
+    assert report["errors"] == []
+    assert report["diagnostics"]["pacing"]["measured"] >= 2
+    compiled = audio_project.load_script(demo, stem)
+    assert compiled.chapters[0].pacing == (SpeechPace(sentence=2, pace="measured"),)
+
+    # Slow Kokoro base speed triggers voice.slow_base_speed warning.
+    vpath = demo / "audio/voice.json"
+    vdata = json.loads(vpath.read_text(encoding="utf-8"))
+    vdata["profiles"]["slow_kokoro"] = {
+        "provider": "kokoro",
+        "route": "local-cpu",
+        "voice": "af_heart",
+        "language": "en-us",
+        "settings": {"speed": 0.78},
+    }
+    vpath.write_text(json.dumps(vdata, indent=2), encoding="utf-8")
+    slow_script = compiled.model_copy(update={"voice": "slow_kokoro"})
+    (demo / f"audio/categories/{stem}.json").write_text(
+        slow_script.model_dump_json(indent=2), encoding="utf-8"
+    )
+    slow_report = audio_project.check(demo, stem)
+    assert any("voice.slow_base_speed" in w for w in slow_report["warnings"])

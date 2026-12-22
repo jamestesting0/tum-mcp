@@ -63,13 +63,13 @@ def media_files(root: Path) -> dict[str, bytes]:
                     add(part[name])
     if any(videos.values()):
         output["videos/index.json"] = json.dumps(videos, ensure_ascii=True).encode()
-    audio = audio_index(root)
+    audio = audio_index(root, strict_plan=True)
     for track in audio["tracks"]:
         _credited(track)
         add(track["track"])
         add(track["script"])
     if audio["tracks"]:
-        name, output["audio/playlist.zip"] = playlist_zip(root)
+        name, output["audio/playlist.zip"] = playlist_zip(root, strict_plan=True)
         audio["download"] = name
         output["audio/index.json"] = json.dumps(audio, ensure_ascii=True).encode()
     return output

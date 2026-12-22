@@ -6,9 +6,12 @@ page with a reason. Audio and video address a part the same way and fingerprint 
 same function, so a locator means the same thing in both.
 """
 
+from collections.abc import Sequence
+
 from tum_mcp.course.content.exam import Concept, ExamContent, Pattern
 from tum_mcp.course.content.exercises import Exercise, ExerciseContent
 from tum_mcp.course.content.study import StudyContent, Unit
+from tum_mcp.course.media.audio import AudioMode
 from tum_mcp.course.media.video_content import (
     Locator,
     _teaching,
@@ -21,6 +24,39 @@ from tum_mcp.course.media.video_content import (
 from tum_mcp.settings import Frozen
 
 Item = Unit | Exercise | Pattern | Concept
+STUDY_REVISION_BLOCK_KINDS = frozenset({"definition", "formula", "callout"})
+
+
+def mode_source_error(mode: AudioMode, sources: Sequence[str] | set[str]) -> str | None:
+    """Return an error when an audio mode does not match its full source list, or None if valid."""
+    kind_list = list(sources)
+    kinds = set(kind_list)
+    if not kinds:
+        return "Audio track must list at least one source."
+    if mode == "study":
+        if kinds != {"unit"}:
+            return "Study audio (mode='study') adapts prepared Study units (unit:KEY) only."
+        return None
+    if mode == "revision":
+        if kinds <= {"concept", "pattern"}:
+            return None
+        if kinds == {"unit"}:
+            if len(kind_list) != 1:
+                return "Study-unit Revision (mode='revision') adapts exactly one Study unit."
+            return None
+        return (
+            "Revision audio (mode='revision') adapts either Exam concepts/patterns "
+            "or one prepared Study unit on explicit request; do not mix Study units with Exam "
+            "or Exercise sources."
+        )
+    if mode == "walkthrough":
+        if kinds != {"exercise"}:
+            return (
+                "Walkthrough audio (mode='walkthrough') adapts prepared exercises "
+                "(exercise:SET/KEY) only."
+            )
+        return None
+    return f"Unsupported audio mode: {mode}."
 
 
 def exercise_hash(exercise: Exercise) -> str:
@@ -193,16 +229,51 @@ def required_parts(item: Item) -> tuple[tuple[str, str], ...]:
             return (("concept", item.key),)
 
 
-def parts(item: Item) -> list[dict[str, str]]:
+def required_parts_for_mode(
+    item: Item, mode: AudioMode | None = None
+) -> tuple[tuple[str, str], ...]:
+    """Mode-specific required parts of a source item in reading order.
+
+    For Study-unit Revision (`mode='revision'` on a `Unit`), requires every objective plus
+    every definition, formula and callout (pitfall or note) block; authors may also cover
+    additional blocks (e.g. comparison tables) when an objective requires their distinctions.
+    """
+    if mode == "revision" and isinstance(item, Unit):
+        blocks = tuple(
+            ("block", f"blocks[{i}]")
+            for i, block in enumerate(item.blocks)
+            if block.kind in STUDY_REVISION_BLOCK_KINDS
+        )
+        objectives = tuple(("objective", objective.key) for objective in item.objectives)
+        selected = (*blocks, *objectives)
+        return selected or (("summary", "summary"),)
+    return required_parts(item)
+
+
+def parts(item: Item, mode: AudioMode | None = None) -> list[dict[str, str]]:
     return [
         {"kind": kind, "ref": ref, "fingerprint": part_fingerprint(item, kind, ref) or ""}
-        for kind, ref in required_parts(item)
+        for kind, ref in required_parts_for_mode(item, mode)
     ]
 
 
-def missing(item: Item, covered: set[tuple[str, str]], left: set[tuple[str, str]]) -> list[str]:
+def missing(
+    item: Item,
+    covered: set[tuple[str, str]],
+    left: set[tuple[str, str]],
+    *,
+    mode: AudioMode | None = None,
+    assigned: set[tuple[str, str]] | None = None,
+) -> list[str]:
+    if assigned is not None:
+        base = required_parts_for_mode(item, mode)
+        ordered = [pair for pair in base if pair in assigned]
+        seen = set(ordered)
+        ordered.extend(sorted(assigned - seen))
+    else:
+        ordered = list(required_parts_for_mode(item, mode))
     return [
         f"{kind} {ref}"
-        for kind, ref in required_parts(item)
+        for kind, ref in ordered
         if (kind, ref) not in covered and (kind, ref) not in left
     ]

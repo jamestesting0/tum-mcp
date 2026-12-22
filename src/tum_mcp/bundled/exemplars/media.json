@@ -94,6 +94,39 @@
       "locator": {"kind": "answer", "ref": "answers[0]", "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"},
       "reason": "The full distance table is easier to read than to hear."
     },
-    "source": {"kind": "pattern", "unit": "uniform-cost"}
+    "source": {"kind": "pattern", "unit": "uniform-cost"},
+    "pause": {"after": 2, "seconds": 1.4, "kind": "equation"},
+    "plan": {
+      "tracks": [
+        {
+          "mode": "study",
+          "sources": ["unit:probability-and-bayes"],
+          "series_key": "probability-and-bayes",
+          "parts": [
+            {
+              "key": "probability-and-bayes-p1",
+              "stem": "01_probability-and-bayes-p1",
+              "title": "Probability and Bayes Part 1",
+              "blocks": ["blocks[0]", "blocks[1]"],
+              "objectives": ["probability-basics"]
+            },
+            {
+              "key": "probability-and-bayes-p2",
+              "stem": "02_probability-and-bayes-p2",
+              "title": "Probability and Bayes Part 2",
+              "blocks": ["blocks[2]"],
+              "objectives": ["bayes-rule"]
+            }
+          ]
+        },
+        {
+          "key": "probability-and-bayes-rev",
+          "stem": "03_probability-and-bayes-rev",
+          "title": "Probability and Bayes Quick Revision",
+          "mode": "revision",
+          "sources": ["unit:probability-and-bayes"]
+        }
+      ]
+    }
   }
 }

@@ -700,42 +700,82 @@ Create audio notes from this prepared study website, one file per category.
 Keep course outputs under audio/; prefer free ElevenLabs with local Kokoro fallback.
 ```
 
-Audio Notes makes three kinds of track. Study tracks re-explain the lessons under
-`app/study/`. Cheatsheet tracks are a spoken summary of the Exam workspace: each
-cheatsheet entry's condition, rule or formula (read with audible grouping), one short
-example and its trap, and each exam pattern's cues, steps, cases and pitfalls. Exercise
-tracks talk through one prepared solution: what each part asks, the method and why it
-fits, each step's reason and every answer. All use the language of the workspace they
-come from and keep its examples, assumptions and limitations. It turns tables, formulas, code and diagram sequences
-into explanations that work without a screen. It does not independently research
-the course or create new subject matter. An audio-only request reuses the prepared
-course; it does not refresh campus sources or rebuild the website automatically.
+Audio Notes makes three explicit modes of track (`rules: 2`):
 
-Before synthesis, Audio Notes consolidates repeated explanations and reviews the
-script for coverage, clear terminology, chapter re-entry and useful reinforcement. It
-preserves distinct ideas and conditions rather than targeting a fixed duration.
-Teaching reviews are tied to the script and narration-guidance fingerprints;
-updated guidance prompts a review of existing scripts without automatically
-regenerating unchanged speech. Audio supports uninterrupted hands-free revision:
-no screen, spoken response or mandatory interaction. Exact Study dependencies are
-disclosed where a construction cannot be taught through sound alone.
-These checks do not establish learning outcomes.
+- **Study Lessons (`mode: "study"`):** Teach prepared `app/study/` units from scratch for a
+  walking listener with no screen—using a **Zoom-Lens Macro-to-Micro Opening** (a brisk 25–35 s
+  real-world question naming the topic plus a 2–3 pillar plain-English big-picture map with zero
+  formulas or Big-O, never a dry syllabus list or an unanchored cold story drop-in), then
+  zooming into one vivid concrete story, concrete tiny numbers before every rule, plain-English
+  meaning before technical names, role-based spoken math (never spelling visual subscripts aloud),
+  1-sentence zoom-out bridges across chapters, smart adaptive prosodic pacing (moving briskly near
+  `0.99x` with `0.24 s` gaps on framing and story, steadily near `0.91x` / `0.36 s` on
+  explanations, and measured near `0.84x` / `0.54 s` on complex math and derivations; `1.8 s`
+  chapter breaks; `1.2–1.8 s` digestion pauses only after completed ideas), and 1–2 gentle
+  hands-free predict-then-hear checks (`2.5–3.0 s` pause followed immediately by the spoken answer
+  in the same chapter) without spoiling Study practice questions. Heavy units split cleanly into a
+  plan-owned multi-part series (`part: 1..N`).
+- **Quick Revision (`mode: "revision"`):** Crisp, guided conceptual refreshers (never mindless
+  vocabulary or raw-LaTeX dumps)—carrying one tiny concrete anchor through every concept and
+  pattern (concrete numbers before every formula/recipe) with role-based spoken math, smart
+  adaptive prosody (brisk near `1.02x` / `0.22 s` on framing and recaps, steady near `0.94x` /
+  `0.32 s` on refreshers, and measured near `0.86x` / `0.48 s` on equations and traps; `1.6 s`
+  chapter breaks; `1.2–1.6 s` digestion pauses). Groups prepared `app/exam/` entries and patterns
+  into bounded decision families by default, and also supports explicit **Study-unit Revision**
+  on one `app/study/` unit (requiring all objectives, definitions, formulas, and callouts plus
+  any objective-demanded comparison tables, without silently substituting Study content for an
+  Exam cheatsheet). Revision tracks include zero quiz holds and zero cross-chapter duplication.
+- **Exercise Walkthroughs (`mode: "walkthrough"`):** Talk smoothly through a prepared
+  `app/exercises/` solution step by step (adaptive prosody around base `0.92x`, `0.24–0.50 s`
+  tier gaps, `1.6 s` chapter breaks)—givens, what each part asks, why the method fits,
+  intermediate states, and every verified answer in order.
 
-Behind the skill, `tum-mcp audio-notes` does the checkable work: `sources` lists the
-required parts of each Study unit, exercise, cheatsheet entry and pattern; `outline`
-writes a draft script whose chapters already cover every part (the agent registers each track
-with `study task start PROJECT --media audio/STEM`, finished once it is published); `check` validates a
-category script (coverage, stale sources, unspeakable symbols, text still marked
-`Write:`). A part the track does not say is listed in `left_to_page` with the reason the
-page serves it better. `narration` lists one
-file per sentence to synthesize, and `publish` assembles one AAC M4A with chapters at
--16 LUFS in the shared media runtime, checks it and writes the manifest receipt.
-`listen` then transcribes the published track with the local speech recognizer
-(`tum-mcp lecture runtime install`), lines every sentence up with the script and its
-planned timing, re-listens to doubtful sentences on their own, and flags unclear or
-missing words, dropped numbers and negations, several unheard words in a row, timing
-slips, unplanned silences and pace. It checks what was said and when, not how natural
-the voice sounds.
+All tracks use the language of the workspace they adapt and keep its assumptions, signs and
+limitations. Audio Notes does not independently research the course or invent new syllabus
+claims, and an audio-only request does not refresh campus sources or rebuild the website.
+
+Before synthesis, Audio Notes runs `check` and a two-pass teaching review (a **struggling-student
+minute-by-minute ear test** on spoken prose and gap/pause timings only, plus a source-key fidelity
+check). Teaching reviews are bound to the script and narration-guidance fingerprints; pause-only
+edits reuse existing TTS chunks while invalidating assembly and listening evidence. Audio supports
+uninterrupted hands-free listening: no screen, spoken response or mandatory interaction. Exact
+Study dependencies are disclosed where a visual construction cannot be taught through sound alone.
+These checks do not replace human listening.
+
+Behind the skill, `tum-mcp audio-notes` does the checkable work: `sources [--unit | --topic]`
+lists the required parts of each Study unit (including both full `required` and Study-unit
+`revision_required` locators, never practice questions), exercise, cheatsheet entry and pattern;
+`plan` writes a plan-owned layout (`audio/plan.json`) for multi-part Study series, decision
+families, planned voices and unified playback order; `brief` emits a compact, spoiler-free
+teaching brief with locator aliases, Walkthrough Planning Skeletons for multi-step procedures,
+Equation Prep Checklists, and `code_prep` structural skeletons for code blocks; `compile` expands
+a compact alias + inline-pause draft into `audio/categories/STEM.json` bound to the current source
+hash and validates it (and `outline` produces a section-grouped `rules: 2` draft when editing
+directly). The agent registers all stems of a request or series together with `study task start
+PROJECT --media audio/STEM ...`, finished only once the complete series is published and listened.
+`check` validates a category script (mode/source match, plan/series alignment, fresh semantic
+hashes and fingerprints, coverage, deferred Study objectives, pause bounds, unspeakable symbols,
+raw code operators and `Write:` placeholders, plus warnings for symbol soup, bare `"order 1/t"`
+phrasing, distracting pauses after intro signposts, sentences over 28 words, spoken case
+homophones, print-only font cues, leaked authoring prose, possible practice-question spoilers and
+dense procedural stretches). A part the track does not say is listed in `left_to_page` with the
+reason the page serves it better.
+`synthesize` runs local Kokoro across one or more stems in a single amortized CPU session with
+a course-local text-keyed chunk cache (`.build/.chunk-cache/`), `narration` lists one file per
+sentence for other providers, and `publish` applies mode-aware single-gap pause scheduling,
+assembles one AAC M4A with chapters at -16 LUFS in the shared media runtime, validates it, and
+installs tracks, scripts, chapters, `.build` evidence (including `teaching-review.md` copied from
+`candidate-review.md` and `timeline.json`), manifest, plan and playlist via staged same-filesystem
+renames with rollback on failure.
+`listen` then transcribes one or more published tracks (sharing one Whisper session when
+batched) with the local speech recognizer (`tum-mcp lecture runtime install`), verifies
+`timeline.json` against the receipt, lines every sentence up with the script and its planned
+timing, re-listens to doubtful sentences in isolation without duplicating neighbors, and flags
+unclear or missing words, dropped numbers and negations, ordered meaning-bearing spans (`only if`,
+`if and only if`, `at least`/`at most`, `before`/`after`, conditional direction across clauses,
+quantifiers, raw vs. adjusted clocks), collapsed planned pauses (`>= 0.5 s` and terminal,
+measured directly from decoded PCM silence), unplanned silences, and both articulation and
+elapsed pace. It checks what was said and when, not how natural the voice sounds.
 
 All course-specific audio files stay inside the project's `audio/` directory:
 
@@ -757,7 +797,9 @@ audio/
 ```
 
 Published tracks appear in the local app (`tum-mcp study`) in an **Audio** workspace:
-Lectures, Exercises and Exam shelves with Play all, a track page with chapters (each
+**Study Lessons**, **Quick Revision** and **Exercises** shelves (ordered from one unified
+`plan.category_order` projection) with Play all, series part navigation (`Part 1..N`) and an
+optional collapsible "Key ideas before you listen" card on Study lessons, chapters (each
 with a Recall link to its Study passage, exercise, cheatsheet entry or pattern), a read-along
 transcript that follows the voice and plays from any sentence you tap, playback
 speed, and a mini player that keeps playing while you move to Study, Exercises or

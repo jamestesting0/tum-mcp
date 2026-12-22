@@ -1,12 +1,11 @@
 """Published audio for the local course app: the track index and the playlist download."""
 
 import io
-import json
 import re
 import zipfile
 from pathlib import Path
 
-from tum_mcp.course.media.audio import AudioChapters, AudioManifest, AudioReceipt
+from tum_mcp.course.media.audio import AudioChapters, AudioManifest, AudioPlan, AudioReceipt
 from tum_mcp.course.media.video_project import _read
 from tum_mcp.course.project.store import confined
 from tum_mcp.errors import CampusError, Code
@@ -14,13 +13,42 @@ from tum_mcp.errors import CampusError, Code
 BLOCK = re.compile(r"blocks\[(\d+)\]")
 
 
-def _published(root: Path) -> list[tuple[AudioReceipt, Path]]:
+def _ordered_receipts(
+    root: Path, manifest: AudioManifest, *, strict_plan: bool = False
+) -> list[AudioReceipt]:
+    """One unified track order across local app, hosted export, M3U, and downloadable ZIP.
+
+    When `audio/plan.json` exists, return ONLY active entries in `plan.category_order`
+    (retired tracks stay on disk for recovery and are never played or exported). Use legacy
+    stem sorting only when no plan file exists at all.
+    """
+    plan_path = confined(root, "audio/plan.json")
+    if plan_path.exists():
+        try:
+            plan = _read(plan_path, AudioPlan, limit=4 * 1024**2)
+        except (CampusError, OSError):
+            if strict_plan:
+                raise
+            return []
+        if plan is None:
+            return []
+        return [
+            manifest.categories[key] for key in plan.category_order if key in manifest.categories
+        ]
+    return sorted(manifest.categories.values(), key=lambda r: r.stem)
+
+
+def _published(root: Path, *, strict_plan: bool = False) -> list[tuple[AudioReceipt, Path]]:
     try:
         manifest = _read(confined(root, "audio/manifest.json"), AudioManifest, limit=4 * 1024**2)
     except (CampusError, OSError):
+        if strict_plan:
+            raise
+        return []
+    if manifest is None:
         return []
     tracks = []
-    for receipt in sorted(manifest.categories.values() if manifest else (), key=lambda r: r.stem):
+    for receipt in _ordered_receipts(root, manifest, strict_plan=strict_plan):
         try:
             path = confined(root, f"audio/{receipt.track.path}")
             present = path.is_file() and not path.is_symlink()
@@ -66,14 +94,11 @@ def _chapters(root: Path, receipt: AudioReceipt) -> list[dict]:
 
 
 def _sentences(root: Path, receipt: AudioReceipt) -> list[dict]:
-    # Publish records each sentence's place in the track; a timeline from another
-    # assembly of the track is ignored rather than highlighting the wrong words.
+    # Use the shared verified timeline reader so v2 tracks verify timeline_sha256 + bounds.
+    from tum_mcp.course.media.audio_project import read_verified_timeline
+
     try:
-        timeline = json.loads(
-            confined(root, f"audio/.build/{receipt.stem}/timeline.json").read_text(encoding="utf-8")
-        )
-        if abs(float(timeline["total"]) - receipt.duration) > 1:
-            return []
+        timeline = read_verified_timeline(root, receipt)
         return [
             {key: sentence[key] for key in ("chapter", "text", "start", "end")}
             for sentence in timeline["sentences"]
@@ -83,32 +108,43 @@ def _sentences(root: Path, receipt: AudioReceipt) -> list[dict]:
 
 
 def _shelf(receipt: AudioReceipt) -> str:
+    if receipt.mode == "study":
+        return "study"
+    if receipt.mode == "revision":
+        return "exam"
+    if receipt.mode == "walkthrough":
+        return "exercises"
     kinds = {unit.kind for unit in receipt.units}
     if kinds & {"concept", "pattern"}:
         return "exam"
     return "exercises" if "exercise" in kinds else "study"
 
 
-def preview_index(root: Path) -> dict:
-    """Published tracks whose files are present, in playlist order. Never raises."""
-    return {
-        "tracks": [
-            {
-                "key": receipt.key,
-                "stem": receipt.stem,
-                "title": receipt.title,
-                "kind": _shelf(receipt),
-                "duration": receipt.duration,
-                "track": f"audio/{receipt.track.path}",
-                "script": f"audio/{receipt.script.path}",
-                "revision": receipt.track.sha256[:16],
-                "provider": receipt.voice.provider,
-                "chapters": _chapters(root, receipt),
-                "sentences": _sentences(root, receipt),
-            }
-            for receipt, _ in _published(root)
-        ]
-    }
+def preview_index(root: Path, *, strict_plan: bool = False) -> dict:
+    """Published active tracks whose files are present, in plan order."""
+    tracks = []
+    for receipt, _ in _published(root, strict_plan=strict_plan):
+        entry: dict = {
+            "key": receipt.key,
+            "stem": receipt.stem,
+            "title": receipt.title,
+            "kind": _shelf(receipt),
+            "duration": receipt.duration,
+            "track": f"audio/{receipt.track.path}",
+            "script": f"audio/{receipt.script.path}",
+            "revision": receipt.track.sha256[:16],
+            "provider": receipt.voice.provider,
+            "chapters": _chapters(root, receipt),
+            "sentences": _sentences(root, receipt),
+        }
+        if receipt.mode is not None:
+            entry["mode"] = receipt.mode
+        if receipt.series is not None:
+            entry["series"] = receipt.series.model_dump(mode="json")
+        if receipt.concepts:
+            entry["concepts"] = [c.model_dump(mode="json") for c in receipt.concepts]
+        tracks.append(entry)
+    return {"tracks": tracks}
 
 
 def _clock(seconds: float) -> str:
@@ -116,10 +152,10 @@ def _clock(seconds: float) -> str:
     return f"{whole // 60}:{whole % 60:02d}"
 
 
-def playlist_zip(root: Path) -> tuple[str, bytes]:
+def playlist_zip(root: Path, *, strict_plan: bool = True) -> tuple[str, bytes]:
     from tum_mcp.course.project.store import load_state
 
-    tracks = _published(root)
+    tracks = _published(root, strict_plan=strict_plan)
     if not tracks:
         raise CampusError(Code.ACTION_REQUIRED, "No published audio tracks.")
     course = load_state(root).course

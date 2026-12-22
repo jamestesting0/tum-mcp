@@ -165,7 +165,16 @@ def _media_completion(root: Path, media: tuple[str, ...]) -> tuple[list[str], st
     inventory = discover(root, load_state(root), content)
     problems: list[str] = []
     revisions: list[tuple[str, str, str]] = []
+    requested_set = set(media)
     for ref in media:
+        siblings = inventory.series_members.get(ref)
+        if siblings and not set(siblings) <= requested_set:
+            missing_parts = [s for s in siblings if s not in requested_set]
+            problems.append(
+                f"{ref}: incomplete series; register and complete all parts together "
+                f"(missing {', '.join(missing_parts)})."
+            )
+            continue
         item = inventory.requested(ref)
         if isinstance(item, str):
             problems.append(f"{ref}: {item}")

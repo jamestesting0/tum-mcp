@@ -11,11 +11,12 @@ refreshing campus websites. A hash mismatch requires content review by the skill
 owns the source workspace (prepare-study for Study, prepare-exercises for Exercises,
 prepare-exams for Exam), not an automatic rebind by audio-notes.
 
-The prepared website is the only course-content input. Read its structured content
-rather than scraping rendered HTML or reopening raw PDFs/Notion pages. Include
-distinct concepts and qualifications found in its flashcards and correct practice
-feedback; do not read every duplicate card or distractor aloud. Keep erroneous
-answer options clearly identified as misconceptions if they are discussed.
+The prepared website is the only course-content input. Prefer `tum-mcp audio-notes brief`
+to read a compact, spoiler-free projection of the assigned sources rather than opening raw
+unit JSON files (which include practice questions, raw SVGs, and Explore sections). Include
+distinct concepts and qualifications from the core blocks and flashcards; NEVER read or
+adapt Study practice `questions` (prompts, options, scenarios, numbers, or feedback) or Exam
+`drill` items into audio scripts so practice stays unspoiled.
 
 If a requested workspace has not been prepared, complete its skill first when the
 user's request includes that work. An audio-only request does not authorize
@@ -62,28 +63,36 @@ user storage in [local Kokoro setup](kokoro.md), not per-project copies. Track s
 dependencies by version/hash separately from course artifact paths. Provider
 credentials stay in the established secret store/environment, never in audio/.
 
-## Stable categories and complete coverage
+## Stable categories, modes, series and complete coverage
 
-Reuse meaningful category groups from the website's outline and unit paths for
-Study tracks, and the Exam topics in sheet order for cheatsheet tracks. Where there
-are no groups, use existing topics. Do not create new subject categories or group
-unrelated units merely to shorten the playlist. Every current unit, entry and pattern
-has exactly one primary category; brief spoken prerequisite reminders may repeat a
-concept without duplicating whole units. An exercise gets a track only when asked.
+Audio supports three explicit `mode` values (`rules: 2`): `study` (teach a Study unit from
+scratch, split into a plan-owned multi-part series when heavy), `revision` (Exam decision
+families by default, or explicitly requested Study-unit Revision), and `walkthrough`
+(prepared exercises). A single Study unit may have **both** a `study` track/series and a
+separate `revision` track with distinct keys and stems, but at most one active standalone
+track or series per mode.
 
-`sources` prints the required parts of each source with fingerprints: a Study unit's
-blocks and objectives; an exercise's statement parts, guide steps and answers; a
-pattern's cues, workflow steps and their cases, marking, pitfalls, variations and
-examples; a cheatsheet entry as one part. Drill items are never required, since
-solving them aloud would spoil the practice. `outline` copies the parts into a draft;
-keep each in the chapter that teaches it. Blocks have no stable IDs, so an
-index alone cannot prove identity after insertions; `check` compares the copied
-fingerprint with the current content. Map each substantive concept, definition,
-nonredundant example, mechanism, condition, comparison and limitation to a named
-chapter. Duplicate source explanations may share one spoken treatment; say in the
-teaching review which locators were consolidated and why no distinct teaching was
-lost. A concept being named is not evidence that it has been explained. COVERAGE.md
-lists the parts left to the page and anything still unpublished.
+Series membership and per-part locator partitioning come from `audio/plan.json` (written via
+`audio-notes plan`). Scripts fulfill their planned assignment and cannot self-declare series
+membership or alter their assigned scope. Within a multi-part Study series, every required
+block belongs to exactly one owning part, while broad learning objectives may span parts; no
+Study objective may be deferred to `left_to_page`. Register all stems of a planned series
+together in one `study task start --media ...` call; `study task finish` rejects incomplete
+series.
+
+`sources [--unit KEY | --topic KEY]` prints each source's required parts with fingerprints:
+Study units list both full `required` (blocks and objectives) and `revision_required`
+(objectives plus definitions, formulas, and pitfall/note callouts); exercises list statement
+parts, guide steps, and answers; Exam patterns list cues, workflow steps, cases, marking,
+pitfalls, variations, and examples (never drills); Exam concepts list one part. In
+Study-unit Revision, also cover any extra block (such as a comparison table) needed to fulfill
+an objective's decisions without deferring non-required blocks to `left_to_page`.
+
+`outline` copies the assigned parts into a `rules: 2` draft with collision-proof chapter keys
+(`concept-KEY` / `pattern-KEY` for Exam items). Blocks have no stable IDs, so `check`
+compares copied fingerprints against current content. Map each substantive concept,
+definition, nonredundant example, mechanism, condition, comparison, and limitation to a named
+chapter. COVERAGE.md lists parts left to the page and anything still unpublished.
 
 ## Change detection and receipts
 
@@ -124,30 +133,36 @@ from filenames.
 
 ## Generation, validation and publication
 
-Write the category script first and run `check`; it is the only place sentences,
-chapters and coverage live. Complete the [teaching check](narration.md#teaching-check-before-synthesis)
-on the whole script before synthesis, then keep a concise
-`.build/STEM/teaching-review.md`: units, chapter-to-locator mapping, consolidation
-decisions, parts left to the page, word count, and the failed checks you repaired.
-Write "not applicable" for checks with no relevant source material; never invent
-recall prompts or a numerical learning score. Fix clear in-scope problems yourself.
+Author via `brief` + compact draft + `compile` (or section-grouped `outline` + `check`);
+`audio/categories/STEM.json` is the canonical script where sentences, chapters, pauses, and
+coverage live. Complete the [teaching check](narration.md#teaching-check-before-synthesis)
+on the whole script before synthesis, then save candidate notes to
+`.build/STEM/candidate-review.md` (NEVER overwrite `.build/STEM/teaching-review.md` directly,
+as that path holds the last committed publication's evidence): units, chapter-to-locator
+mapping, walkthrough treatment decisions, parts left to the page, word count, and the failed
+checks you repaired. Write "not applicable" for checks with no relevant source material; never
+invent recall prompts or a numerical learning score. Fix clear in-scope problems yourself.
 
-`narration` names one file per sentence; its name hashes the text and the voice
-profile, so an edited sentence or a changed profile needs a new file and unchanged
-sentences are reused. For a new voice/profile, test a short passage first (voice
-guidance). Validate each generated file's start and end against its sentence; a
-plausible duration does not prove the whole sentence was spoken. Use available
-transcription or listening tools when you have them and keep their output under
-`.build/`.
+For local Kokoro, `synthesize PROJECT STEM [STEM ...]` resolves the shared runtime and verified
+model cache, reuses unchanged speech across sentence edits or chapter regroupings via the
+course-local text-keyed chunk cache (`.build/.chunk-cache/`), and synthesizes missing chunks in
+one amortized CPU session. `narration` lists one file per sentence for external providers; its
+name hashes text and voice profile (not pause timings), so pause-only edits reuse all existing
+TTS chunks while invalidating assembly and listening evidence. For a new voice/profile, test a
+short passage first (voice guidance).
 
-`publish` does the rest and refuses anything it cannot verify: missing or stale
-coverage, unspeakable sentences, absent narration files, a track that is not AAC
-M4A, does not decode, misses -16 LUFS by more than 1 LU, exceeds -1.5 dBTP or whose
-embedded chapters differ from the script. It archives the previous published files
-under `archive/`, installs the new track, script and chapters, writes the
-validation evidence and the manifest receipt last, and rebuilds the playlist. Never
-hand-write `manifest.json` or `plan.json`; edit the category script and publish
-again. Update README.md and COVERAGE.md from the published receipts.
+`publish` holds the shared `audio.lock`, revalidates the script against the current plan and
+source hashes, stages every output (track, script, chapters, `.build` evidence including
+`teaching-review.md` and `timeline.json`, `plan.json`, `manifest.json`, and `playlist.m3u`),
+and installs them via same-filesystem temp staging and rename swaps with rollback on failure,
+so any error preserves the prior valid publication intact. Explicit chapter `pauses` replace
+(never stack onto) the default gap. `publish` refuses missing or stale coverage, stale plans,
+unplanned series, retired keys, deferred Study objectives, `predict` pauses in revision or at
+chapter end, unspeakable symbols, absent narration files, or tracks that fail AAC M4A, decode,
+-16 LUFS (±1 LU), -1.5 dBTP, or chapter checks. Never hand-write `manifest.json` or
+`plan.json`; use `audio-notes plan` and `audio-notes publish`. All playback surfaces (local
+app, hosted export, `playlist.m3u`, and downloadable ZIP) read ONLY active tracks in
+`plan.category_order`. Update README.md and COVERAGE.md from the published receipts.
 
 A published track has signal, script and coverage evidence, not listening
 evidence. Publish it anyway: the student asked for audio. Report what was and was
@@ -155,7 +170,7 @@ not heard; the media review keeps delivery unscored until someone listens.
 
 ## Explore boundary
 
-Default category lessons use core blocks, cards and correct practice feedback.
+Default category lessons use core blocks and flashcards (never practice questions or drills).
 Exclude `Unit.explore` from required narration, minutes and core coverage claims.
 Do not silently promote optional context; an explicit request for supplementary audio
 needs its own stated scope. See [Explore](../../prepare-study/references/explore.md).
