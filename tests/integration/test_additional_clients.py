@@ -110,6 +110,26 @@ def test_empty_client_config_is_treated_as_unconfigured_and_installed_cleanly(
         assert "tum" not in json.loads(path.read_text(encoding="utf-8"))["mcpServers"]
 
 
+def test_codex_uninstall_handles_empty_marketplace_and_preserves_invalid_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "campus"))
+    marketplace = tmp_path / ".agents/plugins/marketplace.json"
+
+    install_client("codex", tmp_path)
+    marketplace.write_bytes(b"  \n ")
+    assert uninstall_client("codex", tmp_path)
+    assert marketplace.read_bytes() == b"  \n "
+    assert not client_config_path("codex", tmp_path).exists()
+
+    install_client("codex", tmp_path)
+    invalid = b'{"plugins": [broken'
+    marketplace.write_bytes(invalid)
+    with pytest.raises(CampusError, match="Invalid plugin marketplace"):
+        uninstall_client("codex", tmp_path)
+    assert marketplace.read_bytes() == invalid
+
+
 @pytest.mark.parametrize("name", ["generic", "claude", "cursor", "antigravity"])
 def test_setup_and_uninstall_preserve_invalid_configuration_with_a_clear_error(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

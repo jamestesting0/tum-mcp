@@ -50,6 +50,19 @@ def runtime_lease() -> Iterator[None]:
             if re.fullmatch(r"[a-f0-9]{32}\.json", stale.name) and _release(stale):
                 with suppress(OSError):
                     stale.with_suffix(".lock").unlink(missing_ok=True)
+        for orphan in directory.glob("*.lock"):
+            if (
+                re.fullmatch(r"[a-f0-9]{32}\.lock", orphan.name)
+                and not is_link(orphan)
+                and not orphan.with_suffix(".json").exists()
+            ):
+                try:
+                    with FileLock(str(orphan), timeout=0):
+                        pass
+                except (Timeout, OSError):
+                    continue
+                with suppress(OSError):
+                    orphan.unlink(missing_ok=True)
         lease.acquire()
         private_write(record, json.dumps({"pid": os.getpid(), "python": str(python)}).encode())
 
@@ -92,6 +105,8 @@ def require_idle_runtimes() -> None:
                 Code.ACTION_REQUIRED,
                 "A TUM MCP client is still running. Close coding clients before runtime removal.",
             )
+        with suppress(OSError):
+            record.with_suffix(".lock").unlink(missing_ok=True)
 
 
 def _release(record: Path) -> bool:

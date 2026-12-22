@@ -86,7 +86,7 @@ def _uninstall_client(name: ClientName, home: Path | None, *, host: ClientHost) 
     if name == "codex":
         path = base / ".agents/plugins/marketplace.json"
         current = read_owned_file(path, base)
-        if current is not None:
+        if current and current.strip():
             try:
                 market = Marketplace.model_validate_json(current)
             except ValidationError:

@@ -66,6 +66,16 @@ def test_hook_install_update_and_removal_preserve_unrelated_settings(
 
 
 @pytest.mark.parametrize("host", ["codex", "claude", "cursor", "antigravity"])
+def test_clean_hook_uninstall_removes_created_hook_file(tmp_path: Path, host: str) -> None:
+    home = tmp_path / "profile"
+    target = home / PATHS[host]
+    install_client(host, home)
+    assert target.is_file()
+    uninstall_client(host, home)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("host", ["codex", "claude", "cursor", "antigravity"])
 def test_customized_hook_definition_is_preserved_on_update_and_uninstall(
     tmp_path: Path, host: str
 ) -> None:

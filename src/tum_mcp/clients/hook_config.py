@@ -129,7 +129,10 @@ def writes(
         value["hooks"] = hooks
     else:
         value.pop("hooks", None)
-    if name == "cursor" and desired:
-        value.setdefault("version", 1)
+    if name == "cursor":
+        if desired:
+            value.setdefault("version", 1)
+        elif not hooks and set(value) <= {"version"}:
+            value = {}
     after = (json.dumps(value, indent=2) + "\n").encode() if value else None
     return (Write(target, before, after),)

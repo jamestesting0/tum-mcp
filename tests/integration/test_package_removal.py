@@ -126,20 +126,33 @@ def test_starting_backend_clears_only_leases_of_exited_backends(
 
     from tum_mcp.settings import data_path
 
-    # Given one lease left by an exited backend and one held by a running backend.
+    # Given an exited lease, a running lease, and unlocked/locked orphan .lock files.
     managed_python(monkeypatch)
     leases = data_path() / "runtime-leases"
     leases.mkdir(parents=True)
     exited, running = leases / ("1" * 32 + ".json"), leases / ("2" * 32 + ".json")
+    orphan = leases / ("3" * 32 + ".lock")
+    held_orphan = leases / ("4" * 32 + ".lock")
     for record in (exited, running):
         record.write_text("{}", encoding="utf-8")
         record.with_suffix(".lock").touch()
-    with FileLock(str(running.with_suffix(".lock"))):
+    orphan.touch()
+    held_orphan.touch()
+    with FileLock(str(running.with_suffix(".lock"))), FileLock(str(held_orphan)):
         # When another backend starts.
         with runtime_lease():
-            # Then only the exited backend's lease is gone.
+            # Then exited leases and unlocked orphan locks are gone; active ones remain.
             assert not exited.exists() and not exited.with_suffix(".lock").exists()
+            assert not orphan.exists()
             assert running.exists()
+            assert held_orphan.exists()
+
+    # And require_idle_runtimes removes both stale .json and .lock files.
+    stale = leases / ("5" * 32 + ".json")
+    stale.write_text("{}", encoding="utf-8")
+    stale.with_suffix(".lock").touch()
+    require_idle_runtimes()
+    assert not stale.exists() and not stale.with_suffix(".lock").exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX termination signals.")
