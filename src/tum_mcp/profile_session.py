@@ -141,7 +141,8 @@ def login_context(
             user_data_dir="",
             executable_path=browser.executable,
             headless=headless,
-            args=["--enable-automation"],
+            # Keep one-time login a regular window without Chromium's automation infobar.
+            ignore_default_args=["--enable-automation"],
         )
         try:
             yield context

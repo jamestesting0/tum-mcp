@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Final, assert_never
 from urllib.parse import urlsplit
 
+from playwright._impl._errors import TargetClosedError
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import Page, sync_playwright
 from pydantic import SecretStr
@@ -187,7 +188,25 @@ def _connect_campus_services(
                             on_connected(result)
                     if len(connected) == len(services):
                         break
-                    next(iter(pages.values())).wait_for_timeout(1000)
+                    wait_page = next(
+                        (
+                            pages[service]
+                            for service in services
+                            if service not in connected and pages[service].is_closed() is not True
+                        ),
+                        None,
+                    ) or next(
+                        (page for page in context.pages if page.is_closed() is not True),
+                        None,
+                    )
+                    if wait_page is None:
+                        raise BrowserError("The login browser closed.")
+                    try:
+                        wait_page.wait_for_timeout(1000)
+                    except TargetClosedError:
+                        if any(page.is_closed() is not True for page in context.pages):
+                            continue
+                        raise
                 else:
                     pending = ", ".join(
                         service.label for service in services if service not in connected

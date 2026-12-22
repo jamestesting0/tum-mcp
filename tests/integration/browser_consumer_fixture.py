@@ -17,7 +17,15 @@ from typing import TypedDict
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Browser, BrowserContext, BrowserType, Route, expect, sync_playwright
+from playwright.sync_api import (
+    Browser,
+    BrowserContext,
+    BrowserType,
+    Error,
+    Route,
+    expect,
+    sync_playwright,
+)
 from study_browser_fixture import study_website
 
 from tum_mcp.browser_profiles import create_profile, remove_profile
@@ -132,6 +140,12 @@ def saved_profile_journey(engine: BrowserType, choice: BrowserChoice) -> None:
             session = context.browser.new_browser_cdp_session()
             try:
                 assert session.send("Target.getBrowserContexts")["browserContextIds"] == []
+                try:
+                    session.send("Browser.getBrowserCommandLine")
+                except Error as error:
+                    assert "--enable-automation" in str(error)
+                else:
+                    raise AssertionError("One-time login launched with --enable-automation.")
             finally:
                 session.detach()
             assert context.cookies("https://www.moodle.tum.de/") == []

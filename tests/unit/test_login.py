@@ -59,6 +59,8 @@ def test_agent_login_opens_the_remembered_saved_profile_under_its_lock(
     temporary = engine.launch_persistent_context.call_args.kwargs
     assert temporary["user_data_dir"] == "" and temporary["executable_path"] == "chrome"
     assert not temporary["headless"]
+    assert "--enable-automation" not in temporary.get("args", ())
+    assert "--enable-automation" in temporary["ignore_default_args"]
     engine.launch_persistent_context.reset_mock()
 
     # A remembered saved profile in use elsewhere is never opened twice.
@@ -73,7 +75,9 @@ def test_agent_login_opens_the_remembered_saved_profile_under_its_lock(
         anyio.run(login_module.login, paths)
     launch = engine.launch_persistent_context.call_args.kwargs
     assert launch["user_data_dir"] == saved.profile.root
+    assert "--enable-automation" not in launch.get("args", ())
     assert {
+        "--enable-automation",
         "--disable-sync",
         "--disable-extensions",
         "--password-store=basic",

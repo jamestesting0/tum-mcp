@@ -356,3 +356,96 @@ def test_wait_for_windows_to_close_continues_after_a_raced_tab_close() -> None:
     second.wait_for_event.side_effect = second_close
     _wait_for_windows_to_close(context)
     assert closed == ["second"]
+
+
+def test_closing_a_completed_service_tab_keeps_waiting_for_remaining_services(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from playwright._impl._errors import TargetClosedError
+
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "campus"))
+    monkeypatch.setenv("TUM_MOODLE_DATA_DIR", str(tmp_path / "moodle"))
+    manager = MagicMock()
+    engine = manager.return_value.__enter__.return_value.chromium
+    context = engine.launch_persistent_context.return_value
+    moodle_page, zulip_page, extra_page = MagicMock(), MagicMock(), MagicMock()
+    for page in (moodle_page, zulip_page, extra_page):
+        page.is_closed.return_value = False
+    context.pages = [moodle_page, zulip_page]
+    moodle_ok = MagicMock(status=200, **{"body.return_value": b"logout.php"})
+    zulip_payload = b'{"user_id":8,"email":"fixture@example.invalid"}'
+    zulip_ok = MagicMock(status=200, **{"body.return_value": zulip_payload})
+    context.request.get.side_effect = [
+        moodle_ok,
+        MagicMock(status=401),
+        MagicMock(status=401),
+        zulip_ok,
+    ]
+    context.cookies.side_effect = lambda origin: [
+        {"name": "session", "value": "synthetic-only", "domain": urlsplit(origin).hostname}
+    ]
+    monkeypatch.setattr(connect, "sync_playwright", manager)
+    monkeypatch.setattr(
+        connect,
+        "API",
+        lambda account, credential: API(
+            account,
+            credential,
+            httpx2.MockTransport(lambda _request: httpx2.Response(200, content=zulip_payload)),
+        ),
+    )
+
+    def on_connected(result: connect.ConnectionResult) -> None:
+        if result.service == ServiceChoice.MOODLE:
+            moodle_page.is_closed.return_value = True
+            moodle_page.wait_for_timeout.side_effect = TargetClosedError("Target page closed")
+            context.pages = [zulip_page, extra_page]
+
+    def close_zulip_during_wait(_ms: float) -> None:
+        zulip_page.is_closed.return_value = True
+        context.pages = [extra_page]
+        raise TargetClosedError("Target page closed")
+
+    zulip_page.wait_for_timeout.side_effect = close_zulip_during_wait
+
+    results = connect.connect_services(
+        (ServiceChoice.MOODLE, ServiceChoice.ZULIP),
+        on_connected=on_connected,
+        browser=BrowserChoice("Synthetic", "unused"),
+    )
+    assert [result.service for result in results] == [ServiceChoice.MOODLE, ServiceChoice.ZULIP]
+    moodle_page.wait_for_timeout.assert_not_called()
+    zulip_page.wait_for_timeout.assert_called_once_with(1000)
+    extra_page.wait_for_timeout.assert_called_once_with(1000)
+
+
+def test_closing_all_tabs_reports_pending_services(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TUM_MOODLE_DATA_DIR", str(tmp_path / "moodle"))
+    manager = MagicMock()
+    engine = manager.return_value.__enter__.return_value.chromium
+    context = engine.launch_persistent_context.return_value
+    moodle_page, zulip_page = MagicMock(), MagicMock()
+    moodle_page.is_closed.return_value = False
+    zulip_page.is_closed.return_value = False
+    context.pages = [moodle_page, zulip_page]
+    moodle_ok = MagicMock(status=200, **{"body.return_value": b"logout.php"})
+    context.request.get.side_effect = [moodle_ok, MagicMock(status=401)]
+    context.cookies.return_value = [
+        {"name": "session", "value": "synthetic-only", "domain": "www.moodle.tum.de"}
+    ]
+    monkeypatch.setattr(connect, "sync_playwright", manager)
+
+    def close_everything(_result: connect.ConnectionResult) -> None:
+        moodle_page.is_closed.return_value = True
+        zulip_page.is_closed.return_value = True
+        context.pages = []
+
+    with pytest.raises(CampusError, match="Zulip"):
+        connect.connect_services(
+            (ServiceChoice.MOODLE, ServiceChoice.ZULIP),
+            on_connected=close_everything,
+            browser=BrowserChoice("Synthetic", "unused"),
+        )
+    assert SessionStore(Paths.default(), storage="file").load().cookies[0].value == "synthetic-only"
