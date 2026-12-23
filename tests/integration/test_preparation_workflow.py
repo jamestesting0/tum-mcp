@@ -17,6 +17,8 @@ from tum_mcp.course.project.store import load_state
 from tum_mcp.course.review import loop
 from tum_mcp.errors import CampusError
 
+pytestmark = pytest.mark.usefixtures("reuse_visuals_browser")
+
 
 def write(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)

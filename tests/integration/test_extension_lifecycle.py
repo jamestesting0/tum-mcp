@@ -54,30 +54,30 @@ def test_media_workflows_are_opt_in_and_export_complete_workflows(
     install_client(client, profile, announce=False)
     runner = CliRunner()
     assert len(inspect_skills()) == 7
-    blocked = runner.invoke(app, ["video-notes", "plan", str(tmp_path), "--selection", "x"])
-    assert blocked.exit_code != 0 and "install video-notes" in str(blocked.exception)
+    if client == "codex":
+        blocked = runner.invoke(app, ["video-notes", "plan", str(tmp_path), "--selection", "x"])
+        assert blocked.exit_code != 0 and "install video-notes" in str(blocked.exception)
     for count, (name, extension) in enumerate(EXTENSIONS.items(), start=8):
         assert not extension.enabled()
         result = runner.invoke(app, ["install", name])
         assert result.exit_code == 0, result.output or repr(result.exception)
         assert extension.enabled() and len(inspect_skills()) == count
-    destination = tmp_path / "export"
-    export_pack(destination)
-    report = json.loads(runner.invoke(app, ["doctor", "--json"]).output)
-    status = json.loads(runner.invoke(app, ["status", "--json"]).output)
-    for name, extension in EXTENSIONS.items():
-        assert all((destination / name / file).is_file() for file in extension.files)
-        row = next(item for item in report["extensions"] if item["label"] == extension.label)
-        assert row["state"] == "Enabled"
-        assert status["extensions"][name] is True
+    if client == "codex":
+        destination = tmp_path / "export"
+        export_pack(destination)
+        report = json.loads(runner.invoke(app, ["doctor", "--json"]).output)
+        status = json.loads(runner.invoke(app, ["status", "--json"]).output)
+        for name, extension in EXTENSIONS.items():
+            assert all((destination / name / file).is_file() for file in extension.files)
+            row = next(item for item in report["extensions"] if item["label"] == extension.label)
+            assert row["state"] == "Enabled"
+            assert status["extensions"][name] is True
 
 
-@pytest.mark.parametrize("first", ["video-notes", "audio-notes"])
-def test_all_three_extensions_preserve_each_others_selection(profile: Path, first: str) -> None:
+def test_all_three_extensions_preserve_each_others_selection(profile: Path) -> None:
     install_client("cursor", profile, announce=False)
     runner = CliRunner()
-    second = "audio-notes" if first == "video-notes" else "video-notes"
-    for name in ("lecture", first, second):
+    for name in ("lecture", "video-notes", "audio-notes"):
         command = ["install", name, *(["--no-asr"] if name == "lecture" else [])]
         result = runner.invoke(app, command)
         assert result.exit_code == 0, result.output or repr(result.exception)

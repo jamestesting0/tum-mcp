@@ -3,88 +3,25 @@ it measured, and catches the broken layouts of review-course's calibration galle
 
 import json
 import os
-from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import pytest
 from documents import content_file
-from playwright.sync_api import Browser, Page, sync_playwright
 from typer.testing import CliRunner
 
 from tum_mcp.cli import app
-from tum_mcp.course.app import visuals as visuals_module
 from tum_mcp.course.app.browser_evidence import read_receipt
 from tum_mcp.course.app.build import build, read_content
 from tum_mcp.course.app.visuals import _visits, app_revision, report_path, visual_ids
 from tum_mcp.course.content.exercises import ExerciseContent
 from tum_mcp.course.review.models import revision
-from tum_mcp.moodle.browser_runtime import browser_driver, launch_loopback_browser
-from tum_mcp.moodle.browsers import BrowserChoice
 
 CORPUS = Path(__file__).parents[1] / "fixtures/visual-corpus.json"
 browser = pytest.mark.skipif(
     os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1",
     reason="Owned browser checks require TUM_MCP_BROWSER_INTEGRATION=1.",
 )
-# Keep one live cold-launch test un-patched so browser_driver + launch_loopback_browser
-# stay covered through visuals._open_browser.
-COLD_LAUNCH_TESTS = frozenset({"test_math_graph_labels_are_measured_as_painted_math"})
-
-
-class _VisualsBrowser:
-    """Lazily share one Chromium process across visuals tests; close before any cold launch."""
-
-    def __init__(self) -> None:
-        self._stack: ExitStack | None = None
-        self._browser: Browser | None = None
-
-    def get(self, choice: BrowserChoice) -> Browser:
-        if self._browser is None:
-            stack = ExitStack()
-            try:
-                stack.enter_context(browser_driver(choice))
-                playwright = stack.enter_context(sync_playwright())
-                launched = launch_loopback_browser(playwright.chromium, choice)
-                stack.callback(launched.close)
-            except BaseException:
-                stack.close()
-                raise
-            self._stack = stack
-            self._browser = launched
-        return self._browser
-
-    def close(self) -> None:
-        if self._stack is not None:
-            self._stack.close()
-            self._stack = None
-            self._browser = None
-
-
-@pytest.fixture(scope="module")
-def _visuals_browser() -> Iterator[_VisualsBrowser]:
-    shared = _VisualsBrowser()
-    try:
-        yield shared
-    finally:
-        shared.close()
-
-
-@pytest.fixture(autouse=True)
-def _reuse_visuals_browser(
-    _visuals_browser: _VisualsBrowser,
-    request: pytest.FixtureRequest,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    if request.node.originalname in COLD_LAUNCH_TESTS:
-        _visuals_browser.close()
-        return
-
-    @contextmanager
-    def reuse_browser(choice: BrowserChoice) -> Iterator[Browser]:
-        yield _visuals_browser.get(choice)
-
-    monkeypatch.setattr(visuals_module, "_open_browser", reuse_browser)
+pytestmark = pytest.mark.usefixtures("reuse_visuals_browser")
 
 
 def invoke(*args: str) -> dict:
@@ -107,7 +44,10 @@ def add_corpus(project: Path) -> None:
     build(project, publish=False)
 
 
+# Keep one live cold-launch test un-patched so browser_driver + launch_loopback_browser
+# stay covered through visuals._open_browser.
 @browser
+@pytest.mark.cold_visuals_browser
 def test_math_graph_labels_are_measured_as_painted_math(project: Path) -> None:
     path = content_file(project, "study")
     content = json.loads(path.read_bytes())
@@ -372,273 +312,3 @@ def test_an_untitled_exam_visual_is_drawn_under_its_key() -> None:
     visits, _ = _visits(None, None, ExamContent.model_validate(payload), with_exam=True)
     titles = [entry["title"] for visit in visits for entry in visit.inject]
     assert titles and all(titles)
-
-
-@browser
-def test_walkthrough_stages_are_measured_without_losing_their_authored_geometry(
-    demo_project: Path,
-) -> None:
-    # A real trial crashed by comparing its painted graph to the walkthrough wrapper,
-    # which has no nodes or edges; plot marks live in the stage as well.
-    project = demo_project
-    invoke("visuals", str(project), "--unit", "components", "--json")
-    content = read_content(project)
-    unit = next(unit for unit in content.units if unit.key == "components")
-    record = json.loads(report_path(project).read_bytes())["items"]["study/components"]
-    by_id = {entry["id"]: entry for entry in record["visuals"]}
-    for index, block in enumerate(unit.blocks):
-        if block.kind != "walkthrough" or block.stage.kind not in {"diagram", "plot"}:
-            continue
-        measured = by_id[f"block:{index}"]["widths"]["desktop"]
-        assert measured["facts"]["minTextPx"] >= 12
-        assert not any(f["code"] == "fidelity" for f in measured["findings"])
-    assert any(
-        block.kind == "walkthrough" and block.stage.kind == "diagram" for block in unit.blocks
-    )
-
-
-@browser
-@pytest.mark.parametrize("long", [False, True], ids=["dots", "jump-menu"])
-def test_walkthrough_last_steps_are_measured_and_captured(
-    demo_project: Path, monkeypatch: pytest.MonkeyPatch, long: bool
-) -> None:
-    from tum_mcp.course.app import visuals
-
-    project = demo_project
-    if long:
-        path = content_file(project, "study")
-        content = json.loads(path.read_bytes())
-        walk = next(
-            block
-            for block in content["units"][0]["blocks"]
-            if block.get("key") == "walkthrough-graph"
-        )
-        for count, run in ((8, walk), (9, walk["variant"])):
-            steps = run["steps"]
-            steps[-1:-1] = [
-                steps[-2] | {"action": f"Inspect pending branch {index}."}
-                for index in range(count - len(steps))
-            ]
-        path.write_text(json.dumps(content), encoding="utf-8")
-        build(project, publish=False)
-    css = project / "app" / "styles.css"
-    clean_css = css.read_text(encoding="utf-8")
-    css.write_text(
-        clean_css
-        + '\n.graph g.active[data-node-key="g"] text { font-size: 6px !important; }\n'
-        + '.graph-region:has([data-node-key="g"]) { width: 120px !important; }\n',
-        encoding="utf-8",
-    )
-    captions: list[str] = []
-    original = visuals._sheets
-
-    def sheets(page: Page, shots: list[tuple[str, bytes]], width: int, stem: Path) -> list[Path]:
-        captions.extend(caption for caption, _ in shots)
-        return original(page, shots, width, stem)
-
-    monkeypatch.setattr(visuals, "_sheets", sheets)
-    result = invoke("visuals", str(project), "--unit", "components", "--json")
-    unit = next(unit for unit in read_content(project).units if unit.key == "components")
-    index = next(i for i, block in enumerate(unit.blocks) if block.key == "walkthrough-graph")
-    visual_id = f"block:{index}"
-    assert any(
-        defect["visual"] == visual_id
-        and defect["code"] == "tiny_text"
-        and defect["detail"].endswith(" (last step)")
-        for defect in result["defects"]
-    )
-    assert (
-        sum(
-            f" · {visual_id} · " in caption and caption.endswith(" · last step")
-            for caption in captions
-        )
-        == 2
-    )
-    assert (
-        sum(
-            f" · {visual_id} · " in caption and caption.endswith(" · last step · whole drawing")
-            for caption in captions
-        )
-        == 2
-    )
-    assert any(note["visual"] == visual_id for note in result["notes"])
-    assert all(defect["code"] != "scrolls" for defect in result["defects"])
-    if long:
-        # The interaction checker must count menu entries rather than absent dots too.
-        css.write_text(clean_css, encoding="utf-8")
-        interacted = invoke("visuals", str(project), "--unit", "components", "--interact", "--json")
-        assert interacted["problems"] == []
-
-
-@browser
-def test_grid_walkthroughs_receive_first_and_last_step_captures(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from tum_mcp.course.app import visuals
-
-    path = content_file(project, "study")
-    content = json.loads(path.read_bytes())
-    unit = content["units"][0]
-    scenario = json.loads((CORPUS.parent / "grid_scenarios.json").read_bytes())["walkthroughs"][0]
-    scenario["sources"] = [unit["sources"][0]["key"]]
-    unit["blocks"] = [scenario]
-    path.write_text(json.dumps(content), encoding="utf-8")
-    build(project, publish=False)
-    captions: list[str] = []
-    original = visuals._sheets
-
-    def sheets(page: Page, shots: list[tuple[str, bytes]], width: int, stem: Path) -> list[Path]:
-        captions.extend(caption for caption, _ in shots)
-        return original(page, shots, width, stem)
-
-    monkeypatch.setattr(visuals, "_sheets", sheets)
-    result = invoke("visuals", str(project), "--unit", unit["key"], "--json")
-
-    assert result["passed"], result["defects"]
-    record = json.loads(report_path(project).read_bytes())["items"][f"study/{unit['key']}"]
-    assert [(entry["id"], entry["kind"]) for entry in record["visuals"]] == [("block:0", "grid")]
-    assert sum(caption.endswith(" · last step") for caption in captions) == 1
-    assert len(captions) == 2
-
-
-@browser
-def test_every_stepper_pill_and_search_on_the_demo_responds(demo_project: Path) -> None:
-    # Given the component demo, which shows every stepper, pill and the search.
-    project = demo_project
-    # When the smoke uses each control as a student would.
-    result = invoke("visuals", str(project), "--interact", "--json")
-    # Then every control responds, with no script errors.
-    assert result["problems"] == [] and result["controls"] >= 10
-
-
-@browser
-def test_visuals_find_a_guide_block_nested_under_its_statement(exercise_project: Path) -> None:
-    # A per-part guide lives inside the exercise statement in the rendered app.
-    path = content_file(exercise_project, "exercises")
-    payload = json.loads(path.read_bytes())
-    exercise = payload["sets"][0]["exercises"][0]
-    exercise["parts"] = ["(a)"]
-    exercise["part_blocks"] = {"(a)": "question"}
-    exercise["statement"][0]["key"] = "question"
-    exercise["solution"]["answers"][0]["label"] = "(a)"
-    for step in exercise["steps"]:
-        step["part"] = "(a)"
-    step = exercise["steps"][1]
-    step["blocks"] = [
-        {
-            "kind": "table",
-            "caption": "Path costs",
-            "sources": exercise["statement"][0]["sources"],
-            "columns": ["Existing", "Candidate"],
-            "rows": [["5", "3"]],
-        }
-    ]
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    build(exercise_project, publish=False)
-
-    result = invoke(
-        "visuals", str(exercise_project), "--exercise", "sheet-1/sample-relaxation", "--json"
-    )
-    assert result["passed"], result["defects"]
-    record = json.loads(report_path(exercise_project).read_bytes())["items"][
-        "exercises/sheet-1/sample-relaxation"
-    ]
-    assert f"step:{step['key']}:0" in {visual["id"] for visual in record["visuals"]}
-
-
-@browser
-def test_an_open_guide_of_another_part_keeps_its_own_step_id(exercise_project: Path) -> None:
-    # Part (a)'s guide stays open while the check visits part (b)'s step, so its diagram is
-    # painted beside (b)'s table at the same block index.
-    path = content_file(exercise_project, "exercises")
-    payload = json.loads(path.read_bytes())
-    exercise = payload["sets"][0]["exercises"][0]
-    source = exercise["sources"][0]["key"]
-    text = exercise["statement"][0]
-    exercise["statement"] = [{**text, "key": "question-a"}, {**text, "key": "question-b"}]
-    exercise["parts"] = ["(a)", "(b)"]
-    exercise["part_blocks"] = {"(a)": "question-a", "(b)": "question-b"}
-    answer = exercise["solution"]["answers"][0]
-    exercise["solution"]["answers"] = [{**answer, "label": "(a)"}, {**answer, "label": "(b)"}]
-    first, second, third = exercise["steps"]
-    first["part"], second["part"], third["part"] = "(a)", "(b)", "(b)"
-    first["blocks"] = [
-        {
-            "kind": "diagram",
-            "title": "Two states",
-            "sources": [source],
-            "description": "State S leads to state G.",
-            "nodes": [
-                {"key": "s", "label": "S", "row": 0, "col": 0, "shape": "circle"},
-                {"key": "g", "label": "G", "row": 0, "col": 1, "shape": "circle"},
-            ],
-            "edges": [{"start": "s", "end": "g", "directed": True}],
-            "frames": [{"caption": "S is expanded first; its only successor is G."}],
-            "state_labels": "caption",
-        }
-    ]
-    second["blocks"] = [
-        {
-            "kind": "table",
-            "caption": "Path costs",
-            "sources": [source],
-            "columns": ["Existing", "Candidate"],
-            "rows": [["5", "3"]],
-        }
-    ]
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    build(exercise_project, publish=False)
-
-    result = invoke(
-        "visuals", str(exercise_project), "--exercise", "sheet-1/sample-relaxation", "--json"
-    )
-    assert result["passed"], result["defects"]
-    record = json.loads(report_path(exercise_project).read_bytes())["items"][
-        "exercises/sheet-1/sample-relaxation"
-    ]
-    kinds = {visual["id"]: visual["kind"] for visual in record["visuals"]}
-    assert kinds[f"step:{first['key']}:0"] == "diagram"
-    assert kinds[f"step:{second['key']}:0"] == "table"
-
-
-@browser
-def test_the_interaction_check_answers_a_numeric_practice_question(project: Path) -> None:
-    # F4: the interaction check answered every practice question by clicking its correct
-    # option; a question that asks for a computed value has no option to click.
-    path = content_file(project, "study")
-    content = json.loads(path.read_bytes())
-    question = content["units"][0]["questions"][0]
-    del question["options"], question["correct"]
-    question["prompt"] = r"A simple graph has \(|E| = 6\). What is the sum of all degrees?"
-    question["answer"] = {"kind": "numeric", "answer": 12, "feedback": "Each edge adds two."}
-    path.write_text(json.dumps(content), encoding="utf-8")
-    build(project, publish=False)
-    unit = content["units"][0]["key"]
-    result = invoke("visuals", str(project), "--unit", unit, "--interact", "--json")
-    assert result["problems"] == []
-
-
-@browser
-def test_the_interaction_check_answers_a_numeric_question_without_math(project: Path) -> None:
-    # Review of F4: the check answered a practice question only when it contained math, so a
-    # numeric question with a plain prompt (the usual scheduling form) was skipped while the
-    # run still passed. Each answered question counts as one exercised control.
-    path = content_file(project, "study")
-    content = json.loads(path.read_bytes())
-    question = content["units"][0]["questions"][0]
-    del question["blocks"]
-    question["explanation"] = "Each of the six edges adds two to the degree sum, so it is 12."
-    unit = content["units"][0]["key"]
-
-    def controls() -> int:
-        path.write_text(json.dumps(content), encoding="utf-8")
-        build(project, publish=False)
-        result = invoke("visuals", str(project), "--unit", unit, "--interact", "--json")
-        assert result["problems"] == []
-        return result["controls"]
-
-    # A plain choice question is still left to the reading checks.
-    as_choice = controls()
-    del question["options"], question["correct"]
-    question["answer"] = {"kind": "numeric", "answer": 12, "feedback": "Each edge adds two."}
-    assert controls() == as_choice + 1

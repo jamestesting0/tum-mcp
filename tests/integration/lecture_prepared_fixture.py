@@ -1,5 +1,6 @@
 """A synced course with one prepared synthetic recording: transcript, frames and highlights."""
 
+import copy
 import json
 import shutil
 from dataclasses import dataclass
@@ -178,3 +179,23 @@ def prepare_recording(tmp_path: Path) -> Prepared:
         )
     prepared._write_frames(tuple(frames))
     return prepared
+
+
+def copy_prepared(template: Prepared, tmp_path: Path) -> Prepared:
+    """Copy a prepared recording project into tmp_path and rebase its frame paths."""
+    root = Path(shutil.copytree(template.root, tmp_path / "project"))
+    folder = root / ".tum-mcp/lectures" / template.recording.key
+    copied = Prepared(
+        root,
+        template.recording,
+        folder,
+        content_file(root, "lectures"),
+        copy.deepcopy(template.notes),
+    )
+    inventory = FrameInventory.model_validate_json((folder / "frames.json").read_bytes())
+    rebased = tuple(
+        frame.model_copy(update={"path": folder / "frames" / frame.path.name})
+        for frame in inventory.captured
+    )
+    copied._write_frames(rebased)
+    return copied

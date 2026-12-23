@@ -1,6 +1,7 @@
 """Course links read every authored link and cite only the sources each entry cites."""
 
 import json
+import shutil
 import typing
 from pathlib import Path
 
@@ -169,9 +170,14 @@ def ids(packet: dict) -> list[str]:
     return [item["id"] for item in packet["items"]]
 
 
+@pytest.fixture(scope="module")
+def _fidelity_course(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return fidelity_project(tmp_path_factory.mktemp("fidelity"))
+
+
 @pytest.fixture
-def course(tmp_path: Path) -> Path:
-    return fidelity_project(tmp_path)
+def course(_fidelity_course: Path) -> Path:
+    return _fidelity_course
 
 
 @pytest.mark.parametrize("direction", ("forward", "reverse"))
@@ -323,13 +329,14 @@ def test_gaps_give_way_to_items_under_a_tight_byte_budget(course):
     assert tight["gaps"] == [] and tight["omitted"]["gaps"] == 1
 
 
-def test_links_file_is_read_through_the_snapshot(course):
-    links = course / ".tum-mcp" / "links.json"
+def test_links_file_is_read_through_the_snapshot(course: Path, tmp_path: Path) -> None:
+    copy = Path(shutil.copytree(course, tmp_path / "course"))
+    links = copy / ".tum-mcp" / "links.json"
     value = json.loads(links.read_bytes())
     value["decisions"][0]["reason"] = "Changed reason after the decision was recorded."
     links.write_text(json.dumps(value))
     packet = context(
-        course, item="exam/concept/decorator", purpose="exercises", limit=4, max_bytes=8000
+        copy, item="exam/concept/decorator", purpose="exercises", limit=4, max_bytes=8000
     )
     assert packet["gaps"][0]["reason"] == "Changed reason after the decision was recorded."
 

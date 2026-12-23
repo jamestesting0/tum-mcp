@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from lecture_prepared_fixture import Prepared, prepare_recording
+from lecture_prepared_fixture import Prepared, copy_prepared, prepare_recording
 from test_review_loop import answer, packets
 from typer.testing import CliRunner
 
@@ -18,13 +18,42 @@ from tum_mcp.course.sources import text
 from tum_mcp.errors import CampusError
 from tum_mcp.moodle.browsers import BrowserChoice
 
+pytestmark = pytest.mark.usefixtures("reuse_visuals_browser")
+
+
+@pytest.fixture(scope="module")
+def _prepared_template(tmp_path_factory: pytest.TempPathFactory) -> Prepared:
+    from tum_mcp.extensions import LectureInstallation
+
+    base = tmp_path_factory.mktemp("prepared-batch-template")
+    config = base / "lecture-data/config"
+    config.mkdir(parents=True)
+    selected = LectureInstallation(
+        enabled=True,
+        installed_at="2026-10-26T10:00:00Z",
+        package_version="fixture",
+        asr_requested=False,
+    )
+    (config / "lecture-extension.json").write_text(selected.model_dump_json())
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TUM_MCP_DATA_DIR", str(base / "lecture-data"))
+        mp.setenv("TUM_MCP_CONFIG_DIR", str(config))
+        mp.setenv("TUM_MOODLE_DATA_DIR", str(base / "moodle"))
+        mp.setenv("TUM_MOODLE_DOWNLOAD_DIR", str(base / "downloads"))
+        result = prepare_recording(base)
+        build(result.root, publish=False)
+    return result
+
 
 @pytest.fixture
-def prepared(tmp_path: Path, lecture_extension: Path, monkeypatch: pytest.MonkeyPatch) -> Prepared:
-    result = prepare_recording(tmp_path)
+def prepared(
+    tmp_path: Path,
+    _prepared_template: Prepared,
+    lecture_extension: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Prepared:
     monkeypatch.setattr("tum_mcp.course.checks.batch._browser_problems", lambda *args: [])
-    build(result.root, publish=False)
-    return result
+    return copy_prepared(_prepared_template, tmp_path)
 
 
 def selection(prepared: Prepared) -> dict:

@@ -1,6 +1,7 @@
 import json
 import shutil
 from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import pytest
@@ -9,8 +10,65 @@ from playwright.sync_api import Browser, sync_playwright
 from typer.testing import CliRunner
 
 from tum_mcp.cli import app
+from tum_mcp.course.app import visuals as visuals_module
 from tum_mcp.moodle.browser_runtime import browser_driver, launch_loopback_browser
-from tum_mcp.moodle.browsers import discover_browsers
+from tum_mcp.moodle.browsers import BrowserChoice, discover_browsers
+
+
+class _VisualsBrowser:
+    """Lazily share one Chromium process across visuals tests; close before any cold launch."""
+
+    def __init__(self) -> None:
+        self._stack: ExitStack | None = None
+        self._browser: Browser | None = None
+
+    def get(self, choice: BrowserChoice) -> Browser:
+        if self._browser is None:
+            stack = ExitStack()
+            try:
+                stack.enter_context(browser_driver(choice))
+                playwright = stack.enter_context(sync_playwright())
+                launched = launch_loopback_browser(playwright.chromium, choice)
+                stack.callback(launched.close)
+            except BaseException:
+                stack.close()
+                raise
+            self._stack = stack
+            self._browser = launched
+        return self._browser
+
+    def close(self) -> None:
+        if self._stack is not None:
+            self._stack.close()
+            self._stack = None
+            self._browser = None
+
+
+@pytest.fixture(scope="module")
+def _shared_visuals_browser() -> Iterator[_VisualsBrowser]:
+    shared = _VisualsBrowser()
+    try:
+        yield shared
+    finally:
+        shared.close()
+
+
+@pytest.fixture
+def reuse_visuals_browser(
+    _shared_visuals_browser: _VisualsBrowser,
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reuse one Chromium instance per module for visuals/interaction checks."""
+    if request.node.get_closest_marker("cold_visuals_browser"):
+        _shared_visuals_browser.close()
+        return
+
+    @contextmanager
+    def reuse_browser(choice: BrowserChoice) -> Iterator[Browser]:
+        yield _shared_visuals_browser.get(choice)
+
+    monkeypatch.setattr(visuals_module, "_open_browser", reuse_browser)
 
 
 @pytest.fixture(scope="module")

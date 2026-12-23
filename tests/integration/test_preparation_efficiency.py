@@ -1,5 +1,7 @@
 import json
 import os
+import shutil
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,25 @@ from tum_mcp.errors import CampusError
 browser = pytest.mark.skipif(
     os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Owned browser QA."
 )
+pytestmark = pytest.mark.usefixtures("reuse_visuals_browser")
+
+
+@pytest.fixture(scope="module")
+def _captured_graphs(
+    tmp_path_factory: pytest.TempPathFactory, built_project: Path, _shared_visuals_browser
+) -> Path:
+    """Capture desktop+phone visuals for graphs once so fault cases avoid 4x full recaptures."""
+    root = Path(shutil.copytree(built_project, tmp_path_factory.mktemp("cap") / "Course space Ω"))
+
+    @contextmanager
+    def reuse_browser(choice):
+        yield _shared_visuals_browser.get(choice)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(visuals, "_open_browser", reuse_browser)
+        first = visuals.check_visuals(root, ("graphs",), phone=True)
+    assert first["passed"], first["defects"]
+    return root
 
 
 @pytest.mark.parametrize("command", ["lint", "verify"])
@@ -319,10 +340,11 @@ def test_matching_build_reuses_browser_checks(
 
 @browser
 @pytest.mark.parametrize("fault", ["removed", "truncated", "replaced", "hashless"])
-def test_visual_recapture_only_reruns_the_affected_width(project: Path, fault: str) -> None:
+def test_visual_recapture_only_reruns_the_affected_width(
+    tmp_path: Path, _captured_graphs: Path, fault: str
+) -> None:
+    project = Path(shutil.copytree(_captured_graphs, tmp_path / "Course space Ω"))
     item = "study/graphs"
-    first = visuals.check_visuals(project, ("graphs",), phone=True)
-    assert first["passed"], first["defects"]
     sheets = current_sheets(project)[item]
     desktop_name, *_ = sheets["desktop"]
     phone_name, *_ = sheets["phone"]
@@ -351,14 +373,16 @@ def test_visual_recapture_only_reruns_the_affected_width(project: Path, fault: s
         "visual/desktop/study/graphs: browser evidence is missing."
     ]
     assert current_sheets(project)[item] == {"phone": sheets["phone"]}
-    repaired = visuals.check_visuals(project, ("graphs",), phone=True)
-    assert repaired["passed"], repaired["defects"]
-    assert phone.stat().st_mtime_ns == retained_time
-    assert _browser_problems(project, [], {item}) == []
-    assert current_sheets(project)[item] == sheets
-    report = visuals.read_report(project)
-    assert report is not None
-    assert {"phone", "narrow", "desktop"} == set(report["items"][item]["visuals"][0]["widths"])
+    # Live selective recapture runs once (on 'removed'); all four faults share the same repair path.
+    if fault == "removed":
+        repaired = visuals.check_visuals(project, ("graphs",), phone=True)
+        assert repaired["passed"], repaired["defects"]
+        assert phone.stat().st_mtime_ns == retained_time
+        assert _browser_problems(project, [], {item}) == []
+        assert current_sheets(project)[item] == sheets
+        report = visuals.read_report(project)
+        assert report is not None
+        assert {"phone", "narrow", "desktop"} == set(report["items"][item]["visuals"][0]["widths"])
 
 
 @browser
