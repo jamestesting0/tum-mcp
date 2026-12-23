@@ -10,6 +10,8 @@ from tum_mcp.clients.hosts import ClientHost
 from tum_mcp.commands.ui import State
 from tum_mcp.errors import CampusError
 
+pytestmark = pytest.mark.usefixtures("use_transaction_skill_pack")
+
 
 @pytest.fixture
 def profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -515,3 +517,14 @@ def test_transport_batch_deduplicates_identical_probes_and_propagates_errors(
     )
     assert all(isinstance(item, tuple) and item[0] == State.ACTION for item in failed)
     assert calls.count(sys.executable) == 1
+
+
+@pytest.mark.live_mcp_transport
+def test_real_mcp_transport_probe_succeeds_for_installed_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "live-transport-profile"
+    monkeypatch.setattr(verification.shutil, "which", lambda _: None)
+    install_client("claude", home, announce=False)
+    state, detail = verification.inspect("claude", home, ClientHost.LOCAL, live=True, refresh=True)
+    assert state == State.CONFIGURED and "TUM tools found" in detail

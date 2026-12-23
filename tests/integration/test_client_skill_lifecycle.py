@@ -14,6 +14,8 @@ from tum_mcp.skills.catalog import CURRENT_SKILLS
 from tum_mcp.uninstall import uninstall_client
 from tum_mcp.updates import refresh_clients
 
+pytestmark = pytest.mark.usefixtures("use_transaction_skill_pack")
+
 
 @dataclass(frozen=True, slots=True)
 class SkillClient:

@@ -13,6 +13,8 @@ from tum_mcp.moodle import auth
 from tum_mcp.removal import remove_clients
 from tum_mcp.runtime_leases import require_idle_runtimes, runtime_lease
 
+pytestmark = pytest.mark.usefixtures("use_transaction_skill_pack")
+
 
 @pytest.fixture
 def profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

@@ -12,21 +12,28 @@ from tum_mcp.commands import browser_profiles as manager
 from tum_mcp.moodle.browser_runtime import browser_driver
 from tum_mcp.moodle.browsers import BrowserChoice, BrowserSetupError, discover_browsers
 
+_NATIVE_BROWSER_ENABLED = (
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") == "1"
+    or os.environ.get("TUM_MCP_NATIVE_BROWSER_INTEGRATION") == "1"
+)
+
 
 @pytest.mark.skipif(
-    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1",
+    not _NATIVE_BROWSER_ENABLED,
     reason="Owned browser checks require TUM_MCP_BROWSER_INTEGRATION=1.",
 )
 def test_saved_profile_survives_browser_restart_and_temporary_login_is_isolated() -> None:
     browsers = discover_browsers()
     assert browsers, "Install a Chromium browser for native profile verification."
+    if os.environ.get("TUM_MCP_STUDY_BROWSER_JOURNEYS") == "primary":
+        browsers = browsers[:1]
     for browser in browsers:
         with browser_driver(browser), sync_playwright() as driver:
             saved_profile_journey(driver.chromium, browser)
 
 
 @pytest.mark.skipif(
-    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1",
+    not _NATIVE_BROWSER_ENABLED,
     reason="Owned browser checks require TUM_MCP_BROWSER_INTEGRATION=1.",
 )
 @pytest.mark.parametrize("close_browser", [False, True])

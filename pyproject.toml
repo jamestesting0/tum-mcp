@@ -65,6 +65,7 @@ markers = [
     "live: requires an explicit live Moodle session",
     "native_acl: applies real Windows ACLs instead of the fast test stub",
     "cold_visuals_browser: keeps one real cold visuals browser launch un-patched",
+    "live_mcp_transport: exercises real stdio MCP subprocesses in client verification",
 ]
 filterwarnings = ["error::pytest.PytestUnhandledThreadExceptionWarning"]
 

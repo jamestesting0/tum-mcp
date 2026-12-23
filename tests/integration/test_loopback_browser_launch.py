@@ -8,7 +8,8 @@ from playwright.sync_api import Browser
 from pydantic import TypeAdapter
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1",
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1"
+    and os.environ.get("TUM_MCP_NATIVE_BROWSER_INTEGRATION") != "1",
     reason="Owned browser QA requires TUM_MCP_BROWSER_INTEGRATION=1.",
 )
 

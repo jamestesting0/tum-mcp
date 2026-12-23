@@ -9,6 +9,8 @@ from tum_mcp.clients.installs import MANAGED_ROOTS
 from tum_mcp.errors import CampusError
 from tum_mcp.uninstall import uninstall_client
 
+pytestmark = pytest.mark.usefixtures("use_transaction_skill_pack")
+
 
 @pytest.mark.parametrize("host", ["codex", "claude", "cursor", "antigravity"])
 def test_hook_install_update_and_removal_preserve_unrelated_settings(

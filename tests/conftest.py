@@ -42,6 +42,55 @@ def fast_windows_permissions(
         monkeypatch.setattr(secret_files, "_secure_windows_path", lambda path: None)
 
 
+@pytest.fixture(autouse=True)
+def fast_client_transport(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Avoid spawning a full stdio MCP server on every install_client call in tests.
+
+    Tests marked ``live_mcp_transport`` (and installed consumer checks) exercise the
+    real stdio transport; tests that monkeypatch ``verification.transport`` override this.
+    """
+    if request.node.get_closest_marker("live_mcp_transport"):
+        return
+    from tum_mcp.clients import verification
+
+    async def _noop_transport(*args: object, **kwargs: object) -> None:
+        pass
+
+    monkeypatch.setattr(verification, "transport", _noop_transport)
+
+
+@pytest.fixture(scope="session")
+def transaction_skill_pack(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Small synthetic skill pack for ownership, hook and verification tests."""
+    from tum_mcp.skills.catalog import CURRENT_SKILLS
+
+    root = tmp_path_factory.mktemp("transaction-skills")
+    for name in CURRENT_SKILLS:
+        skill = root / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Synthetic transaction fixture.\n---\n",
+            encoding="utf-8",
+        )
+        if name != "read-content":
+            (skill / "assets").mkdir()
+            (skill / "assets/payload.bin").write_bytes(b"\x00\xffsynthetic-owned-asset")
+    teaching = root / "prepare-study/references/teaching.md"
+    teaching.parent.mkdir(parents=True, exist_ok=True)
+    teaching.write_text("# Synthetic teaching reference.\n", encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def use_transaction_skill_pack(
+    transaction_skill_pack: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use the small synthetic skill pack where full bundled pack fidelity isn't tested."""
+    from tum_mcp import skills
+
+    monkeypatch.setattr(skills, "bundled", lambda: transaction_skill_pack)
+
+
 class MemoryKeyring(KeyringBackend):
     priority = 1
 
