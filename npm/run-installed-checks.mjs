@@ -37,11 +37,17 @@ function pipeLines(stream, prefix, target) {
 }
 
 function childEnv(name) {
-  if (!wslColdCache) return process.env;
-  // Unwarmed WSL1 LxFs can race when parallel uv processes extract into the same empty dir.
+  if (!isWsl) return process.env;
   const env = { ...process.env };
-  for (const key of ['UV_CACHE_DIR', 'UV_PYTHON_INSTALL_DIR']) {
-    if (env[key]) env[key] = `${env[key]}-${name}`;
+  // WSL1 LxCore hits ENOMEM if 3 parallel uv pip sync runs each spawn full install concurrency.
+  env.UV_CONCURRENT_INSTALLS ??= '2';
+  env.UV_CONCURRENT_DOWNLOADS ??= '4';
+  env.UV_CONCURRENT_CACHE_READS ??= '2';
+  if (wslColdCache) {
+    // Unwarmed WSL1 LxFs can race when parallel uv processes extract into the same empty dir.
+    for (const key of ['UV_CACHE_DIR', 'UV_PYTHON_INSTALL_DIR']) {
+      if (env[key]) env[key] = `${env[key]}-${name}`;
+    }
   }
   return env;
 }

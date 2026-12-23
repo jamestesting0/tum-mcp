@@ -68,6 +68,9 @@ jobs:
           export TUM_MCP_STUDY_BROWSER_JOURNEYS=primary
           export UV_CACHE_DIR=/tmp/tum-ci-uv-cache
           export UV_PYTHON_INSTALL_DIR=/tmp/tum-ci-uv-python
+          export UV_CONCURRENT_INSTALLS=2
+          export UV_CONCURRENT_DOWNLOADS=4
+          export UV_CONCURRENT_CACHE_READS=2
           # Pre-warm managed Python and current wheels once serially so parallel WSL1 runs
           # never race on empty cache extraction or repeat 3x downloads across LxFs.
           node --input-type=module -e '
