@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## 0.35.0 — 2026-12-23
+
+- Renamed the learner-facing `Study` workspace to **Lessons** and `Lecture` to
+  **Lectures** across navigation, search, reference panels, Ask agent context and
+  cross-workspace links (`#lessons/...`), while keeping `#study/...` links,
+  authored folders (`app/study/`, `app/lectures/`), saved progress and comments
+  fully compatible on existing courses.
+- Upgraded the **Audio** workspace into a playlist-first player on both desktop
+  and mobile: separate `Lessons`, `Exam prep` and `Exercises` playlists, rich
+  track rows with progress and chapter previews, previous/next track navigation,
+  a `0.75×`–`2×` playback speed menu, chapter-segmented scrubbing with hover
+  previews, a pinned desktop transport bar, a thumb-zone mobile player, and clean
+  chapter rows with a subtle source-recall link.
+- Redesigned **Video Notes** Key Ideas into a quiet editorial glossary strip
+  directly beneath the player with a direct `Transcript` link and `Recall` /
+  `Introduced` labels, matching Audio track Key Ideas.
+- Upgraded **Exercise Audio** (`mode: "walkthrough"`) authoring and verification:
+  part-grouped chapters, full block/code/check/walkthrough brief projection with
+  raw SVG stripping and diff-focused file compaction, walkthrough density and
+  ear-first speech checks, a dedicated exercise walkthrough guide, verified
+  Kokoro pronunciations (`printf`, `scanf`, `modulo`, `EPR`, `ADC`, `ALU`,
+  `preprocess*`), and safer locale normalization.
+- Fixed letter-hyphen tokenization in machine listening (`AC-3` no longer flags a
+  missing `minus`) and conservatively sanitized non-finite `mlx-whisper`
+  `avg_logprob` values on Apple Silicon so transcription sessions do not fail on
+  JSON serialization.
+
+For existing courses, run `tum-mcp update`, then run `tum-mcp study refresh` in
+each course folder and reload the preview. No course data migration is needed.
+
 ## 0.34.0 — 2026-12-22
 
 - Ask agent knows which Audio Note or Video Note you are playing or paused on. It

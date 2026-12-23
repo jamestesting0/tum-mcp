@@ -72,22 +72,25 @@ Zulip channel.
   left in it.
 - To add your own resources, such as past exams from other websites, put them in a
   temporary folder and ask the agent to sort them into the course.
-- Study, Exercises and Exam can each be prepared on their own. They link to each
-  other once they exist. When a new Study lesson teaches a method used by an
+- Lessons, Exercises and Exam can each be prepared on their own. They link to each
+  other once they exist. When a new lesson teaches a method used by an
   earlier exercise, Recall can open that specific passage. On wide screens, drag
   the divider to give the exercise or the passage more room.
 - In a combined request, the agent can keep preparing lessons and lecture notes
   while an exercise waits for clarification. The readiness report shows what
   still needs attention in each workspace.
-- Study lessons go from the source's reasoning to worked steps, then to practice.
-- Video Notes series use one player. Choose a part above the video and open its key
-  ideas below it.
+- Lessons go from the source's reasoning to worked steps, then to practice.
+- Video Notes series use one player. Choose a part above the video and scan its
+  Key Ideas glossary and transcript directly below it.
+- Audio Notes organize tracks into Lessons, Exam prep and Exercises playlists
+  with a persistent player, previous/next track controls, `0.75×`–`2×` playback
+  speed and synchronized Read Along.
 - Exercise guides follow the solution step by step. Compare shows the full working;
   Solution shows only the answer.
 
 ### Languages
 
-- Each workspace (Study, Exercises, Exam, Lecture) has its own language. When the course
+- Each workspace (Lessons, Exercises, Exam, Lectures) has its own language. When the course
   is taught in a language other than the one you write in, the agent asks once per
   workspace and remembers your answer.
 - Audio and video notes use the language of the workspace they come from.
@@ -138,12 +141,12 @@ After initialization, a course project looks something like this:
 ```text
 course/
   .tum-mcp/                 Private course state, comments and lecture evidence
-  app/                      Study, Exercises, Exam and optional Lecture website
+  app/                      Lessons, Exercises, Exam and optional Lectures website
     exam/                   Exam index, cheatsheet entries, patterns and mocks
     exercises/              Exercise-set index and individual guided problems
     lecture-assets/         Optional: highlight thumbnails and meaningful note images
-    lectures/               Optional: Lecture index and individual lectures
-    study/                  Course index and individual Study lessons
+    lectures/               Optional: Lectures index and individual lectures
+    study/                  Course index and individual lessons
   audio/                    Optional: scripts, tracks and chapters for Audio Notes
   materials/                Course content, exams, exercises and other sources
   videos/                   Optional: storyboards, scenes and explainer videos for Video Notes
