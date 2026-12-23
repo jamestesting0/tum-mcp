@@ -642,7 +642,7 @@ def _exercise_audio_chapters(
         groups.append(
             (
                 _slug_key(f"{exercise.key}-setup", f"{exercise.key}-setup"),
-                f"{exercise.label} · Setup"[:150],
+                f"{exercise.label}: Setup"[:150],
                 setup_pairs,
             )
         )
@@ -671,7 +671,7 @@ def _exercise_audio_chapters(
             groups.append(
                 (
                     _slug_key(f"{exercise.key}-{part}", f"{exercise.key}-part-{idx + 1}"),
-                    f"{exercise.label} · {part_title}"[:150],
+                    f"{exercise.label}: {part_title}"[:150],
                     bucket,
                 )
             )
