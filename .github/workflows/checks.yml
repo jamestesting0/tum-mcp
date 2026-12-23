@@ -28,7 +28,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 25 || 20 }}
     env:
-      TUM_MCP_BROWSER_INTEGRATION: '1'
+      TUM_MCP_BROWSER_INTEGRATION: ${{ matrix.os == 'ubuntu-latest' && '1' || '' }}
+      TUM_MCP_NATIVE_BROWSER_INTEGRATION: ${{ matrix.os != 'ubuntu-latest' && '1' || '' }}
       TUM_MCP_STUDY_BROWSER_JOURNEYS: 'primary'
       TUM_MOODLE_SYSTEM_KEYRING: '1'
       TUM_MCP_LECTURE_ASR_INTEGRATION: '1'
@@ -98,19 +99,18 @@ jobs:
         run: |
           uv run ruff check src tests scripts skill-lab
           uv run ruff format --check src tests scripts skill-lab
-      # Native recognition, CUDA libraries and video rendering run inside the parallel suite.
+      # Native recognition, CUDA libraries, video rendering and native browser checks run in parallel.
       - name: Test on macOS and Windows
         if: runner.os != 'Linux'
         run: >-
           uv run pytest -v --tb=short --durations=20 -o faulthandler_timeout=120
           -n logical --dist loadfile
-          --ignore-glob="tests/integration/test_*browser.py" --ignore-glob="tests/integration/test_study_visuals*.py"
       - name: Test in a Linux desktop keyring session
         if: runner.os == 'Linux'
         run: |
           dbus-run-session -- sh -e -c '
             printf "ci-test-only" | gnome-keyring-daemon --unlock --components=secrets
-            xvfb-run -a uv run pytest -v --tb=short --durations=20 -o faulthandler_timeout=120 -n logical --dist loadfile
+            xvfb-run -a uv run pytest -v --tb=short --durations=20 -o faulthandler_timeout=120 -n logical --dist loadfile --ignore-glob="tests/integration/test_*browser.py" --ignore-glob="tests/integration/test_study_visuals*.py"
           '
       - name: Build Python distribution
         run: uv build
@@ -158,3 +158,10 @@ jobs:
           npm pack --ignore-scripts --pack-destination dist
       - name: Verify package lifecycle, consumer and 0.9.0 upgrade in parallel
         run: npm run test:installed
+      - name: Test cross-platform checkout browser UI and visuals on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: >-
+          uv run --locked pytest -v --tb=short --durations=20 -o faulthandler_timeout=120
+          -n logical --dist loadfile tests/integration/test_*browser.py tests/integration/test_study_visuals*.py
+          --deselect=tests/integration/test_study_browser.py::test_study_website_journeys_pass_in_the_checkout

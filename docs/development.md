@@ -88,30 +88,36 @@ consumer checks verify that the option reaches Windows browsers through WSL.
 
 Desktop checks run two independent jobs per OS so source and installed coverage
 proceed concurrently. `Source tests (OS)` runs pytest in parallel, including native
-recognition, supported CUDA libraries, native video rendering, native loopback browser
-launch checks (`tests/integration/test_loopback_browser_launch.py`) and the native
-keyring, then `uv build`; CI caches the isolated video render venv by
-`src/tum_mcp/bundled/video_runtime/requirements.lock`. Linux also runs Ruff, the complete
+recognition, supported CUDA libraries, native video rendering, native saved-profile and
+loopback browser launch checks (`tests/integration/test_saved_browser_profiles.py`,
+`tests/integration/test_loopback_browser_launch.py`) and the native keyring, then
+`uv build`; CI caches both the managed Python and isolated video render venv by
+`src/tum_mcp/bundled/video_runtime/requirements.lock`. Linux `Source tests` also runs
+Ruff, the full Manim layout, board and placement render suite
+(`tests/integration/test_video_render_*_native.py`; set `TUM_MCP_VIDEO_RENDER_ALL=1` to
+run those modules on macOS or Windows too) and browser-backed preparation/workflow checks.
+`Installed package (OS)` builds and inspects the npm artifact, runs the Node tests, and
+runs package lifecycle, consumer and 0.9.0 upgrade checks concurrently via
+`npm run test:installed`. On Linux, `Installed package` also runs the cross-platform
 checkout browser UI and visuals suite (`tests/integration/test_*browser.py`,
-`tests/integration/test_study_visuals*.py`) and the full Manim layout, board and
-placement render suite (`tests/integration/test_video_render_*_native.py`; set
-`TUM_MCP_VIDEO_RENDER_ALL=1` to run those modules on macOS or Windows too). macOS and
-Windows source jobs run the non-UI source suite plus the native video render smoke and
-loopback browser launch checks. `Installed package (OS)` builds and inspects the npm
-artifact, runs the Node tests, and runs package lifecycle, consumer and 0.9.0 upgrade
-checks concurrently via `npm run test:installed`. WSL keeps one job per engine using the
-same parallel runner. All eight exact-revision checks (three source, three installed, two
-WSL) are required.
+`tests/integration/test_study_visuals*.py`, deselecting only
+`test_study_website_journeys_pass_in_the_checkout`, which `test:consumer` runs in the
+same job) to balance wall-clock time across the two Linux jobs. WSL keeps one job per
+engine using the same parallel runner. All eight exact-revision checks (three source,
+three installed, two WSL) are required.
 
 Linux owns the cross-platform checkout browser UI and visuals suite; macOS and Windows
-verify native browser rendering and transport through their full installed Chromium
-journeys (`test:consumer`), saved-profile restart checks and `test_loopback_browser_launch.py`.
-Visuals, preparation and batch integration modules reuse one Chromium instance per module
-via `reuse_visuals_browser` (`@pytest.mark.cold_visuals_browser` keeps one real cold
-launch un-patched). Ruff lint/format runs once on Linux, after dependency installation.
-Pull requests from this repository's own `codex/**` branches skip their duplicate
-campaign: the push run already checks the exact commit. Pull requests from forks are
-checked.
+source jobs set `TUM_MCP_NATIVE_BROWSER_INTEGRATION=1` (keeping saved-profile and
+loopback browser checks native on every OS) and verify full native browser rendering and
+transport through their installed Chromium journeys (`test:consumer`). Ordinary tests
+stub the live stdio MCP probe inside `install_client` (`tests/conftest.py`); tests marked
+`live_mcp_transport`, explicit stdio tests and installed consumer checks exercise the
+real MCP subprocess. Visuals, preparation and batch integration modules reuse one
+Chromium instance per module via `reuse_visuals_browser` (`@pytest.mark.cold_visuals_browser`
+keeps one real cold launch un-patched). Ruff lint/format runs once on Linux, after
+dependency installation. Pull requests from this repository's own `codex/**` branches
+skip their duplicate campaign: the push run already checks the exact commit. Pull
+requests from forks are checked.
 
 During development, run affected tests and focused regressions. Reuse applicable
 passing results instead of running a complete local suite immediately before the
