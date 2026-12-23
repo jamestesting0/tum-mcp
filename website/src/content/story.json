@@ -174,7 +174,7 @@
       "weight": 0.34,
       "caption": {
         "title": "Add workflows",
-        "line": "Lecture, Audio Notes and Video Notes are optional."
+        "line": "Lectures, Audio Notes and Video Notes are optional."
       },
       "focus": "terminal",
       "terminal": {
@@ -363,7 +363,7 @@
       "weight": 0.78,
       "caption": {
         "title": "Build workspaces",
-        "line": "Study, Exercises and Exam, from the course's own sources."
+        "line": "Lessons, Exercises and Exam, from the course's own sources."
       },
       "focus": "chat",
       "folder": true,
@@ -412,7 +412,7 @@
           },
           {
             "role": "agent",
-            "text": "Done: 3 Study units, Sheet 1 with guided exercises, and an Exam cheatsheet with 8 entries and 3 patterns. Run one review round?"
+            "text": "Done: 3 Lessons units, Sheet 1 with guided exercises, and an Exam cheatsheet with 8 entries and 3 patterns. Run one review round?"
           }
         ],
         "files": [
@@ -478,8 +478,8 @@
       "chapter": "open",
       "weight": 1.54,
       "caption": {
-        "title": "Study",
-        "line": "Lessons with step-by-step runs, flashcards and practice."
+        "title": "Lessons",
+        "line": "Step-by-step runs, flashcards and practice for each lecture."
       },
       "focus": "app",
       "folder": true,
@@ -841,7 +841,7 @@
       "chapter": "extensions",
       "weight": 0.85,
       "caption": {
-        "title": "Lecture",
+        "title": "Lectures",
         "line": "Notes and highlights with time ranges, from the recording."
       },
       "focus": "app",

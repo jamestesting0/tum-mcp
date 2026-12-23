@@ -806,13 +806,16 @@ audio/
 ```
 
 Published tracks appear in the local app (`tum-mcp study`) in an **Audio** workspace:
-**Study Lessons**, **Quick Revision** and **Exercises** shelves (ordered from one unified
-`plan.category_order` projection) with Play all, series part navigation (`Part 1..N`) and an
-optional collapsible "Key ideas before you listen" card on Study lessons, chapters (each
-with a Recall link to its Study passage, exercise, cheatsheet entry or pattern), a read-along
-transcript that follows the voice and plays from any sentence you tap, playback
-speed, and a mini player that keeps playing while you move to Study, Exercises or
-Exam. Each track resumes where you stopped. **Download playlist** saves a ZIP of
+**Lessons**, **Exam prep** and **Exercises** playlists (ordered from one unified
+`plan.category_order` projection; switcher tabs and sidebar folders hide automatically when
+only one playlist exists) with Play / Continue controls, series part navigation (`Part 1..N`),
+a pinned desktop bottom transport bar and mobile thumb-zone Now Playing view with Prev/Next
+track, chapter-segmented scrub bar with hover chapter previews, ascending playback speed
+(`0.75×`–`2×`), split chapters (each with a Recall link to its Lesson passage, exercise,
+cheatsheet entry or pattern) beside a read-along transcript that follows the voice and plays
+from any sentence you tap, optional Key ideas glossary, and a floating mini player that keeps
+playing while you move to Lessons, Exercises, Lectures or Exam. Each track resumes where you
+stopped. **Download playlist** saves a ZIP of
 every track (chapters included), an M3U playlist and a short README for any phone or
 podcast player; each track also downloads on its own. A published study site plays
 the same installed tracks (see publishing above).
@@ -862,7 +865,7 @@ whole lesson; a long lesson becomes a short series (`"parts": N` in the selectio
 the Study page lists the playable parts in order. Every concept the narration relies on is taught
 or briefly recalled with a picture before it is said, including what earlier lectures
 taught, and each video asks the viewer at least once to work out a step before it is shown, with
-a short "Pause and try it" hold so a viewer can pause the video and try. "Key ideas before you watch" lists those concepts with their
+a short "Pause and try it" hold so a viewer can pause the video and try. **Key ideas** directly beneath the player lists those concepts with their
 meanings and links to the lessons that define them. Concept videos develop that
 mechanism with sustained visual reasoning, without a duration target. They adapt the prepared lesson: the problem first, the
 course's own example before the general rule, and consistent objects and symbols.
@@ -970,11 +973,12 @@ videos/
 ```
 
 Published videos appear above the topic's Content in the local app (`tum-mcp study`)
-with chapters, captions and a transcript link, and show a notice when the topic
+with chapters, captions and a direct **Transcript** link, and show a notice when the topic
 changed after the video was made. A series shows the available parts above one player,
 with full-width topic rows on narrow screens and tabs where there is room.
-**Key ideas** opens below it, and the three-dot **More video options**
-control reveals the transcript link. Switching pauses the current video, and each part keeps its
+Directly beneath the player, **Key ideas** opens as a borderless editorial glossary
+(open by default on single videos, collapsed on multi-part series) beside the direct
+**Transcript** link. Switching pauses the current video, and each part keeps its
 position while Content is open. The arrow keys move between tabs. Enter or Space
 selects the focused part. To apply the new player to an existing course, run
 `tum-mcp study refresh` from its folder after updating TUM MCP. Publish the refreshed

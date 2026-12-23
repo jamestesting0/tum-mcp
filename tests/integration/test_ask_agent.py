@@ -997,7 +997,7 @@ def test_video_media_context_reaches_agent_with_on_screen_notes_and_updates_on_s
         },
     )
     p1 = prompt_file.read_text(encoding="utf-8")
-    assert "workspace: Video Notes (Study Video Explainer) · Graphs Visual Walkthrough" in p1
+    assert "workspace: Video Notes (Lesson Video Explainer) · Graphs Visual Walkthrough" in p1
     assert "playback: paused at 0:01 / 0:02" in p1
     assert ">>> [0:01] Directed edges carry weights." in p1
     assert r"math: w(u, v) > 0" in p1
@@ -1200,7 +1200,7 @@ def test_ask_tracks_audio_note_pause_read_along_and_video_note_in_browser(
         )
         expect(page.locator(".ask-answer")).to_be_visible()
         prompt = prompt_file.read_text(encoding="utf-8")
-        assert "workspace: Audio Notes (Study Lesson) · Graphs Audio Walkthrough" in prompt
+        assert "workspace: Audio Notes (Lesson) · Graphs Audio Walkthrough" in prompt
         assert "playback: paused at 0:06 / 0:10" in prompt
         assert ">>> [0:05] A path follows edges step by step." in prompt
 
@@ -1274,7 +1274,7 @@ def test_ask_tracks_audio_note_pause_read_along_and_video_note_in_browser(
         expect(page.locator(".ask-answer")).to_be_visible()
         vprompt = prompt_file.read_text(encoding="utf-8")
         assert (
-            "workspace: Video Notes (Study Video Explainer) · Graphs Visual Walkthrough" in vprompt
+            "workspace: Video Notes (Lesson Video Explainer) · Graphs Visual Walkthrough" in vprompt
         )
         assert ">>> [0:01] Directed edges carry weights." in vprompt
         assert r"math: w(u, v) > 0" in vprompt

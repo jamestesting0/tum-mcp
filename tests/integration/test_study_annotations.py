@@ -146,7 +146,7 @@ def test_gloss_opens_and_dismisses_in_place(
             box = bubble.bounding_box()
             assert box and 0 <= box["x"] <= 390 - box["width"]
             assert 0 <= box["y"] <= 600 - box["height"]
-            expect(page.get_by_role("link", name="Open in Study")).to_have_count(0)
+            expect(page.get_by_role("link", name="Open in Lessons")).to_have_count(0)
             term.focus()
             term.press("Escape")
             expect(term).to_be_focused()
@@ -154,7 +154,7 @@ def test_gloss_opens_and_dismisses_in_place(
             term.press("Enter")
             expect(bubble).to_be_visible()
             page.get_by_role("button", name="tentative distance", exact=True).last.click()
-            expect(page.get_by_role("link", name="Open in Study")).to_be_visible()
+            expect(page.get_by_role("link", name="Open in Lessons")).to_be_visible()
             # The definition shows its German form first; the trigger already names the term.
             definition = page.locator(".term-bubble").last
             expect(definition.locator(".term-source").first).to_have_text(

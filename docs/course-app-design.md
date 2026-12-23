@@ -69,15 +69,34 @@ all parts.
   bottom action in Explore is “Back to Content”.
 - Optional backlog and unknown coverage stay in agent reports. The learner overview
   shows only known core preparation gaps. Pending work never creates an empty Explore tab.
-- Study video series use one outline heading and a set of ordered topic tabs above
-  the selected player. In narrow reading columns, use full-width topic rows
-  with the part number beside the title and durations aligned at the trailing edge.
-  Let titles wrap and keep the 44px targets. Arrow keys move focus, including Up
-  and Down in the row layout. Enter or Space activates the focused tab. Visited clips stay
-  paused when hidden so returning to a part keeps its place. Only the selected
-  clip's materials are available. The footer joins the player in one frame,
-  with a collapsed Key ideas disclosure and a three-dot transcript control. A playback error
-  reveals the transcript link. Single clips retain their current layout.
+- Lesson video explainers (single clips, multi-part series, exercise walkthroughs and exam
+  pattern videos) share one unified frame and utility strip directly beneath the `.player`
+  (which carries a subtle 1px optical edge):
+  - Multi-part series use one outline heading and a set of ordered topic tabs above
+    the selected player. In narrow reading columns, use full-width topic rows
+    with the part number beside the title and durations aligned at the trailing edge.
+    Let titles wrap and keep the 44px targets. Arrow keys move focus, including Up
+    and Down in the row layout. Enter or Space activates the focused tab. Visited clips stay
+    paused when hidden so returning to a part keeps its place. Only the selected
+    clip's materials are available.
+  - Beneath `.player`, a single borderless utility strip presents a **Key ideas · N concepts**
+    editorial glossary (`<dl>` with hairline dividers, bold term, muted `Recall` / `Introduced`
+    tag, one-line meaning, and concise `Lesson ↗` link — open by default on single clips and
+    collapsed on multi-part series) alongside a direct **Transcript** link (no three-dot menu).
+- Audio workspace: learner-facing playlists (**Lessons**, **Exam prep**, **Exercises**; tabs
+  and sidebar folders hide automatically when only one playlist exists) with rich track rows
+  (track number / hover play / live animated equalizer, `Part X/Y` series badge, live or
+  overview chapter preview + key-idea count, inline progress bar and remaining time / `✓`
+  completion / `Updated` indicator). On desktop (`>= 800px`), `.audio-workspace` uses the
+  internal grid container pattern inside `<main>` with a scrollable playlist or split Track
+  Detail (**Chapters** + visible `Recall` links beside active **Read along** and optional
+  **Key ideas** `<dl>`) above a pinned bottom transport bar (`⏮ Prev track`, `-15s`, `Play/Pause`,
+  `+30s`, `⏭ Next track`, chapter-segmented scrub bar with hover chapter tooltip, ascending
+  `0.75×`–`2×` speed picker menu, and `Read along` / `Playlist` toggle). On mobile (`< 800px`),
+  the playlist uses document scroll with a fixed bottom mini-player, and Track Detail places
+  the thumb-zone player directly beneath the track header above tabbed **Read along | Chapters |
+  Key ideas | Up next** panes. Outside Audio, a floating `.audio-dock` mini-player keeps
+  playback accessible with Prev/Next track controls.
 
 - Topic row: semantic list item with one full-width link, title and metadata, optional trailing
   progress. The link contains the entire row, including the
@@ -200,7 +219,7 @@ content is announced as a real disclosure and list, not progress or a call to ac
 
 ## 8. Review and debt
 
-Verify Study, Exercises, Exam and sibling Lecture at phone, tablet and desktop widths,
+Verify Lessons, Exercises, Exam, Lectures and Audio at phone, tablet and desktop widths,
 light/dark, full-row hover/focus, disclosure open/closed, navigation and scrolled end.
 Exercise long source titles, long metadata, partial preparation and all-pending data.
 Use synthetic local fixtures, never campus sessions. The user requires single-agent

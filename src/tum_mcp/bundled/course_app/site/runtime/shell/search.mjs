@@ -45,12 +45,12 @@ function build() {
   const entries = [];
   for (const unit of data.units || []) {
     let heading = plain(unit.title);
-    entries.push(entry('Study', '', plain(unit.title), [plain(unit.summary || '')], `#${unit.key}/content`));
+    entries.push(entry('Lessons', '', plain(unit.title), [plain(unit.summary || '')], `#${unit.key}/content`));
     unit.blocks.forEach((block, position) => {
       const titled = Boolean(block.title && block.kind !== 'definition');
       if (titled) heading = plain(block.title);
       const title = block.kind === 'definition' ? plain(block.term) : heading;
-      entries.push(entry('Study', plain(unit.title), title, strings({ ...block, title: undefined, term: undefined }), `#${unit.key}/content`, `[data-block-index="${position}"]`, titled || block.kind === 'definition'));
+      entries.push(entry('Lessons', plain(unit.title), title, strings({ ...block, title: undefined, term: undefined }), `#${unit.key}/content`, `[data-block-index="${position}"]`, titled || block.kind === 'definition'));
     });
   }
   for (const group of data.exercises?.sets || []) {
@@ -67,7 +67,7 @@ function build() {
   }
   for (const lecture of data.lectures?.lectures || []) {
     for (const item of [...lecture.notes, ...lecture.highlights]) {
-      entries.push(entry('Lecture', plain(lecture.title), plain(item.title), strings({ context: item.context, text: item.text, teaches: item.teaches, points: item.points, steps: item.steps }), `#lectures/${encodeURIComponent(lecture.key)}/${encodeURIComponent(item.key)}`));
+      entries.push(entry('Lectures', plain(lecture.title), plain(item.title), strings({ context: item.context, text: item.text, teaches: item.teaches, points: item.points, steps: item.steps }), `#lectures/${encodeURIComponent(lecture.key)}/${encodeURIComponent(item.key)}`));
     }
   }
   return entries;

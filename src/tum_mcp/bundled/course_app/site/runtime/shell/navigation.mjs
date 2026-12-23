@@ -47,6 +47,7 @@ const paths = {
   down: 'm7 10 5 5 5-5',
   sparkle: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM18.5 15l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z',
   logout: 'M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M9 16l-4-4 4-4M5 12h10',
+  external: 'M15 4h5v5M10 14 20 4M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5',
 };
 export function iconGlyph(icon) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -183,7 +184,7 @@ document.addEventListener('pointerdown', event => {
 });
 export function workspacePicker(context) {
   closePicker();
-  const name = value => ({ study: 'Study', exercises: 'Exercises', lectures: 'Lecture', exam: 'Exam', audio: 'Audio' })[value];
+  const name = value => ({ study: 'Lessons', exercises: 'Exercises', lectures: 'Lectures', exam: 'Exam', audio: 'Audio' })[value];
   const label = node('span', 'workspace-name', name(context.workspace));
   const badge = node('span', 'workspace-badge'); badge.append(iconGlyph(({ study: 'book', exercises: 'pencil', lectures: 'lecture', exam: 'target', audio: 'headphones' })[context.workspace]));
   if ((context.workspaces || ['study']).length < 2) {
@@ -312,7 +313,7 @@ export function renderSidebar(context) {
     });
   }
   let theme = themeControl(); footer.append(workspacePicker(context), theme);
-  const sections = node('nav'); sections.setAttribute('aria-label', 'Study sections');
+  const sections = node('nav'); sections.setAttribute('aria-label', 'Lesson sections');
   const revision = node('a', 'unit-link revision-link', 'Revision'); revision.href = '#revision?view=flashcards';
   if (context.location === 'revision') revision.setAttribute('aria-current', 'page');
   sections.append(revision);

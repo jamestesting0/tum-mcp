@@ -5,7 +5,7 @@ function decode(value) { try { return decodeURIComponent(value || ''); } catch {
 
 export function renderExplore(unit) {
   const root = node('div', 'explore-reading');
-  const parts = location.hash.replace(/^#study\//, '#').split('/');
+  const parts = location.hash.replace(/^#(?:study|lessons)\//, '#').split('/');
   const itemKey = decode(parts[2]), blockKey = decode(parts[3]);
   const requested = unit.explore.find(item => item.key === itemKey);
   if (itemKey && (!requested || (blockKey && !requested.blocks.some(block => block.key === blockKey)))) {

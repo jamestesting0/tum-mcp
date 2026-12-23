@@ -624,7 +624,7 @@ def test_audio_media_context_resolves_paused_sentence_window_and_underlying_bloc
     # anchors >>> to sentence 3, includes earlier lead-in sentences, and loads blocks[0].
     media = MediaContext(kind="audio", stem=stem, time_s=22.0, paused=True)
     text = packet(root, None, View(route=f"audio/{stem}"), [], media=media)
-    assert "workspace: Audio Notes (Study Lesson) · Graphs Study Audio" in text
+    assert "workspace: Audio Notes (Lesson) · Graphs Study Audio" in text
     assert "playback: paused at 0:22 / 1:20" in text
     assert "chapter: Graph Basics (0:00–0:40)" in text
     assert ">>> [0:15] Sentence three is the tricky step before a long pause." in text
@@ -804,7 +804,7 @@ def test_video_media_context_resolves_cues_verified_storyboard_on_screen_and_vtt
         [],
         media=MediaContext(kind="video", stem=stem, time_s=10.0),
     )
-    assert "workspace: Video Notes (Study Video Explainer) · Graphs Visual Explainer" in text
+    assert "workspace: Video Notes (Lesson Video Explainer) · Graphs Visual Explainer" in text
     assert "playback: paused at 0:10 / 0:20" in text
     assert ">>> [0:06] Degree counts incident edges." in text
     assert "shown on screen by this cue:" in text

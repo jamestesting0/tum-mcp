@@ -964,7 +964,11 @@ def interaction_routes(
 
 
 def shell_workspace(route: str) -> str:
-    return "study" if route.endswith("/content") else route.lstrip("#").split("/", 1)[0]
+    return (
+        "study"
+        if route.endswith("/content")
+        else route.lstrip("#").split("?", 1)[0].split("/", 1)[0]
+    )
 
 
 def shell_routes(routes: list[str]) -> list[str]:

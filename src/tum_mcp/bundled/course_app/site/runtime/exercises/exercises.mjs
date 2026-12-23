@@ -183,7 +183,7 @@ export function renderExercises(hash, state) {
     if (!empty) root.append(exerciseList(state));
     else {
       root.append(node('p', '', 'Exercises have not been prepared for this course.'));
-      if (data.units.length) root.append(quietLink('Open Study', '#home'));
+      if (data.units.length) root.append(quietLink('Open Lessons', '#home'));
     }
     return { root, heading, title: 'Exercises', empty };
   }

@@ -143,7 +143,7 @@ function termTip(text) {
     otherForms(bubble, listed);
     bubble.append(studyText('span', 'term-statement', entry.statement));
     for (const condition of entry.conditions) bubble.append(studyText('span', 'term-condition', condition));
-    const more = node('a', 'term-more', 'Open in Study'); more.href = `#${entry.unit}/content${entry.block ? `/${entry.block}` : ''}`;
+    const more = node('a', 'term-more', 'Open in Lessons'); more.href = `#${entry.unit}/content${entry.block ? `/${entry.block}` : ''}`;
     bubble.append(more);
   });
   if (!listed) return document.createTextNode(text);

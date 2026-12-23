@@ -297,11 +297,16 @@ def check_page(page, server: str) -> None:  # noqa: ANN001 - Playwright page
     entry = page.locator(".page-outline a", has_text="Video explainer")
     entry.wait_for(state="attached")
     assert entry.count() == 1
-    # Pre-training: the concepts to know are listed, open, before the video.
+    # Pre-training: the concepts to know are listed in an editorial glossary below the player.
     ideas = panel.locator(".video-ideas")
-    expect(ideas.locator("li")).to_have_count(1)
-    expect(ideas.locator("li strong")).to_have_text("mean")
+    expect(ideas.locator(".video-idea-row")).to_have_count(1)
+    expect(ideas.locator(".video-idea-term")).to_contain_text("mean")
     assert ideas.evaluate("element => element.open")
+    assert ideas.evaluate(
+        "ideas => ideas.getBoundingClientRect().top >= "
+        "ideas.closest('.video-note').querySelector('.player').getBoundingClientRect().bottom"
+    )
+    expect(panel.get_by_role("link", name="Transcript")).to_be_visible()
     page.evaluate("document.querySelector('.video-note video').muted = true")
     # The seek bar is split at the chapters; Page Up jumps to the next one.
     seek = panel.get_by_role("slider", name="Seek")
@@ -493,7 +498,7 @@ def check_series(page, url: str) -> None:  # noqa: ANN001 - Playwright page
     ideas = panel.locator(".video-ideas")
     preview_note = panel.get_by_text("Synthetic preview without narration", exact=True)
     expect(ideas.locator("summary")).to_be_visible()
-    expect(preview_note).to_be_hidden()
+    expect(preview_note).to_be_visible()
     expect(panel.get_by_text("Part 2 idea")).to_be_hidden()
     assert ideas.evaluate(
         "ideas => ideas.getBoundingClientRect().top >= "
@@ -501,7 +506,6 @@ def check_series(page, url: str) -> None:  # noqa: ANN001 - Playwright page
     )
     ideas.locator("summary").click()
     expect(panel.get_by_text("Part 2 idea")).to_be_visible()
-    expect(ideas.get_by_text("Synthetic preview without narration", exact=True)).to_be_visible()
     expect(panel.get_by_role("button", name="Captions")).to_have_attribute("aria-pressed", "true")
     expect(panel.get_by_role("button", name="Speed 1.25×")).to_be_visible()
     expect(panel.locator("video")).to_have_attribute(
@@ -509,8 +513,6 @@ def check_series(page, url: str) -> None:  # noqa: ANN001 - Playwright page
     )
     assert panel.locator("video").evaluate("v => v.paused")
     transcript = panel.get_by_role("link", name="Transcript")
-    expect(transcript).to_have_count(0)
-    panel.get_by_label("More video options").press("Enter")
     expect(transcript).to_be_visible()
     response = page.request.get(transcript.evaluate("link => link.href"))
     assert response.ok and response.text().strip() == "Transcript for part 2"

@@ -339,7 +339,11 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
 
   // A beat that switches pages names where its click leads. If the click could not happen (the
   // control is hidden in a phone layout, say), the guide goes there itself so the story stays whole.
-  const sameRoute = (a, b) => a.replace(/^#study\//, '#') === b.replace(/^#study\//, '#');
+  const canonicalRoute = value => {
+    const stripped = String(value || '').replace(/^#(?:(?:study|lessons)(?:\/|$))?/, '');
+    return !stripped || stripped === 'home' ? '#home' : `#${stripped}`;
+  };
+  const sameRoute = (a, b) => canonicalRoute(a) === canonicalRoute(b);
   async function settleRoute(route) {
     if (!route) return;
     const w = win();

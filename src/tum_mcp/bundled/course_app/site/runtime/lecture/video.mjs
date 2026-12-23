@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, append, button } from '../shell/dom.mjs';
+import { node, studyText, append, button } from '../shell/dom.mjs';
 import { cycleIndex, iconGlyph } from '../shell/navigation.mjs';
 
 // The local preview builds the index on request; a published site carries it as a file. It loads
@@ -201,7 +201,6 @@ function player(entry, item, title, { series = false, partCount = 0, signal } = 
     section.append(node('p', 'notice', 'This video was made for an earlier version; the text is current.'));
   }
   const ideas = keyIdeas(entry, series);
-  if (ideas && !series) section.append(ideas);
   const video = node('video');
   Object.assign(video, { preload: 'none', playsInline: true, poster: entry.poster });
   video.setAttribute('aria-label', `${title || 'Video solution'}: ${entry.title}`);
@@ -209,48 +208,52 @@ function player(entry, item, title, { series = false, partCount = 0, signal } = 
   const track = node('track');
   Object.assign(track, { kind: 'captions', src: entry.captions, srclang: entry.language, label: 'Captions' });
   video.append(source, track);
-  const transcript = node('a', '', 'Transcript'); transcript.href = entry.transcript;
-  const more = series ? append(node('details', 'disclosure plain video-more'), moreSummary(), transcript) : null;
+  const transcript = node('a', 'video-transcript', 'Transcript'); transcript.href = entry.transcript;
   const partLabel = series && entry.part && partCount > 1 ? `Part ${entry.part} of ${partCount}` : '';
-  const { root, error, syncPreferences, touch } = controlled(video, source, track, entry, signal, more, partLabel);
-  const previewNote = 'Synthetic preview without narration';
-  if (more) {
-    if (!entry.narrated) (ideas || more).append(node('p', 'small video-preview-note', previewNote));
-    const extras = append(node('div', 'video-extras'), ...(ideas ? [ideas] : []), more);
-    section.append(append(node('div', 'video-frame'), root, extras), error);
+  const { root, error, syncPreferences, touch } = controlled(video, source, track, entry, signal, partLabel);
+  const previewNote = !entry.narrated ? node('p', 'small video-preview-note', 'Synthetic preview without narration') : null;
+  const utility = node('div', 'video-utility');
+  if (ideas) {
+    utility.classList.add('has-ideas');
+    utility.append(ideas, append(node('div', 'video-actions'), transcript));
   } else {
-    const links = append(node('p', 'small video-links'), transcript);
-    if (!entry.narrated) links.append(` · ${previewNote}`);
-    section.append(root, error, links);
+    utility.append(append(node('div', 'video-utility-bar'), ...(previewNote ? [previewNote] : []), transcript));
   }
+  section.append(root, error, utility, ...(ideas && previewNote ? [previewNote] : []));
   return { section, video, syncPreferences, touch };
 }
 
-function moreSummary() {
-  const summary = append(node('summary'), iconGlyph('more'));
-  summary.title = 'More video options';
-  summary.setAttribute('aria-label', summary.title);
-  return summary;
-}
-
-// Pre-training: the names and meanings of the concepts the video relies on, read before
-// watching, each linked to where Study teaches it.
+// Pre-training: the names and meanings of the concepts the video relies on, rendered as a
+// borderless editorial glossary below the player, each linked to where Lessons teaches it.
 function keyIdeas(entry, series) {
   if (!entry.concepts?.length) return null;
-  const details = node('details', 'disclosure video-ideas');
-  details.classList.toggle('plain', series);
+  const count = entry.concepts.length;
+  const details = node('details', 'video-ideas');
   details.open = !series;
-  const list = node('ul', 'video-ideas-list');
+  const summary = append(
+    node('summary', 'video-ideas-toggle'),
+    node('span', 'video-ideas-label', 'Key ideas'),
+    node('span', 'small video-ideas-count', `· ${count} ${count === 1 ? 'concept' : 'concepts'}`),
+  );
+  const list = node('dl', 'video-ideas-list');
   for (const idea of entry.concepts) {
-    const item = append(node('li'), node('strong', '', idea.term), ` – ${idea.meaning}`);
-    if (idea.unit) {
-      const link = node('a', 'term-more', idea.kind === 'recall' ? 'Recall in Study' : 'Read in Study');
-      link.href = `#${idea.unit}/content${idea.block ? `/${idea.block}` : ''}`;
-      item.append(' ', link);
+    const row = node('div', 'video-idea-row');
+    const term = studyText('dt', 'video-idea-term', idea.term);
+    if (idea.kind === 'recall' || idea.kind === 'new') {
+      term.append(node('span', 'video-idea-kind', idea.kind === 'recall' ? 'Recall' : 'Introduced'));
     }
-    list.append(item);
+    const meaning = studyText('dd', 'video-idea-meaning', idea.meaning);
+    row.append(term, meaning);
+    if (idea.unit) {
+      const link = node('a', 'video-idea-link');
+      link.href = `#lessons/${idea.unit}/content${idea.block ? `/${idea.block}` : ''}`;
+      link.append(node('span', '', 'Lesson'), iconGlyph('external'));
+      link.setAttribute('aria-label', `${idea.kind === 'recall' ? 'Recall in Lessons' : 'Read in Lessons'}: ${idea.term}`);
+      row.append(link);
+    }
+    list.append(row);
   }
-  return append(details, node('summary', '', series ? 'Key ideas' : 'Key ideas before you watch'), list);
+  return append(details, summary, list);
 }
 
 const rates = [1, 1.25, 1.5, 1.75, 2, 0.75], prefsKey = 'study-space:player';
@@ -265,7 +268,7 @@ function setControl(element, label, icon) { element.setAttribute('aria-label', l
 
 // A minimal player: the picture, a seek bar split at the chapters and one row of controls that fades
 // while the video plays. Captions are drawn by the app so they rise above the controls.
-function controlled(video, source, track, entry, signal, more, partLabel = '') {
+function controlled(video, source, track, entry, signal, partLabel = '') {
   const root = node('div', 'player'); root.tabIndex = -1;
   const length = () => (video.duration > 0 && Number.isFinite(video.duration) ? video.duration : entry.duration);
   // A video without chapters plays as one whole segment.
@@ -296,7 +299,6 @@ function controlled(video, source, track, entry, signal, more, partLabel = '') {
     delete root.dataset.playing;
     setControl(play, 'Play', 'play');
     error.hidden = false;
-    if (more) more.open = true;
   }
   function toggle() {
     if (!error.hidden) { error.hidden = true; video.load(); }

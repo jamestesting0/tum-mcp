@@ -93,7 +93,7 @@ def test_optional_guidance_and_workspace_round_trip(
         page.get_by_role("button", name="Hint", exact=True).click()
         hint = page.locator("#content").get_by_text("A path cost includes all edges", exact=False)
         expect(hint).to_be_visible()
-        switch_workspace(page, "Study")
+        switch_workspace(page, "Lessons")
         switch_workspace(page, "Exercises")
         expect(hint).to_be_visible()
         page.get_by_role("button", name="Compare", exact=True).click()
@@ -313,7 +313,7 @@ def test_blocked_storage_keeps_the_current_session_usable(
         page.get_by_role("button", name="Compare", exact=True).click()
         expect(page.get_by_role("heading", name="Answer", exact=True)).to_be_visible()
         expect(page.get_by_text("Progress cannot be saved", exact=False)).to_be_visible()
-        switch_workspace(page, "Study")
+        switch_workspace(page, "Lessons")
         switch_workspace(page, "Exercises")
         expect(page.get_by_role("heading", name="Answer", exact=True)).to_be_visible()
     finally:
@@ -349,9 +349,10 @@ def test_unprepared_workspace_has_a_path_back_to_prepared_content(
         try:
             page = context.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/#{missing}")
-            available = "Exercises" if missing == "study" else "Study"
+            available = "Exercises" if missing == "study" else "Lessons"
             page.get_by_role("link", name="Open " + available, exact=True).click()
-            expect(page.get_by_role("heading", level=1)).not_to_have_text(missing.capitalize())
+            expected_missing = "Lessons" if missing == "study" else missing.capitalize()
+            expect(page.get_by_role("heading", level=1)).not_to_have_text(expected_missing)
             assert page.get_by_text("has not been prepared", exact=False).count() == 0
         finally:
             context.close()
@@ -410,7 +411,7 @@ def test_static_exercises_under_a_project_prefix(
                 assert all(url.startswith(base) for url in requests)
                 assert not any("/_study/comments" in url for url in requests)
                 if exercise_only:
-                    expect(page.get_by_role("link", name="Study", exact=True)).to_have_count(0)
+                    expect(page.get_by_role("link", name="Lessons", exact=True)).to_have_count(0)
             except (BrowserTimeout, AssertionError) as error:
                 pytest.fail(
                     f"Static exercise did not become usable: url={page.url!r}, "
@@ -455,7 +456,7 @@ def test_table_math_code_and_graph_work_survives_edits_reload_and_navigation(
         expect(code).to_have_value("def add(a, b):\n    # Return the sum.\n    pass\n")
         code.fill("def add(a, b):\n    return a + b\n")
         expect(code).to_have_value("def add(a, b):\n    return a + b\n")
-        switch_workspace(page, "Study")
+        switch_workspace(page, "Lessons")
         switch_workspace(page, "Exercises")
         expect(page.get_by_label("Your code (Python)", exact=True)).to_have_value(
             "def add(a, b):\n    return a + b\n"
@@ -502,7 +503,7 @@ def test_workspace_picker_is_single_keyboard_operable_and_pinned(
         assert page.locator("main .workspace-picker").count() == 0
         trigger.focus()
         trigger.press("Enter")
-        expect(page.get_by_role("menuitemradio", name="Study", exact=True)).to_be_focused()
+        expect(page.get_by_role("menuitemradio", name="Lessons", exact=True)).to_be_focused()
         page.keyboard.press("ArrowDown")
         expect(page.get_by_role("menuitemradio", name="Exercises", exact=True)).to_be_focused()
         page.keyboard.press("Escape")
@@ -786,7 +787,7 @@ def test_study_passages_terms_and_answers_open_in_place_without_losing_work(
         evidence.mkdir(parents=True, exist_ok=True)
         page.evaluate("() => document.fonts.ready")
         page.screenshot(path=str(evidence / f"reference-{width}-{theme}.png"))
-        expect(panel.get_by_role("link", name="Open in Study")).to_have_attribute(
+        expect(panel.get_by_role("link", name="Open in Lessons")).to_have_attribute(
             "href", "#weighted/content/relaxation"
         )
         panel.get_by_role("button", name="Close", exact=True).click()
@@ -1255,7 +1256,7 @@ def test_study_overview_shows_only_core_preparation_gaps(
             expect(known.locator("img")).to_have_count(0)
         else:
             expect(preparation).not_to_be_visible()
-        expect(page.get_by_role("heading", name="Study", exact=True)).to_have_count(
+        expect(page.get_by_role("heading", name="Lessons", exact=True)).to_have_count(
             0 if has_study else 1
         )
 
@@ -1795,5 +1796,28 @@ def test_steps_never_leave_empty_space_to_scroll_into(
         # That padding goes once the student scrolls back up.
         page.locator("main").evaluate("m => m.scrollTo({ top: 0, behavior: 'instant' })")
         expect(workspace).to_have_css("padding-bottom", "0px")
+    finally:
+        context.close()
+
+
+def test_lessons_and_legacy_study_hash_aliases_route_cleanly(
+    course_browser: Browser, readonly_exercise_url: str
+) -> None:
+    context = course_browser.new_context(viewport={"width": 1280, "height": 844})
+    try:
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        for route in ("#study", "#study/home", "#lessons", "#lessons/home"):
+            page.goto(readonly_exercise_url + route)
+            expect(page.locator("main h1")).to_be_visible()
+            expect(page.get_by_text("That topic is no longer here.", exact=True)).to_have_count(0)
+            expect(page.locator(".workspace-name")).to_have_text("Lessons")
+        for route in ("#study/weighted/content", "#lessons/weighted/content"):
+            page.goto(readonly_exercise_url + route)
+            expect(page.locator("main h1")).to_be_visible()
+            expect(page.get_by_text("That topic is no longer here.", exact=True)).to_have_count(0)
+            expect(page.locator(".workspace-name")).to_have_text("Lessons")
+        assert errors == []
     finally:
         context.close()

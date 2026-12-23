@@ -101,7 +101,9 @@ class Client:
                     continue
                 if "error" in message:
                     if message["error"].get("code") == -32000:
-                        raise CampusError(Code.AUTH_REQUIRED, "Reconnect Antigravity in Study.")
+                        raise CampusError(
+                            Code.AUTH_REQUIRED, "Reconnect Antigravity in the course app."
+                        )
                     raise CampusError(Code.ACTION_REQUIRED, f"Antigravity could not run {method}.")
                 yield message
                 return

@@ -582,7 +582,7 @@ function accounts() {
       box.open = false;
       confirmAction({
         title: `${label}?`, trigger: trigger,
-        message: disconnect ? 'Study will stop using Antigravity. The CLI stays signed in.' :
+        message: disconnect ? 'This course app will stop using Antigravity. The CLI stays signed in.' :
           profile.id.endsWith('-key') ? 'The saved key is deleted from this computer.' : 'You can sign in again from Add account.',
         action: disconnect ? 'Disconnect' : 'Sign out',
         onConfirm: async () => {

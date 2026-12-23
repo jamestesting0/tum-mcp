@@ -335,7 +335,7 @@ def test_complete_public_app_keeps_learning_panels_and_lecture_timestamp_links(
                 page.get_by_role("button", name="Open lesson", exact=True).click()
                 passage = linked_concept["passages"][0]
                 expect(
-                    page.get_by_role("link", name="Open in Study", exact=True)
+                    page.get_by_role("link", name="Open in Lessons", exact=True)
                 ).to_have_attribute("href", f"#{passage['unit']}/content/{passage['block']}")
                 page.get_by_role("button", name="Close", exact=True).click()
             elif name == "exam-sheet":

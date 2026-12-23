@@ -43,7 +43,7 @@ function previewImage(src) {
   return image;
 }
 export function lectureOutline(current = '') {
-  const nav = node('nav', 'unit-list'); nav.setAttribute('aria-label', 'Lecture');
+  const nav = node('nav', 'unit-list'); nav.setAttribute('aria-label', 'Lectures');
   for (const lecture of lectures) {
     const link = node('a', 'unit-link'); link.href = lectureLink(lecture);
     link.append(node('span', 'small', when(lecture)), studyText('span', 'unit-title', lecture.title));
@@ -191,10 +191,10 @@ export function renderLectures(hash) {
   const [, key, highlightKey] = hash.split('/'), lecture = lectures.find(item => item.key === decode(key));
   const root = node('div', 'lecture-workspace');
   if (!lecture) {
-    const heading = node('h1', '', 'Lecture');
+    const heading = node('h1', '', 'Lectures');
     root.append(append(node('div', 'unit-header'), node('p', 'eyebrow', data.course.title), heading));
     if (key) root.append(node('p', 'notice', 'That lecture is no longer here.'));
-    if (!lectures.length) root.append(node('p', '', 'Lecture content has not been prepared for this course.'));
+    if (!lectures.length) root.append(node('p', '', 'Lectures have not been prepared for this course.'));
     const list = node('ul', 'topic-list');
     for (const item of lectures) {
       const parts = [];
@@ -207,15 +207,15 @@ export function renderLectures(hash) {
       list.append(row);
     }
     if (lectures.length) root.append(list);
-    return { root, heading, title: 'Lecture' };
+    return { root, heading, title: 'Lectures' };
   }
   const heading = studyText('h1', '', lecture.title), header = node('div', 'unit-header');
   header.append(node('p', 'eyebrow', when(lecture)), heading, studyText('p', 'unit-summary', lecture.summary));
   // The Study topics that teach this lecture, so highlights and lessons lead to each other.
   const taught = data.units.filter(unit => (unit.lectures || []).includes(lecture.key));
   if (taught.length) {
-    const line = append(node('p', 'small related-work'), node('span', 'related-label', 'Study: '));
-    taught.forEach((unit, index) => { if (index) line.append(', '); const link = studyText('a', '', unit.title); link.href = `#study/${unit.key}/content`; line.append(link); });
+    const line = append(node('p', 'small related-work'), node('span', 'related-label', 'Lessons: '));
+    taught.forEach((unit, index) => { if (index) line.append(', '); const link = studyText('a', '', unit.title); link.href = `#lessons/${unit.key}/content`; line.append(link); });
     header.append(line);
   }
   root.append(header);

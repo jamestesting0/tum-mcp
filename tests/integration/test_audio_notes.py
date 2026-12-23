@@ -593,11 +593,12 @@ def chromium() -> Iterator:
 def check_read_along_and_seek(page: "Page") -> None:
     from playwright.sync_api import expect
 
-    workspace = page.locator(".audio-workspace")
+    workspace = page.locator(".audio-workspace.audio-detail")
     player = workspace.locator(".audio-player")
     play = player.get_by_role("button", name="Play", exact=True)
     sentences = workspace.locator(".audio-sentence")
     chapters = workspace.locator(".audio-chapter")
+    sentences.first.wait_for()
     for action, sentence, chapter in [(play, 0, 0), (sentences.nth(2), 2, 1)]:
         action.evaluate("""button => {
             const root = button.closest('.audio-workspace');
@@ -1658,30 +1659,66 @@ def test_dual_mode_series_browser_shelves_navigation_concepts_and_retired_exclus
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.goto(hosted + "/#audio")
 
-        # Dual-mode shelves render cleanly and retired track is completely absent.
-        expect(page.locator("#audio-study")).to_have_text("Study Lessons")
-        expect(page.locator("#audio-exam")).to_have_text("Quick Revision")
+        # Dual-mode playlist tabs render cleanly and retired track is completely absent.
+        pl_tabs = page.get_by_role("navigation", name="Audio playlists")
+        expect(pl_tabs.get_by_role("link", name="Lessons 2")).to_have_attribute(
+            "aria-current", "page"
+        )
+        expect(pl_tabs.get_by_role("link", name="Exam prep 1")).to_have_attribute(
+            "href", "#audio?type=exam"
+        )
         expect(page.locator("body")).not_to_contain_text("Retired Old Track")
         p1_row = page.locator(f'[data-audio-row="{p1_stem}"]')
         p1_row.wait_for()
-        expect(p1_row).to_contain_text("Part 1 of 2")
-        expect(page.locator(f'[data-audio-row="{p2_stem}"]')).to_contain_text("Part 2 of 2")
+        expect(p1_row).to_contain_text("Part 1/2")
+        expect(page.locator(f'[data-audio-row="{p2_stem}"]')).to_contain_text("Part 2/2")
 
-        # Open Part 1: check series nav, collapsible concepts card, and next-step link to Part 2.
+        # Switching to Exam prep playlist via ?type=exam preserves audio workspace routing.
+        pl_tabs.get_by_role("link", name="Exam prep 1").click()
+        expect(page.locator(".audio-pl-title")).to_have_text("Exam prep")
+        expect(page.locator(f'[data-audio-row="{rev_stem}"]')).to_be_visible()
+        pl_tabs.get_by_role("link", name="Lessons 2").click()
+        p1_row.wait_for()
+
+        # Open Part 1: check series nav, split Chapters + Read along, Key ideas tab, 0.75× speed,
+        # and Next/Previous track transport navigation.
         p1_row.locator("a").click()
         expect(page.locator(".audio-series a[aria-current='page']")).to_have_text("Part 1")
         expect(page.locator(".audio-series a")).to_have_count(2)
-        concepts = page.locator("details.audio-concepts")
-        expect(concepts).to_be_visible()
-        expect(concepts.locator("summary")).to_contain_text("Key ideas before you listen (2)")
-        concepts.locator("summary").click()
-        expect(concepts).to_contain_text("Marginalization")
-        expect(concepts).to_contain_text("Normalization")
-        expect(page.locator(".next-step")).to_contain_text(f"{unit_info['title']} Part 2")
+        expect(page.locator(".audio-chapters")).to_be_visible()
+        expect(page.locator(".audio-transcript")).to_be_visible()
 
-        # Navigate directly to Part 2 via the series nav pill.
-        page.locator(".audio-series a", has_text="Part 2").click()
+        ideas_tab = page.get_by_role("tab", name="Key ideas (2)")
+        expect(ideas_tab).to_be_visible()
+        ideas_tab.click()
+        ideas_pane = page.locator(".audio-pane-ideas")
+        expect(ideas_pane).to_contain_text("Marginalization")
+        expect(ideas_pane).to_contain_text("Normalization")
+
+        # Speed selector supports slower 0.75× listening and persists playback rate.
+        speed_trigger = page.locator(".audio-speed-trigger")
+        speed_trigger.click()
+        page.get_by_role("menuitemradio", name="0.75×").click()
+        expect(speed_trigger).to_have_text("0.75×")
+
+        # Next track button advances to Part 2 and updates route.
+        page.locator(".audio-player").get_by_role("button", name="Next track").click()
         expect(page.locator(".audio-series a[aria-current='page']")).to_have_text("Part 2")
+        page.locator(".audio-player").get_by_role("button", name="Previous track").click()
+        expect(page.locator(".audio-series a[aria-current='page']")).to_have_text("Part 1")
+
+        # Mobile (390px): Header sits above Player, which sits above Tabs; zero horizontal overflow.
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(page.locator(".audio-detail-inner > .audio-transport.is-detail")).to_be_visible()
+        header_box = page.locator(".audio-detail-head").bounding_box()
+        player_box = page.locator(".audio-transport.is-detail").bounding_box()
+        tabs_box = page.locator(".audio-sub-tabs").bounding_box()
+        assert header_box and player_box and tabs_box
+        assert header_box["y"] < player_box["y"] < tabs_box["y"]
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.goto(hosted + "/#audio")
+        expect(page.locator(".audio-mobile-mini")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert errors == []
         context.close()
 

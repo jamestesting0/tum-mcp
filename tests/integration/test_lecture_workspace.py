@@ -70,7 +70,7 @@ def test_highlights_deep_links_thumbnails_and_workspace_return(
     )
     try:
         page.goto(lecture_url + "#lectures")
-        expect(page.get_by_role("heading", name="Lecture", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="Lectures", exact=True)).to_be_visible()
         expect(page.locator(".topic-row .lecture-count")).to_have_text(
             "1 note \u00b7 2 highlights \u00b7 2 min of 10 min"
         )
@@ -135,9 +135,9 @@ def test_highlights_deep_links_thumbnails_and_workspace_return(
         expect(page.locator('[data-lecture-section="h-second"] h3')).to_be_focused()
         page.reload()
         expect(page.locator(".lecture-highlight").first).to_be_visible()
-        switch_workspace(page, "Study")
+        switch_workspace(page, "Lessons")
         switch_workspace(page, "Exercises")
-        switch_workspace(page, "Lecture")
+        switch_workspace(page, "Lectures")
         expect(page.locator(".lecture-highlight").first).to_be_visible()
         page.go_back()
         expect(page.get_by_role("heading", name="Exercises", exact=True)).to_be_visible()
@@ -252,7 +252,7 @@ def test_all_workspace_subsets_route_without_two_way_fallthrough(
         try:
             page = context.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            label = {"study": "Study", "exercises": "Exercises", "lectures": "Lecture"}
+            label = {"study": "Lessons", "exercises": "Exercises", "lectures": "Lectures"}
             for workspace in selected:
                 if len(selected) > 1:
                     switch_workspace(page, label[workspace])

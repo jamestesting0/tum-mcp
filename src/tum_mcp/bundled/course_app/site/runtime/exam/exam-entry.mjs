@@ -84,12 +84,12 @@ export function entryLinks(concept) {
     const unit = data.units.find(item => item.key === passage.unit);
     const block = unit?.blocks.find(item => item.key === passage.block);
     if (!block) continue;
-    add(quietLink(`Study: ${block.title || block.term || unit.title}`, `#study/${unit.key}/content/${block.key}`));
+    add(quietLink(`Lesson: ${block.title || block.term || unit.title}`, `#lessons/${unit.key}/content/${block.key}`));
     linked.add(unit.key);
   }
   for (const key of concept.units || []) {
     const unit = data.units.find(item => item.key === key);
-    if (unit && !linked.has(key)) add(quietLink(`Study: ${unit.title}`, `#study/${unit.key}/content`));
+    if (unit && !linked.has(key)) add(quietLink(`Lesson: ${unit.title}`, `#lessons/${unit.key}/content`));
   }
   for (const target of concept.exercises || []) {
     const group = data.exercises?.sets.find(item => item.key === target.set);

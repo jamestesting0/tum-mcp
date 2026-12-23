@@ -124,6 +124,6 @@ export function openReference(unit, block, trigger) {
     body: !block ? renderReading({ blocks: unit.blocks })
       : section.length > 1 ? withoutOpeningCitation(renderReading({ blocks: [{ ...block, title: undefined }, ...section.slice(1)] }, { withVideo: false }))
       : append(node('div', 'reading-material'), renderBlockBody(block, { term: false })),
-    more: { label: 'Open in Study', href: `#${unit.key}/content${block?.key ? `/${block.key}` : ''}` },
+    more: { label: 'Open in Lessons', href: `#${unit.key}/content${block?.key ? `/${block.key}` : ''}` },
   }, trigger);
 }

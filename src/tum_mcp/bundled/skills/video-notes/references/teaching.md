@@ -67,8 +67,8 @@ video numbers and never renumbers.
     `storyboard check` refuses assuming a term the course defines or common university
     mathematics (`concepts.assumed`).
   A concept the video does not need is said in plain words instead. The published video
-  lists its new and recalled concepts with their meanings above the player ("Key ideas
-  before you watch", linked to the Study definition of a course term), so a viewer can
+  lists its new and recalled concepts with their meanings directly beneath the player
+  (**Key ideas**, linked to the Lesson definition of a course term), so a viewer can
   learn the names first; write each `meaning` as that viewer's one-line answer, and give a
   recalled concept the `unit` whose lesson (and video) teaches it. A concept no lesson of the
   course teaches (eigenvalues in a course that assumes linear algebra) cannot be recalled:

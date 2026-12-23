@@ -214,7 +214,7 @@ def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
             lecture = _file(root, name)
             section = keyed(lecture, anchor.section_key) or {}
             lines = [
-                f"workspace: Lecture · {lecture.get('title', anchor.lecture_key)}",
+                f"workspace: Lectures · {lecture.get('title', anchor.lecture_key)}",
                 f"file: {name} · section {anchor.section_key}",
                 "authored source of the section:",
                 _json(section),
@@ -225,7 +225,7 @@ def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
             item = keyed(unit.get("explore", []), anchor.item_key) or {}
             block = keyed(item.get("blocks", []), anchor.block_key) or {}
             lines = [
-                f"workspace: Study (Explore) · {unit.get('title', '')} · {item.get('title', '')}",
+                f"workspace: Lessons (Explore) · {unit.get('title', '')} · {item.get('title', '')}",
                 f"file: {name} · explore item {anchor.item_key} · block {anchor.block_key}",
                 "authored source of the block:",
                 _json(block),
@@ -242,7 +242,7 @@ def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
                     if item.get("title")
                 ]
                 lines = [
-                    f"workspace: Study · {unit.get('title', '')}",
+                    f"workspace: Lessons · {unit.get('title', '')}",
                     "sections: " + " | ".join(titles),
                     f"file: {name} · blocks[{anchor.block_index}] (key {block.get('key')})",
                 ]
@@ -258,7 +258,7 @@ def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
             field = "flashcards" if anchor.view == "flashcards" else "questions"
             item = keyed(unit.get(field, []), anchor.item_key or "") or {}
             lines = [
-                f"workspace: Study {anchor.view} · {unit.get('title', '')}",
+                f"workspace: Lessons {anchor.view} · {unit.get('title', '')}",
                 f"file: {name} · {field} item {anchor.item_key} · field {anchor.field}",
                 "authored source:",
                 _json(item),
@@ -276,8 +276,8 @@ def location(anchor: AnyAnchor) -> str:
 def _audio_mode_label(receipt: object) -> str:
     mode = getattr(receipt, "mode", None)
     base = {
-        "study": "Study Lesson",
-        "revision": "Quick Revision",
+        "study": "Lesson",
+        "revision": "Exam Prep",
         "walkthrough": "Exercise Walkthrough",
     }.get(mode or "", "Audio Note")
     series = getattr(receipt, "series", None)
@@ -769,9 +769,9 @@ def _resolve_video(root: Path, media: MediaContext) -> ResolvedMedia:
     match receipt:
         case Receipt():
             kind_label = (
-                f"Study Video Explainer · Part {receipt.part}"
+                f"Lesson Video Explainer · Part {receipt.part}"
                 if receipt.part > 1
-                else "Study Video Explainer"
+                else "Lesson Video Explainer"
             )
             source_file, ref, source_payload = _load_authored_target(
                 root, kind="study", unit=receipt.unit, block_index=beat_block_index

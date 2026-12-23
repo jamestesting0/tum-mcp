@@ -32,7 +32,7 @@ const workspaces = [...(data.workspaces || ['study'])];
 const positionKey = `course-app:${data.course.identity}:positions:v1`;
 const rawPositions = readStored(positionKey, {});
 const positions = rawPositions && typeof rawPositions === 'object' && !Array.isArray(rawPositions) ? rawPositions : {};
-let exercisePageView;
+let exercisePageView, currentScrollContainer = null;
 let workspace = 'study', renderedHash = '', unavailable = false, routeMessage = '';
 const exercises = exerciseState(readStored, store);
 const ratingPrefix = `${storageKey}:rating:`;
@@ -145,24 +145,45 @@ function stateFor(unit) {
 function activeUnit() { return revising ? revisionDeck(selectedTopics, reviewing ? needsReview : undefined) : data.units[currentIndex]; }
 function activeViews() { return revising ? views.slice(1) : [...views, ...(activeUnit()?.explore?.length ? ['explore'] : [])]; }
 function viewHash(view) { return revising ? `#revision?view=${view}${reviewing ? '&mode=review' : ''}` : `#${data.units[currentIndex].key}/${view}`; }
+function stripLessonsPrefix(raw) {
+  return raw.replace(/^(?:study|lessons)(?:\/|$)/, '');
+}
+function normalizeHash(value) {
+  if (typeof value !== 'string') return '';
+  const stripped = stripLessonsPrefix(value.replace(/^#/, ''));
+  return !stripped || stripped === 'home' ? '#home' : `#${stripped}`;
+}
+function activeScrollTop() {
+  if (narrow.matches) return scrollY;
+  return (currentScrollContainer?.isConnected ? currentScrollContainer : main)?.scrollTop || 0;
+}
+function setActiveScrollTop(top) {
+  if (narrow.matches) { window.scrollTo(0, top); return; }
+  const target = currentScrollContainer?.isConnected ? currentScrollContainer : main;
+  if (target) target.scrollTop = top;
+}
 function remember() {
   if (unavailable) return;
   if (workspace === 'study' && !home) {
     if (currentView !== 'explore') store(lastKey, viewHash(currentView).slice(1));
     store(`${positionKey}:lastWorkspace`, 'study');
-  } else if (workspace !== 'study' && location.hash.split('/').length > 1) store(`${positionKey}:lastWorkspace`, workspace);
+  } else if (workspace !== 'study' && location.hash.split(/[/?]/).length > 1) store(`${positionKey}:lastWorkspace`, workspace);
 }
 function rememberPosition() {
   if (!main?.isConnected) return;
-  positions[workspace] = { hash: renderedHash, scroll: narrow.matches ? scrollY : main.scrollTop };
+  positions[workspace] = { hash: renderedHash, scroll: activeScrollTop() };
   store(positionKey, positions);
 }
 function workspaceHref(value) {
   const saved = positions[value]?.hash;
   return value === workspace ? location.hash || (value === 'study' ? '#home' : `#${value}`)
-    : typeof saved === 'string' && saved.startsWith('#') ? saved : value === 'study' ? '#study/home' : `#${value}`;
+    : typeof saved === 'string' && saved.startsWith('#') ? saved : value === 'study' ? '#lessons/home' : `#${value}`;
 }
-function readingStart() { window.scrollTo({ top: 0, behavior: 'instant' }); main.scrollTop = 0; }
+function readingStart() {
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  if (main) main.scrollTop = 0;
+  if (currentScrollContainer?.isConnected) currentScrollContainer.scrollTop = 0;
+}
 function changeView(view, fromBottom = false) {
   if (view === 'content' && currentView === 'content') return;
   currentView = view; history.replaceState(null, '', viewHash(view)); remember();
@@ -250,7 +271,7 @@ function renderPanel() {
 function relatedWork(unit) {
   const groups = [];
   const notes = (unit.lectures || []).map(key => data.lectures?.lectures.find(item => item.key === key)).filter(Boolean);
-  if (notes.length) groups.push(['Lecture', notes.map(lecture => [lecture.title, `#lectures/${encodeURIComponent(lecture.key)}`])]);
+  if (notes.length) groups.push(['Lectures', notes.map(lecture => [lecture.title, `#lectures/${encodeURIComponent(lecture.key)}`])]);
   const work = (data.exercises?.sets || []).flatMap(group => group.exercises.filter(exercise => exercise.prerequisites.some(item => item.unit === unit.key))
     .map(exercise => [`${exercise.label} · ${exercise.title}`, `#exercises/${group.key}/${exercise.key}`]));
   if (work.length) groups.push(['Exercises', work]);
@@ -271,7 +292,7 @@ function confirmReset(trigger) {
   confirmAction({
     title: 'Reset progress?', action: 'Reset', trigger,
     message: isExam ? 'This clears review marks, guided past-paper progress and practice exam attempts. Other workspaces and comments stay.'
-      : isExercise ? 'This clears exercise responses, hints and review status for this course. Study progress and comments stay.' : 'This clears practice answers and card ratings for this course. Comments and topic choices stay.',
+      : isExercise ? 'This clears exercise responses, hints and review status for this course. Lesson progress and comments stay.' : 'This clears practice answers and card ratings for this course. Comments and topic choices stay.',
     onConfirm() {
       if (isExam) {
         try {
@@ -310,7 +331,7 @@ function resumeTarget() {
 }
 function studyPreparation() {
   const root = node('section', 'study-preparation');
-  root.setAttribute('aria-label', 'Study preparation');
+  root.setAttribute('aria-label', 'Lesson preparation');
   const pending = data.studyPreparation?.pending || [];
   if (pending.length) root.append(preparationDisclosure({ title: 'Not prepared yet · course-wide backlog', noun: 'source',
     entries: pending.map(entry => ({ title: entry.title, labels: entry.outcomes.map(outcome =>
@@ -377,6 +398,7 @@ function render() {
   const audioPage = workspace === 'audio' ? renderAudio(location.hash.slice(1) || 'audio') : null;
   const notesPage = exercisePage || lecturePage || examPage || audioPage;
   disposeView = notesPage?.dispose || (() => {});
+  currentScrollContainer = notesPage?.scrollContainer || null;
   exercisePageView = exercisePage || (examPage?.navigateStep ? examPage : null);
   // A workspace's own home marks the course title as the current page, as the Study home does.
   navigationState.location = notesPage ? (notesPage.current ? workspace : 'home') : home ? 'home' : revising ? 'revision' : currentIndex;
@@ -400,10 +422,10 @@ function render() {
     reading.append(notesPage.root);
     if (((exercisePage && !exercisePage.current) || (examPage && !examPage.current)) && !notesPage.empty) reading.append(resetButton());
   } else if (unavailable) {
-    unitHeading = node('h1', '', 'Study');
+    unitHeading = node('h1', '', 'Lessons');
     const first = workspaces.find(item => item !== 'study');
-    const link = node('a', '', { lectures: 'Open Lecture', exam: 'Open Exam', audio: 'Open Audio' }[first] || 'Open Exercises'); link.href = `#${first}`;
-    reading.append(unitHeading, node('p', '', 'Study has not been prepared for this course.'));
+    const link = node('a', '', { lectures: 'Open Lectures', exam: 'Open Exam', audio: 'Open Audio' }[first] || 'Open Exercises'); link.href = `#${first}`;
+    reading.append(unitHeading, node('p', '', 'Lessons have not been prepared for this course.'));
     if (first) reading.append(link);
     reading.append(studyPreparation());
   } else if (home) {
@@ -433,7 +455,7 @@ function render() {
       const related = relatedWork(unit);
       if (related) { heading.append(related); headerDetails.push(related); }
     }
-    const tabs = node('div', 'tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Study view');
+    const tabs = node('div', 'tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Lesson view');
     const available = activeViews();
     tabs.classList.toggle('has-explore', available.includes('explore'));
     for (const view of available) {
@@ -471,11 +493,11 @@ function route(initial = false) {
       exercisePageView?.navigateStep?.(newParts[depth - 1])) {
     renderedHash = location.hash; remember(); updateProgress(); return;
   }
-  const prefix = raw.split('/')[0];
+  const prefix = raw.split(/[/?]/)[0];
   workspace = ['exercises', 'lectures', 'exam', 'audio'].includes(prefix) ? prefix : !raw ? workspaces[0] : 'study';
   // The Audio page explains itself when the local preview has no tracks.
   unavailable = workspace !== 'audio' && !workspaces.includes(workspace);
-  const hash = raw.startsWith('study/') ? raw.slice(6) : raw;
+  const hash = stripLessonsPrefix(raw);
   revising = hash === 'revision' || hash.startsWith('revision?');
   const params = new URLSearchParams(revising ? hash.split('?')[1] || '' : '');
   const [key, view] = revising ? ['', params.get('view')] : hash.split('/');
@@ -493,10 +515,9 @@ function route(initial = false) {
   remember(); render();
   renderedHash = location.hash;
   const previous = positions[workspace];
-  const normalize = value => typeof value === 'string' ? value.replace(/^#study\//, '#') : '';
-  const restore = previous && normalize(previous.hash) === normalize(renderedHash) && Number.isFinite(previous.scroll);
+  const restore = previous && normalizeHash(previous.hash) === normalizeHash(renderedHash) && Number.isFinite(previous.scroll);
   if (restore) {
-    requestAnimationFrame(() => { if (narrow.matches) window.scrollTo(0, previous.scroll); else main.scrollTop = previous.scroll; });
+    requestAnimationFrame(() => setActiveScrollTop(previous.scroll));
   } else if (!initial) readingStart();
   if (!initial) focusHeading(unitHeading);
   if (workspace === 'lectures' && raw.split('/')[2] && !restore) {
