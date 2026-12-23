@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 0.35.1 — 2026-12-23
+
+- Relocated Audio `Download` and `Download playlist` controls out of the top
+  corner into the playlist hero actions and track transport bar so they never
+  overlap the Ask agent button, and added corner clearance on Audio headers.
+- Renamed Audio's `Exam prep` playlist to **Exam** to match workspace naming
+  (`Lessons`, `Exam`, `Exercises`), and optically centered sidebar and
+  disclosure chevrons alongside the `24px` outline collapse pill.
+- Rebuilt the course app's interactive button and tab state system with
+  zero-specificity `:where(...)` base/tier primitives and shared hover tokens
+  (`--hover-bg`, `--hover-surface`, `--hover-line`, `--active-line`,
+  `--t-control`), fixing stray hover boxes on `.outline-toggle`,
+  `.comment-marker`, `.walk-dot` and border drops on bordered icon buttons.
+- Converted the floating Audio mini-player, transport controls, Audio playlist
+  tabs/rows/series/back controls and Workspace Switcher menu items from
+  `<a href>` to `<button type="button">` so hovering app chrome no longer
+  displays bottom-left browser URL previews.
+
+For existing courses, run `tum-mcp update`, then run `tum-mcp study refresh` in
+each course folder and reload the preview. No course data migration is needed.
+
 ## 0.35.0 — 2026-12-23
 
 - Renamed the learner-facing `Study` workspace to **Lessons** and `Lecture` to
