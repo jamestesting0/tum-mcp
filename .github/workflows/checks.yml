@@ -100,11 +100,33 @@ jobs:
           uv run ruff check src tests scripts skill-lab
           uv run ruff format --check src tests scripts skill-lab
       # Native recognition, CUDA libraries, video rendering and native browser checks run in parallel.
-      - name: Test on macOS and Windows
-        if: runner.os != 'Linux'
+      - name: Test on macOS
+        if: runner.os == 'macOS'
         run: >-
           uv run pytest -v --tb=short --durations=20 -o faulthandler_timeout=120
           -n logical --dist loadfile
+      # Linux and macOS run the full pure-logic review/course/fake-media suite on every push;
+      # Windows keeps all unit tests plus OS/provider/client/build/publish/native checks under 5m.
+      - name: Test on Windows
+        if: runner.os == 'Windows'
+        run: >-
+          uv run pytest -v --tb=short --durations=20 -o faulthandler_timeout=120
+          -n logical --dist loadfile
+          --ignore=tests/integration/test_review_loop.py
+          --ignore=tests/integration/test_review_loop_rounds.py
+          --ignore=tests/integration/test_review_structural_repair.py
+          --ignore=tests/integration/test_video_pipeline.py
+          --ignore=tests/integration/test_audio_notes.py
+          --ignore=tests/integration/test_exam_build.py
+          --ignore=tests/integration/test_course_tasks.py
+          --ignore=tests/integration/test_prepared_batch.py
+          --ignore=tests/integration/test_course_app_authoring.py
+          --ignore=tests/integration/test_lecture_build.py
+          --ignore=tests/integration/test_preparation_efficiency.py
+          --ignore=tests/integration/test_study_review.py
+          --ignore=tests/integration/test_course_relations_lifecycle.py
+          --ignore=tests/integration/test_course_relations_requests.py
+          --ignore=tests/integration/test_course_relations_fidelity.py
       - name: Test in a Linux desktop keyring session
         if: runner.os == 'Linux'
         run: |

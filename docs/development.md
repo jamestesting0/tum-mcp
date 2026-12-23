@@ -96,15 +96,20 @@ loopback browser launch checks (`tests/integration/test_saved_browser_profiles.p
 Ruff, the full Manim layout, board and placement render suite
 (`tests/integration/test_video_render_*_native.py`; set `TUM_MCP_VIDEO_RENDER_ALL=1` to
 run those modules on macOS or Windows too) and browser-backed preparation/workflow checks.
-`Installed package (OS)` builds and inspects the npm artifact, runs the Node tests, and
-runs package lifecycle, consumer and 0.9.0 upgrade checks concurrently via
-`npm run test:installed`. On Linux, `Installed package` also runs the cross-platform
-checkout browser UI and visuals suite (`tests/integration/test_*browser.py`,
-`tests/integration/test_study_visuals*.py`, deselecting only
-`test_study_website_journeys_pass_in_the_checkout`, which `test:consumer` runs in the
-same job) to balance wall-clock time across the two Linux jobs. WSL keeps one job per
-engine using the same parallel runner. All eight exact-revision checks (three source,
-three installed, two WSL) are required.
+macOS runs the full non-browser source suite; Windows CI omits 15 heavy pure-logic
+review/fake-media/course-relations modules (already exercised on both Linux and macOS on
+every push) while keeping all unit tests and Windows OS, client, provider, ACL, keyring,
+CUDA, ASR, native video, subprocess, Unicode/CRLF and study build/publish checks (local
+`uv run pytest` on Windows still runs everything). `Installed package (OS)` builds and
+inspects the npm artifact, runs the Node tests, and runs package lifecycle, consumer and
+0.9.0 upgrade checks concurrently via `npm run test:installed`. On Linux, `Installed
+package` also runs the cross-platform checkout browser UI and visuals suite
+(`tests/integration/test_*browser.py`, `tests/integration/test_study_visuals*.py`,
+deselecting only `test_study_website_journeys_pass_in_the_checkout`, which `test:consumer`
+runs in the same job) to balance wall-clock time across the two Linux jobs. WSL keeps one
+job per engine using the same parallel runner after pre-warming its managed Python and
+wheel caches once serially. All eight exact-revision checks (three source, three
+installed, two WSL) are required.
 
 Linux owns the cross-platform checkout browser UI and visuals suite; macOS and Windows
 source jobs set `TUM_MCP_NATIVE_BROWSER_INTEGRATION=1` (keeping saved-profile and

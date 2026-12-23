@@ -68,4 +68,24 @@ jobs:
           export TUM_MCP_STUDY_BROWSER_JOURNEYS=primary
           export UV_CACHE_DIR=/tmp/tum-ci-uv-cache
           export UV_PYTHON_INSTALL_DIR=/tmp/tum-ci-uv-python
+          # Pre-warm managed Python and current wheels once serially so parallel WSL1 runs
+          # never race on empty cache extraction or repeat 3x downloads across LxFs.
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const pins = JSON.parse(readFileSync("npm/uv-artifacts.json", "utf8"));
+            const art = pins.artifacts["x86_64-unknown-linux-gnu"];
+            console.log(art.url);
+            console.log(art.sha256);
+            console.log(pins.python);
+          ' > /tmp/tum-uv-pin.txt
+          uv_url=$(sed -n '1p' /tmp/tum-uv-pin.txt)
+          uv_sha=$(sed -n '2p' /tmp/tum-uv-pin.txt)
+          uv_py=$(sed -n '3p' /tmp/tum-uv-pin.txt)
+          curl --fail --silent --show-error --location "$uv_url" -o /tmp/tum-uv.tar.gz
+          printf '%s  /tmp/tum-uv.tar.gz\n' "$uv_sha" | sha256sum --check -
+          mkdir -p /tmp/tum-prewarm-uv
+          tar -xzf /tmp/tum-uv.tar.gz -C /tmp/tum-prewarm-uv --strip-components=1
+          /tmp/tum-prewarm-uv/uv venv --managed-python --python "$uv_py" /tmp/tum-prewarm-venv
+          /tmp/tum-prewarm-uv/uv pip sync --python /tmp/tum-prewarm-venv/bin/python --require-hashes --only-binary :all: npm/backend/requirements.txt
+          rm -rf /tmp/tum-prewarm-venv /tmp/tum-prewarm-uv /tmp/tum-uv.tar.gz /tmp/tum-uv-pin.txt
           npm run test:installed

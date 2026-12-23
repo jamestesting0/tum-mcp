@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { release } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -10,6 +11,9 @@ if (!process.env.npm_execpath) {
 const isWsl =
   process.platform === 'linux' &&
   (Boolean(process.env.WSL_DISTRO_NAME) || /microsoft|wsl/i.test(release()));
+const wslColdCache =
+  isWsl &&
+  (!process.env.UV_PYTHON_INSTALL_DIR || !existsSync(process.env.UV_PYTHON_INSTALL_DIR));
 
 const extraArgs = process.argv.slice(2);
 const suites = [
@@ -33,8 +37,8 @@ function pipeLines(stream, prefix, target) {
 }
 
 function childEnv(name) {
-  if (!isWsl) return process.env;
-  // WSL1 LxFs can race when parallel uv processes extract into the same empty cache/python dir.
+  if (!wslColdCache) return process.env;
+  // Unwarmed WSL1 LxFs can race when parallel uv processes extract into the same empty dir.
   const env = { ...process.env };
   for (const key of ['UV_CACHE_DIR', 'UV_PYTHON_INSTALL_DIR']) {
     if (env[key]) env[key] = `${env[key]}-${name}`;
