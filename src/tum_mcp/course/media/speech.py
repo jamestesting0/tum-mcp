@@ -31,6 +31,11 @@ _CAMEL_ALLOW = frozenset({"macos"})
 BIG_O = re.compile(r"\bO\([^)]{1,16}\)")
 AMBIGUOUS_BIG_O = re.compile(r"\border\s+(?:1|one|t|n|k)\s+(?:space|time|memory)\b", re.I)
 FOUR_DECIMAL = re.compile(r"\b\d+\.\d{4,}\b")
+_DIGIT_WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)"
+SPOKEN_FOUR_DECIMAL = re.compile(
+    rf"\bpoint\s+{_DIGIT_WORD}\s+{_DIGIT_WORD}\s+{_DIGIT_WORD}\s+{_DIGIT_WORD}\b",
+    re.I,
+)
 SUBSCRIPT_JARGON = re.compile(
     r"\b(?:"
     r"[efp]\s+from\s+(?:one|1)\s+(?:to|through)\s+"
@@ -39,10 +44,23 @@ SUBSCRIPT_JARGON = re.compile(
     r"(?:step|at)\s+[a-z]\s+(?:plus|minus)\s+[a-z](?:\s+(?:plus|minus)\s+(?:one|1|\d+))?|"
     r"(?:U|pi)\s+(?:sub\s+)?(?:i|zero|one|t)\s+plus\s+(?:one|1)|"
     r"(?:U|pi)\s+(?:sub\s+)?i|"
+    r"(?:theta|tau|alpha|beta|gamma|lambda)\s+[xyijkn]\b|"
     r"five[- ]tuple"
     r")\b",
     re.I,
 )
+SCREEN_LINE_REF = re.compile(
+    r"\b(?:on\s+line\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)|"
+    r"lines?\s+\d+\s*(?:to|through|-)\s*\d+)\b",
+    re.I,
+)
+RAW_FILENAME = re.compile(
+    r"\b[A-Za-z0-9_-]+\.(?:c|cc|cpp|h|hpp|py|java|js|mjs|ts|rs|go|txt|json|cmake|md)\b|"
+    r"\bdot\s+(?:c|h|py|java|txt|json)\b",
+    re.I,
+)
+MATRIX_DICTATION = re.compile(r"\btop\s+row\b.{0,80}\bbottom\s+row\b", re.I)
 _SYMBOL_MARKER_RE = re.compile(
     r"\b(?:"
     r"(?:of|given|in)\s+[a-zA-Z](?:\s+(?:prime|sub|super)\s+[a-zA-Z0-9]+)?|"
@@ -112,7 +130,7 @@ def spoken(where: str, sentences: tuple[str, ...], *, opens: bool) -> tuple[list
                 "by ear; explain in plain words first (e.g. 'constant memory, or big O of one' "
                 "or 'linear time in the number of steps, big O of t')"
             )
-        if found := FOUR_DECIMAL.search(sentence):
+        if found := FOUR_DECIMAL.search(sentence) or SPOKEN_FOUR_DECIMAL.search(sentence):
             warnings.append(
                 f"speech.four_decimal_noise {where}/{index}: '{found[0]}' has 4+ decimal digits "
                 "that turn into audio noise while walking; narrate friendly percentages or clean "
@@ -150,6 +168,22 @@ def spoken(where: str, sentences: tuple[str, ...], *, opens: bool) -> tuple[list
             warnings.append(
                 f"speech.visual_ref {where}/{index}: '{found[0]}' refers to a visual mark a "
                 "screen-free listener cannot see; state the conceptual status in words"
+            )
+        if found := SCREEN_LINE_REF.search(sentence):
+            warnings.append(
+                f"speech.screen_line_ref {where}/{index}: '{found[0]}' cites an editor line "
+                "number a walking listener cannot see; name the function or step role instead"
+            )
+        if found := RAW_FILENAME.search(sentence):
+            warnings.append(
+                f"speech.raw_filename {where}/{index}: '{found[0]}' reads a raw filename aloud; "
+                "refer to the file's role in plain English (e.g. 'the build file', 'the "
+                "temperature source file')"
+            )
+        if found := MATRIX_DICTATION.search(sentence):
+            warnings.append(
+                f"speech.matrix_dictation {where}/{index}: dictating a matrix row-by-row cannot "
+                "be held by ear; state the geometric action or algebraic property instead"
             )
         if (found := CASE_HOMOPHONE.search(sentence)) and found[1].lower() == found[2]:
             warnings.append(

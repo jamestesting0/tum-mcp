@@ -1,6 +1,8 @@
-# Hands-Free Revision & Walkthrough Design (`mode: "revision"` & `mode: "walkthrough"`)
+# Hands-Free Revision Design (`mode: "revision"`)
 
-Use this guide for **Quick Revision** tracks (`mode: "revision"`) and **Exercise Walkthrough** tracks (`mode: "walkthrough"`). For teaching a Study unit from scratch to a first-time learner, use [study design](study-design.md) instead.
+Use this guide for **Quick Revision** tracks (`mode: "revision"`). For teaching a Lesson from
+scratch use [study design](study-design.md); for **Exercise Walkthrough** tracks
+(`mode: "walkthrough"`) use [walkthrough design](walkthrough-design.md).
 
 The listener may be tired, walking outside, unable to see formulas, or jumping straight to a chapter. Keep every sentence calm, human, and self-contained; never demand speaking, tapping, writing, or pausing the player; and never invent new course facts or examples.
 
@@ -41,13 +43,11 @@ Your job is to act like a **calm, crystal-clear coach walking them through the w
 
 ## 2. Exercise Walkthroughs (`mode: "walkthrough"`)
 
-An exercise track talks the listener smoothly through one prepared solution under `app/exercises/` (`rules: 2` recommends Kokoro base `speed: 0.92`, adapting automatically across `~1.00x / 0.24 s` framing, `~0.92x / 0.34 s` reasoning, and `~0.85x / 0.50 s` active calculations, with `1.6 s` chapter breaks). Per part:
-1. State what the part asks and every given value it uses (naming the graph, grid, or system layout cleanly before referencing nodes or edges).
-2. Name the method and explain in plain words why it fits these givens.
-3. Walk every guide step with its reason, restating active state (e.g., frontier and reached values) before any step that depends on it. Place `1.2–1.3 s` digestion pauses after completed formulas or major checkpoints (never after empty setup lines).
-4. State each verified answer with its unit and condition, and close a multi-part exercise by recapping every answer in order.
-
-Long algebra, a large table, or a purely visual diagram may move to `left_to_page` with a specific visual reason; still speak the result it gives so subsequent steps follow smoothly.
+Exercise Walkthroughs have their own dedicated design guide because coaching a walking listener
+through an unseen exercise sheet (graphs, mutable multi-part state, proofs, or multi-file coding
+tasks) needs dedicated mental-picture orientation, board resets, unambiguous spoken parentheses and
+units, and zero screen-only line/filename/matrix dictation. See
+[walkthrough design](walkthrough-design.md).
 
 ## 3. Chapter Re-entry & Delivery
 - Every chapter opens by naming its subject and enough local context to stand alone; never begin with *"This"*, *"It"*, or *"Now divide it by that"*.

@@ -589,6 +589,123 @@ def _unit_audio_chapters(
     return chapters
 
 
+def _exercise_audio_chapters(
+    exercise: Exercise,
+    ref: Json,
+    wanted_pairs: list[tuple[str, str]],
+    used_chapter_keys: set[str],
+) -> list[Json]:
+    """Group a multi-part exercise into a shared setup chapter (when shared statement blocks
+    precede the first part) plus one chapter per part in `exercise.parts`, keeping each part's
+    statement block(s), steps, and solution answer together."""
+    if not exercise.parts or not exercise.part_blocks:
+        covers = [ref | {"locator": _locator(exercise, k, r)} for k, r in wanted_pairs]
+        chapters: list[Json] = []
+        base = exercise.key[:100]
+        for n, chunk in enumerate(_chunks(covers, 200), 1):
+            ckey = f"{base}-{n}"[:100] if len(covers) > 200 else base
+            suffix = 2
+            while ckey in used_chapter_keys:
+                ckey = f"{base[:95]}-{suffix}"
+                suffix += 1
+            used_chapter_keys.add(ckey)
+            chapters.append(
+                {
+                    "key": ckey,
+                    "title": str(exercise.title)[:150],
+                    "covers": chunk,
+                    "sentences": [
+                        f"{PLACEHOLDER} open by naming {exercise.title}, then walk the solution."
+                    ],
+                }
+            )
+        return chapters
+
+    wanted_set = set(wanted_pairs)
+    key_to_stmt_idx = {blk.key: i for i, blk in enumerate(exercise.statement) if blk.key}
+    part_starts = [
+        (part, key_to_stmt_idx[exercise.part_blocks[part]])
+        for part in exercise.parts
+        if exercise.part_blocks.get(part) in key_to_stmt_idx
+    ]
+    groups: list[tuple[str, str, list[tuple[str, str]]]] = []
+    consumed: set[tuple[str, str]] = set()
+
+    first_start = part_starts[0][1] if part_starts else len(exercise.statement)
+    setup_pairs = [
+        ("statement", f"statement[{i}]")
+        for i in range(first_start)
+        if ("statement", f"statement[{i}]") in wanted_set
+    ]
+    if setup_pairs:
+        consumed.update(setup_pairs)
+        groups.append(
+            (
+                _slug_key(f"{exercise.key}-setup", f"{exercise.key}-setup"),
+                f"{exercise.label} · Setup"[:150],
+                setup_pairs,
+            )
+        )
+
+    for idx, (part, start_i) in enumerate(part_starts):
+        end_i = part_starts[idx + 1][1] if idx + 1 < len(part_starts) else len(exercise.statement)
+        bucket: list[tuple[str, str]] = []
+        for s_i in range(start_i, end_i):
+            pair = ("statement", f"statement[{s_i}]")
+            if pair in wanted_set and pair not in consumed:
+                bucket.append(pair)
+                consumed.add(pair)
+        for st in exercise.steps:
+            if st.part == part:
+                pair = ("step", st.key)
+                if pair in wanted_set and pair not in consumed:
+                    bucket.append(pair)
+                    consumed.add(pair)
+        if idx < len(exercise.solution.answers):
+            pair = ("answer", f"answers[{idx}]")
+            if pair in wanted_set and pair not in consumed:
+                bucket.append(pair)
+                consumed.add(pair)
+        if bucket:
+            part_title = f"Part {part}" if not part.lower().startswith("part") else part
+            groups.append(
+                (
+                    _slug_key(f"{exercise.key}-{part}", f"{exercise.key}-part-{idx + 1}"),
+                    f"{exercise.label} · {part_title}"[:150],
+                    bucket,
+                )
+            )
+
+    leftover = [pair for pair in wanted_pairs if pair not in consumed]
+    if leftover:
+        if groups:
+            groups[-1][2].extend(leftover)
+        else:
+            groups.append((exercise.key[:100], str(exercise.title)[:150], leftover))
+
+    chapters = []
+    for base_key, ch_title, pairs in groups:
+        covers = [ref | {"locator": _locator(exercise, k, r)} for k, r in pairs]
+        for n, chunk in enumerate(_chunks(covers, 200), 1):
+            ckey = f"{base_key}-{n}"[:100] if len(covers) > 200 else base_key[:100]
+            suffix = 2
+            while ckey in used_chapter_keys:
+                ckey = f"{base_key[:95]}-{suffix}"
+                suffix += 1
+            used_chapter_keys.add(ckey)
+            chapters.append(
+                {
+                    "key": ckey,
+                    "title": ch_title,
+                    "covers": chunk,
+                    "sentences": [
+                        f"{PLACEHOLDER} open by naming {ch_title}, then walk each step cleanly."
+                    ],
+                }
+            )
+    return chapters
+
+
 def audio(
     root: Path,
     stem: str,
@@ -712,6 +829,9 @@ def audio(
         )
         if isinstance(item, Unit):
             chapters.extend(_unit_audio_chapters(item, ref, wanted_pairs, used_chapter_keys))
+            continue
+        if isinstance(item, Exercise):
+            chapters.extend(_exercise_audio_chapters(item, ref, wanted_pairs, used_chapter_keys))
             continue
         covers = [ref | {"locator": _locator(item, k, r)} for k, r in wanted_pairs]
         base_chapter_key = f"{kind}-{item_key}" if kind in {"concept", "pattern"} else item_key

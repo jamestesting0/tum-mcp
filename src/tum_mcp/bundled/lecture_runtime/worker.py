@@ -4,6 +4,7 @@ import gc
 import hashlib
 import importlib
 import json
+import math
 import os
 import sys
 import wave
@@ -186,6 +187,45 @@ def _load_ctranslate2(model: Path, backend: str):
     return WhisperModel(str(model), local_files_only=True, num_workers=1, **device)
 
 
+def _finite(
+    value: object, fallback: float, *, low: float | None = None, high: float | None = None
+) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return fallback
+    if not math.isfinite(number):
+        return fallback
+    if low is not None and number < low:
+        return low
+    if high is not None and number > high:
+        return high
+    return number
+
+
+def _sanitize_segment(segment: dict) -> dict:
+    # Upstream mlx-whisper can emit float("nan") on avg_logprob/probability; keep JSON finite
+    # while falling back conservatively (-2.0 flags low_recognition_confidence downstream).
+    words = [
+        {
+            "start": _finite(w.get("start"), 0.0, low=0.0),
+            "end": _finite(w.get("end"), 0.0, low=0.0),
+            "word": str(w.get("word", "")),
+            "probability": _finite(w.get("probability"), 0.0, low=0.0, high=1.0),
+        }
+        for w in (segment.get("words") or ())
+    ]
+    return {
+        "start": _finite(segment.get("start"), 0.0, low=0.0),
+        "end": _finite(segment.get("end"), 0.0, low=0.0),
+        "text": str(segment.get("text", "")),
+        "avg_logprob": _finite(segment.get("avg_logprob"), -2.0),
+        "no_speech_prob": _finite(segment.get("no_speech_prob"), 0.0, low=0.0, high=1.0),
+        "compression_ratio": _finite(segment.get("compression_ratio"), 0.0, low=0.0),
+        "words": words,
+    }
+
+
 def recognize(request: dict, *, cache: _ModelCache | None = None) -> dict:
     import numpy as np
 
@@ -276,21 +316,7 @@ def recognize(request: dict, *, cache: _ModelCache | None = None) -> dict:
             cache.model = None
     return {
         "language": result["language"],
-        "segments": [
-            {
-                key: segment[key]
-                for key in (
-                    "start",
-                    "end",
-                    "text",
-                    "avg_logprob",
-                    "no_speech_prob",
-                    "compression_ratio",
-                    "words",
-                )
-            }
-            for segment in result["segments"]
-        ],
+        "segments": [_sanitize_segment(segment) for segment in result["segments"]],
     }
 
 

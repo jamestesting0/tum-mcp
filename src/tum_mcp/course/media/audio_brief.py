@@ -19,10 +19,21 @@ from pydantic import Field, JsonValue, ValidationError, model_validator
 
 from tum_mcp.course.content.exam import Concept, Pattern
 from tum_mcp.course.content.exercises import Exercise
+from tum_mcp.course.content.responses import (
+    Check,
+    ChoiceCheck,
+    GraphCheck,
+    NumericCheck,
+    PlotCheck,
+    SelfCheck,
+    TableCheck,
+    TextCheck,
+)
 from tum_mcp.course.content.study import (
     Block,
     CalloutBlock,
     CodeBlock,
+    CodeRef,
     DefinitionBlock,
     DerivationBlock,
     DiagramBlock,
@@ -32,6 +43,8 @@ from tum_mcp.course.content.study import (
     FormulaBlock,
     GridBlock,
     PlotBlock,
+    ProjectFile,
+    SolvedLines,
     TableBlock,
     TextBlock,
     TreeBlock,
@@ -39,7 +52,10 @@ from tum_mcp.course.content.study import (
     Unit,
     WalkStep,
     WalkthroughBlock,
+    changed_lines,
     divergence,
+    line_span,
+    project_files,
 )
 from tum_mcp.course.media.audio import (
     CURRENT_AUDIO_RULES,
@@ -441,13 +457,234 @@ def _code_prep(block: CodeBlock) -> Json:
     return out
 
 
-def _project_block(index: int, block: Block, *, equation_prep: list[Json]) -> Json:
-    alias = f"b{index}"
+def _slice_lines(text: str, lines_spec: str | None, *, context: int = 0) -> list[str]:
+    raw = text.splitlines()
+    if not raw:
+        return []
+    if lines_spec:
+        lo, hi = line_span(lines_spec)
+        start = max(1, lo - context)
+        end = min(len(raw), hi + context)
+    else:
+        start, end = 1, min(len(raw), 60)
+    return [f"{n}: {raw[n - 1]}" for n in range(start, end + 1)]
+
+
+def _code_prep_text(code: str) -> Json:
+    lines = code.splitlines()
+    non_empty = [line for line in lines if line.strip()]
+    identifiers = sorted(
+        {
+            *_CODE_SNAKE_RE.findall(code),
+            *(m for m in _CODE_CAMEL_RE.findall(code) if m.lower() != "macos"),
+        }
+    )[:12]
+    operators = sorted(set(_CODE_OP_RE.findall(code)))[:12]
+    out: Json = {"line_count": len(non_empty)}
+    if identifiers:
+        out["identifiers_to_translate"] = identifiers
+    if operators:
+        out["operators_to_verbalize"] = operators
+    return out
+
+
+def _project_files_block(block: FilesBlock, referenced_paths: set[str]) -> Json:
+    kept: list[Json] = []
+    omitted: list[str] = []
+    for item in block.files:
+        if not item.editable and item.path not in referenced_paths:
+            omitted.append(item.path)
+            continue
+        entry: Json = {
+            "path": item.path,
+            "language": item.language,
+            "editable": item.editable,
+        }
+        if item.solution is not None:
+            ranges = changed_lines(item.code, item.solution)
+            sol_lines = item.solution.splitlines()
+            hunks: list[Json] = []
+            changed_text_parts: list[str] = []
+            for lo, hi in ranges:
+                span_label = f"{lo}" if lo == hi else f"{lo}-{hi}"
+                changed_text_parts.extend(sol_lines[lo - 1 : hi])
+                hunks.append(
+                    {
+                        "solution_lines": span_label,
+                        "solved_excerpt": _slice_lines(item.solution, span_label, context=1),
+                    }
+                )
+            entry["changed_hunks"] = hunks
+            if changed_text_parts:
+                entry["code_prep"] = _code_prep_text("\n".join(changed_text_parts))
+        else:
+            entry["line_count"] = len(item.code.splitlines())
+        kept.append(entry)
+    out: Json = {"files": kept}
+    if block.description:
+        out["description"] = block.description
+    if omitted:
+        out["omitted_unreferenced_files"] = omitted
+    return out
+
+
+def _project_code_refs(
+    refs: tuple[CodeRef | SolvedLines, ...],
+    files_map: dict[str, ProjectFile],
+    *,
+    solved: bool,
+) -> list[Json]:
+    out: list[Json] = []
+    for ref in refs:
+        item = files_map.get(ref.path)
+        source = (item.solution if solved else item.code) if item is not None else None
+        entry: Json = {"path": ref.path}
+        if ref.lines:
+            entry["lines"] = ref.lines
+        if source is not None:
+            entry["solved_lines" if solved else "starter_lines"] = _slice_lines(source, ref.lines)
+        if isinstance(ref, SolvedLines) and ref.walkthrough:
+            entry["walkthrough"] = [{"lines": w.lines, "note": w.note} for w in ref.walkthrough]
+        out.append(entry)
+    return out
+
+
+def _project_check(
+    check: Check,
+    *,
+    step_key: str,
+    files_map: dict[str, ProjectFile],
+    equation_prep: list[Json],
+) -> Json:
+    cover = f"step:{step_key}"
+    match check:
+        case ChoiceCheck():
+            return {
+                "kind": "choice",
+                "correct": check.correct,
+                "options": [
+                    {"key": o.key, "text": o.text, "feedback": o.feedback} for o in check.options
+                ],
+            }
+        case NumericCheck():
+            out: Json = {"kind": "numeric", "answer": check.answer, "feedback": check.feedback}
+            if check.unit:
+                out["unit"] = check.unit
+            return out
+        case TextCheck():
+            out = {
+                "kind": "text",
+                "format": check.format,
+                "answer": check.answer,
+                "feedback": check.feedback,
+            }
+            if check.language:
+                out["language"] = check.language
+            return out
+        case TableCheck():
+            return {
+                "kind": "table",
+                "caption": check.caption,
+                "columns": list(check.columns),
+                "rows": [
+                    {
+                        "label": row.label,
+                        "cells": [
+                            c.text
+                            if c.kind == "given"
+                            else (f"{c.answer} {c.unit}" if getattr(c, "unit", None) else c.answer)
+                            for c in row.cells
+                        ],
+                    }
+                    for row in check.rows
+                ],
+            }
+        case GraphCheck():
+            return {
+                "kind": "graph",
+                "mode": check.mode,
+                "answers": [list(a) for a in check.answers],
+                "feedback": check.feedback,
+                "graph": _project_block(
+                    0,
+                    check.graph,
+                    equation_prep=equation_prep,
+                    alias=f"{cover}/graph",
+                    ref=f"{cover}/graph",
+                    cover_with=cover,
+                ),
+            }
+        case PlotCheck():
+            return {
+                "kind": "plot",
+                "x_values": list(check.x_values),
+                "answer": list(check.answer),
+                "tolerance": check.tolerance,
+                "feedback": check.feedback,
+                "plot": _project_block(
+                    0,
+                    check.plot,
+                    equation_prep=equation_prep,
+                    alias=f"{cover}/plot",
+                    ref=f"{cover}/plot",
+                    cover_with=cover,
+                ),
+            }
+        case SelfCheck():
+            out = {
+                "kind": "self_check",
+                "format": check.format,
+                "rubric": list(check.rubric),
+            }
+            if check.language:
+                out["language"] = check.language
+            if check.file:
+                out["file"] = check.file
+            if check.starter_code:
+                out["starter_code"] = check.starter_code
+            if check.solution_code:
+                out["solution_code"] = _project_code_refs(
+                    check.solution_code, files_map, solved=True
+                )
+            if isinstance(check.model_answer, str):
+                out["model_answer"] = check.model_answer
+                out["code_prep"] = _code_prep_text(check.model_answer)
+            elif isinstance(check.model_answer, tuple):
+                out["model_answer"] = [
+                    _project_block(
+                        j,
+                        blk,
+                        equation_prep=equation_prep,
+                        alias=f"{cover}/model_answer[{j}]",
+                        ref=f"{cover}/model_answer[{j}]",
+                        cover_with=cover,
+                    )
+                    for j, blk in enumerate(check.model_answer)
+                ]
+            return out
+
+
+def _project_block(
+    index: int,
+    block: Block,
+    *,
+    equation_prep: list[Json],
+    alias: str | None = None,
+    ref: str | None = None,
+    cover_with: str | None = None,
+    referenced_files: set[str] | None = None,
+) -> Json:
+    block_alias = alias if alias is not None else f"b{index}"
+    block_ref = ref if ref is not None else f"blocks[{index}]"
     header: Json = {
-        "id": alias,
-        "ref": f"blocks[{index}]",
+        "id": block_alias,
+        "ref": block_ref,
         "kind": block.kind,
     }
+    if cover_with is not None:
+        header["cover_with"] = cover_with
+    if getattr(block, "key", None):
+        header["key"] = block.key
     if getattr(block, "title", None):
         header["title"] = block.title
     if getattr(block, "level", None) and getattr(block, "title", None):
@@ -489,7 +726,8 @@ def _project_block(index: int, block: Block, *, equation_prep: list[Json]) -> Js
                 header["conditions"] = block.conditions
             equation_prep.append(
                 {
-                    "id": alias,
+                    "id": block_alias,
+                    **({"cover_with": cover_with} if cover_with else {}),
                     "title": block.title or (block.plain or block.latex)[:60],
                     "symbols": [s.symbol for s in block.symbols],
                     **({"conditions": block.conditions} if block.conditions else {}),
@@ -521,8 +759,9 @@ def _project_block(index: int, block: Block, *, equation_prep: list[Json]) -> Js
             ]
             equation_prep.append(
                 {
-                    "id": alias,
-                    "title": block.title or f"Derivation {alias}",
+                    "id": block_alias,
+                    **({"cover_with": cover_with} if cover_with else {}),
+                    "title": block.title or f"Derivation {block_alias}",
                     "lines": sum(len(g.lines) for g in block.groups),
                     "prep": (
                         "1. State derivation goal first; 2. Bridge every algebraic step explicitly "
@@ -593,11 +832,14 @@ def _project_block(index: int, block: Block, *, equation_prep: list[Json]) -> Js
                 exclude_none=True,
             )
         case FilesBlock():
-            header["files"] = block.model_dump(
-                mode="json",
-                exclude={"kind", "sources", "title", "level", "key", "pages", "insight"},
-                exclude_none=True,
-            )
+            if referenced_files is not None:
+                header.update(_project_files_block(block, referenced_files))
+            else:
+                header["files"] = block.model_dump(
+                    mode="json",
+                    exclude={"kind", "sources", "title", "level", "key", "pages", "insight"},
+                    exclude_none=True,
+                )
         case PlotBlock():
             if block.description:
                 header["description"] = block.description
@@ -750,40 +992,146 @@ def _project_source(
                 ),
             }
         case Exercise():
-            return {
+            files_map = project_files(item.statement)
+            referenced_paths: set[str] = set()
+            for st in item.steps:
+                for cref in st.code:
+                    referenced_paths.add(cref.path)
+                if isinstance(st.check, SelfCheck):
+                    if st.check.file:
+                        referenced_paths.add(st.check.file)
+                    for sref in st.check.solution_code:
+                        referenced_paths.add(sref.path)
+            for ans in item.solution.answers:
+                for cref in ans.code:
+                    referenced_paths.add(cref.path)
+
+            statement_out = [
+                _project_block(
+                    i,
+                    s,
+                    equation_prep=equation_prep,
+                    alias=f"s{i}",
+                    ref=f"statement[{i}]",
+                    referenced_files=referenced_paths,
+                )
+                for i, s in enumerate(item.statement)
+            ]
+            steps_out: list[Json] = []
+            for st in item.steps:
+                cover = f"step:{st.key}"
+                step_obj: Json = {
+                    "id": cover,
+                    "ref": st.key,
+                    "purpose": st.purpose,
+                    "prompt": st.prompt,
+                }
+                if st.part:
+                    step_obj["part"] = st.part
+                if st.hints:
+                    step_obj["hints"] = list(st.hints)
+                if st.blocks:
+                    step_obj["blocks"] = [
+                        _project_block(
+                            j,
+                            blk,
+                            equation_prep=equation_prep,
+                            alias=f"{cover}/blocks[{j}]",
+                            ref=f"{cover}/blocks[{j}]",
+                            cover_with=cover,
+                        )
+                        for j, blk in enumerate(st.blocks)
+                    ]
+                if st.code:
+                    step_obj["code"] = _project_code_refs(st.code, files_map, solved=False)
+                if st.check is not None:
+                    step_obj["check"] = _project_check(
+                        st.check,
+                        step_key=st.key,
+                        files_map=files_map,
+                        equation_prep=equation_prep,
+                    )
+                if isinstance(st.explanation, str):
+                    if st.explanation:
+                        step_obj["explanation"] = st.explanation
+                elif st.explanation:
+                    step_obj["explanation"] = [
+                        _project_block(
+                            j,
+                            blk,
+                            equation_prep=equation_prep,
+                            alias=f"{cover}/explanation[{j}]",
+                            ref=f"{cover}/explanation[{j}]",
+                            cover_with=cover,
+                        )
+                        for j, blk in enumerate(st.explanation)
+                    ]
+                steps_out.append(step_obj)
+
+            answers_out: list[Json] = []
+            for i, ans in enumerate(item.solution.answers):
+                cover = f"a{i}"
+                ans_obj: Json = {"id": cover, "ref": f"answers[{i}]"}
+                if ans.label:
+                    ans_obj["label"] = ans.label
+                if ans.blocks:
+                    ans_obj["blocks"] = [
+                        _project_block(
+                            j,
+                            blk,
+                            equation_prep=equation_prep,
+                            alias=f"{cover}/blocks[{j}]",
+                            ref=f"{cover}/blocks[{j}]",
+                            cover_with=cover,
+                        )
+                        for j, blk in enumerate(ans.blocks)
+                    ]
+                if ans.code:
+                    ans_obj["code"] = _project_code_refs(ans.code, files_map, solved=True)
+                answers_out.append(ans_obj)
+
+            out: Json = {
                 "target": target_id,
                 "kind": "exercise",
                 "set": group,
                 "unit": item.key,
+                "label": item.label,
                 "title": item.title,
                 "source_hash": teaching_hash(item),
-                "statement": [
-                    {
-                        "id": f"s{i}",
-                        "ref": f"statement[{i}]",
-                        **s.model_dump(mode="json", exclude={"sources"}, exclude_none=True),
-                    }
-                    for i, s in enumerate(item.statement)
-                ],
-                "steps": [
-                    {
-                        "id": f"step:{st.key}",
-                        "ref": st.key,
-                        **st.model_dump(
-                            mode="json", exclude={"hints", "sources"}, exclude_none=True
-                        ),
-                    }
-                    for st in item.steps
-                ],
-                "answers": [
-                    {
-                        "id": f"a{i}",
-                        "ref": f"answers[{i}]",
-                        **ans.model_dump(mode="json", exclude_none=True),
-                    }
-                    for i, ans in enumerate(item.solution.answers)
-                ],
+                "objectives": list(item.objectives),
+                "statement": statement_out,
+                "steps": steps_out,
+                "answers": answers_out,
+                "teaching_order_note": (
+                    "Walkthrough audio coaches a screen-free walking listener through solving "
+                    "an unseen exercise sheet (follow references/walkthrough-design.md): "
+                    "(1) orient the concrete problem object as a vivid mental picture FIRST "
+                    "(hub-and-chain graph shape, plain-English game rule, or 3-file project map "
+                    "— never a flat edge list, 2x2 matrix grid, raw filename, or line number); "
+                    "(2) for each part, state what it asks, restate active givens/state before "
+                    "reusing them, give a short 1.8-2.5s predict pause before 1-2 pivotal moves, "
+                    "explain WHY each move or failure happens (never skip domino links or read "
+                    "an answer key), group symmetric cases into shared pattern + exception, make "
+                    "parentheses/units/subscripts unmistakable by ear, and report answers by role "
+                    "(never raw 5-tuples); (3) answer every sub-question posed and close with a "
+                    "transferable method-and-trap recap. Cover only top-level aliases (`s0`, "
+                    "`step:<key>`, `a0`) in `chapter.covers`."
+                ),
             }
+            if item.parts:
+                out["parts"] = list(item.parts)
+            if item.part_blocks:
+                out["part_blocks"] = dict(item.part_blocks)
+            if item.prerequisites:
+                out["prerequisites"] = [
+                    {
+                        "unit": p.unit,
+                        **({"block": p.block} if p.block else {}),
+                        "explanation": p.explanation,
+                    }
+                    for p in item.prerequisites
+                ]
+            return out
 
 
 def brief(
@@ -1085,6 +1433,116 @@ def _resolve_alias(
     )
 
 
+_EX_STEP_SUBBLOCK_RE = re.compile(r"^step:([^/]+)/(blocks|explanation|model_answer)\[(\d+)\]$")
+_EX_ANS_SUBBLOCK_RE = re.compile(r"^a(\d+)/blocks\[(\d+)\]$")
+
+
+def _resolve_walkthrough_block(
+    token: str,
+    resolved_sources: list[tuple[str, str, str | None, str, Item]],
+) -> tuple[str, str, WalkthroughBlock]:
+    """Resolve one WalkthroughBlock reference from a Study unit (`b18`) or an Exercise
+    (`s0`, `step:<key>/explanation[0]`, `step:<key>/blocks[0]`, `step:<key>/model_answer[0]`,
+    `a0/blocks[0]`, with optional `<unit_key>:` prefix)."""
+    body = token.strip()
+    explicit_unit: str | None = None
+    if ":" in body and not body.startswith("step:"):
+        prefix, _, rest = body.partition(":")
+        if any(s[1] == prefix or s[3] == prefix for s in resolved_sources):
+            explicit_unit, body = prefix, rest
+    candidates = (
+        [s for s in resolved_sources if s[1] == explicit_unit or s[3] == explicit_unit]
+        if explicit_unit
+        else resolved_sources
+    )
+
+    if m := _EX_STEP_SUBBLOCK_RE.fullmatch(body):
+        step_key, container, idx_s = m[1], m[2], int(m[3])
+        for kind, ukey, _, _, item in candidates:
+            if kind != "exercise" or not isinstance(item, Exercise):
+                continue
+            step = next((st for st in item.steps if st.key == step_key), None)
+            if step is None:
+                continue
+            blocks: tuple[Block, ...] = ()
+            if container == "blocks":
+                blocks = step.blocks
+            elif container == "explanation" and isinstance(step.explanation, tuple):
+                blocks = step.explanation
+            elif (
+                container == "model_answer"
+                and isinstance(step.check, SelfCheck)
+                and isinstance(step.check.model_answer, tuple)
+            ):
+                blocks = step.check.model_answer
+            if 0 <= idx_s < len(blocks) and isinstance(blocks[idx_s], WalkthroughBlock):
+                return ukey, body, blocks[idx_s]
+            raise CampusError(
+                Code.INVALID_RESPONSE,
+                f"walkthrough_plan '{token}' is not a WalkthroughBlock.",
+            )
+        raise CampusError(
+            Code.INVALID_RESPONSE,
+            f"walkthrough_plan '{token}' names an unknown exercise step.",
+        )
+
+    if m := _EX_ANS_SUBBLOCK_RE.fullmatch(body):
+        ans_i, blk_i = int(m[1]), int(m[2])
+        ex_matches = [s for s in candidates if s[0] == "exercise" and isinstance(s[4], Exercise)]
+        if len(ex_matches) != 1:
+            raise CampusError(
+                Code.INVALID_RESPONSE,
+                f"walkthrough_plan '{token}' is ambiguous across exercises; prefix with KEY:ALIAS.",
+            )
+        _, ukey, _, _, ex_item = ex_matches[0]
+        assert isinstance(ex_item, Exercise)  # noqa: S101
+        if 0 <= ans_i < len(ex_item.solution.answers):
+            ans_blocks = ex_item.solution.answers[ans_i].blocks
+            if 0 <= blk_i < len(ans_blocks) and isinstance(ans_blocks[blk_i], WalkthroughBlock):
+                return ukey, body, ans_blocks[blk_i]
+        raise CampusError(
+            Code.INVALID_RESPONSE,
+            f"walkthrough_plan '{token}' is not a WalkthroughBlock.",
+        )
+
+    if m := _STMT_RE.fullmatch(body):
+        stmt_i = int(m[1])
+        ex_matches = [s for s in candidates if s[0] == "exercise" and isinstance(s[4], Exercise)]
+        if len(ex_matches) != 1:
+            raise CampusError(
+                Code.INVALID_RESPONSE,
+                f"walkthrough_plan '{token}' is ambiguous across exercises; prefix with KEY:ALIAS.",
+            )
+        _, ukey, _, _, ex_item = ex_matches[0]
+        assert isinstance(ex_item, Exercise)  # noqa: S101
+        if 0 <= stmt_i < len(ex_item.statement) and isinstance(
+            ex_item.statement[stmt_i], WalkthroughBlock
+        ):
+            return ukey, f"statement[{stmt_i}]", ex_item.statement[stmt_i]
+        raise CampusError(
+            Code.INVALID_RESPONSE,
+            f"walkthrough_plan '{token}' is not a WalkthroughBlock.",
+        )
+
+    resolved = _resolve_alias(token, resolved_sources)
+    if len(resolved) != 1 or resolved[0][0] != "unit" or resolved[0][3] != "block":
+        raise CampusError(
+            Code.INVALID_RESPONSE,
+            f"walkthrough_plan '{token}' must reference one WalkthroughBlock "
+            "(e.g. b18 or step:<key>/explanation[0]).",
+        )
+    unit_key, ref = resolved[0][2], resolved[0][4]
+    unit = next(s[4] for s in resolved_sources if s[0] == "unit" and s[1] == unit_key)
+    assert isinstance(unit, Unit)  # noqa: S101
+    idx = int(ref.removeprefix("blocks[").removesuffix("]"))
+    if not (0 <= idx < len(unit.blocks)) or not isinstance(unit.blocks[idx], WalkthroughBlock):
+        raise CampusError(
+            Code.INVALID_RESPONSE,
+            f"walkthrough_plan '{token}' ({ref}) is not a WalkthroughBlock.",
+        )
+    return unit_key, ref, unit.blocks[idx]
+
+
 def _validate_walkthrough_plans(
     plans: list[WalkthroughBlockPlan],
     resolved_sources: list[tuple[str, str, str | None, str, Item]],
@@ -1092,22 +1550,7 @@ def _validate_walkthrough_plans(
     """Ensure walkthrough step plans cover every step without hiding variant divergence."""
     verified: list[Json] = []
     for plan in plans:
-        resolved = _resolve_alias(plan.block, resolved_sources)
-        if len(resolved) != 1 or resolved[0][0] != "unit" or resolved[0][3] != "block":
-            raise CampusError(
-                Code.INVALID_RESPONSE,
-                f"walkthrough_plan '{plan.block}' must reference one Study unit block (e.g. b18).",
-            )
-        unit_key, ref = resolved[0][2], resolved[0][4]
-        unit = next(s[4] for s in resolved_sources if s[0] == "unit" and s[1] == unit_key)
-        assert isinstance(unit, Unit)  # noqa: S101
-        idx = int(ref.removeprefix("blocks[").removesuffix("]"))
-        if not (0 <= idx < len(unit.blocks)) or not isinstance(unit.blocks[idx], WalkthroughBlock):
-            raise CampusError(
-                Code.INVALID_RESPONSE,
-                f"walkthrough_plan '{plan.block}' ({ref}) is not a WalkthroughBlock.",
-            )
-        block = unit.blocks[idx]
+        unit_key, ref, block = _resolve_walkthrough_block(plan.block, resolved_sources)
         div_step = (divergence(block) + 1) if block.variant is not None else None
         runs: list[tuple[str, tuple[WalkStep, ...]]] = [("main", block.steps)]
         if block.variant is not None:

@@ -517,7 +517,7 @@ def _token_spans(text: str) -> list[tuple[str, int, int]]:
                 raw[0] == "-"
                 and bool(prev)
                 and (
-                    prev[-1].isdigit()
+                    prev[-1].isalnum()
                     or (len(prev) >= 2 and prev[-1] == " " and prev[-2].isdigit())
                 )
             )

@@ -647,7 +647,22 @@ def test_worker_session_mlx_model_holder_guard_and_clear_cache(tmp_path, monkeyp
     def fake_transcribe(audio_data, *, path_or_hf_repo: str, **_: object) -> dict:
         FakeModelHolder.model = object()
         FakeModelHolder.model_path = path_or_hf_repo
-        return {"language": "en", "segments": []}
+        return {
+            "language": "en",
+            "segments": [
+                {
+                    "start": 0.0,
+                    "end": 1.0,
+                    "text": "hello",
+                    "avg_logprob": float("nan"),
+                    "no_speech_prob": 0.0,
+                    "compression_ratio": 1.0,
+                    "words": [
+                        {"start": 0.0, "end": 0.5, "word": "hello", "probability": float("nan")}
+                    ],
+                }
+            ],
+        }
 
     transcribe_mod = types.SimpleNamespace(ModelHolder=FakeModelHolder, transcribe=fake_transcribe)
     mlx_mod = types.SimpleNamespace(transcribe=fake_transcribe)
@@ -663,7 +678,10 @@ def test_worker_session_mlx_model_holder_guard_and_clear_cache(tmp_path, monkeyp
 
     cache = worker._ModelCache()
     base_req = {"action": "transcribe", "backend": "mlx", "audio": str(audio), "channel": 0}
-    worker.recognize({**base_req, **model_a}, cache=cache)
+    first = worker.recognize({**base_req, **model_a}, cache=cache)
+    assert first["segments"][0]["avg_logprob"] == -2.0
+    assert first["segments"][0]["words"][0]["probability"] == 0.0
+    json.dumps(first, allow_nan=False)
     assert len(hashes) == 2
     # ModelHolder matches -> cache hit skips disk re-hash.
     worker.recognize({**base_req, **model_a}, cache=cache)

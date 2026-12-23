@@ -24,7 +24,7 @@ from tum_mcp.errors import CampusError, Code
 
 # Verified espeak-ng en-us mispronunciations of common university CS/math/physics/EE terms.
 # Each patch is word-gated so homophone collisions (e.g. Poisson vs poison) never trigger falsely.
-KOKORO_PRONUNCIATION_VERSION = "kp3"
+KOKORO_PRONUNCIATION_VERSION = "kp4"
 KOKORO_PRONUNCIATION_PATCHES: tuple[tuple[str, str, str], ...] = (
     (r"\bstochastic", "stətʃˈæstɪk", "stəkˈæstɪk"),
     (r"\bbayesian\b", "beɪˈiːʒən", "bˈeɪziən"),
@@ -51,6 +51,13 @@ KOKORO_PRONUNCIATION_PATCHES: tuple[tuple[str, str, str], ...] = (
     (r"\ba-star\b", "ˈeɪstˈɑːɹ", "ˈeɪ stˈɑːɹ"),
     (r"\bram\b", "ˌɑːɹɹˌeɪˈɛm", "ɹˈæm"),
     (r"\bpauli\b", "pˈɔːli", "pˈaʊli"),
+    (r"\bepr\b", "ˈɛpɚ", "ˌiːpˌiːˈɑːɹ"),
+    (r"\badc\b", "ˈædk", "ˌeɪdˌiːsˈiː"),
+    (r"\balu\b", "ɐlˈuː", "ˌeɪˌɛljˈuː"),
+    (r"\bprintf\b", "pɹˈɪntf", "pɹˈɪnt ˈɛf"),
+    (r"\bscanf\b", "skˈænf", "skˈæn ˈɛf"),
+    (r"\bmodulo\b", "mədʒˈuːloʊ", "mˈɑːdʒʊloʊ"),
+    (r"\bpreprocess", "pɹɪpɹˈɑːsɛs", "pɹˌiːpɹˈɑːsɛs"),
 )
 _SIGNED_HYPHEN_RE = re.compile(
     r"\b(plus|minus)-(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
@@ -69,6 +76,14 @@ def normalize_kokoro_text(text: str) -> str:
     cleaned = _SIGNED_HYPHEN_RE.sub(r"\1 \2", text)
     cleaned = _COMPOUND_HYPHEN_RE.sub(r"\1 \2", cleaned)
     return cleaned
+
+
+def _kokoro_lang(profile: VoiceProfile) -> str:
+    """Map generic 'en' to a Kokoro espeak-ng dialect ('en-gb' for b* voices, else 'en-us')."""
+    raw = profile.language.strip().lower()
+    if raw == "en":
+        return "en-gb" if profile.voice.strip().lower().startswith("b") else "en-us"
+    return profile.language
 
 
 def chunk_tts_revision(text: str, profile: VoiceProfile | None) -> str | None:
@@ -374,7 +389,7 @@ def synthesize(root: Path, stems: list[str]) -> dict:
                     "text": tts_text,
                     "voice": profile.voice,
                     "speed": item_speed,
-                    "lang": profile.language,
+                    "lang": _kokoro_lang(profile),
                     "cache_path": str(cached_path),
                 }
             materialize_after.append((cached_path, target_path, stem))

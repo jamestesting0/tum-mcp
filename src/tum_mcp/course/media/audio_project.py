@@ -1133,7 +1133,7 @@ def _spoiler_warnings(script: CategoryScript, items: dict[str, Item | None]) -> 
 
 def _density_warnings(script: CategoryScript, wps: float) -> list[str]:
     """Warn on long dense or unpaused stretches without a digestion pause."""
-    if script.mode not in {"study", "revision"}:
+    if script.mode not in {"study", "revision", "walkthrough"}:
         return []
     warnings: list[str] = []
     for chapter in script.chapters:
@@ -1156,6 +1156,15 @@ def _density_warnings(script: CategoryScript, wps: float) -> list[str]:
                         f"~{stretch_s:.0f}s ({dense_n} math/dense sentences) without a digestion "
                         "pause; place a 1.2-1.4s pause AFTER a completed sub-calculation, rule, "
                         "or takeaway (never after an intro signpost)."
+                    )
+                elif script.mode == "walkthrough" and (
+                    (stretch_s >= 40.0 and dense_n >= 4) or dense_n >= 6
+                ):
+                    warnings.append(
+                        f"pacing.dense_stretch {chapter.key}/{start_idx}-{idx}: "
+                        f"~{stretch_s:.0f}s ({dense_n} math/step sentences) without a digestion "
+                        "pause; add a 1.2-1.4s pause after a completed sub-calculation, state "
+                        "checkpoint, or verified part answer so the listener can follow by ear."
                     )
                 elif script.mode == "revision" and (
                     (stretch_s >= 45.0 and dense_n >= 4)

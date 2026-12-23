@@ -29,11 +29,12 @@ refresh campus sources or rebuild the website.
 | --- | --- | --- | --- |
 | "study audio notes / teach me unit X by ear" (default for Study units) | `study` | `app/study/` units (planned into `part: 1..N` when heavy) | Teach from scratch for a walking listener with no screen using a **Zoom-Lens Macro-to-Micro Opening** (first ~25–35 s brisk: real-world question naming the topic + 2–3 plain-English big-picture pillars with zero formulas/Big-O, never a boring syllabus list or unanchored cold story drop-in), then vivid story zoom-in, concrete tiny numbers before every rule, meaning before jargon, role-based spoken math (zero subscript spelling), 1-sentence zoom-out bridges between chapters, smart adaptive prosodic pacing (brisk `~0.99x` / `0.24 s` gap on story & context, steady `~0.91x` / `0.36 s` on explanations, measured `~0.84x` / `0.54 s` on complex math & derivations; `1.8 s` chapter breaks; `1.2–1.8 s` digestion pauses only after completed ideas), and 1–2 gentle `2.5–3.0 s` intuition checks. Never spoil Study practice `questions`. |
 | "revision / cheatsheet / exam prep audio" (default for Exam; explicit request for Study-unit revision) | `revision` | **Default:** `app/exam/` decision families (~6–11 min). **Explicit request:** one `app/study/` unit (never mix Study & Exam or silently substitute Study for a requested cheatsheet) | Crisp, guided conceptual refresher (never a vocabulary or raw-LaTeX dump): carry one concrete mental anchor through every concept and pattern (concrete numbers before every formula/recipe), role-based spoken math, smart adaptive prosody (brisk `~1.02x` / `0.22 s` gap on framing & recaps, steady `~0.94x` / `0.32 s` on refreshers, measured `~0.86x` / `0.48 s` on equations & traps; `1.6 s` chapter breaks; `1.2–1.6 s` digestion pauses), zero cross-chapter duplication, zero `predict` holds. |
-| "audio walkthrough for exercise 2.5" | `walkthrough` | `app/exercises/` exercises | Talk through the prepared solution: givens, what each part asks, why the method fits, step-by-step state updates, and verified answers in order. |
+| "audio walkthrough for exercise 2.5" | `walkthrough` | `app/exercises/` exercises | Coach a walking listener through solving an unseen exercise sheet: vivid mental picture of the setup (hub-and-chain graph, plain-English game rule, or file role map — never flat edge lists, matrix rows, line numbers, or raw filenames), explicit state checkpoints and board resets across subparts, 1–2 short `2.0–2.5 s` `predict` coaching beats at pivotal traps, shared-pattern-plus-exception case grouping, unambiguous spoken math/units, role-labeled answers (never raw tuples), and a transferable method-and-trap recap. |
 
-Design `study` tracks with [study design](references/study-design.md), `revision` and
-`walkthrough` tracks with [revision design](references/revision-design.md), and write speech
-with [narration](references/narration.md).
+Design `study` tracks with [study design](references/study-design.md), `revision` tracks with
+[revision design](references/revision-design.md), `walkthrough` tracks with
+[walkthrough design](references/walkthrough-design.md), and write speech with
+[narration](references/narration.md).
 
 ## Workflow
 
@@ -76,8 +77,9 @@ All commands print JSON; prefix them with `tum-mcp audio-notes`.
    (rejecting terminal or revision `predict` pauses, and warning on distracting pauses after
    empty signposts), and speakable prose (catching raw code operators, symbol soup, bare
    `"order 1/t"` phrasing, sentences over 28 words, spoken homophones, print-only font cues,
-   leaked authoring prose, possible practice-question spoilers, and long dense procedural
-   stretches). Then run the two-pass pre-synthesis review ([teaching check](references/narration.md#teaching-check-before-synthesis)
+   screen-only line numbers, raw filenames, row-by-row matrix dictation, leaked authoring prose,
+   possible practice-question spoilers, and long dense procedural stretches across `study`,
+   `revision`, and `walkthrough`). Then run the two-pass pre-synthesis review ([teaching check](references/narration.md#teaching-check-before-synthesis)
    — struggling-student minute-by-minute ear test + source-key fidelity pass) and save
    `audio/.build/STEM/candidate-review.md` (NEVER overwrite `teaching-review.md`, which
    `publish` installs on commit).
