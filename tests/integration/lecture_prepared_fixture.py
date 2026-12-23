@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -183,7 +184,20 @@ def prepare_recording(tmp_path: Path) -> Prepared:
 
 def copy_prepared(template: Prepared, tmp_path: Path) -> Prepared:
     """Copy a prepared recording project into tmp_path and rebase its frame paths."""
-    root = Path(shutil.copytree(template.root, tmp_path / "project"))
+    assets_dir = template.root / "app/assets"
+    runtime_dir = template.root / "app/runtime"
+
+    def _copy(src: str, dst: str) -> str:
+        src_path = Path(src)
+        if src_path.is_relative_to(assets_dir) or src_path.is_relative_to(runtime_dir):
+            try:
+                os.link(src, dst)
+                return dst
+            except OSError:
+                pass
+        return shutil.copy2(src, dst)
+
+    root = Path(shutil.copytree(template.root, tmp_path / "project", copy_function=_copy))
     folder = root / ".tum-mcp/lectures" / template.recording.key
     copied = Prepared(
         root,

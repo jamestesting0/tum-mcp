@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -126,9 +127,27 @@ def built_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
+def _copy_project(source: Path, destination: Path) -> Path:
+    """Copy a prebuilt project, hardlinking immutable app/assets and app/runtime files."""
+    assets_dir = source / "app/assets"
+    runtime_dir = source / "app/runtime"
+
+    def _copy(src: str, dst: str) -> str:
+        src_path = Path(src)
+        if src_path.is_relative_to(assets_dir) or src_path.is_relative_to(runtime_dir):
+            try:
+                os.link(src, dst)
+                return dst
+            except OSError:
+                pass
+        return shutil.copy2(src, dst)
+
+    return Path(shutil.copytree(source, destination, copy_function=_copy))
+
+
 @pytest.fixture
 def project(tmp_path: Path, built_project: Path) -> Path:
-    return Path(shutil.copytree(built_project, tmp_path / "Course space Ω"))
+    return _copy_project(built_project, tmp_path / "Course space Ω")
 
 
 def _build_demo(
@@ -164,7 +183,7 @@ def built_demo(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def demo_project(tmp_path: Path, built_demo: Path) -> Path:
-    return Path(shutil.copytree(built_demo, tmp_path / "demo"))
+    return _copy_project(built_demo, tmp_path / "demo")
 
 
 @pytest.fixture(scope="session")
@@ -238,4 +257,4 @@ def exercise_project(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
         else "built_exercise_project"
     )
     source = request.getfixturevalue(fixture_name)
-    return Path(shutil.copytree(source, tmp_path / "Course space Ω"))
+    return _copy_project(source, tmp_path / "Course space Ω")

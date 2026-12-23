@@ -53,6 +53,7 @@ def test_additional_client_setup_is_idempotent_and_preserves_other_entries(
     assert not any((skills / skill).exists() for skill in CURRENT_SKILLS)
 
 
+@pytest.mark.usefixtures("use_transaction_skill_pack")
 @pytest.mark.parametrize("name", ["cursor", "antigravity"])
 def test_additional_client_setup_preserves_a_conflicting_custom_entry(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -67,6 +68,7 @@ def test_additional_client_setup_preserves_a_conflicting_custom_entry(
     assert path.read_text(encoding="utf-8") == before
 
 
+@pytest.mark.usefixtures("use_transaction_skill_pack")
 def test_antigravity_reuses_existing_legacy_config_without_creating_a_competing_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -79,6 +81,7 @@ def test_antigravity_reuses_existing_legacy_config_without_creating_a_competing_
     assert not (tmp_path / ".gemini/config/mcp_config.json").exists()
 
 
+@pytest.mark.usefixtures("use_transaction_skill_pack")
 @pytest.mark.parametrize(
     ("name", "blank"),
     [
@@ -110,6 +113,7 @@ def test_empty_client_config_is_treated_as_unconfigured_and_installed_cleanly(
         assert "tum" not in json.loads(path.read_text(encoding="utf-8"))["mcpServers"]
 
 
+@pytest.mark.usefixtures("use_transaction_skill_pack")
 def test_codex_uninstall_handles_empty_marketplace_and_preserves_invalid_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -130,6 +134,7 @@ def test_codex_uninstall_handles_empty_marketplace_and_preserves_invalid_json(
     assert marketplace.read_bytes() == invalid
 
 
+@pytest.mark.usefixtures("use_transaction_skill_pack")
 @pytest.mark.parametrize("name", ["generic", "claude", "cursor", "antigravity"])
 def test_setup_and_uninstall_preserve_invalid_configuration_with_a_clear_error(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -184,6 +189,7 @@ def test_symlinked_skills_directory_reports_the_path_and_fix(
     assert skills.is_symlink() and list(shared.iterdir()) == []
 
 
+@pytest.mark.usefixtures("use_transaction_skill_pack")
 @pytest.mark.parametrize("name", ["cursor", "antigravity"])
 def test_generated_client_command_starts_the_real_mcp_server(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

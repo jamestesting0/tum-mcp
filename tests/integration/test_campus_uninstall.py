@@ -8,6 +8,8 @@ from tum_mcp.errors import CampusError
 from tum_mcp.settings import config_dir
 from tum_mcp.uninstall import uninstall_client
 
+pytestmark = pytest.mark.usefixtures("use_transaction_skill_pack")
+
 
 def test_claude_uninstall_preserves_unrelated_user_state(
     tmp_path: Path,

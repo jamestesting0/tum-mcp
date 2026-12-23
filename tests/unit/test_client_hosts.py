@@ -13,6 +13,8 @@ from tum_mcp.moodle.browsers import BrowserSetupError
 from tum_mcp.skills.catalog import CURRENT_SKILLS
 from tum_mcp.uninstall import uninstall_client
 
+pytestmark = pytest.mark.usefixtures("use_transaction_skill_pack")
+
 
 def test_windows_registration_requires_wsl(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(client_hosts, "is_wsl", lambda: False)

@@ -1,10 +1,15 @@
 import { spawn } from 'node:child_process';
+import { release } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 if (!process.env.npm_execpath) {
   console.error('Run through npm run test:installed so npm_execpath is set.');
   process.exit(1);
 }
+
+const isWsl =
+  process.platform === 'linux' &&
+  (Boolean(process.env.WSL_DISTRO_NAME) || /microsoft|wsl/i.test(release()));
 
 const extraArgs = process.argv.slice(2);
 const suites = [
@@ -27,11 +32,21 @@ function pipeLines(stream, prefix, target) {
   });
 }
 
+function childEnv(name) {
+  if (!isWsl) return process.env;
+  // WSL1 LxFs can race when parallel uv processes extract into the same empty cache/python dir.
+  const env = { ...process.env };
+  for (const key of ['UV_CACHE_DIR', 'UV_PYTHON_INSTALL_DIR']) {
+    if (env[key]) env[key] = `${env[key]}-${name}`;
+  }
+  return env;
+}
+
 function runSuite(name, script) {
   const started = Date.now();
   return new Promise(resolve => {
     const child = spawn(process.execPath, [script, ...extraArgs], {
-      env: process.env,
+      env: childEnv(name),
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
