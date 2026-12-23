@@ -234,3 +234,62 @@ def test_an_exercise_recalls_its_lesson_cheatsheet_entry_and_pattern(
         expect(page).to_have_url(re.compile(r"#exam/patterns/"))
     finally:
         page.close()
+
+
+def test_specialized_button_hovers_keep_clean_hitboxes_and_borders(
+    course_browser: Browser, example_url: str
+) -> None:
+    # Base/quiet button rules must stay zero-specificity so pill/dot hitboxes never paint square
+    # hover boxes and bordered icon buttons never drop their borders on hover.
+    page = course_browser.new_page(viewport={"width": 1280, "height": 900})
+    try:
+        page.goto(example_url + "#components/content")
+        expect(page.locator("h1")).to_be_visible()
+
+        outline_toggle = page.locator(".outline-toggle")
+        outline_toggle.hover()
+        outline_hover = outline_toggle.evaluate(
+            """el => {
+                const bef = getComputedStyle(el, '::before');
+                return {
+                    bg: getComputedStyle(el).backgroundColor,
+                    beforeBg: bef.backgroundColor,
+                    beforeWidth: bef.width,
+                    beforeBoxSizing: bef.boxSizing,
+                };
+            }"""
+        )
+        assert outline_hover["bg"] == "rgba(0, 0, 0, 0)", outline_hover
+        assert outline_hover["beforeBg"] != "rgba(0, 0, 0, 0)", outline_hover
+        assert outline_hover["beforeBoxSizing"] == "border-box"
+        assert outline_hover["beforeWidth"] == "24px", outline_hover
+
+        contents_toggle = page.locator("button.contents-toggle")
+        contents_toggle.hover()
+        contents_hover = contents_toggle.evaluate(
+            """el => ({
+                border: getComputedStyle(el).borderTopColor,
+                bg: getComputedStyle(el).backgroundColor,
+            })"""
+        )
+        assert contents_hover["border"] != "rgba(0, 0, 0, 0)", contents_hover
+        assert contents_hover["bg"] != "rgba(0, 0, 0, 0)", contents_hover
+
+        walk_dot = page.locator(".walk-dot:not([aria-current='step'])").first
+        walk_dot.scroll_into_view_if_needed()
+        walk_dot.hover()
+        dot_bg = walk_dot.evaluate("el => getComputedStyle(el).backgroundColor")
+        assert dot_bg == "rgba(0, 0, 0, 0)", dot_bg
+
+        walk_toggle = page.locator("button.walk-toggle").first
+        walk_toggle.scroll_into_view_if_needed()
+        walk_toggle.click()
+        pressed = walk_toggle.evaluate(
+            """el => ({
+                pressed: el.getAttribute('aria-pressed'),
+                bg: getComputedStyle(el).backgroundColor,
+            })"""
+        )
+        assert pressed["pressed"] == "true" and pressed["bg"] != "rgba(0, 0, 0, 0)", pressed
+    finally:
+        page.close()

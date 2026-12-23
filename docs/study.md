@@ -806,7 +806,7 @@ audio/
 ```
 
 Published tracks appear in the local app (`tum-mcp study`) in an **Audio** workspace:
-**Lessons**, **Exam prep** and **Exercises** playlists (ordered from one unified
+**Lessons**, **Exam** and **Exercises** playlists (ordered from one unified
 `plan.category_order` projection; switcher tabs and sidebar folders hide automatically when
 only one playlist exists) with Play / Continue controls, series part navigation (`Part 1..N`),
 a pinned desktop bottom transport bar and mobile thumb-zone Now Playing view with Prev/Next

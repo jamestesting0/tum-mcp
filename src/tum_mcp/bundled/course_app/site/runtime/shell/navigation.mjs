@@ -197,11 +197,14 @@ export function workspacePicker(context) {
   trigger.append(badge, label, iconGlyph('updown'));
   const menu = node('nav', 'workspace-menu'); menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Choose workspace');
   const links = context.workspaces.map(value => {
-    const link = node('a', 'workspace-item'); link.href = context.workspaceHref(value);
+    const link = node('button', 'workspace-item'); link.type = 'button';
     link.setAttribute('role', 'menuitemradio'); link.setAttribute('aria-label', name(value)); link.setAttribute('aria-checked', String(value === context.workspace)); link.tabIndex = -1;
     link.append(iconGlyph(({ study: 'book', exercises: 'pencil', lectures: 'lecture', exam: 'target', audio: 'headphones' })[value]), node('span', '', name(value)));
     if (value === context.workspace) link.append(iconGlyph('check'));
-    link.addEventListener('click', event => { if (value === context.workspace) event.preventDefault(); closePicker(true); });
+    link.addEventListener('click', () => {
+      if (value !== context.workspace) location.hash = context.workspaceHref(value);
+      closePicker(true);
+    });
     menu.append(link); return link;
   });
   picker.append(trigger, menu);

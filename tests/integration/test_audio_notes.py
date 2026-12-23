@@ -631,18 +631,37 @@ def test_audio_workspace_reads_along_and_keeps_playing_elsewhere(chromium, serve
     page = context.new_page()
     errors: list[str] = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def _no_overlap(first_sel: str, second_sel: str) -> None:
+        a = page.locator(first_sel).bounding_box()
+        b = page.locator(second_sel).bounding_box()
+        assert a and b
+        assert (
+            a["x"] + a["width"] <= b["x"]
+            or b["x"] + b["width"] <= a["x"]
+            or a["y"] + a["height"] <= b["y"]
+            or b["y"] + b["height"] <= a["y"]
+        ), f"Overlap between {first_sel} ({a}) and {second_sel} ({b})"
+
     page.goto(server + "/#audio")
     row = page.locator(".audio-shelf .topic-row", has_text="Structures")
     row.wait_for()
     expect(page.locator(".audio-download")).to_have_attribute("href", "audio/playlist.zip")
-    row.locator("a").click()
+    if page.locator("button.ask-launch").is_visible():
+        _no_overlap(".audio-download", "button.ask-launch")
+    row.locator(".audio-row-main").click()
     check_read_along_and_seek(page)
+    if page.locator("button.ask-launch").is_visible():
+        _no_overlap(".audio-download", "button.ask-launch")
     dock = page.locator(".audio-dock")
     expect(dock).to_be_hidden()
     # Elsewhere in the app the mini player keeps the track going.
     page.goto(server + "/#home")
     expect(dock).to_be_visible()
     expect(dock.locator(".audio-dock-name")).to_have_text("Structures")
+    assert dock.locator(".audio-dock-title").evaluate(
+        "el => el.tagName === 'BUTTON' && !el.hasAttribute('href')"
+    )
     dock.get_by_role("button", name="Pause", exact=True).click()
     expect(dock.get_by_role("button", name="Play", exact=True)).to_be_visible()
     # A reload keeps it ready where it stopped; closing it keeps it closed.
@@ -691,7 +710,7 @@ def test_a_published_site_plays_its_audio(chromium, published: Path, tmp_path: P
         row = page.locator(".audio-shelf .topic-row", has_text="Structures")
         row.wait_for()
         expect(page.locator(".audio-download")).to_have_attribute("download", name)
-        row.locator("a").click()
+        row.locator(".audio-row-main").click()
         check_read_along_and_seek(page)
         context.close()
 
@@ -1659,13 +1678,14 @@ def test_dual_mode_series_browser_shelves_navigation_concepts_and_retired_exclus
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.goto(hosted + "/#audio")
 
-        # Dual-mode playlist tabs render cleanly and retired track is completely absent.
-        pl_tabs = page.get_by_role("navigation", name="Audio playlists")
-        expect(pl_tabs.get_by_role("link", name="Lessons 2")).to_have_attribute(
-            "aria-current", "page"
+        # Dual-mode playlist tabs render cleanly as buttons (no browser URL tooltip) and retired
+        # track is completely absent.
+        pl_tabs = page.get_by_role("tablist", name="Audio playlists")
+        expect(pl_tabs.get_by_role("tab", name="Lessons 2")).to_have_attribute(
+            "aria-selected", "true"
         )
-        expect(pl_tabs.get_by_role("link", name="Exam prep 1")).to_have_attribute(
-            "href", "#audio?type=exam"
+        expect(pl_tabs.get_by_role("tab", name="Exam 1")).to_have_attribute(
+            "aria-selected", "false"
         )
         expect(page.locator("body")).not_to_contain_text("Retired Old Track")
         p1_row = page.locator(f'[data-audio-row="{p1_stem}"]')
@@ -1673,18 +1693,18 @@ def test_dual_mode_series_browser_shelves_navigation_concepts_and_retired_exclus
         expect(p1_row).to_contain_text("Part 1/2")
         expect(page.locator(f'[data-audio-row="{p2_stem}"]')).to_contain_text("Part 2/2")
 
-        # Switching to Exam prep playlist via ?type=exam preserves audio workspace routing.
-        pl_tabs.get_by_role("link", name="Exam prep 1").click()
-        expect(page.locator(".audio-pl-title")).to_have_text("Exam prep")
+        # Switching to Exam playlist via ?type=exam preserves audio workspace routing.
+        pl_tabs.get_by_role("tab", name="Exam 1").click()
+        expect(page.locator(".audio-pl-title")).to_have_text("Exam")
         expect(page.locator(f'[data-audio-row="{rev_stem}"]')).to_be_visible()
-        pl_tabs.get_by_role("link", name="Lessons 2").click()
+        pl_tabs.get_by_role("tab", name="Lessons 2").click()
         p1_row.wait_for()
 
         # Open Part 1: check series nav, split Chapters + Read along, Key ideas tab, 0.75× speed,
         # and Next/Previous track transport navigation.
-        p1_row.locator("a").click()
-        expect(page.locator(".audio-series a[aria-current='page']")).to_have_text("Part 1")
-        expect(page.locator(".audio-series a")).to_have_count(2)
+        p1_row.locator(".audio-row-main").click()
+        expect(page.locator(".audio-series [aria-current='page']")).to_have_text("Part 1")
+        expect(page.locator(".audio-series .audio-series-part")).to_have_count(2)
         expect(page.locator(".audio-chapters")).to_be_visible()
         expect(page.locator(".audio-transcript")).to_be_visible()
 
@@ -1703,9 +1723,9 @@ def test_dual_mode_series_browser_shelves_navigation_concepts_and_retired_exclus
 
         # Next track button advances to Part 2 and updates route.
         page.locator(".audio-player").get_by_role("button", name="Next track").click()
-        expect(page.locator(".audio-series a[aria-current='page']")).to_have_text("Part 2")
+        expect(page.locator(".audio-series [aria-current='page']")).to_have_text("Part 2")
         page.locator(".audio-player").get_by_role("button", name="Previous track").click()
-        expect(page.locator(".audio-series a[aria-current='page']")).to_have_text("Part 1")
+        expect(page.locator(".audio-series [aria-current='page']")).to_have_text("Part 1")
 
         # Mobile (390px): Header sits above Player, which sits above Tabs; zero horizontal overflow.
         page.set_viewport_size({"width": 390, "height": 844})

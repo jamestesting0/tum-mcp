@@ -83,7 +83,7 @@ all parts.
     editorial glossary (`<dl>` with hairline dividers, bold term, muted `Recall` / `Introduced`
     tag, one-line meaning, and concise `Lesson ↗` link — open by default on single clips and
     collapsed on multi-part series) alongside a direct **Transcript** link (no three-dot menu).
-- Audio workspace: learner-facing playlists (**Lessons**, **Exam prep**, **Exercises**; tabs
+- Audio workspace: learner-facing playlists (**Lessons**, **Exam**, **Exercises**; tabs
   and sidebar folders hide automatically when only one playlist exists) with rich track rows
   (track number / hover play / live animated equalizer, `Part X/Y` series badge, live or
   overview chapter preview + key-idea count, inline progress bar and remaining time / `✓`

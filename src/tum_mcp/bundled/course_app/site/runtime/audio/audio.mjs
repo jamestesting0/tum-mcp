@@ -20,7 +20,7 @@ export const hasAudio = () => tracks.length > 0;
 
 const PLAYLISTS = [
   { key: 'lessons', kind: 'study', label: 'Lessons', singular: 'Lesson', desc: 'Teach course topics from scratch by ear', icon: 'book' },
-  { key: 'exam', kind: 'exam', label: 'Exam prep', singular: 'Exam prep', desc: 'Fast refreshers for cheatsheet entries, patterns and traps', icon: 'target' },
+  { key: 'exam', kind: 'exam', label: 'Exam', singular: 'Exam', desc: 'Fast refreshers for cheatsheet entries, patterns and traps', icon: 'target' },
   { key: 'exercises', kind: 'exercises', label: 'Exercises', singular: 'Exercise walkthrough', desc: 'Spoken walkthroughs of weekly exercises', icon: 'pencil' },
 ];
 const playlistByKey = key => PLAYLISTS.find(item => item.key === key || item.kind === key) || PLAYLISTS[0];
@@ -534,7 +534,10 @@ function buildPlayerBar({ getTrack, isDetail, signal, mobileMini = false }) {
     load(t); seek(seconds);
   }, signal);
 
-  const infoLink = node('a', 'audio-now');
+  let infoHref = '', viewHref = '', otherHref = '';
+  const goHash = hash => { if (hash) location.hash = hash; };
+
+  const infoLink = button('', () => goHash(infoHref), 'audio-now');
   const art = node('span', 'audio-art xs');
   const nowText = node('span', 'audio-now-text');
   const nowTitle = node('span', 'audio-now-title');
@@ -554,13 +557,21 @@ function buildPlayerBar({ getTrack, isDetail, signal, mobileMini = false }) {
   readout.append(timeEl, chapterEl);
 
   const speed = speedMenu(signal);
-  const viewAction = node('a', 'audio-view-switch small');
-  const right = append(node('div', 'audio-transport-right'), speed, viewAction);
+  let downloadLink = null;
+  if (isDetail && !mobileMini) {
+    downloadLink = node('a', 'audio-button audio-download small');
+    downloadLink.download = '';
+    downloadLink.setAttribute('aria-label', 'Download audio');
+    downloadLink.title = 'Download audio';
+    downloadLink.append(iconGlyph('download'), node('span', 'audio-download-label', 'Download'));
+  }
+  const viewAction = button('', () => goHash(viewHref), 'audio-view-switch small');
+  const right = append(node('div', 'audio-transport-right'), speed, ...(downloadLink ? [downloadLink] : []), viewAction);
 
   // Subtle ribbon shown on a Track Detail page only if a *different* track is actively playing.
   const otherRibbon = node('div', 'audio-other-playing');
   otherRibbon.hidden = true;
-  const otherLink = node('a', 'audio-other-link small');
+  const otherLink = button('', () => goHash(otherHref), 'audio-other-link small');
   const otherPause = control('Pause current track', 'pause', () => player.pause(), 'audio-other-pause');
   otherRibbon.append(otherLink, otherPause);
 
@@ -611,9 +622,10 @@ function buildPlayerBar({ getTrack, isDetail, signal, mobileMini = false }) {
       shownTrack = track;
       art.replaceChildren(iconGlyph(pl.icon));
       nowTitle.textContent = track.title;
-      infoLink.href = isDetail ? playlistLink(pl.key) : trackLink(track);
+      infoHref = isDetail ? playlistLink(pl.key) : trackLink(track);
       infoLink.setAttribute('aria-label', isDetail ? `${track.title}, back to ${pl.label} playlist` : `${track.title}, open chapters and read along`);
-      viewAction.href = isDetail ? playlistLink(pl.key) : trackLink(track);
+      if (downloadLink) downloadLink.href = track.track;
+      viewHref = isDetail ? playlistLink(pl.key) : trackLink(track);
       const actionLabel = isDetail ? 'Playlist' : 'Read along';
       viewAction.setAttribute('aria-label', actionLabel);
       viewAction.title = actionLabel;
@@ -623,7 +635,7 @@ function buildPlayerBar({ getTrack, isDetail, signal, mobileMini = false }) {
     const otherActive = Boolean(isDetail && !mobileMini && current && current !== track && !player.paused);
     otherRibbon.hidden = !otherActive;
     if (otherActive) {
-      otherLink.href = trackLink(current);
+      otherHref = trackLink(current);
       otherLink.textContent = `Playing: ${current.title}`;
     }
 
@@ -692,20 +704,19 @@ function libraryPage(missing, requestedType) {
 
   const topBar = node('div', 'audio-lib-top');
   const headerCopy = append(node('div', 'audio-lib-head'), node('p', 'eyebrow', data.course.title), heading);
-  const download = node('a', 'audio-download small'); download.href = 'audio/playlist.zip'; download.download = playlistName;
-  download.append(iconGlyph('download'), node('span', '', 'Download playlist'));
-  topBar.append(headerCopy, download);
+  topBar.append(headerCopy);
   inner.append(topBar);
   if (missing) inner.append(node('p', 'notice', 'That track is no longer here.'));
 
   if (available.length > 1) {
-    const tabs = node('nav', 'audio-pl-tabs');
+    const tabs = node('div', 'audio-pl-tabs');
+    tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'Audio playlists');
     for (const item of available) {
       const count = playlistTracks(item.key).length;
-      const tab = node('a', 'audio-pl-tab');
-      tab.href = playlistLink(item.key);
-      if (item.key === pl.key) tab.setAttribute('aria-current', 'page');
+      const tab = button('', () => { location.hash = playlistLink(item.key); }, 'audio-pl-tab');
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(item.key === pl.key));
       tab.append(node('span', '', item.label), node('span', 'audio-pl-count', String(count)));
       tabs.append(tab);
     }
@@ -729,7 +740,14 @@ function libraryPage(missing, requestedType) {
   const heroPlayIcon = node('span', 'audio-pl-play-icon');
   const heroPlayText = node('span', '', 'Play');
   heroPlay.append(heroPlayIcon, heroPlayText);
-  hero.append(heroArt, heroInfo, heroPlay);
+  const download = node('a', 'audio-download audio-action-pill small');
+  download.href = 'audio/playlist.zip';
+  download.download = playlistName;
+  download.setAttribute('aria-label', 'Download playlist');
+  download.title = 'Download all audio (.zip)';
+  download.append(iconGlyph('download'), node('span', 'audio-download-label', 'Download'));
+  const heroActions = append(node('div', 'audio-pl-actions'), heroPlay, download);
+  hero.append(heroArt, heroInfo, heroActions);
   inner.append(hero);
 
   // Rich playlist rows.
@@ -748,8 +766,7 @@ function libraryPage(missing, requestedType) {
     const eqSpan = equalizerGlyph();
     lead.append(numSpan, hovSpan, eqSpan);
 
-    const link = node('a', 'audio-row-main');
-    link.href = trackLink(track);
+    const link = button('', () => { location.hash = trackLink(track); }, 'audio-row-main');
     const titleLine = node('span', 'audio-row-title-line');
     titleLine.append(studyText('span', 'audio-row-title', track.title));
     if (track.series) titleLine.append(node('span', 'audio-row-badge', partShort(track)));
@@ -850,11 +867,9 @@ function trackPage(track) {
   const inner = node('div', 'audio-inner audio-detail-inner');
 
   const topRow = node('div', 'audio-detail-nav');
-  const back = node('a', 'audio-back small'); back.href = playlistLink(pl.key);
+  const back = button('', () => { location.hash = playlistLink(pl.key); }, 'audio-back small');
   back.append(iconGlyph('left'), node('span', '', pl.label));
-  const download = node('a', 'audio-download small'); download.href = track.track; download.download = '';
-  download.append(iconGlyph('download'), node('span', '', 'Download'));
-  topRow.append(back, download);
+  topRow.append(back);
 
   const heading = studyText('h1', '', track.title);
   const header = node('div', 'audio-detail-head');
@@ -867,8 +882,7 @@ function trackPage(track) {
     const nav = node('nav', 'audio-series');
     nav.setAttribute('aria-label', 'Series parts');
     for (const part of parts) {
-      const link = node('a', 'audio-series-part small', `Part ${part.series.part}`);
-      link.href = trackLink(part);
+      const link = button(`Part ${part.series.part}`, () => { location.hash = trackLink(part); }, 'audio-series-part small');
       link.title = part.title;
       if (part.stem === track.stem) link.setAttribute('aria-current', 'page');
       nav.append(link);
@@ -892,7 +906,7 @@ function trackPage(track) {
     item.append(go);
     const target = recallTarget(chapter);
     if (target) {
-      const link = node('a', 'audio-recall'); link.href = target.href;
+      const link = button('', () => { location.hash = target.href; }, 'audio-recall');
       link.append(iconGlyph('external'));
       const label = `Open ${target.label}: ${target.title}`;
       link.setAttribute('aria-label', label); link.title = label;
@@ -981,8 +995,7 @@ function trackPage(track) {
   const queueList = node('ul', 'audio-upnext-list');
   for (const [idx, item] of queueTracks.entries()) {
     const li = node('li', 'audio-upnext-row');
-    const a = node('a', 'audio-upnext-link');
-    a.href = trackLink(item);
+    const a = button('', () => { location.hash = trackLink(item); }, 'audio-upnext-link');
     if (item.stem === track.stem) a.setAttribute('aria-current', 'page');
     a.append(
       node('span', 'audio-upnext-num small', String(idx + 1)),
@@ -1170,7 +1183,8 @@ export function audioOutline(currentStem = '') {
 export function mountAudioDock() {
   if (dock || !tracks.length) return;
   dock = node('section', 'audio-dock'); dock.setAttribute('aria-label', 'Now playing'); dock.hidden = true;
-  const progress = node('span', 'audio-dock-progress'), title = node('a', 'audio-dock-title');
+  let dockHref = '';
+  const progress = node('span', 'audio-dock-progress'), title = button('', () => { if (dockHref) location.hash = dockHref; }, 'audio-dock-title');
   const name = node('span', 'audio-dock-name'), chapter = node('span', 'audio-dock-chapter small');
   title.append(name, chapter);
   const prevBtn = control('Previous track', 'chapterBack', () => switchTrack(-1), 'audio-dock-prev');
@@ -1189,7 +1203,7 @@ export function mountAudioDock() {
     const parts = [current.title, current.chapters[index]?.title || ''];
     if (parts.join('\n') !== shown) {
       shown = parts.join('\n'); [name.textContent, chapter.textContent] = parts;
-      title.href = trackLink(current); title.setAttribute('aria-label', `${current.title}, open track`);
+      dockHref = trackLink(current); title.setAttribute('aria-label', `${current.title}, open track`);
     }
   };
   document.body.append(dock);

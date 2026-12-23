@@ -82,7 +82,7 @@ Zulip channel.
 - Lessons go from the source's reasoning to worked steps, then to practice.
 - Video Notes series use one player. Choose a part above the video and scan its
   Key Ideas glossary and transcript directly below it.
-- Audio Notes organize tracks into Lessons, Exam prep and Exercises playlists
+- Audio Notes organize tracks into Lessons, Exam and Exercises playlists
   with a persistent player, previous/next track controls, `0.75×`–`2×` playback
   speed and synchronized Read Along.
 - Exercise guides follow the solution step by step. Compare shows the full working;
