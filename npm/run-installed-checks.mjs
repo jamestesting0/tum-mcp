@@ -1,0 +1,66 @@
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+if (!process.env.npm_execpath) {
+  console.error('Run through npm run test:installed so npm_execpath is set.');
+  process.exit(1);
+}
+
+const extraArgs = process.argv.slice(2);
+const suites = [
+  ['lifecycle', fileURLToPath(new URL('./package-consumer.mjs', import.meta.url))],
+  ['consumer', fileURLToPath(new URL('./smoke-consumer.mjs', import.meta.url))],
+  ['upgrade', fileURLToPath(new URL('./upgrade-consumer.mjs', import.meta.url))],
+];
+
+function pipeLines(stream, prefix, target) {
+  let buffer = '';
+  stream.setEncoding('utf8');
+  stream.on('data', chunk => {
+    buffer += chunk;
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+    for (const line of lines) target.write(`${prefix}${line}\n`);
+  });
+  stream.on('end', () => {
+    if (buffer) target.write(`${prefix}${buffer}\n`);
+  });
+}
+
+function runSuite(name, script) {
+  const started = Date.now();
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, [script, ...extraArgs], {
+      env: process.env,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const prefix = `[${name}] `;
+    pipeLines(child.stdout, prefix, process.stdout);
+    pipeLines(child.stderr, prefix, process.stderr);
+    child.on('error', error => {
+      const elapsed = (Date.now() - started) / 1000;
+      process.stderr.write(`${prefix}spawn error after ${elapsed.toFixed(1)}s: ${error.message}\n`);
+      resolve({ name, code: 1, elapsed });
+    });
+    child.on('close', (code, signal) => {
+      const elapsed = (Date.now() - started) / 1000;
+      const status = code ?? (signal ? 1 : 0);
+      console.log(
+        `${prefix}${status === 0 ? 'passed' : `failed (exit=${code ?? signal})`} in ${elapsed.toFixed(1)}s`,
+      );
+      resolve({ name, code: status, elapsed });
+    });
+  });
+}
+
+const wallStart = Date.now();
+const results = await Promise.all(suites.map(([name, script]) => runSuite(name, script)));
+const wall = (Date.now() - wallStart) / 1000;
+const summary = results.map(r => `${r.name}=${r.elapsed.toFixed(1)}s`).join(', ');
+console.log(`Installed checks summary: ${summary} (wall=${wall.toFixed(1)}s)`);
+if (results.some(r => r.code !== 0)) {
+  const failed = results.filter(r => r.code !== 0).map(r => r.name).join(', ');
+  console.error(`Installed checks failed: ${failed}`);
+  process.exit(1);
+}

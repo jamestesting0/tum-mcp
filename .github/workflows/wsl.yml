@@ -68,6 +68,4 @@ jobs:
           export TUM_MCP_STUDY_BROWSER_JOURNEYS=primary
           export UV_CACHE_DIR=/tmp/tum-ci-uv-cache
           export UV_PYTHON_INSTALL_DIR=/tmp/tum-ci-uv-python
-          npm run test:consumer
-          npm run test:upgrade
-          npm run test:package-lifecycle
+          npm run test:installed

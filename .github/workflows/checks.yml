@@ -45,6 +45,16 @@ jobs:
           cache-dependency-glob: |
             uv.lock
             src/tum_mcp/bundled/*/requirements*.lock
+      - name: Configure uv Python cache
+        shell: bash
+        env:
+          CACHE_DIR: ${{ runner.temp }}/uv-python
+        run: printf 'UV_PYTHON_INSTALL_DIR=%s\n' "$CACHE_DIR" >> "$GITHUB_ENV"
+      - name: Cache managed Python
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.UV_PYTHON_INSTALL_DIR }}
+          key: ${{ runner.os }}-${{ runner.arch }}-uv-python-${{ hashFiles('npm/uv-artifacts.json') }}
       - name: Configure Hugging Face cache
         shell: bash
         env:
@@ -55,8 +65,21 @@ jobs:
         with:
           path: ${{ env.HF_HUB_CACHE }}
           key: ${{ runner.os }}-${{ runner.arch }}-hf-${{ hashFiles('src/tum_mcp/lecture_processing/runtime_spec.py') }}
+      - name: Configure video runtime cache
+        shell: bash
+        env:
+          CACHE_DIR: ${{ runner.temp }}/video-runtime-cache
+        run: printf 'TUM_MCP_VIDEO_RUNTIME_DATA_DIR=%s\n' "$CACHE_DIR" >> "$GITHUB_ENV"
+      - name: Cache video render runtime
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.TUM_MCP_VIDEO_RUNTIME_DATA_DIR }}
+          key: ${{ runner.os }}-${{ runner.arch }}-video-runtime-${{ hashFiles('src/tum_mcp/bundled/video_runtime/requirements.lock') }}
       - name: Install macOS OCR and video render dependencies
         if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: brew install tesseract cairo
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'
@@ -81,7 +104,7 @@ jobs:
         run: >-
           uv run pytest -v --tb=short --durations=20 -o faulthandler_timeout=120
           -n logical --dist loadfile
-          --ignore-glob="tests/integration/test_*browser.py" --ignore=tests/integration/test_study_visuals.py
+          --ignore-glob="tests/integration/test_*browser.py" --ignore-glob="tests/integration/test_study_visuals*.py"
       - name: Test in a Linux desktop keyring session
         if: runner.os == 'Linux'
         run: |
@@ -133,16 +156,5 @@ jobs:
           node npm/build.mjs
           npm test
           npm pack --ignore-scripts --pack-destination dist
-      - name: Verify single-command npm updates and removal
-        run: npm run test:package-lifecycle
-      - name: Verify clean campus consumer installation and MCP
-        run: npm run test:consumer
-      - name: Verify updates from 0.9.0 and safe removal
-        run: npm run test:upgrade
-      - name: Test checkout browser UI on macOS and Windows
-        if: runner.os != 'Linux'
-        shell: bash
-        run: >-
-          uv run --locked pytest -v --tb=short --durations=20 -o faulthandler_timeout=120
-          -n logical --dist loadfile tests/integration/test_*browser.py tests/integration/test_study_visuals.py
-          --deselect=tests/integration/test_study_browser.py::test_study_website_journeys_pass_in_the_checkout
+      - name: Verify package lifecycle, consumer and 0.9.0 upgrade in parallel
+        run: npm run test:installed

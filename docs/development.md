@@ -15,9 +15,7 @@ uv build
 node npm/build.mjs
 npm test
 npm pack --ignore-scripts --pack-destination dist
-npm run test:consumer
-npm run test:upgrade
-npm run test:package-lifecycle
+npm run test:installed # runs test:package-lifecycle, test:consumer and test:upgrade in parallel
 ```
 
 Python 3.13 is the managed runtime. Install Tesseract for OCR tests. Default tests
@@ -90,22 +88,30 @@ consumer checks verify that the option reaches Windows browsers through WSL.
 
 Desktop checks run two independent jobs per OS so source and installed coverage
 proceed concurrently. `Source tests (OS)` runs pytest in parallel, including native
-recognition, supported CUDA libraries, video rendering and the native keyring, then
-`uv build`. Linux also runs Ruff and the complete checkout suite. On macOS and Windows
-the checkout modules `tests/integration/test_*browser.py` and
-`tests/integration/test_study_visuals.py` run on the installed-package runner after
-the upgrade check, using the locked checkout environment. The source job runs the
-rest of pytest on those platforms. `Installed package (OS)` builds and inspects the
-npm artifact and runs the Node tests, package lifecycle, consumer and 0.9.0 upgrade
-checks. WSL keeps one job per engine. All eight exact-revision checks (three source,
-three installed, two WSL) are required.
+recognition, supported CUDA libraries, native video rendering, native loopback browser
+launch checks (`tests/integration/test_loopback_browser_launch.py`) and the native
+keyring, then `uv build`; CI caches the isolated video render venv by
+`src/tum_mcp/bundled/video_runtime/requirements.lock`. Linux also runs Ruff, the complete
+checkout browser UI and visuals suite (`tests/integration/test_*browser.py`,
+`tests/integration/test_study_visuals*.py`) and the full Manim layout, board and
+placement render suite (`tests/integration/test_video_render_*_native.py`; set
+`TUM_MCP_VIDEO_RENDER_ALL=1` to run those modules on macOS or Windows too). macOS and
+Windows source jobs run the non-UI source suite plus the native video render smoke and
+loopback browser launch checks. `Installed package (OS)` builds and inspects the npm
+artifact, runs the Node tests, and runs package lifecycle, consumer and 0.9.0 upgrade
+checks concurrently via `npm run test:installed`. WSL keeps one job per engine using the
+same parallel runner. All eight exact-revision checks (three source, three installed, two
+WSL) are required.
 
-The broad checkout study journey runs on Linux. macOS and Windows deselect only
-`tests/integration/test_study_browser.py::test_study_website_journeys_pass_in_the_checkout`;
-their full installed journeys still exercise that fixture. Ruff lint/format runs once
-on Linux, after dependency installation. Pull requests from this repository's own
-`codex/**` branches skip their duplicate campaign: the push run already checks the
-exact commit. Pull requests from forks are checked.
+Linux owns the cross-platform checkout browser UI and visuals suite; macOS and Windows
+verify native browser rendering and transport through their full installed Chromium
+journeys (`test:consumer`), saved-profile restart checks and `test_loopback_browser_launch.py`.
+Visuals, preparation and batch integration modules reuse one Chromium instance per module
+via `reuse_visuals_browser` (`@pytest.mark.cold_visuals_browser` keeps one real cold
+launch un-patched). Ruff lint/format runs once on Linux, after dependency installation.
+Pull requests from this repository's own `codex/**` branches skip their duplicate
+campaign: the push run already checks the exact commit. Pull requests from forks are
+checked.
 
 During development, run affected tests and focused regressions. Reuse applicable
 passing results instead of running a complete local suite immediately before the

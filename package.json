@@ -38,7 +38,8 @@
     "test": "node --test npm/test/*.test.mjs",
     "test:consumer": "node npm/smoke-consumer.mjs",
     "test:upgrade": "node npm/upgrade-consumer.mjs",
-    "test:package-lifecycle": "node npm/package-consumer.mjs"
+    "test:package-lifecycle": "node npm/package-consumer.mjs",
+    "test:installed": "node npm/run-installed-checks.mjs"
   },
   "publishConfig": {
     "access": "public"
