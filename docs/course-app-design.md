@@ -84,19 +84,24 @@ all parts.
     tag, one-line meaning, and concise `Lesson ↗` link — open by default on single clips and
     collapsed on multi-part series) alongside a direct **Transcript** link (no three-dot menu).
 - Audio workspace: learner-facing playlists (**Lessons**, **Exam**, **Exercises**; tabs
-  and sidebar folders hide automatically when only one playlist exists) with rich track rows
-  (track number / hover play / live animated equalizer, `Part X/Y` series badge, live or
-  overview chapter preview + key-idea count, inline progress bar and remaining time / `✓`
-  completion / `Updated` indicator). On desktop (`>= 800px`), `.audio-workspace` uses the
-  internal grid container pattern inside `<main>` with a scrollable playlist or split Track
-  Detail (**Chapters** + visible `Recall` links beside active **Read along** and optional
-  **Key ideas** `<dl>`) above a pinned bottom transport bar (`⏮ Prev track`, `-15s`, `Play/Pause`,
-  `+30s`, `⏭ Next track`, chapter-segmented scrub bar with hover chapter tooltip, ascending
-  `0.75×`–`2×` speed picker menu, and `Read along` / `Playlist` toggle). On mobile (`< 800px`),
-  the playlist uses document scroll with a fixed bottom mini-player, and Track Detail places
-  the thumb-zone player directly beneath the track header above tabbed **Read along | Chapters |
-  Key ideas | Up next** panes. Outside Audio, a floating `.audio-dock` mini-player keeps
-  playback accessible with Prev/Next track controls.
+  and sidebar folders hide automatically when only one playlist exists) presented in a
+  single compact toolbar row (playlist tabs or single-playlist summary on the left; total
+  duration, `Play` / `Continue` / `Pause` button and icon-only `.zip` download on the right)
+  above quiet track rows (track number / hover play / live animated equalizer, `Part X/Y`
+  series badge, concise chapter count or current `Ch. N · Title`, and duration in accent
+  color with inline progress bar / `✓` completion / `Updated` indicator). On desktop
+  (`>= 800px`), `.audio-workspace` uses the internal grid container pattern inside `<main>`
+  with a scrollable playlist or split Track Detail (**Chapters** + visible `Recall` links
+  beside **Read along** and optional **Key ideas · N** `<dl>`, with a quiet `Read along`
+  heading aligning both panes when Key ideas are absent) above a pinned bottom transport bar
+  (`⏮ Prev track`, `-15s`, `Play/Pause`, `+30s`, `⏭ Next track`, chapter-segmented scrub bar
+  with hover chapter tooltip, borderless `0.75×`–`2×` speed picker menu, and icon-only
+  `Read along` on Library or icon-only `Download` on Track Detail, where Now Playing is a
+  passive readout). On mobile (`< 800px`), the playlist uses document scroll with a fixed
+  bottom mini-player, and Track Detail places the thumb-zone player with borderless speed
+  and icon-only download directly beneath the track header above tabbed **Read along |
+  Chapters · N | Key ideas · N | Up next** panes. Outside Audio, a floating `.audio-dock`
+  mini-player keeps playback accessible with Prev/Next track controls.
 
 - Topic row: semantic list item with one full-width link, title and metadata, optional trailing
   progress. The link contains the entire row, including the

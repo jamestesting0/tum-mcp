@@ -19,9 +19,9 @@ export async function loadAudio() {
 export const hasAudio = () => tracks.length > 0;
 
 const PLAYLISTS = [
-  { key: 'lessons', kind: 'study', label: 'Lessons', singular: 'Lesson', desc: 'Teach course topics from scratch by ear', icon: 'book' },
-  { key: 'exam', kind: 'exam', label: 'Exam', singular: 'Exam', desc: 'Fast refreshers for cheatsheet entries, patterns and traps', icon: 'target' },
-  { key: 'exercises', kind: 'exercises', label: 'Exercises', singular: 'Exercise walkthrough', desc: 'Spoken walkthroughs of weekly exercises', icon: 'pencil' },
+  { key: 'lessons', kind: 'study', label: 'Lessons', singular: 'Lesson' },
+  { key: 'exam', kind: 'exam', label: 'Exam', singular: 'Exam' },
+  { key: 'exercises', kind: 'exercises', label: 'Exercises', singular: 'Exercise walkthrough' },
 ];
 const playlistByKey = key => PLAYLISTS.find(item => item.key === key || item.kind === key) || PLAYLISTS[0];
 function playlistOf(track) {
@@ -502,18 +502,12 @@ function recallTarget(chapter) {
 
 function trackPreviewLine(track) {
   const entry = heard(track);
-  const parts = [];
   if (entry && !entry.done && entry.time > 5 && track.chapters.length) {
-    const ch = track.chapters[chapterIndex(track, entry.time)];
-    if (ch?.title) parts.push(`Ch. ${chapterIndex(track, entry.time) + 1}: ${ch.title}`);
+    const idx = chapterIndex(track, entry.time);
+    const ch = track.chapters[idx];
+    if (ch?.title) return `Ch. ${idx + 1} · ${ch.title}`;
   }
-  if (track.chapters.length) {
-    const names = track.chapters.slice(0, 3).map(c => c.title).filter(Boolean);
-    if (!parts.length && names.length) parts.push(`${plural(track.chapters.length, 'chapter')} · ${names.join(', ')}`);
-    else parts.push(plural(track.chapters.length, 'chapter'));
-  }
-  if (track.concepts?.length) parts.push(plural(track.concepts.length, 'key idea'));
-  return parts.join(' · ') || minutes(track.duration);
+  return track.chapters.length ? plural(track.chapters.length, 'chapter') : '';
 }
 
 function equalizerGlyph() {
@@ -537,13 +531,14 @@ function buildPlayerBar({ getTrack, isDetail, signal, mobileMini = false }) {
   let infoHref = '', viewHref = '', otherHref = '';
   const goHash = hash => { if (hash) location.hash = hash; };
 
-  const infoLink = button('', () => goHash(infoHref), 'audio-now');
-  const art = node('span', 'audio-art xs');
+  const infoLink = isDetail && !mobileMini
+    ? node('div', 'audio-now is-static')
+    : button('', () => goHash(infoHref), 'audio-now');
   const nowText = node('span', 'audio-now-text');
   const nowTitle = node('span', 'audio-now-title');
   const nowSub = node('span', 'audio-now-sub small');
   nowText.append(nowTitle, nowSub);
-  infoLink.append(art, nowText);
+  infoLink.append(nowText);
 
   const prevBtn = control('Previous track', 'chapterBack', () => switchTrack(-1, { followRoute: isDetail }), 'audio-track-nav');
   const backBtn = skipControl(-15, getActive);
@@ -557,16 +552,17 @@ function buildPlayerBar({ getTrack, isDetail, signal, mobileMini = false }) {
   readout.append(timeEl, chapterEl);
 
   const speed = speedMenu(signal);
-  let downloadLink = null;
+  let downloadLink = null, viewAction = null;
   if (isDetail && !mobileMini) {
-    downloadLink = node('a', 'audio-button audio-download small');
+    downloadLink = node('a', 'audio-button audio-download');
     downloadLink.download = '';
     downloadLink.setAttribute('aria-label', 'Download audio');
     downloadLink.title = 'Download audio';
-    downloadLink.append(iconGlyph('download'), node('span', 'audio-download-label', 'Download'));
+    downloadLink.append(iconGlyph('download'));
+  } else if (!mobileMini) {
+    viewAction = control('Read along', 'section', () => goHash(viewHref), 'audio-view-switch');
   }
-  const viewAction = button('', () => goHash(viewHref), 'audio-view-switch small');
-  const right = append(node('div', 'audio-transport-right'), speed, ...(downloadLink ? [downloadLink] : []), viewAction);
+  const right = append(node('div', 'audio-transport-right'), speed, ...(downloadLink ? [downloadLink] : []), ...(viewAction ? [viewAction] : []));
 
   // Subtle ribbon shown on a Track Detail page only if a *different* track is actively playing.
   const otherRibbon = node('div', 'audio-other-playing');
@@ -616,20 +612,16 @@ function buildPlayerBar({ getTrack, isDetail, signal, mobileMini = false }) {
     const now = position(track);
     const chIdx = track.chapters.length ? (isCur && activeChapter !== undefined ? activeChapter : chapterIndex(track, now)) : 0;
     const chTitle = track.chapters[chIdx]?.title || '';
-    const pl = playlistOf(track);
 
     if (track !== shownTrack) {
       shownTrack = track;
-      art.replaceChildren(iconGlyph(pl.icon));
       nowTitle.textContent = track.title;
-      infoHref = isDetail ? playlistLink(pl.key) : trackLink(track);
-      infoLink.setAttribute('aria-label', isDetail ? `${track.title}, back to ${pl.label} playlist` : `${track.title}, open chapters and read along`);
+      if (!isDetail || mobileMini) {
+        infoHref = trackLink(track);
+        infoLink.setAttribute('aria-label', `${track.title}, open chapters and read along`);
+      }
       if (downloadLink) downloadLink.href = track.track;
-      viewHref = isDetail ? playlistLink(pl.key) : trackLink(track);
-      const actionLabel = isDetail ? 'Playlist' : 'Read along';
-      viewAction.setAttribute('aria-label', actionLabel);
-      viewAction.title = actionLabel;
-      viewAction.replaceChildren(iconGlyph('contents'), node('span', '', actionLabel));
+      if (viewAction) viewHref = trackLink(track);
     }
 
     const otherActive = Boolean(isDetail && !mobileMini && current && current !== track && !player.paused);
@@ -708,6 +700,8 @@ function libraryPage(missing, requestedType) {
   inner.append(topBar);
   if (missing) inner.append(node('p', 'notice', 'That track is no longer here.'));
 
+  const firstUnfinished = plTracks.find(t => !heard(t)?.done) || plTracks[0];
+  const toolbar = node('div', 'audio-lib-bar');
   if (available.length > 1) {
     const tabs = node('div', 'audio-pl-tabs');
     tabs.setAttribute('role', 'tablist');
@@ -720,19 +714,11 @@ function libraryPage(missing, requestedType) {
       tab.append(node('span', '', item.label), node('span', 'audio-pl-count', String(count)));
       tabs.append(tab);
     }
-    inner.append(tabs);
+    toolbar.append(tabs);
+  } else {
+    toolbar.append(node('p', 'small audio-pl-summary', `${pl.label} · ${plural(plTracks.length, 'track')} · ${minutes(plDuration)}`));
   }
 
-  // Playlist hero: emblem, title, description, track count & total minutes, primary Play/Continue button.
-  const firstUnfinished = plTracks.find(t => !heard(t)?.done) || plTracks[0];
-  const hero = node('section', 'audio-pl-hero');
-  hero.setAttribute('aria-label', `${pl.label} playlist`);
-  const heroArt = append(node('span', 'audio-art'), iconGlyph(pl.icon));
-  const heroInfo = append(
-    node('div', 'audio-pl-info'),
-    node('h2', 'audio-pl-title', pl.label),
-    node('p', 'small audio-pl-desc', `${pl.desc} · ${plural(plTracks.length, 'track')} · ${minutes(plDuration)}`),
-  );
   const heroPlay = button('', () => {
     const inThis = current && playlistOf(current).key === pl.key ? current : firstUnfinished;
     toggle(inThis);
@@ -740,18 +726,21 @@ function libraryPage(missing, requestedType) {
   const heroPlayIcon = node('span', 'audio-pl-play-icon');
   const heroPlayText = node('span', '', 'Play');
   heroPlay.append(heroPlayIcon, heroPlayText);
-  const download = node('a', 'audio-download audio-action-pill small');
+  const download = node('a', 'audio-button audio-download');
   download.href = 'audio/playlist.zip';
   download.download = playlistName;
-  download.setAttribute('aria-label', 'Download playlist');
+  download.setAttribute('aria-label', 'Download all audio (.zip)');
   download.title = 'Download all audio (.zip)';
-  download.append(iconGlyph('download'), node('span', 'audio-download-label', 'Download'));
-  const heroActions = append(node('div', 'audio-pl-actions'), heroPlay, download);
-  hero.append(heroArt, heroInfo, heroActions);
-  inner.append(hero);
+  download.append(iconGlyph('download'));
+  const heroActions = node('div', 'audio-pl-actions');
+  if (available.length > 1) heroActions.append(node('span', 'small audio-pl-meta', minutes(plDuration)));
+  heroActions.append(heroPlay, download);
+  toolbar.append(heroActions);
+  inner.append(toolbar);
 
   // Rich playlist rows.
   const shelfSection = node('section', 'audio-shelf');
+  shelfSection.setAttribute('aria-label', `${pl.label} playlist`);
   const list = node('ul', 'audio-track-list');
   const rowRefs = plTracks.map((track, index) => {
     const li = node('li', 'audio-track-row topic-row');
@@ -798,7 +787,7 @@ function libraryPage(missing, requestedType) {
     const plPlaying = Boolean(activeInPlaylist && !player.paused);
     heroPlayIcon.replaceChildren(iconGlyph(plPlaying ? 'pause' : 'play'));
     const resumable = activeInPlaylist || plTracks.find(t => heard(t)?.time > 5 && !heard(t)?.done);
-    heroPlayText.textContent = plPlaying ? 'Pause' : resumable ? 'Continue' : `Play ${pl.label}`;
+    heroPlayText.textContent = plPlaying ? 'Pause' : resumable ? 'Continue' : 'Play';
 
     for (const row of rowRefs) {
       const { track, li, lead, eqSpan, status, prog, progFill, sub } = row;
@@ -818,7 +807,7 @@ function libraryPage(missing, requestedType) {
       let statusText = clock(track.duration);
       status.classList.remove('is-playing', 'is-done', 'is-updated');
       if (isUpd) { statusText = 'Updated'; status.classList.add('is-updated'); }
-      else if (isPlaying) { statusText = 'Playing'; status.classList.add('is-playing'); }
+      else if (isPlaying) { status.classList.add('is-playing'); }
       else if (isDone) { statusText = `✓ ${clock(track.duration)}`; status.classList.add('is-done'); }
       else if (now > 5) { statusText = `${minutes(track.duration - now)} left`; }
       if (status.textContent !== statusText) status.textContent = statusText;
@@ -827,12 +816,14 @@ function libraryPage(missing, requestedType) {
       prog.hidden = !showProg;
       if (showProg) progFill.style.width = `${pct.toFixed(1)}%`;
 
+      let rowSub = trackPreviewLine(track);
       if (isCur && track.chapters.length) {
         const idx = activeChapter !== undefined ? activeChapter : chapterIndex(track, now);
         const ch = track.chapters[idx];
-        const liveSub = ch?.title ? `Ch. ${idx + 1}: ${ch.title} · ${plural(track.chapters.length, 'chapter')}` : trackPreviewLine(track);
-        if (sub.textContent !== liveSub) sub.textContent = liveSub;
+        if (ch?.title) rowSub = `Ch. ${idx + 1} · ${ch.title}`;
       }
+      if (sub.textContent !== rowSub) sub.textContent = rowSub;
+      sub.hidden = !rowSub;
     }
     desktopBar.paint(activeChapter);
     mobileBar.paint(activeChapter);
@@ -873,11 +864,11 @@ function trackPage(track) {
 
   const heading = studyText('h1', '', track.title);
   const header = node('div', 'audio-detail-head');
-  const metaBits = [pl.singular, partLabel(track), minutes(track.duration), plural(track.chapters.length, 'chapter')].filter(Boolean);
+  const parts = seriesOf(track);
+  const metaBits = [parts.length > 1 ? '' : partLabel(track), minutes(track.duration), plural(track.chapters.length, 'chapter')].filter(Boolean);
   header.append(topRow, node('p', 'eyebrow', metaBits.join(' · ')), heading);
   if (updated(track)) header.append(node('p', 'notice', 'Updated since you last listened.'));
 
-  const parts = seriesOf(track);
   if (parts.length > 1) {
     const nav = node('nav', 'audio-series');
     nav.setAttribute('aria-label', 'Series parts');
@@ -1015,9 +1006,9 @@ function trackPage(track) {
   const body = node('div', 'audio-detail-body');
   const tabDefs = [
     ...(hasRead ? [{ key: 'read', label: 'Read along', mobileOnly: false }] : []),
-    ...(chapterItems.length ? [{ key: 'chapters', label: `Chapters (${chapterItems.length})`, mobileOnly: true }] : []),
-    ...(hasIdeas ? [{ key: 'ideas', label: `Key ideas (${track.concepts.length})`, mobileOnly: false }] : []),
-    ...(hasQueue ? [{ key: 'queue', label: `Up next (${queueTracks.length})`, mobileOnly: true }] : []),
+    ...(chapterItems.length ? [{ key: 'chapters', label: `Chapters · ${chapterItems.length}`, mobileOnly: true }] : []),
+    ...(hasIdeas ? [{ key: 'ideas', label: `Key ideas · ${track.concepts.length}`, mobileOnly: false }] : []),
+    ...(hasQueue ? [{ key: 'queue', label: 'Up next', mobileOnly: true }] : []),
   ];
   let activeTab = hasRead ? 'read' : chapterItems.length ? 'chapters' : hasIdeas ? 'ideas' : 'queue';
 
@@ -1034,7 +1025,10 @@ function trackPage(track) {
   }
 
   const readPane = node('section', 'audio-pane audio-pane-read');
-  if (hasRead) readPane.append(transcript); else readPane.hidden = true;
+  if (hasRead) {
+    if (!hasIdeas) readPane.append(node('h2', 'audio-pane-title audio-desktop-only', 'Read along'));
+    readPane.append(transcript);
+  } else readPane.hidden = true;
   const ideasPane = node('section', 'audio-pane audio-pane-ideas');
   if (hasIdeas) ideasPane.append(renderKeyIdeasGlossary(track.concepts)); else ideasPane.hidden = true;
   const queuePane = node('section', 'audio-pane audio-pane-queue mobile-only');
@@ -1151,7 +1145,7 @@ export function audioOutline(currentStem = '') {
 
   const makeLink = track => {
     const link = node('a', 'unit-link'); link.href = trackLink(track);
-    const meta = [partShort(track) || (available.length === 1 ? playlistOf(track).singular : ''), minutes(track.duration)].filter(Boolean).join(' · ');
+    const meta = [partShort(track), minutes(track.duration)].filter(Boolean).join(' · ');
     link.append(node('span', 'small', meta), studyText('span', 'unit-title', track.title));
     if (track.stem === currentStem) link.setAttribute('aria-current', 'page');
     return link;

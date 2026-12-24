@@ -646,11 +646,27 @@ def test_audio_workspace_reads_along_and_keeps_playing_elsewhere(chromium, serve
     page.goto(server + "/#audio")
     row = page.locator(".audio-shelf .topic-row", has_text="Structures")
     row.wait_for()
+    expect(page.locator(".audio-pl-summary")).to_contain_text("Exam · 1 track")
     expect(page.locator(".audio-download")).to_have_attribute("href", "audio/playlist.zip")
+    expect(page.locator(".audio-download")).to_have_text("")
+    expect(page.locator(".audio-view-switch")).to_have_text("")
+    expect(page.locator(".audio-view-switch")).to_have_attribute("aria-label", "Read along")
+    bar_box = page.locator(".audio-transport").bounding_box()
+    play_box = page.locator(".audio-transport button.audio-main").bounding_box()
+    assert bar_box and play_box
+    bar_mid = bar_box["x"] + bar_box["width"] / 2
+    play_mid = play_box["x"] + play_box["width"] / 2
+    assert abs(play_mid - bar_mid) <= 2, f"Play button off-center: {play_mid} vs {bar_mid}"
     if page.locator("button.ask-launch").is_visible():
         _no_overlap(".audio-download", "button.ask-launch")
     row.locator(".audio-row-main").click()
     check_read_along_and_seek(page)
+    assert page.locator(".audio-transport .audio-now").evaluate("el => el.tagName === 'DIV'")
+    chapters_title = page.locator(".audio-pane-chapters .audio-pane-title").bounding_box()
+    read_title = page.locator(".audio-pane-read .audio-pane-title").bounding_box()
+    assert chapters_title and read_title
+    assert abs(chapters_title["y"] - read_title["y"]) <= 1
+    assert abs(chapters_title["height"] - read_title["height"]) <= 1
     if page.locator("button.ask-launch").is_visible():
         _no_overlap(".audio-download", "button.ask-launch")
     dock = page.locator(".audio-dock")
@@ -1695,20 +1711,32 @@ def test_dual_mode_series_browser_shelves_navigation_concepts_and_retired_exclus
 
         # Switching to Exam playlist via ?type=exam preserves audio workspace routing.
         pl_tabs.get_by_role("tab", name="Exam 1").click()
-        expect(page.locator(".audio-pl-title")).to_have_text("Exam")
+        expect(pl_tabs.get_by_role("tab", name="Exam 1")).to_have_attribute(
+            "aria-selected", "true"
+        )
         expect(page.locator(f'[data-audio-row="{rev_stem}"]')).to_be_visible()
+        # Icon-only download stays clean with accessible label and no visible text clutter.
+        expect(page.locator(".audio-download")).to_have_text("")
+        expect(page.locator(".audio-download")).to_have_attribute(
+            "aria-label", "Download all audio (.zip)"
+        )
         pl_tabs.get_by_role("tab", name="Lessons 2").click()
         p1_row.wait_for()
 
         # Open Part 1: check series nav, split Chapters + Read along, Key ideas tab, 0.75× speed,
-        # and Next/Previous track transport navigation.
+        # icon-only download (no redundant Playlist pill), and Next/Previous track navigation.
         p1_row.locator(".audio-row-main").click()
         expect(page.locator(".audio-series [aria-current='page']")).to_have_text("Part 1")
         expect(page.locator(".audio-series .audio-series-part")).to_have_count(2)
         expect(page.locator(".audio-chapters")).to_be_visible()
         expect(page.locator(".audio-transcript")).to_be_visible()
+        expect(page.locator(".audio-view-switch")).to_have_count(0)
+        expect(page.locator(".audio-download")).to_have_text("")
+        expect(page.locator(".audio-download")).to_have_attribute("aria-label", "Download audio")
+        expect(page.locator(".audio-detail-head > .eyebrow")).not_to_contain_text("Part 1 of 2")
+        expect(page.locator(".audio-detail-head > .eyebrow")).not_to_contain_text("Lesson")
 
-        ideas_tab = page.get_by_role("tab", name="Key ideas (2)")
+        ideas_tab = page.get_by_role("tab", name="Key ideas · 2")
         expect(ideas_tab).to_be_visible()
         ideas_tab.click()
         ideas_pane = page.locator(".audio-pane-ideas")
