@@ -302,8 +302,8 @@ export function renderSidebar(context) {
     const current = body.querySelector('[aria-current="page"]');
     if (!current) return;
     const box = body.getBoundingClientRect(), item = current.getBoundingClientRect();
-    if (item.top < box.top) body.scrollTop += item.top - box.top;
-    else if (item.bottom > box.bottom) body.scrollTop += item.bottom - box.bottom;
+    if (item.top < box.top) body.scrollTop += Math.floor(item.top - box.top);
+    else if (item.bottom > box.bottom) body.scrollTop += Math.ceil(item.bottom - box.bottom);
   }
   sidebar.restoreOutline = restoreOutline;
   const footer = node('div', 'sidebar-footer cluster');

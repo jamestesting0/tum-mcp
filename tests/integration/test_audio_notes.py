@@ -1711,9 +1711,7 @@ def test_dual_mode_series_browser_shelves_navigation_concepts_and_retired_exclus
 
         # Switching to Exam playlist via ?type=exam preserves audio workspace routing.
         pl_tabs.get_by_role("tab", name="Exam 1").click()
-        expect(pl_tabs.get_by_role("tab", name="Exam 1")).to_have_attribute(
-            "aria-selected", "true"
-        )
+        expect(pl_tabs.get_by_role("tab", name="Exam 1")).to_have_attribute("aria-selected", "true")
         expect(page.locator(f'[data-audio-row="{rev_stem}"]')).to_be_visible()
         # Icon-only download stays clean with accessible label and no visible text clutter.
         expect(page.locator(".audio-download")).to_have_text("")
