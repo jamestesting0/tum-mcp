@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.35.2 — 2026-12-24
+
+- Simplified the **Audio** workspace chrome across desktop and mobile:
+  collapsed playlist tabs and primary actions into one toolbar row (dropping
+  the duplicate playlist hero heading, icon box, tagline, repeated track count,
+  and `"Play Lessons"` suffix), converted `Download` (`.zip` and per-track) and
+  Library `Read along` controls to quiet icon-only buttons with accessible
+  labels, removed the redundant `Playlist` pill from Track Detail, centered the
+  bottom transport controls symmetrically (`1fr auto 1fr`), optically balanced
+  the `Play` pill icon spacing, and made the playback speed trigger borderless
+  at rest.
+- Cleaned up Audio typography and alignment: simplified track subtitles to
+  chapter count when idle or `Ch. N · Title` when active, preserved track
+  duration in accent color while playing instead of replacing it with
+  `"Playing"`, removed `Lesson` / `Part X of Y` eyebrow repetition when the
+  back link and part switcher already supply them, aligned `Chapters` and
+  `Read along` desktop headers when a track has no Key ideas, made Track Detail
+  Now Playing a passive readout, unified tab counts (`Chapters · N`,
+  `Key ideas · N`, `Up next`) so all four fit on 390 px phones without
+  clipping, and stripped repeated `"Lesson · "` prefixes from single-playlist
+  sidebar entries.
+
+For existing courses, run `tum-mcp update`, then run `tum-mcp study refresh` in
+each course folder and reload the preview. No course data migration is needed.
+
 ## 0.35.1 — 2026-12-23
 
 - Relocated Audio `Download` and `Download playlist` controls out of the top

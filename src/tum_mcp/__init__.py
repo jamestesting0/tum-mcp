@@ -1,3 +1,3 @@
 """Local campus providers, policy, and client integration for TUM MCP."""
 
-__version__ = "0.35.1"
+__version__ = "0.35.2"
