@@ -135,6 +135,8 @@ def test_cheatsheet_scans_filters_flags_and_maps(
     entries = page.locator(".exam-entry")
     expect(entries).to_have_count(6)
     expect(page.locator(".exam-sheet .unit-summary, .exam-toolbar")).to_have_count(0)
+    if width < 720:
+        page.get_by_role("button", name="All entries").click()
     page.locator("#concept-observer .exam-entry-row").click()
     # Every entry cites the same slides, so the page cites them once and no entry repeats it.
     expect(page.locator(".page-citation")).to_have_count(1)
@@ -153,6 +155,8 @@ def test_cheatsheet_scans_filters_flags_and_maps(
     if width < 800:
         page.get_by_role("button", name="Expand course outline", exact=True).click()
     page.locator('a[href="#exam/sheet"]').first.click()
+    if width < 720:
+        page.get_by_role("button", name="All entries").click()
     page.locator("#concept-observer .exam-entry-row").click()
     # An opened formula entry lists what each variable means in general.
     page.locator("#concept-cohesion .exam-entry-row").click()
@@ -169,6 +173,9 @@ def test_cheatsheet_scans_filters_flags_and_maps(
     page.set_viewport_size({"width": width, "height": 900})
     assert "\\" not in page.locator("#concept-cohesion .symbols").inner_text()
     expect(page.locator("#concept-cohesion .symbols dt .katex").first).to_be_visible()
+    if width < 720:
+        page.locator(".exam-list-start button").click()
+    page.get_by_role("button", name="Full graph", exact=True).click()
     if width >= 720:
         node = page.locator('.exam-node[data-concept="loose-coupling"]')
         node.click()
@@ -299,6 +306,17 @@ def test_patterns_drills_and_worked_practice(
     expect(guide.locator(".exercise-feedback").first).to_be_empty()
     guide.get_by_role("button", name="Hint", exact=True).click()
     expect(guide).to_contain_text("Look at the fields the map and gauge need.")
+    # Consult a rule without restarting practice or revealing the solution.
+    recall = page.locator(".exam-pattern button.recall-chip").first
+    recall.click()
+    page.get_by_role("button", name="Open cheatsheet").click()
+    panel = page.locator("dialog.reference-panel[open]")
+    panel.get_by_role("button", name="Close", exact=True).click()
+    expect(recall).to_be_focused()
+    expect(guide.locator(".exam-guided-step:visible")).to_contain_text(
+        "Look at the fields the map and gauge need."
+    )
+    expect(guide.locator(".exercise-feedback").first).to_be_empty()
     guide.get_by_role("button", name="Compare", exact=True).click()
     expect(guide.locator(".exercise-feedback").first).to_contain_text(
         "The ship owns position and speed."
@@ -436,3 +454,48 @@ def test_mock_exams_and_untimed_practice_have_separate_lists(
     )
     no_overflow(page)
     assert errors == []
+
+
+@pytest.mark.parametrize("width", [320, 720, 1440])
+def test_three_inputs_reach_distinct_ports(course_browser, exam_url, width):
+    # Force the long routes found on a dense sheet. Two inputs go past a blocker
+    # on the same side, the third crosses from the opposite column.
+    def dense_sheet(route):
+        response = route.fetch()
+        data = json.loads(response.text().removeprefix("export default ").strip().rstrip(";"))
+        chart = data["exam"]["map"]
+        chart.update(width=400, height=540)
+        chart["regions"] = [dict(chart["regions"][0], x=16, y=16, width=368, height=508)]
+        points = {
+            "observer": (32, 60),
+            "strategy": (32, 156),
+            "composite": (32, 252),
+            "decorator": (208, 60),
+            "loose-coupling": (32, 444),
+        }
+        for item in chart["nodes"]:
+            x, y = points[item["key"]]
+            item.update(column=0, x=x, y=y)
+        chart["edges"] = [
+            {"start": key, "end": "loose-coupling", "kind": "requires"}
+            for key in ["observer", "strategy", "decorator"]
+        ]
+        route.fulfill(response=response, body="export default " + json.dumps(data) + ";")
+
+    with course_browser.new_context(viewport={"width": width, "height": 860}) as context:
+        page = context.new_page()
+        page.route("**/data.mjs*", dense_sheet)
+        page.goto(exam_url + "#exam/sheet")
+        page.get_by_role("button", name="Full graph", exact=True).click()
+        arrows = page.locator(".exam-edge[marker-end]")
+        expect(arrows).to_have_count(3)
+        ends = arrows.evaluate_all("""paths => paths.map(path => {
+            const p = path.getPointAtLength(path.getTotalLength());
+            return [p.x, p.y];
+        })""")
+        assert all(
+            (x - u) ** 2 + (y - v) ** 2 >= 9**2
+            for i, (x, y) in enumerate(ends)
+            for u, v in ends[:i]
+        )
+        assert page.evaluate(CROSSINGS) == []

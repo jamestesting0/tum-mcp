@@ -1,8 +1,8 @@
 import data from '../../data.mjs';
-import { node, studyText, append, sourcesNote, pageCitation } from '../shell/dom.mjs';
+import { node, studyText, append, button, sourcesNote, pageCitation } from '../shell/dom.mjs';
 import { annotateExam } from '../comments/anchors.mjs';
 import { exam, topics } from './exam-state.mjs';
-import { renderMap } from './exam-map.mjs';
+import { semesterMap } from './exam-layers.mjs';
 import { entry, citedBy } from './exam-entry.mjs';
 
 export function renderSheet(focusKey) {
@@ -14,7 +14,38 @@ export function renderSheet(focusKey) {
     root.append(node('p', '', 'The cheatsheet has not been prepared yet.'));
     return { root, heading, title: 'Cheatsheet', items: [] };
   }
-  const map = renderMap(); root.append(map);
+  const phone = matchMedia('(max-width: 719px)');
+  const list = node('div', 'exam-list-start', 'All entries');
+  let reading = !!focusKey;
+  const openList = button('All entries', showList, 'quiet exam-phone');
+  const map = semesterMap(openList, phone.matches ? focusKey : null);
+  root.append(map);
+  function layout() {
+    map.hidden = phone.matches && reading;
+    list.hidden = phone.matches && !reading;
+    root.classList.toggle('exam-map-only', list.hidden);
+  }
+  function showList() {
+    reading = true;
+    layout();
+    list.focus({ preventScroll: true });
+    list.scrollIntoView({ block: 'start' });
+  }
+  if (exam.map?.nodes?.length) {
+    list.prepend(button('‹ Topics', () => {
+      // Leaving a deep link must let the same entry trigger navigation again.
+      if (focusKey) history.replaceState(history.state, '', '#exam/sheet');
+      reading = false;
+      layout();
+      openList.focus({ preventScroll: true });
+      map.scrollIntoView({ block: 'start' });
+    }, 'quiet exam-phone'));
+    list.tabIndex = -1;
+    root.append(list);
+    root.classList.add('has-semester-map');
+    layout();
+    phone.addEventListener('change', layout);
+  }
   const entries = [], same = list => new Set(list.map(concept => citedBy(concept).join(' '))).size === 1;
   // Shared sources are cited once: for the page when every entry shares them, else per section.
   const pageWide = same(exam.concepts);
@@ -53,5 +84,6 @@ export function renderSheet(focusKey) {
       });
     }
   }
-  return { root, heading, title: 'Cheatsheet', items: exam.concepts.map(concept => `concept:${concept.key}`), dispose: () => map.dispose?.() };
+  return { root, heading, title: 'Cheatsheet', items: exam.concepts.map(concept => `concept:${concept.key}`),
+    dispose() { phone.removeEventListener('change', layout); map.dispose?.(); } };
 }

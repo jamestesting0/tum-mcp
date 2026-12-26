@@ -94,9 +94,7 @@ def cmd_run(args: argparse.Namespace) -> None:
 
     config = rounds.load(args.round)
     selected = args.scenario or config["confirm_scenario" if args.confirm else "scenario"]
-    if selected in scenarios.FAI_SCENARIOS and (
-        args.repeat != 1 or args.author or args.all_authors
-    ):
+    if selected in scenarios.OFFLINE and (args.repeat != 1 or args.author or args.all_authors):
         raise LabError("Scored authoring does not allow repeats or alternate authors.")
 
     if args.all_authors and args.author:

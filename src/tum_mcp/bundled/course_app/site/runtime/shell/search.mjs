@@ -61,7 +61,7 @@ function build() {
     }
   }
   const exam = data.exam;
-  for (const concept of exam?.concepts || []) entries.push(entry('Exam', 'Cheatsheet', titleOf(concept), strings({ ...concept, title: undefined }), '#exam/sheet'));
+  for (const concept of exam?.concepts || []) entries.push(entry('Exam', 'Cheatsheet', titleOf(concept), strings({ ...concept, title: undefined }), '#exam/sheet/' + concept.key));
   for (const pattern of exam?.patterns || []) {
     entries.push(entry('Exam', 'Exam pattern', plain(pattern.title), strings({ cues: pattern.cues, workflow: pattern.workflow, pitfalls: pattern.pitfalls }), `#exam/patterns/${pattern.key}`));
   }

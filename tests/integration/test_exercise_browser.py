@@ -516,8 +516,10 @@ def test_workspace_picker_is_single_keyboard_operable_and_pinned(
         assert position and position["y"] > 480
         page.set_viewport_size({"width": 320, "height": 568})
         expand = page.get_by_role("button", name="Expand course outline", exact=True)
-        if expand.is_visible():
-            expand.click()
+        # Wait for the breakpoint change before reopening the mobile outline.
+        expect(expand).to_be_visible()
+        expect(trigger).not_to_be_visible()
+        expand.click()
         trigger.click()
         page.keyboard.press("Escape")
         expect(trigger).to_be_focused()

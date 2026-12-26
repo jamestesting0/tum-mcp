@@ -58,8 +58,9 @@ Use tier `core` for what every student must know and `supporting` for the rest. 
 - **symbols**: on an entry without a formula whose line, tables or text use variables, each
   variable with its general meaning, listed when the entry opens. Never type that list as a
   sentence.
-- **path**: one or two section labels inside the topic ("Linear structures"), so related
-  references sit together. Group by subject, never by form ("Formulas", "Code").
+- **path**: one or two section labels inside the topic ("Linear structures"). The
+  sheet and map share these labels. Use the same wording for siblings so students
+  can browse one section at a time. Group by subject, never by form ("Formulas", "Code").
 
 A complete one-line fact needs no padded details. Related links and citations stay
 inside its expansion; the closed row shows only the title, claim/formula and status.
@@ -124,8 +125,10 @@ for ideas students confuse. Prerequisite and derivation links must not form a cy
 Every cheatsheet has a semester map, and readiness waits for it (`unlinked_map`): each
 idea on the map links at least one other, so the student sees what to learn first and
 what follows. Draw only links a student benefits from seeing. Put the core ideas on the
-map (`on_map`) and set `on_map: false` for supporting detail with no link worth drawing;
-around 60 to 80 nodes stay readable. Each topic is a region of the map, in course order.
+map (`on_map`) and set `on_map: false` for supporting detail with no link worth drawing.
+Find still reaches those entries. Students browse topics in course order, then
+sections and concepts. Selecting a concept shows its connections. The full graph
+shows all mapped ideas and their links together.
 
 Study Explore is not evidence for an exam requirement and cannot supply core unit
 links. If an actual task requires an optional-only concept, record the dependency and

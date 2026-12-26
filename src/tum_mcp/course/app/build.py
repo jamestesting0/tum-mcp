@@ -81,6 +81,8 @@ TEMPLATE_FILES = (
     "runtime/comments/comment-ui.mjs",
     "runtime/comments/comments.mjs",
     "runtime/exam/exam-entry.mjs",
+    "runtime/exam/exam-clusters.mjs",
+    "runtime/exam/exam-layers.mjs",
     "runtime/exam/exam-map.mjs",
     "runtime/exam/exam-mock.mjs",
     "runtime/exam/exam-patterns.mjs",

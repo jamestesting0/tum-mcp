@@ -410,7 +410,7 @@ def collect_run(round_id: str, run_id: str, *, visuals: bool = True) -> dict:
     workspace, downloads = run_dir / "workspace", run_dir / "downloads"
     project = workspace / record["project"] if record.get("project") else None
     python = variants.python_of(paths.round_dir(round_id) / "variants" / record["variant"])
-    offline = record.get("scenario") in scenarios.FAI_SCENARIOS
+    offline = record.get("scenario") in scenarios.OFFLINE
     environment = hosts.clean_environment(
         storage_environment(downloads, offline=offline),
         paths.profile_home(host),

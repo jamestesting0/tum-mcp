@@ -113,6 +113,12 @@ def new(
         },
         "reason": reason,
     }
+    if scenario in scenarios.EXAM_SCENARIOS:
+        from skill_lab import exam_fixture
+
+        if str(author_spec) != scenarios.EXAM_AUTHOR:
+            raise LabError(f"Exam transfer uses --author {scenarios.EXAM_AUTHOR}.")
+        data["exam_inputs"] = exam_fixture.manifest(scenario)
     save(round_id, data)
     return data
 

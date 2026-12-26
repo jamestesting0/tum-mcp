@@ -238,6 +238,43 @@ backend; a stale guard from an older experiment cannot certify its task. Failure
 load or verify these guards stops installation before the model run. Other hook
 entries are preserved.
 
+## Offline exam comparison
+
+Use `exam-transfer-fai` for one scoped Search comparison. Prepare the approved local subset
+under `.omo/skill-lab/exam-transfer/fixtures/fai/` before creating the round. The fixture
+contains a local course binding, generated project instructions, selected PDFs, any necessary
+figures, and only the relevant Lessons and Exercises. Inspect those records for held-out
+answers and stale citations. Keep keys, learner work, previous exam outputs and test material
+outside the fixture. The controller checks allowed paths and pins file hashes. It cannot
+decide whether a passage gives away an answer. The host receives the supplied course
+directories as read-only inputs. The lab checks their contents after successful turns
+and on checkpoint restore. Keep a changed-input attempt for diagnosis only.
+
+```sh
+lab round new search-pair --fresh --scenario exam-transfer-fai \
+  --author codex:gpt-6.3-astra:medium:fast --budget-runs 4 --budget-judges 0 \
+  --turn-timeout-min 30 --reason 'Compare one retrieval change on the frozen subset'
+lab variant search-pair base
+lab run search-pair --variant base --until 1
+lab run search-pair --variant base --from base-1@1
+```
+
+Record the draft result before the next stage. Review uses a fresh session on the
+completed draft, with the same model, installed variant and input inventory. Use the actual
+draft run ID in the checkpoint. Each arm has one slot per stage. Drafting permits three
+plan checker launches. One review round can split into many packets, each needing a fresh
+checker, so the review slot permits up to 24 launches. Include verification when sizing
+the family. If the cumulative packet list alone exceeds the limit, the broker stops
+before spending more calls on that pass. Retries also consume launches. Both stages
+retain the offline broker and 30-minute limit. A refusal or an unfinished task remains
+a failed stage. A completed host turn alone does not establish a passed review.
+Only after a demonstrated miss, install the candidate with `lab variant search-pair
+candidate --patch PATH` and repeat both stages using its own draft. Compare like stages.
+Keep solver trials and hidden scoring material private and separate from the author.
+Only add a sanitised decision to the ledger. A model's answer or elapsed time cannot
+establish a learner's gain.
+
+
 ## Boundaries
 
 - Campus access is read-only. A filter in front of the TUM server hides and refuses

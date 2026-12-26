@@ -94,7 +94,7 @@ export function entryLinks(concept) {
   for (const target of concept.exercises || []) {
     const group = data.exercises?.sets.find(item => item.key === target.set);
     const exercise = group?.exercises.find(item => item.key === target.exercise);
-    if (exercise) add(quietLink(`Exercise: ${exercise.title}`, `#exercises/${group.key}/${exercise.key}`));
+    if (exercise) add(quietLink(`Exercise ${exercise.label} · ${exercise.title}`, `#exercises/${group.key}/${exercise.key}`));
   }
   for (const pattern of exam.patterns) {
     if (pattern.key !== concept.workflow_from && pattern.concepts.includes(concept.key)) add(quietLink(`Practise: ${pattern.title}`, `#exam/patterns/${pattern.key}/practise`));

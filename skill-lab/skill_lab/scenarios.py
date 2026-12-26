@@ -15,6 +15,9 @@ CLOSING_PARAGRAPHS = 2
 FAI_JOURNEY = "fai-authoring-026"
 FAI_RESUME = "fai-authoring-026-resume"
 FAI_SCENARIOS = frozenset({FAI_JOURNEY, FAI_RESUME})
+EXAM_AUTHOR = "codex:gpt-6.3-astra:medium:fast"
+EXAM_SCENARIOS = frozenset({"exam-transfer-fai"})
+OFFLINE = FAI_SCENARIOS | EXAM_SCENARIOS
 ADDRESSED = re.compile(r"\b(?:you|your|should i|shall i|do i|may i)\b", re.IGNORECASE)
 QUESTION = re.compile(r"[^.!?\n]*\?(?=[*_`)\"']*(?:\s|$))")
 REQUEST = re.compile(
@@ -42,7 +45,7 @@ class Scenario:
 
     @property
     def offline(self) -> bool:
-        return self.id in FAI_SCENARIOS
+        return self.id in OFFLINE
 
     def reply_to(self, text: str) -> str | None:
         if self.offline:
@@ -104,12 +107,14 @@ def load(scenario_id: str) -> Scenario:
         raise LabError(f"No scenario {scenario_id!r} in {paths.SCENARIOS}.")
     data = yaml.safe_load(tracked.read_text(encoding="utf-8"))
     override = paths.state() / "scenarios" / f"{scenario_id}.yaml"
-    if scenario_id not in FAI_SCENARIOS and override.is_file():
+    if scenario_id not in OFFLINE and override.is_file():
         local = yaml.safe_load(override.read_text(encoding="utf-8")) or {}
         if "turns" in local:
             data["turns"] = local["turns"]
         data["replies"] = {**(data.get("replies") or {}), **(local.get("replies") or {})}
     scenario = parse(data, str(tracked))
+    if scenario_id in EXAM_SCENARIOS and (scenario.id != scenario_id or len(scenario.turns) != 2):
+        raise LabError(f"Invalid exam scenario {scenario_id}.")
     if scenario_id in FAI_SCENARIOS and (
         scenario.id != scenario_id
         or len(scenario.turns) != (3 if scenario_id == FAI_JOURNEY else 1)

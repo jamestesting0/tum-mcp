@@ -9,6 +9,7 @@ const paths = {
   lecture: 'M5 3h14v18H5zM8 7h8M8 11h8M8 15h5',
   pencil: 'm5 15 10-10 4 4L9 19H5v-4m8-8 4 4',
   target: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18m0 4a5 5 0 1 0 0 10a5 5 0 1 0 0-10m0 4a1 1 0 1 0 0 2a1 1 0 1 0 0-2',
+  network: 'M6 17 11 7m2 0 5 10M8 18h8M5 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm14 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM12 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
   updown: 'm8 9 4-4 4 4m-8 6 4 4 4-4',
   left: 'm15 18-6-6 6-6', right: 'm9 6 6 6-6 6',
   forward: 'M5 12h14m-6-6 6 6-6 6',
@@ -350,7 +351,13 @@ export function renderSidebar(context) {
     if (modal && sidebar.isConnected && !sidebar.contains(document.activeElement)) toggle.focus({ preventScroll: true });
     restoreOutline();
   }
-  refresh = update; update(); return sidebar;
+  // The desktop outline becomes a modal on narrow screens. Resizing or zooming
+  // must not open it over the passage a student is reading.
+  refresh = () => {
+    if (narrow.matches) context.collapsed = true;
+    update();
+  };
+  update(); return sidebar;
 }
 
 export function nextStep({ href, title, detail, activate }) {

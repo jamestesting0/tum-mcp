@@ -874,3 +874,25 @@ Rounds 2-4 did not beat round 1 (vq21) on any measure. The checks that close loo
 reviews found stay (`concepts.alias`, unlabelled angles, legends beside their symbols). The
 round-4 rule that `publish` needs an answer for every unshown sentence is removed: it made
 the video two minutes longer with no gain a viewer would see. The loop stops here.
+
+## exam-transfer-pair (2026-12-26)
+
+- scenario: exam-transfer-fai; confirm: None
+- author: codex:gpt-6.3-astra:medium:fast; probe judge: none
+- base: 93bb71d0405e + 0 patch(es)
+
+### Weakness
+
+A correct ranking rule left a course-specific stopping event unresolved. In a separate practice item the worked key was correct but a reused explanation contradicted it. A later author also expanded an existing lesson during an exam-only comparison.
+
+### Edits
+
+Added one-layer topic browsing, direct term lookup and an in-place comparison in the local course app. Kept the whole graph and linear sheet. In isolated trials tested stating the decision-changing convention in the closed claim, then allowing a complete worked self-check answer to stand alone. Added pinned offline inputs, separate draft and review checkpoints, a packet-budget check and verification of preserved materials.
+
+### Lesson
+
+A changed stopping event recovered two simulated points. Five other tasks were already solved without materials. The score therefore says little about learning. Repeated generic feedback can be correct even when a repeated numerical claim is wrong. Count verification packets as well as the first pass before spending on review. Reject altered inputs even if the exam output survives a clean replay.
+
+### Decision
+
+Keep the navigation and lab safeguards in local development. Hold both teaching patches. One candidate failed correctness and the next changed a frozen input. A complete review exceeded the pilot ceiling. Stop before confirmation, scale or publication. Fresh learner observations remain required.

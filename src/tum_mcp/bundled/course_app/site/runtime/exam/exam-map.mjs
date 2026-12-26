@@ -1,7 +1,8 @@
+import { clusterDiagram } from './exam-clusters.mjs';
 import { node, svgNode, studyText, button, append, plainText } from '../shell/dom.mjs';
 import { exam, concepts, topics, conceptBadge, quietLink } from './exam-state.mjs';
 import { entry } from './exam-entry.mjs';
-import { iconButton } from '../shell/navigation.mjs';
+import { iconButton, iconGlyph } from '../shell/navigation.mjs';
 
 const kinds = { requires: 'needed for', derives: 'leads to', contrasts: 'contrasts with' };
 function lines(text, width = 20) {
@@ -41,8 +42,7 @@ function legendItem(dashed, text) {
 // The smallest scale a map opens at, so 13px card titles stay legible.
 const READABLE = 0.75;
 
-export function renderMap() {
-  // Phones show the same map scaled down to the screen's width; full screen zooms into it.
+export function renderMap(topicKey, conceptKey, tree) {
   const phone = matchMedia('(max-width: 719px)');
   const map = exam.map;
   const root = node('section', 'exam-map'); root.setAttribute('aria-labelledby', 'exam-map-title');
@@ -50,6 +50,9 @@ export function renderMap() {
   const heading = append(node('div', 'section-heading exam-map-heading'), title);
   root.append(heading);
   if (!map?.nodes?.length) { root.hidden = true; return root; }
+  // Small diagrams can show every name at once. Larger diagrams open by topic.
+  const clustered = map.nodes.length > 7 || map.regions.length > 2;
+  root.classList.toggle('clustered', clustered);
   const links = new Map(map.nodes.map(item => [item.key, []]));
   for (const edge of map.edges) { links.get(edge.start).push({ ...edge, other: edge.end, out: true }); links.get(edge.end).push({ ...edge, other: edge.start, out: false }); }
   const card = node('div', 'exam-map-card'); card.setAttribute('role', 'region'); card.hidden = true;
@@ -59,12 +62,31 @@ export function renderMap() {
   let expanded = false;
   const ordered = [...map.nodes].sort((a, b) => a.column - b.column || a.y - b.y || a.x - b.x);
   const elements = new Map();
-  let selected = null;
+  let selected = null, scope = tree;
+  function zoomBranch(index) {
+    scope = scope.children[index];
+    redraw();
+    reset.focus({ preventScroll: true });
+  }
+  function up() {
+    if (selected) deselect();
+    else if (scope.parent) {
+      const previous = scope;
+      scope = scope.parent;
+      redraw();
+      svg.querySelector('[data-branch="' + scope.children.indexOf(previous) + '"]')?.focus({ preventScroll: true });
+    }
+  }
   function describe(key) {
     const concept = concepts.get(key);
     return [plainTitle(key), conceptBadge(concept), ...links.get(key).map(link => `${link.out ? kinds[link.kind] : link.kind === 'contrasts' ? 'contrasts with' : 'builds on'} ${plainTitle(link.other)}`)].join('. ');
   }
-  function select(key, focus = false) {
+  function select(key, initial = false) {
+    if (clustered && selected === key) {
+      const details = card.querySelector('details');
+      if (details) details.open = !details.open;
+      return;
+    }
     selected = key;
     const related = new Set([key, ...links.get(key).map(link => link.other)]);
     for (const [other, element] of elements) {
@@ -81,19 +103,41 @@ export function renderMap() {
     if (made.details) made.details.open = expanded;
     card.setAttribute('aria-label', plainTitle(key));
     card.replaceChildren(iconButton('Close', 'close', deselect), made.article);
-    card.append(append(node('p', 'small exam-map-more'), quietLink('Open in Cheatsheet', `#exam/sheet/${concept.key}`)));
+    card.append(append(node('p', 'small exam-map-more'), quietLink('View in full sheet', `#exam/sheet/${concept.key}`)));
     card.hidden = false;
     status.textContent = `Selected: ${plainTitle(key)}`;
-    if (focus) elements.get(key).focus();
+    if (!clustered && inlinePhone() && !initial && view.scale < .89) fit(false);
+    if (clustered) {
+      redraw();
+      if (!initial) svg.querySelector('.selected')?.focus({ preventScroll: true });
+      return;
+    }
     // In full screen the details sit beside the map, which narrows: keep the node in view.
-    if (root.classList.contains('expanded')) requestAnimationFrame(() => { if (!disposed) reveal(position.get(key)); });
+    if (root.classList.contains('expanded') || phone.matches) requestAnimationFrame(() => {
+      if (disposed || selected !== key) return;
+      reveal(position.get(key));
+      if (inlinePhone() && !initial) {
+        // A long worked answer can fill more than a screen. Reveal the summary
+        // and leave the selected node in the visible part of the drawing.
+        const summary = made.article.querySelector('.exam-entry-row');
+        summary.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        const top = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+        const nodeBox = elements.get(key).getBoundingClientRect();
+        if (nodeBox.top < top) scroller.scrollTop -= top - nodeBox.top + 8;
+      }
+    });
   }
-  function deselect() {
+  function deselect(restoreFocus = true) {
     const key = selected;
     selected = null; card.hidden = true; card.replaceChildren(); status.textContent = '';
+    if (clustered) {
+      redraw();
+      if (restoreFocus) scroller.focus({ preventScroll: true });
+      return;
+    }
     for (const element of elements.values()) { element.classList.remove('selected', 'related'); element.setAttribute('aria-pressed', 'false'); }
     for (const edge of svg.querySelectorAll('[data-edge]')) edge.classList.remove('related');
-    if (key) elements.get(key)?.focus({ preventScroll: true });
+    if (key && restoreFocus) elements.get(key)?.focus({ preventScroll: true });
   }
   const scroller = node('div', 'exam-map-scroll'); scroller.tabIndex = 0;
   // The collapsed frame takes the map's shape, so a wide, short map leaves no empty band.
@@ -101,180 +145,262 @@ export function renderMap() {
   scroller.setAttribute('aria-label', 'Semester map canvas. Arrow keys move it, plus and minus zoom, 0 fits it.');
   scroller.title = 'Drag to move · pinch or Ctrl/⌘ + scroll to zoom';
   const svg = svgNode('svg', { viewBox: `0 0 ${map.width} ${map.height}`, class: 'exam-map-svg', role: 'group', 'aria-label': 'Semester map of exam-relevant ideas' });
-  // Arrowheads keep one size at every line width and take the colour of their line: the line
-  // stops where the head begins, and the last stretch runs straight into it.
-  const head = 9, stub = 10, defs = svgNode('defs');
-  for (const [id, className] of [['exam-arrow', 'exam-arrow-head'], ['exam-arrow-related', 'exam-arrow-head related']]) {
-    const marker = svgNode('marker', { id, viewBox: '0 0 10 10', refX: 0, refY: 5, markerWidth: head, markerHeight: head, markerUnits: 'userSpaceOnUse', orient: 'auto' });
-    marker.append(svgNode('path', { d: 'M0 0L10 5L0 10z', class: className })); defs.append(marker);
-  }
-  svg.append(defs);
-  // Each topic is a tinted region with its title centred on top; its tone also marks its cards.
-  map.regions.forEach((region, index) => {
-    const group = svgNode('g', { class: 'exam-region', 'data-tone': index % 6, 'data-topic': region.topic, 'aria-hidden': 'true' });
-    group.append(svgNode('rect', { x: region.x, y: region.y, width: region.width, height: region.height, rx: 14 }));
-    const label = svgNode('text', { x: region.x + region.width / 2, y: region.y + map.header / 2 + 5, 'text-anchor': 'middle' });
-    label.textContent = plainText(region.title); group.append(label);
-    svg.append(group);
-  });
   const position = new Map(map.nodes.map(item => [item.key, item]));
-  const width = map.node_width, height = map.node_height;
-  // A line never crosses a card other than its own two. It takes the simplest route that stays
-  // clear: one smooth curve, else rounded corners through the gaps between cards and regions.
-  const cards = map.nodes.map(item => [item.x, item.y, item.x + width, item.y + height, item.key]);
-  const ys = [...new Set(map.nodes.map(item => item.y))].sort((p, q) => p - q);
-  const rowGap = Math.max(16, Math.min(48, ...ys.slice(1).map((y, i) => y - ys[i] - height).filter(gap => gap > 0)));
-  const crosses = (points, own) => points.some(([x, y]) => cards.some(([l, t, r, low, key]) => !own.includes(key) && x > l - 4 && x < r + 4 && y > t - 4 && y < low + 4));
-  const lefts = [...new Set(map.nodes.map(item => item.x))].sort((p, q) => p - q);
-  const channels = lefts.slice(1).map((x, i) => [lefts[i] + width, x]).filter(([l, r]) => r - l > 12).map(([l, r]) => (l + r) / 2);
-  const along = points => points.slice(1).flatMap(([x, y], i) => {
-    const [px, py] = points[i], steps = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 6));
-    return Array.from({ length: steps }, (_, k) => [px + (x - px) * (k + 1) / steps, py + (y - py) * (k + 1) / steps]);
-  });
-  const sampled = (p0, p1, p2, p3) => Array.from({ length: 24 }, (_, i) => {
-    const t = (i + 1) / 25, u = 1 - t;
-    return [0, 1].map(k => u * u * u * p0[k] + 3 * u * u * t * p1[k] + 3 * u * t * t * p2[k] + t * t * t * p3[k]);
-  });
-  const rounded = (points, radius = 10) => points.map(([x, y], i) => {
-    if (i === 0) return `M${x} ${y}`;
-    if (i === points.length - 1) return `L${x} ${y}`;
-    const [px, py] = points[i - 1], [nx, ny] = points[i + 1];
-    const before = Math.hypot(x - px, y - py) || 1, after = Math.hypot(nx - x, ny - y) || 1;
-    const k1 = Math.min(radius, before / 2), k2 = Math.min(radius, after / 2);
-    return `L${x - (x - px) / before * k1} ${y - (y - py) / before * k1}Q${x} ${y} ${x + (nx - x) / after * k2} ${y + (ny - y) / after * k2}`;
-  }).join('');
-  // Links leaving one card's bottom start apart, ordered by where they go, so no two share a
-  // start; links arriving at a card's top land apart the same way.
-  const below = map.edges.filter(edge => edge.kind !== 'contrasts' && position.get(edge.end).y > position.get(edge.start).y + height);
-  const share = new Map();
-  for (const [end, other] of [['start', 'end'], ['end', 'start']]) {
-    for (const key of position.keys()) {
-      const group = below.filter(edge => edge[end] === key).sort((p, q) => position.get(p[other]).x - position.get(q[other]).x);
-      group.forEach((edge, index) => share.set(`${end}:${edge.start}>${edge.end}`, (index + 1) / (group.length + 1)));
+  const draw = clustered ? clusterDiagram(svg, map, links, select, describe, zoomBranch) : null;
+  if (!clustered) drawCards();
+  function drawCards() {
+    // Arrowheads keep one size at every line width and take the colour of their line: the line
+    // stops where the head begins, and the last stretch runs straight into it.
+    const head = 9, stub = 10, defs = svgNode('defs');
+    for (const [id, className] of [['exam-arrow', 'exam-arrow-head'], ['exam-arrow-related', 'exam-arrow-head related']]) {
+      const marker = svgNode('marker', { id, viewBox: '0 0 10 10', refX: 0, refY: 5, markerWidth: head, markerHeight: head, markerUnits: 'userSpaceOnUse', orient: 'auto' });
+      marker.append(svgNode('path', { d: 'M0 0L10 5L0 10z', class: className })); defs.append(marker);
     }
-  }
-  const port = (edge, end) => position.get(edge[end]).x + width * (share.get(`${end}:${edge.start}>${edge.end}`) ?? 0.5);
-  for (const edge of map.edges) {
-    const a = position.get(edge.start), b = position.get(edge.end), own = [edge.start, edge.end];
-    // Within a column, a link that would pass behind another card runs beside the column instead:
-    // out of its source's free side, along the column, into the same side of its target.
-    const lane = arrow => {
-      const members = map.nodes.filter(item => item.column === a.column);
-      const free = side => [a, b].every(end => !members.some(item => item.y === end.y && (item.x - end.x) * side > 0));
-      const side = free(-1) ? -1 : free(1) ? 1 : 0;
-      if (!side) return null;
-      const x = side < 0 ? Math.min(...members.map(item => item.x)) - 8 : Math.max(...members.map(item => item.x)) + width + 8;
-      const out = side < 0 ? a.x : a.x + width, into = (side < 0 ? b.x : b.x + width) + side * (arrow ? head : 0);
-      return rounded([[out, a.y + height / 2], [x, a.y + height / 2], [x, b.y + height / 2], [into, b.y + height / 2]]);
-    };
-    // Between rows of regions a link never crosses a region's title or ideas: out of the source's
-    // outer side into the gap beside its region, along the gap between the rows, into the
-    // target's outer side.
-    const between = arrow => {
-      const ra = map.regions[a.column], rb = map.regions[b.column], half = map.gap / 2;
-      const leftOf = (item, region) => item.x + width / 2 < region.x + region.width / 2;
-      const ga = leftOf(a, ra) ? ra.x - half : ra.x + ra.width + half, gb = leftOf(b, rb) ? rb.x - half : rb.x + rb.width + half;
-      const out = leftOf(a, ra) ? a.x : a.x + width, side = leftOf(b, rb) ? -1 : 1;
-      const into = (side < 0 ? b.x : b.x + width) + side * (arrow ? head : 0);
-      const lane = rb.y > ra.y ? rb.y - half : ra.y - half;
-      return rounded([[out, a.y + height / 2], [ga, a.y + height / 2], [ga, lane], [gb, lane], [gb, b.y + height / 2], [into, b.y + height / 2]]);
-    };
-    // Down to a later row, the shortest clear route: straight down out of the source, along the
-    // gap above the target's row, and into the target's top beside its region's title.
-    const drop = () => {
-      const rb = map.regions[b.column], x1 = port(edge, 'start'), lane = rb.y - map.gap / 2;
-      const clearance = plainText(rb.title).length * 3.9 + 8, centre = rb.x + rb.width / 2;
-      const entries = [b.x + width * 0.8, b.x + width * 0.2].filter(x => Math.abs(x - centre) > clearance)
-        .sort((p, q) => Math.abs(p - x1) - Math.abs(q - x1));
-      const points = entries.length && [[x1, a.y + height], [x1, lane], [entries[0], lane], [entries[0], b.y - head]];
-      return points && !crosses(along(points), own) ? rounded(points) : null;
-    };
-    let path;
-    if (edge.kind === 'contrasts' && a.y === b.y && a.column === b.column) {
-      // Two confusable neighbours share a dashed bracket under them, which a short dash between
-      // the cards would not show.
-      const [left, right] = a.x < b.x ? [a, b] : [b, a], low = a.y + height + 12;
-      path = rounded([[left.x + width * 0.7, a.y + height], [left.x + width * 0.7, low], [right.x + width * 0.3, low], [right.x + width * 0.3, a.y + height]], 8);
-    } else if (edge.kind === 'contrasts') {
-      const straight = [[a.x + width / 2, a.y + height / 2], [b.x + width / 2, b.y + height / 2]];
-      const blocked = crosses(along(straight), own);
-      path = (blocked && a.column === b.column && a.y !== b.y && lane(false))
-        || (map.regions[a.column].y !== map.regions[b.column].y && between(false))
-        || `M${straight[0][0]} ${straight[0][1]}L${straight[1][0]} ${straight[1][1]}`;
-    } else if (a.column !== b.column && map.regions[a.column].y !== map.regions[b.column].y) {
-      path = (b.y > a.y && drop()) || between(true);
-    } else if (a.column !== b.column) {
-      const forward = b.x > a.x, side = forward ? 1 : -1, x1 = forward ? a.x + width : a.x;
-      const x2 = (forward ? b.x : b.x + width) - side * head, y1 = a.y + height / 2, y2 = b.y + height / 2;
-      const x3 = x2 - side * stub, bend = (x3 - x1) / 2;
-      if (!crosses(sampled([x1, y1], [x1 + bend, y1], [x3 - bend, y2], [x3, y2]), [edge.start, edge.end])) {
-        path = `M${x1} ${y1}C${x1 + bend} ${y1} ${x3 - bend} ${y2} ${x3} ${y2}L${x2} ${y2}`;
-      } else {
-        const out = x1 + side * 14, into = x3 - side * 14;
-        // Two corners: across at the source's height, along a column gap, then into the target.
-        const turns = [...channels.filter(x => (x - out) * side > 0 && (into - x) * side > 0)
-          .sort((p, q) => Math.abs(p - (x1 + x3) / 2) - Math.abs(q - (x1 + x3) / 2)), into, out]
-          .map(x => [[x1, y1], [x, y1], [x, y2], [x2, y2]]).find(points => !crosses(along(points), own));
-        const gap = y2 < y1 ? b.y + height + rowGap / 2 : y2 > y1 ? b.y - rowGap / 2 : a.y + height + rowGap / 2;
-        path = rounded(turns || [[x1, y1], [out, y1], [out, gap], [into, gap], [into, y2], [x2, y2]]);
-      }
-    } else if (b.y > a.y + height) {
-      const x1 = port(edge, 'start'), y1 = a.y + height, x2 = port(edge, 'end'), y2 = b.y - head, y3 = y2 - stub, middle = (y1 + y3) / 2;
-      path = (crosses(sampled([x1, y1], [x1, middle], [x2, middle], [x2, y3]), own) && lane(true))
-        || `M${x1} ${y1}C${x1} ${middle} ${x2} ${middle} ${x2} ${y3}L${x2} ${y2}`;
-    } else {
-      const x1 = a.x + width, y1 = a.y + height / 2, x2 = b.x, y2 = b.y + height / 2, length = Math.hypot(x2 - x1, y2 - y1) || 1;
-      path = `M${x1} ${y1}L${x2 - (x2 - x1) * head / length} ${y2 - (y2 - y1) * head / length}`;
-    }
-    const line = svgNode('path', { d: path, class: `exam-edge ${edge.kind}`, 'data-edge': '', 'data-start': edge.start, 'data-end': edge.end, 'aria-hidden': 'true' });
-    if (edge.kind !== 'contrasts') line.setAttribute('marker-end', 'url(#exam-arrow)');
-    svg.append(line);
-  }
-  for (const item of ordered) {
-    const concept = concepts.get(item.key);
-    const group = svgNode('g', { class: `exam-node ${concept.tier}`, 'data-tone': item.column % 6, transform: `translate(${item.x} ${item.y})`, tabindex: 0, role: 'button', 'aria-pressed': 'false', 'aria-label': describe(item.key), 'data-concept': item.key, 'data-topic': concept.topic });
-    group.append(svgNode('rect', { width, height, rx: 8 }));
-    const text = svgNode('text', { x: width / 2, y: height / 2, 'text-anchor': 'middle' });
-    const rows = lines(plainTitle(item.key));
-    rows.forEach((row, index) => { const span = svgNode('tspan', { x: width / 2, dy: index === 0 ? `${(1 - rows.length) * 0.6 + 0.35}em` : '1.2em' }); span.textContent = row; text.append(span); });
-    group.append(text);
-    group.addEventListener('click', () => select(item.key));
-    group.addEventListener('focus', () => reveal(item));
-    group.addEventListener('keydown', event => {
-      const index = ordered.findIndex(entry => entry.key === item.key);
-      const next = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); const details = card.querySelector('.exam-entry-details');
-        if (selected === item.key && details) { details.open = !details.open; } else select(item.key); }
-      else if (next) { event.preventDefault(); elements.get(ordered[(index + next + ordered.length) % ordered.length].key).focus(); }
+    svg.append(defs);
+    // Each topic is a tinted region with its title centred on top; its tone also marks its cards.
+    map.regions.forEach((region, index) => {
+      const group = svgNode('g', { class: 'exam-region', 'data-tone': index % 6, 'data-topic': region.topic, 'aria-hidden': 'true' });
+      group.append(svgNode('rect', { x: region.x, y: region.y, width: region.width, height: region.height, rx: 14 }));
+      const label = svgNode('text', { x: region.x + region.width / 2, y: region.y + map.header / 2 + 5, 'text-anchor': 'middle' });
+      label.textContent = plainText(region.title); group.append(label);
+      svg.append(group);
     });
-    elements.set(item.key, group); svg.append(group);
+    const width = map.node_width, height = map.node_height;
+    // A line never crosses a card other than its own two. It takes the simplest route that stays
+    // clear: one smooth curve, else rounded corners through the gaps between cards and regions.
+    const cards = map.nodes.map(item => [item.x, item.y, item.x + width, item.y + height, item.key]);
+    const crosses = (points, own) => points.some(([x, y]) => cards.some(([l, t, r, low, key]) => !own.includes(key) && x > l - 4 && x < r + 4 && y > t - 4 && y < low + 4));
+    const lefts = [...new Set(map.nodes.map(item => item.x))].sort((p, q) => p - q);
+    const channels = lefts.slice(1).map((x, i) => [lefts[i] + width, x]).filter(([l, r]) => r - l > 12).map(([l, r]) => (l + r) / 2);
+    const along = points => points.slice(1).flatMap(([x, y], i) => {
+      const [px, py] = points[i], steps = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 6));
+      return Array.from({ length: steps }, (_, k) => [px + (x - px) * (k + 1) / steps, py + (y - py) * (k + 1) / steps]);
+    });
+    const sampled = (p0, p1, p2, p3) => Array.from({ length: 24 }, (_, i) => {
+      const t = (i + 1) / 25, u = 1 - t;
+      return [0, 1].map(k => u * u * u * p0[k] + 3 * u * u * t * p1[k] + 3 * u * t * t * p2[k] + t * t * t * p3[k]);
+    });
+    const rounded = (points, radius = 10) => points.map(([x, y], i) => {
+      if (i === 0) return `M${x} ${y}`;
+      if (i === points.length - 1) return `L${x} ${y}`;
+      const [px, py] = points[i - 1], [nx, ny] = points[i + 1];
+      const before = Math.hypot(x - px, y - py) || 1, after = Math.hypot(nx - x, ny - y) || 1;
+      const k1 = Math.min(radius, before / 2), k2 = Math.min(radius, after / 2);
+      return `L${x - (x - px) / before * k1} ${y - (y - py) / before * k1}Q${x} ${y} ${x + (nx - x) / after * k2} ${y + (ny - y) / after * k2}`;
+    }).join('');
+    // Links leaving one card's bottom start apart, ordered by where they go, so no two share a
+    // start; links arriving at a card's top land apart the same way.
+    const below = map.edges.filter(edge => edge.kind !== 'contrasts' && position.get(edge.end).y > position.get(edge.start).y + height);
+    const share = new Map();
+    for (const [end, other] of [['start', 'end'], ['end', 'start']]) {
+      for (const key of position.keys()) {
+        const group = below.filter(edge => edge[end] === key).sort((p, q) => position.get(p[other]).x - position.get(q[other]).x);
+        group.forEach((edge, index) => share.set(`${end}:${edge.start}>${edge.end}`, (index + 1) / (group.length + 1)));
+      }
+    }
+    const port = (edge, end) => position.get(edge[end]).x + width * (share.get(`${end}:${edge.start}>${edge.end}`) ?? 0.5);
+    // A blocked downward arrow turns into the side of its target. Give converging
+    // arrows separate heights there too, and keep the last segment pointing inward.
+    const sidePorts = new Map(), tracks = [];
+    for (const item of map.nodes) {
+      const incoming = map.edges.filter(edge => edge.kind !== 'contrasts' && edge.end === item.key)
+        .sort((a, b) => position.get(a.start).y - position.get(b.start).y);
+      incoming.forEach((edge, i) => sidePorts.set(edge, item.y + height * (i + 1) / (incoming.length + 1)));
+    }
+    for (const edge of map.edges) {
+      const a = position.get(edge.start), b = position.get(edge.end), own = [edge.start, edge.end];
+      // Within a column, a link that would pass behind another card runs beside the column instead:
+      // out of its source's free side, along the column, into the same side of its target.
+      const lane = arrow => {
+        const members = map.nodes.filter(item => item.column === a.column);
+        const free = side => [a, b].every(end => !members.some(item => item.y === end.y && (item.x - end.x) * side > 0));
+        const side = free(-1) ? -1 : free(1) ? 1 : 0;
+        const region = map.regions[a.column];
+        const outside = side || (a.x + b.x + width < region.x * 2 + region.width ? -1 : 1);
+        const boundary = outside < 0 ? Math.min(...members.map(item => item.x)) : Math.max(...members.map(item => item.x)) + width;
+        const y = arrow ? sidePorts.get(edge) : b.y + height / 2;
+        const start = a.y + height / 2;
+        const top = Math.min(start, y), bottom = Math.max(start, y);
+        const offsets = [head + 6, head + 13, head + 20];
+        const available = offsets.map(offset => boundary + outside * offset).filter(x => x > 0 && x < map.width);
+        const x = available.find(x => !tracks.some(track => track.x === x && top < track.bottom && bottom > track.top)) ?? available[0];
+        tracks.push({ x, top, bottom });
+        if (!side) {
+          // Opposite columns leave no shared free side. Turn in the gaps between
+          // rows so the connecting line never passes through a third concept.
+          const down = b.y > a.y;
+          const x1 = port(edge, 'start'), x2 = port(edge, 'end');
+          const y1 = down ? a.y + height : a.y, y2 = down ? b.y : b.y + height;
+          const gap = (down ? 1 : -1) * 18;
+          return rounded([[x1, y1], [x1, y1 + gap], [x, y1 + gap], [x, y2 - gap],
+            [x2, y2 - gap], [x2, y2 - (arrow ? Math.sign(gap) * head : 0)]], 6);
+        }
+        const out = side < 0 ? a.x : a.x + width, into = (side < 0 ? b.x : b.x + width) + side * (arrow ? head : 0);
+        return rounded([[out, start], [x, start], [x, y], [into, y]]);
+      };
+      // Between rows of regions a link never crosses a region's title or ideas: out of the source's
+      // outer side into the gap beside its region, along the gap between the rows, into the
+      // target's outer side.
+      const between = arrow => {
+        const ra = map.regions[a.column], rb = map.regions[b.column], half = map.gap / 2;
+        const leftOf = (item, region) => item.x + width / 2 < region.x + region.width / 2;
+        const ga = leftOf(a, ra) ? ra.x - half : ra.x + ra.width + half, gb = leftOf(b, rb) ? rb.x - half : rb.x + rb.width + half;
+        const out = leftOf(a, ra) ? a.x : a.x + width, side = leftOf(b, rb) ? -1 : 1;
+        const into = (side < 0 ? b.x : b.x + width) + side * (arrow ? head : 0);
+        const y = arrow ? sidePorts.get(edge) : b.y + height / 2;
+        const lane = rb.y > ra.y ? rb.y - half : ra.y - half;
+        return rounded([[out, a.y + height / 2], [ga, a.y + height / 2], [ga, lane], [gb, lane], [gb, y], [into, y]]);
+      };
+      // Down to a later row, the shortest clear route: straight down out of the source, along the
+      // gap above the target's row, and into the target's top beside its region's title.
+      const drop = () => {
+        const rb = map.regions[b.column], x1 = port(edge, 'start'), lane = rb.y - map.gap / 2;
+        const clearance = plainText(rb.title).length * 3.9 + 8, centre = rb.x + rb.width / 2;
+        const entries = [b.x + width * 0.8, b.x + width * 0.2].filter(x => Math.abs(x - centre) > clearance)
+          .sort((p, q) => Math.abs(p - x1) - Math.abs(q - x1));
+        const points = entries.length && [[x1, a.y + height], [x1, lane], [entries[0], lane], [entries[0], b.y - head]];
+        return points && !crosses(along(points), own) ? rounded(points) : null;
+      };
+      let path;
+      if (edge.kind === 'contrasts' && a.y === b.y && a.column === b.column) {
+        // Two confusable neighbours share a dashed bracket under them, which a short dash between
+        // the cards would not show.
+        const [left, right] = a.x < b.x ? [a, b] : [b, a], low = a.y + height + 12;
+        path = rounded([[left.x + width * 0.7, a.y + height], [left.x + width * 0.7, low], [right.x + width * 0.3, low], [right.x + width * 0.3, a.y + height]], 8);
+      } else if (edge.kind === 'contrasts') {
+        const straight = [[a.x + width / 2, a.y + height / 2], [b.x + width / 2, b.y + height / 2]];
+        const blocked = crosses(along(straight), own);
+        path = (blocked && a.column === b.column && a.y !== b.y && lane(false))
+          || (map.regions[a.column].y !== map.regions[b.column].y && between(false))
+          || `M${straight[0][0]} ${straight[0][1]}L${straight[1][0]} ${straight[1][1]}`;
+      } else if (a.column !== b.column && map.regions[a.column].y !== map.regions[b.column].y) {
+        path = (b.y > a.y && drop()) || between(true);
+      } else if (a.column !== b.column) {
+        const forward = b.x > a.x, side = forward ? 1 : -1, x1 = forward ? a.x + width : a.x;
+        const x2 = (forward ? b.x : b.x + width) - side * head, y1 = a.y + height / 2, y2 = sidePorts.get(edge);
+        const x3 = x2 - side * stub, bend = (x3 - x1) / 2;
+        if (!crosses(sampled([x1, y1], [x1 + bend, y1], [x3 - bend, y2], [x3, y2]), [edge.start, edge.end])) {
+          path = `M${x1} ${y1}C${x1 + bend} ${y1} ${x3 - bend} ${y2} ${x3} ${y2}L${x2} ${y2}`;
+        } else {
+          const out = x1 + side * 14, into = x3 - side * 14;
+          // Two corners: across at the source's height, along a column gap, then into the target.
+          const turns = [...channels.filter(x => (x - out) * side > 0 && (into - x) * side > 0)
+            .sort((p, q) => Math.abs(p - (x1 + x3) / 2) - Math.abs(q - (x1 + x3) / 2)), into, out]
+            .map(x => [[x1, y1], [x, y1], [x, y2], [x2, y2]]).find(points => !crosses(along(points), own));
+          // A target in the far column may have a neighbour on the incoming
+          // side. Approach it from the row gap instead of cutting through that card.
+          const down = y2 > y1, end = down ? b.y : b.y + height;
+          const approach = end + (down ? -18 : 18), entry = port(edge, 'end');
+          path = rounded(turns || [[x1, y1], [out, y1], [out, approach],
+            [entry, approach], [entry, end + (down ? -head : head)]], 6);
+        }
+      } else if (b.y > a.y + height) {
+        const x1 = port(edge, 'start'), y1 = a.y + height, x2 = port(edge, 'end'), y2 = b.y - head, y3 = y2 - stub, middle = (y1 + y3) / 2;
+        path = (crosses(sampled([x1, y1], [x1, middle], [x2, middle], [x2, y3]), own) && lane(true))
+          || `M${x1} ${y1}C${x1} ${middle} ${x2} ${middle} ${x2} ${y3}L${x2} ${y2}`;
+      } else {
+        const x1 = a.x + width, y1 = a.y + height / 2, x2 = b.x, y2 = b.y + height / 2, length = Math.hypot(x2 - x1, y2 - y1) || 1;
+        path = `M${x1} ${y1}L${x2 - (x2 - x1) * head / length} ${y2 - (y2 - y1) * head / length}`;
+      }
+      const line = svgNode('path', { d: path, class: `exam-edge ${edge.kind}`, 'data-edge': '', 'data-start': edge.start, 'data-end': edge.end, 'aria-hidden': 'true' });
+      if (edge.kind !== 'contrasts') line.setAttribute('marker-end', 'url(#exam-arrow)');
+      svg.append(line);
+    }
+    for (const item of ordered) {
+      const concept = concepts.get(item.key);
+      const group = svgNode('g', { class: `exam-node ${concept.tier}`, 'data-tone': item.column % 6, transform: `translate(${item.x} ${item.y})`, tabindex: 0, role: 'button', 'aria-pressed': 'false', 'aria-label': describe(item.key), 'data-concept': item.key, 'data-topic': concept.topic });
+      group.append(svgNode('rect', { width, height, rx: 8 }));
+      const text = svgNode('text', { x: width / 2, y: height / 2, 'text-anchor': 'middle' });
+      const rows = lines(plainTitle(item.key));
+      rows.forEach((row, index) => { const span = svgNode('tspan', { x: width / 2, dy: index === 0 ? `${(1 - rows.length) * 0.6 + 0.35}em` : '1.2em' }); span.textContent = row; text.append(span); });
+      group.append(text);
+      group.addEventListener('click', () => select(item.key));
+      group.addEventListener('focus', () => reveal(item));
+      group.addEventListener('keydown', event => {
+        const index = ordered.findIndex(entry => entry.key === item.key);
+        const next = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); const details = card.querySelector('.exam-entry-details');
+          if (selected === item.key && details) { details.open = !details.open; } else select(item.key); }
+        else if (next) { event.preventDefault(); elements.get(ordered[(index + next + ordered.length) % ordered.length].key).focus(); }
+      });
+      elements.set(item.key, group); svg.append(group);
+    }
   }
   // The canvas: a viewBox over the build-time layout that the student moves and zooms.
   const lifetime = new AbortController(), signal = lifetime.signal;
   let disposed = false;
   const view = { x: 0, y: 0, scale: 1 };
   const clamp = value => Math.min(3, Math.max(0.2, value));
-  let fitted = false;
+  const inlinePhone = () => !clustered && phone.matches && !root.classList.contains('expanded');
+  let fitted = false, bounds, narrow, short, overviewScale;
+  function redraw() {
+    narrow = scroller.clientWidth < 560;
+    short = innerHeight < 740;
+    bounds = draw(scope, selected, narrow, short);
+    const deeper = scope !== tree || !!selected;
+    title.textContent = deeper && !root.classList.contains('expanded') ? plainText(scope.title) : 'Semester map';
+    root.classList.toggle('has-scope', deeper);
+    root.classList.toggle('has-selection', !!selected);
+    picker.value = selected || '';
+    reset.hidden = !deeper;
+    reset.replaceChildren(iconGlyph('left'), selected || scope.parent !== tree ? 'Back' : 'All topics');
+    scroller.style.aspectRatio = bounds.width + ' / ' + bounds.height;
+    fit();
+  }
   function apply() {
     if (disposed) return;
-    const width = scroller.clientWidth, height = scroller.clientHeight;
-    if (width && height) svg.setAttribute('viewBox', `${view.x} ${view.y} ${width / view.scale} ${height / view.scale}`);
+    // Keep vertical swipes native on a phone. Scroll just the tall drawing,
+    // leaving the controls and the selected entry within reach.
+    const inline = inlinePhone();
+    const height = inline ? Math.ceil(map.height * view.scale + 32) : scroller.clientHeight;
+    svg.style.height = inline ? height + 'px' : '';
+    const width = scroller.clientWidth;
+    const y = inline ? -16 / view.scale : view.y;
+    if (width && height) svg.setAttribute('viewBox', `${view.x} ${y} ${width / view.scale} ${height / view.scale}`);
+    if (inline) {
+      scroller.scrollTop = (view.y - y) * view.scale;
+      view.y = y + scroller.scrollTop / view.scale;
+    }
+    if (clustered) scroller.classList.toggle('zoomed', view.scale > overviewScale + .001);
     scroller.dataset.scale = String(view.scale);
   }
-  // Fit shows the whole map. Opening it, the map fills the frame's width at a readable size and
-  // starts at its first topics; the student drags along the semester.
+  scroller.addEventListener('scroll', () => {
+    if (inlinePhone()) view.y = (scroller.scrollTop - 16) / view.scale;
+  }, { signal });
+  // Start with the entire course, then let a selection zoom into its topic.
   function fit(whole = true) {
     const width = scroller.clientWidth, height = scroller.clientHeight;
     if (!width || !height) return;
+    if (clustered) {
+      if (!bounds || narrow !== (width < 560) || short !== (innerHeight < 740)) { redraw(); return; }
+      overviewScale = view.scale = Math.min(width / bounds.width, height / bounds.height);
+      view.x = (bounds.width - width / view.scale) / 2;
+      view.y = (bounds.height - height / view.scale) / 2;
+      fitted = true; apply();
+      return;
+    }
     const across = (width - 32) / map.width;
-    const inline = phone.matches && !root.classList.contains('expanded');
-    view.scale = inline ? Math.min(across, 1.25)
-      : clamp(whole ? Math.min(across, (height - 32) / map.height, 1.25) : Math.min(Math.max(across, phone.matches ? 14 / 13 : READABLE), 1.25));
-    // Inline on a phone, the whole map fits the width and the frame takes the map's proportions.
-    scroller.style.height = inline ? `${Math.ceil(map.height * view.scale + 32)}px` : '';
-    const room = inline ? map.height * view.scale + 32 : height;
+    const inline = inlinePhone();
+    const active = position.get(selected);
+    const topic = active ? concepts.get(active.key).topic : topicKey;
+    const region = map.regions.find(item => item.topic === topic) || map.regions[0];
+    if (inline) {
+      // Keep both columns of the current topic together, trimming outer padding first.
+      view.scale = whole ? Math.min(across, (innerHeight * .45 - 32) / map.height, 1.25) : Math.max(0.9, Math.min(1, (width - 4) / (region.width - 32)));
+    } else {
+      view.scale = clamp(whole ? Math.min(across, (height - 32) / map.height, 1.25) : Math.min(Math.max(across, phone.matches ? 14 / 13 : READABLE), 1.25));
+    }
     const start = (size, room) => size * view.scale <= room - 32 ? (size - room / view.scale) / 2 : -16 / view.scale;
-    view.x = start(map.width, width); view.y = start(map.height, room);
+    view.x = start(map.width, width); view.y = start(map.height, height);
+    if (!whole && phone.matches) {
+      const center = !inline && active ? active.x + map.node_width / 2 : region.x + region.width / 2;
+      view.x = center - width / (2 * view.scale);
+      view.y = active ? active.y + map.node_height / 2 - height / (2 * view.scale) : region.y - 8;
+    } else if (!whole && (active || topicKey)) {
+      // On a larger canvas preserve the whole width when it fits.
+      if (map.width * view.scale > width) view.x = region.x + region.width / 2 - width / (2 * view.scale);
+      if (map.height * view.scale > height) view.y = active ? active.y + map.node_height / 2 - height / (2 * view.scale) : region.y - 8;
+    }
     fitted = true; apply();
   }
   function zoomAt(factor, cx = scroller.clientWidth / 2, cy = scroller.clientHeight / 2) {
@@ -296,7 +422,7 @@ export function renderMap() {
   };
   scroller.addEventListener('pointerdown', event => {
     if (event.button > 0) return;
-    if (!pointers.size) { suppressClick = false; travelled = 0; pressed = event.target.closest('[data-concept]')?.dataset.concept || null; }
+    if (!pointers.size) { suppressClick = false; travelled = 0; pressed = event.target.closest('[data-concept],[data-branch]'); }
     pointers.set(event.pointerId, [event.clientX, event.clientY]);
     scroller.setPointerCapture(event.pointerId);
     if (pointers.size === 2) {
@@ -319,7 +445,7 @@ export function renderMap() {
       pinch = current; return;
     }
     const dx = event.clientX - last[0], dy = event.clientY - last[1];
-    if (!root.classList.contains('expanded') && event.pointerType !== 'mouse' && Math.abs(dx) <= Math.abs(dy)) return;
+    if (!root.classList.contains('expanded') && !scroller.classList.contains('zoomed') && event.pointerType !== 'mouse' && Math.abs(dx) <= Math.abs(dy)) return;
     travelled += Math.abs(dx) + Math.abs(dy);
     if (travelled > 6) {
       if (!scroller.hasPointerCapture(event.pointerId)) scroller.setPointerCapture(event.pointerId);
@@ -332,7 +458,10 @@ export function renderMap() {
     if (travelled > 6 || tapped) suppressClick = true;
     if (scroller.hasPointerCapture(event.pointerId)) scroller.releasePointerCapture(event.pointerId);
     pinch = null;
-    if (tapped && document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-concept]')?.dataset.concept === pressed) select(pressed);
+    if (tapped && pressed.contains(document.elementFromPoint(event.clientX, event.clientY))) {
+      if (pressed.hasAttribute('data-branch')) zoomBranch(Number(pressed.dataset.branch));
+      else select(pressed.dataset.concept);
+    }
     if (!pointers.size) pressed = null;
     if (!pointers.size) scroller.classList.remove('panning');
   }
@@ -376,12 +505,14 @@ export function renderMap() {
     placeholder.replaceWith(root); dialog.remove();
     for (const lock of locks) lock.element.style.overflow = lock.overflow;
     locks = []; setExpanded(false);
-    if (reading.main) reading.main.scrollTop = reading.top;
-    window.scrollTo(reading.x, reading.y); full.focus({ preventScroll: true });
+    // The desktop reading pane normally scrolls smoothly. Restore it before returning focus.
+    reading.main?.scrollTo({ top: reading.top, behavior: 'instant' });
+    window.scrollTo({ left: reading.x, top: reading.y, behavior: 'instant' });
+    full.focus({ preventScroll: true });
   }
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
-    if (!card.hidden) deselect(); else closeFallback();
+    if (clustered && (selected || scope.parent)) up(); else if (!card.hidden) deselect(); else closeFallback();
   }, { signal });
   function cancelPointers() {
     const captured = [...pointers.keys()]; pointers.clear();
@@ -401,7 +532,7 @@ export function renderMap() {
     scroller.style.height = '';
     const name = on ? 'Exit full screen' : 'Full screen';
     full.setAttribute('aria-label', name); full.title = name; full.querySelector('path').setAttribute('d', on ? ICONS.exit : ICONS.enter);
-    requestAnimationFrame(() => fit(false));
+    requestAnimationFrame(() => fit(!selected));
   }
   const onFullscreen = () => {
     if (!root.isConnected) { document.removeEventListener('fullscreenchange', onFullscreen); return; }
@@ -411,22 +542,64 @@ export function renderMap() {
   root.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     // Escape closes the details first, then leaves full screen.
+    if (clustered && (selected || scope.parent)) { event.preventDefault(); up(); return; }
     if (!card.hidden) { event.preventDefault(); deselect(); return; }
-    if (root.classList.contains('expanded') && !document.fullscreenElement) { setExpanded(false); full.focus(); }
+    // A modal handles Escape through its cancel event and restores the original position.
+    if (!dialog.open && root.classList.contains('expanded') && !document.fullscreenElement) { setExpanded(false); full.focus({ preventScroll: true }); }
   });
   heading.append(full);
   const tools = append(node('div', 'exam-map-tools'), tool('Zoom out', ICONS.out, () => zoomAt(0.8)), tool('Zoom in', ICONS.in, () => zoomAt(1.25)), tool('Fit', ICONS.fit, () => fit()));
+  const frame = node('div', 'exam-map-frame');
+  // At reading size a phone can usually show just one of the two topic columns.
+  const picker = node('select', 'exam-concept-picker');
+  const reset = button('All topics', up, 'quiet cluster-reset');
+  if (clustered) {
+    picker.setAttribute('aria-label', 'Choose a concept');
+    picker.append(new Option('Find concept', ''));
+    for (const region of map.regions) {
+      const group = node('optgroup');
+      group.label = plainText(region.title);
+      for (const item of ordered.filter(item => concepts.get(item.key).topic === region.topic)) {
+        group.append(new Option(plainTitle(item.key), item.key));
+      }
+      picker.append(group);
+    }
+    picker.addEventListener('change', () => {
+      scope = tree;
+      if (picker.value) select(picker.value); else deselect(false);
+    });
+    reset.hidden = true;
+    frame.append(append(node('div', 'cluster-picker'), reset, picker));
+  } else if (map.regions.length > 1) {
+    const jump = node('select', 'exam-map-jump');
+    jump.setAttribute('aria-label', 'Jump to topic');
+    jump.append(new Option('Go to topic', ''));
+    jump.options[0].disabled = true;
+    for (const region of map.regions) jump.append(new Option(plainText(region.title), region.topic));
+    jump.addEventListener('change', () => {
+      topicKey = jump.value;
+      jump.selectedIndex = 0;
+      deselect(false);
+      fit(false);
+      status.textContent = 'Showing ' + plainText(map.regions.find(item => item.topic === topicKey).title);
+    });
+    frame.append(jump);
+  }
   const legend = append(node('div', 'exam-map-legend'), legendItem(false, 'builds on'), legendItem(true, 'easy to confuse'));
   let measured = 0;
   const observer = new ResizeObserver((entries, observer) => {
     if (!scroller.isConnected) { observer.disconnect(); return; }
+    if (clustered) {
+      if (scroller.clientWidth && scroller.clientHeight) fit();
+      return;
+    }
     // The inline phone map follows the screen's width; its own height change is not a resize.
-    if (phone.matches && !root.classList.contains('expanded') && scroller.clientWidth !== measured) { measured = scroller.clientWidth; fit(false); return; }
-    if (fitted) apply(); else fit(false);
+    if (phone.matches && !root.classList.contains('expanded') && scroller.clientWidth !== measured) { measured = scroller.clientWidth; fit(); return; }
+    if (fitted) apply(); else fit();
   });
   observer.observe(scroller);
   // Crossing the breakpoint switches between the fitted phone frame and the desktop frame.
-  phone.addEventListener('change', () => { measured = 0; if (!root.classList.contains('expanded')) fit(false); }, { signal });
+  phone.addEventListener('change', () => { measured = 0; if (!root.classList.contains('expanded')) fit(); }, { signal });
   root.dispose = () => {
     closeFallback(); disposed = true; lifetime.abort(); observer.disconnect(); cancelPointers();
     document.removeEventListener('fullscreenchange', onFullscreen);
@@ -434,9 +607,10 @@ export function renderMap() {
     dialog.remove();
   };
   scroller.append(svg);
-  // Phones show topics first; a topic opens its concepts as a list.
+  // The text alternative groups ideas and links by topic.
   const overview = node('div', 'exam-map-overview');
-  for (const topic of topics) {
+  overview.append(node('p', 'small', 'Topics and links'));
+  for (const topic of clustered ? [] : topics) {
     const members = ordered.filter(item => concepts.get(item.key).topic === topic.key);
     if (!members.length) continue;
     const group = node('details', 'exam-map-topic');
@@ -452,7 +626,9 @@ export function renderMap() {
     group.append(items); overview.append(group);
   }
   // The key sits under the heading, where it never covers the map.
-  heading.append(legend);
-  root.append(append(node('div', 'exam-map-frame'), scroller, tools), overview, card, status);
+  if (!clustered) heading.append(legend);
+  root.append(append(frame, scroller, tools), card, ...(clustered ? [] : [overview]), status);
+  if (!clustered && conceptKey && position.has(conceptKey)) select(conceptKey, true);
+  else if (clustered) redraw();
   return root;
 }

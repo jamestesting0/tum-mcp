@@ -26,7 +26,8 @@ def problems(text: str) -> list[str]:
 def entry(round_id: str, decision: str) -> str:
     config = rounds.load(round_id)
     author = str(ModelSpec.from_dict(config["roles"]["author"]))
-    judge = str(ModelSpec.from_dict(config["roles"]["judge"]))
+    role = config["roles"]["judge"]
+    judge = str(ModelSpec.from_dict(role)) if role else "none"
     body = decision.strip().replace("\n## ", "\n### ")
     if body.startswith("## "):
         body = "#" + body

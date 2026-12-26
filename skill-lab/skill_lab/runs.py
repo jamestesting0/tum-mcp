@@ -163,8 +163,9 @@ def _render_request(
 class OfflineBrokerTurn:
     """Own the offline broker's process groups and the run's checker allowance."""
 
-    def __init__(self, limit: int, ledger: Path) -> None:
+    def __init__(self, limit: int, ledger: Path, *, exam_review: bool = False) -> None:
         self.limit = limit
+        self.exam_review = exam_review
         self.ledger = ledger
         self.failure: str | None = None
         self.deadline = 0.0
@@ -229,6 +230,15 @@ def render_broker(
             arguments, cwd = _render_request(
                 job, folder.parent.resolve(), observed, offline=turn is not None
             )
+            if turn and turn.exam_review and "--packet" in arguments:
+                from skill_lab import exam_fixture
+
+                try:
+                    exam_fixture.check_packet_count(folder.parent, turn.limit)
+                except LabError as error:
+                    with turn.lock:
+                        turn.failure = str(error)
+                    raise
             command = _broker_command(python, arguments)
             if turn and arguments[:2] == ["study", "visuals"]:
                 if sys.platform != "darwin":
@@ -589,26 +599,49 @@ def execute(
         scenario_id = config["confirm_scenario"] if confirm else config["scenario"]
     if not scenario_id:
         raise LabError("This round has no confirmation scenario; pass --scenario.")
+    if config["scenario"] in scenarios.EXAM_SCENARIOS and scenario_id != config["scenario"]:
+        raise LabError("Use the frozen exam scenario for this round.")
     scenario = scenarios.load(scenario_id)
+    exam_trial = scenario_id in scenarios.EXAM_SCENARIOS
     if scenario.offline:
-        expected = ModelSpec.parse(models.DEFAULT_AUTHORS["codex"])
+        expected = ModelSpec.parse(
+            scenarios.EXAM_AUTHOR if exam_trial else models.DEFAULT_AUTHORS["codex"]
+        )
         if (
             author is not None
             or spec != expected
-            or checkpoint
+            or (checkpoint and not exam_trial)
             or confirm
             or plant
             or accept_drift
-            or until is not None
+            or (until is not None and not exam_trial)
         ):
             raise LabError("Scored authoring uses the fixed author and complete scripted scenario.")
-        if config["scenario"] != scenarios.FAI_JOURNEY or config["budget"]["judge_sessions"] != 0:
-            raise LabError("Scored authoring requires a journey round with zero judges.")
-        minimum_budget = FAI_SLOTS.get((variant_name, scenario.id))
-        if minimum_budget is None:
-            raise LabError("This variant and scenario do not name a planned authoring slot.")
-        if not minimum_budget <= config["budget"]["runs"] <= 3:
-            raise LabError("This slot is not covered by the recorded authoring run budget.")
+        if exam_trial:
+            from skill_lab import exam_fixture
+
+            if (
+                config["scenario"] != scenario.id
+                or config["budget"]["judge_sessions"] != 0
+                or not 1 <= config["budget"]["runs"] <= 4
+                or variant_name not in {"base", "candidate"}
+            ):
+                raise LabError("Use a dedicated exam round with separate draft and review slots.")
+            if (not checkpoint and until != 1) or (checkpoint and until is not None):
+                raise LabError("Run the exam draft with --until 1, then review with --from RUN@1.")
+            if exam_fixture.manifest(scenario.id) != config.get("exam_inputs"):
+                raise LabError("The exam trial requires the original frozen inputs.")
+        else:
+            if (
+                config["scenario"] != scenarios.FAI_JOURNEY
+                or config["budget"]["judge_sessions"] != 0
+            ):
+                raise LabError("Scored authoring requires a journey round with zero judges.")
+            minimum_budget = FAI_SLOTS.get((variant_name, scenario.id))
+            if minimum_budget is None:
+                raise LabError("This variant and scenario do not name a planned authoring slot.")
+            if not minimum_budget <= config["budget"]["runs"] <= 3:
+                raise LabError("This slot is not covered by the recorded authoring run budget.")
     if until is not None:
         # One stage of a staged scenario: the run ends after this turn.
         scenario = dataclasses.replace(scenario, turns=scenario.turns[:until])
@@ -638,6 +671,25 @@ def execute(
         original = json.loads((source[0].parent / "run.json").read_text(encoding="utf-8"))
         previous = paths.round_dir(original["round"]) / "variants" / original["variant"]
         changed = variants.changed_inputs(previous, variant_dir)
+        if exam_trial:
+            prior = rounds.load(original["round"])
+            if (
+                start != 1
+                or original["start_turn"] != 0
+                or original["scenario"] != scenario.id
+                or original["variant"] != variant_name
+                or original["author"] != str(spec)
+                or original["installed_hash"] != verified_installed_hash
+                or prior.get("exam_inputs") != config["exam_inputs"]
+                or changed
+                or not original["turns"]
+                or original["turns"][0]["message"] != scenario.turns[0].say
+                or any(
+                    part["error"] or part["model_reported"] != spec.model
+                    for part in original["turns"][0]["parts"]
+                )
+            ):
+                raise LabError("Exam review needs the same arm's unchanged first-turn draft.")
         refusal = scenarios.checkpoint_refusal(scenario, start, changed)
         if refusal and accept_drift:
             refusal = scenarios.drift_refusal(
@@ -649,7 +701,9 @@ def execute(
     if not scenario.offline:
         campus_check()
     timeout = int(config["budget"]["turn_timeout_min"]) * 60
-    if scenario.offline and timeout != 12 * 60:
+    if exam_trial and timeout != 30 * 60:
+        raise LabError("Exam transfer uses a 30-minute ceiling per turn.")
+    if scenario_id in scenarios.FAI_SCENARIOS and timeout != 12 * 60:
         raise LabError("Scored authoring requires the recorded 12-minute turn limit.")
     # A trial installs into, and clears the logs of, its host's profile, so one profile runs one
     # trial at a time; other hosts and profile slots run side by side.
@@ -670,6 +724,8 @@ def execute(
             rounds.check_budget(round_id, "runs")
             if scenario.offline:
                 claim = paths.round_dir(round_id) / f"claimed-{variant_name}-{scenario.id}"
+                if exam_trial and checkpoint:
+                    claim = claim.with_name(claim.name + "-review")
                 if claim.exists():
                     raise LabError(f"The {variant_name}/{scenario.id} slot was already claimed.")
                 claim.touch(exist_ok=False)
@@ -691,6 +747,7 @@ def execute(
             plant=plant,
             drift=drift,
             installed_hash=verified_installed_hash,
+            exam_inputs=config.get("exam_inputs") if exam_trial else None,
         )
     finally:
         lock.release()
@@ -714,6 +771,7 @@ def _run(
     plant: bool = False,
     drift: dict | None = None,
     installed_hash: str | None = None,
+    exam_inputs: dict[str, str] | None = None,
 ) -> dict:
     run_dir = paths.round_dir(round_id) / "runs" / run_id
     downloads, bin_dir = run_dir / "downloads", run_dir / "bin"
@@ -727,12 +785,23 @@ def _run(
     history = run_dir / "history.git"
     subprocess.run(["git", "init", "-q", "--bare", str(history)], check=True)
     if scenario.offline:
-        from skill_lab import authoring_fixture
+        if scenario.id in scenarios.EXAM_SCENARIOS:
+            from skill_lab import exam_fixture
 
-        authoring_fixture.seed(workspace, scenario.id)
+            if source is None:
+                exam_fixture.seed(workspace, scenario.id, exam_inputs or {})
+        else:
+            from skill_lab import authoring_fixture
+
+            authoring_fixture.seed(workspace, scenario.id)
         snapshot(history, workspace, 0)
     if source:
         restore(*source, workspace)
+        if scenario.id in scenarios.EXAM_SCENARIOS:
+            exam_fixture.verify_inputs(workspace, exam_inputs or {})
+            task = workspace / ".tum-mcp/task.json"
+            if not task.is_file() or json.loads(task.read_text())["phase"] != "complete":
+                raise LabError("Finish the declared exam draft before starting review.")
     if source and drift is not None:
         drift["instructions_refreshed"] = refresh_instructions(python, workspace)
     if plant:
@@ -781,10 +850,14 @@ def _run(
     environment = hosts.clean_environment(
         storage, home, bin_dir, spec.host, offline=scenario.offline
     )
+    checker_limit = 1 if scenario.id == scenarios.FAI_RESUME else 3
+    exam_review = scenario.id in scenarios.EXAM_SCENARIOS and source is not None
+    if exam_review:
+        # A fresh checker is required for every packet. A six-pattern pilot
+        # generated sixteen, independent of the draft's plan checks.
+        checker_limit = 24
     broker_turn = (
-        OfflineBrokerTurn(
-            1 if scenario.id == scenarios.FAI_RESUME else 3, run_dir / "checker.jsonl"
-        )
+        OfflineBrokerTurn(checker_limit, run_dir / "checker.jsonl", exam_review=exam_review)
         if scenario.offline
         else None
     )
@@ -801,6 +874,8 @@ def _run(
             home / ".agents" / "skills", home / ".codex" / "hooks",
             Path(executable), Path("/opt/homebrew"), Path("/usr/local"),
         )  # fmt: skip
+        if scenario.id in scenarios.EXAM_SCENARIOS:
+            permissions += exam_fixture.frozen_roots(workspace, exam_inputs or {})
     serving = render_broker(
         broker,
         python,
@@ -907,6 +982,8 @@ def _run(
             record["turns"].append(entry)
             snapshot(history, workspace, number)
             write_record(run_dir, record)
+            if scenario.id in scenarios.EXAM_SCENARIOS and not result.is_error:
+                exam_fixture.verify_inputs(workspace, exam_inputs or {})
             if result.is_error:
                 expired = result.error == EXPIRED_MESSAGE
                 record["status"] = "campus-session-expired" if expired else "failed"
