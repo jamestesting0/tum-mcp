@@ -1,0 +1,14 @@
+id: exam-transfer-rts
+turns:
+  - say: >-
+      I've studied global time and interval measurement and I'm revising for the exam. Make me the cheatsheet and
+      solving patterns for this part from my course and the papers here. Leave the
+      mock for later. Use the existing project here, in English. The supplied paper
+      excerpts are the whole scope of past questions for this task. Work offline.
+      Keep supplied materials, figures, Lessons and Exercises unchanged. Limit edits to Exam.
+    skills: [prepare-exams, read-content]
+  - say: >-
+      Please run one review round on the exam preparation you just made, repair the
+      problems you find and finish the checks. Keep the same scope and leave the mock for later.
+    skills: [review-course, prepare-exams]
+    extends: [exam]

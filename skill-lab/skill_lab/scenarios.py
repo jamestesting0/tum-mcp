@@ -16,7 +16,7 @@ FAI_JOURNEY = "fai-authoring-026"
 FAI_RESUME = "fai-authoring-026-resume"
 FAI_SCENARIOS = frozenset({FAI_JOURNEY, FAI_RESUME})
 EXAM_AUTHOR = "codex:gpt-6.3-astra:medium:fast"
-EXAM_SCENARIOS = frozenset({"exam-transfer-fai"})
+EXAM_SCENARIOS = frozenset({"exam-transfer-fai", "exam-transfer-rts"})
 OFFLINE = FAI_SCENARIOS | EXAM_SCENARIOS
 ADDRESSED = re.compile(r"\b(?:you|your|should i|shall i|do i|may i)\b", re.IGNORECASE)
 QUESTION = re.compile(r"[^.!?\n]*\?(?=[*_`)\"']*(?:\s|$))")

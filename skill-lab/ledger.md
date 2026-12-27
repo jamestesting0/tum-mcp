@@ -966,3 +966,25 @@ Keep the targeted changes and the existing verification limits. Hold both drafts
 ### Follow-up outside the comparison
 
 Fresh checks on private copies confirmed the two outstanding repairs. Each sheet also needed a small clarification. After those fixes both complete batches passed in a second round. The scored attempts remain failed. A separate controller bug would have rejected even a passing review because the app stores a batch identifier and fingerprint together. The regression now uses the app's serialized review model.
+
+## clock-v5 (2026-12-27)
+
+- scenario: exam-transfer-rts; confirm: None
+- author: codex:gpt-6.3-astra:medium:fast; probe judge: none
+- base: f3a20bc5c661 + 0 patch(es)
+
+### Weakness
+
+In the second course, some worked solutions omitted the applicability check when the Guide was closed. A table supplied an answer before the student had attempted it. Several drills only changed the numbers from the examples. Self-check solutions could repeat a model-answer paragraph below the rubric.
+
+### Edits
+
+The existing review loop revised the examples and drills, then checked the complete batch. A separate browser regression reproduced two copies of one paragraph. The renderer now omits the extra explanation only on an exact paragraph match. The frozen trial used the previous renderer.
+
+### Lesson
+
+The sheet and both patterns passed one round with two verification passes. All 18 findings were verified. New problems asked students to test claims, including an excluded endpoint. Readers solved four fresh questions unaided, with draft notes and with reviewed notes. This ceiling leaves the effect on learning unknown.
+
+### Decision
+
+Keep the existing review limits. Check worked solutions with the Guide closed and test whether a drill changes the decision a student must make. Retain the exact-match display fix. Use timed first attempts and delayed transfer with learners before estimating marks per hour.

@@ -254,8 +254,10 @@ Check the requested `delivery`, `stage`, `eligible` and `review_passed` separate
 
 ## Offline exam comparison
 
-Use `exam-transfer-fai` for one scoped Search comparison. Prepare the approved local subset
-under `.omo/skill-lab/exam-transfer/fixtures/fai/` before creating the round. The fixture
+Use `exam-transfer-fai` for Search or `exam-transfer-rts` for global time and interval
+measurement in Real-Time Systems. Before creating the round, place the approved local
+subset in `exam-transfer/fixtures/fai/` or `exam-transfer/fixtures/rts/` under the lab
+state directory (normally `.omo/skill-lab/`). Keep each course separate. The fixture
 contains a local course binding, generated project instructions, selected PDFs, any necessary
 figures, and only the relevant Lessons and Exercises. Inspect those records for held-out
 answers and stale citations. Keep keys, learner work, previous exam outputs and test material

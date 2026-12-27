@@ -59,8 +59,9 @@ def test_review_broker_counts_retries_before_launching_verification(tmp_path, mo
         turn.finish()
 
 
-def test_exam_trial_only_seeds_the_frozen_local_inputs(lab_state, tmp_path):
-    frozen = lab_state / "exam-transfer/fixtures/fai"
+@pytest.mark.parametrize("scenario", ["exam-transfer-fai", "exam-transfer-rts"])
+def test_exam_trial_only_seeds_the_frozen_local_inputs(lab_state, tmp_path, scenario):
+    frozen = lab_state / "exam-transfer/fixtures" / scenario.removeprefix("exam-transfer-")
     authoring_fixture._pdf(tmp_path / "paper.pdf", ("An exam problem",))
     course = Course(
         key="trial",
@@ -82,12 +83,12 @@ def test_exam_trial_only_seeds_the_frozen_local_inputs(lab_state, tmp_path):
     incoming.write_text(source.model_dump_json())
     sync(frozen, incoming, course_input=course.title)
     (frozen / ".tum-mcp/update.lock").unlink()
-    config = scenarios.load(SCENARIO)
+    config = scenarios.load(scenario)
     assert config.offline and config.reply_to("What should I do?") is None
     assert scenarios.delivery_request(config.turns) == {"exam": []}
-    hashes = exam_fixture.manifest(SCENARIO)
+    hashes = exam_fixture.manifest(scenario)
     workspace = tmp_path / "workspace"
-    exam_fixture.seed(workspace, SCENARIO, hashes)
+    exam_fixture.seed(workspace, scenario, hashes)
     assert load_state(workspace).course == course
     assert not (workspace / ".tum-mcp/task.json").exists()
     assert not (workspace / "app/exam").exists()
@@ -105,7 +106,7 @@ def test_exam_trial_only_seeds_the_frozen_local_inputs(lab_state, tmp_path):
     exam_fixture.verify_inputs(workspace, hashes)
     (frozen / "AGENTS.md").write_text("different")
     with pytest.raises(LabError, match="changed"):
-        exam_fixture.seed(tmp_path / "drift", SCENARIO, hashes)
+        exam_fixture.seed(tmp_path / "drift", scenario, hashes)
 
 
 @pytest.mark.parametrize("name", ["app/exam/exam.json", ".tum-mcp/learner/a", "answer-key.txt"])

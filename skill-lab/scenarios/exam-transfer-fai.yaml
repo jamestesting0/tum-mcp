@@ -12,4 +12,3 @@ turns:
       problems you find and finish the checks. Keep the same scope and leave the mock for later.
     skills: [review-course, prepare-exams]
     extends: [exam]
-
