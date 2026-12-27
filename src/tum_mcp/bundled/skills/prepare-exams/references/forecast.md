@@ -10,7 +10,10 @@ paper shows every question with its solution and marking points behind a disclos
 so students check themselves; there is no scoring. Follow prepare-exercises'
 [guidance](../../prepare-exercises/references/guidance.md) for useful steps and hints:
 one step per subgoal, and each step's explanation shows the full working that reaches
-its answer. Keep the printed statement and add the picture in a step.
+its answer. Keep the printed statement. Every frame in a guide step's `blocks`
+is visible before the student answers. Show the input there if needed. Put the
+worked sequence in `explanation` so Compare reveals it. For example, when asking
+for a traversal, show the starting graph first and reveal the visits afterwards.
 
 ## Write a mock exam
 

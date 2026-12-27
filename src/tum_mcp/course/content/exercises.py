@@ -46,7 +46,12 @@ class GuidanceStep(Frozen):
     )
     prompt: Text
     sources: tuple[Key, ...] = Field(default=(), max_length=30)
-    blocks: tuple[Block, ...] = Field(default=(), max_length=20)
+    blocks: tuple[Block, ...] = Field(
+        default=(),
+        max_length=20,
+        description="Visible before the student answers, including every diagram frame. "
+        "Show only the givens here. Put the worked trace in explanation for Compare.",
+    )
     code: tuple[CodeRef, ...] = Field(default=(), max_length=3)
     check: Check | None = None
     hints: tuple[Text, ...] = Field(default=(), max_length=6)

@@ -703,6 +703,26 @@ def test_bulk_fix_validates_all_before_changing_any(project: Path) -> None:
     assert loop.load(project).record(key).findings[0].status == "open"
 
 
+def test_punctuation_defect_needs_the_entire_passage_at_the_reported_location(
+    project: Path,
+) -> None:
+    path = content_file(project, "study")
+    document = json.loads(path.read_bytes())
+    document["units"][0]["blocks"][0]["points"] = ["."]
+    path.write_text(json.dumps(document))
+    loop.start(project, workspaces=("study",))
+    packet = packets(project, loop.next_round(project))[0]
+    key = packet["items"][0]["item"]
+    response = answer(packet, fail={key: "clarity.one_reading"})
+    finding = response["items"][0]["findings"][0]
+    finding["quote"] = "."
+    with pytest.raises(loop.AnswerError, match="finding quote"):
+        loop.record(project, response, "fresh")
+    finding["location"] = "blocks[0].points[0]"
+    loop.record(project, response, "fresh")
+    assert loop.load(project).record(key).findings[0].location == finding["location"]
+
+
 def test_unique_mislocated_finding_quote_is_relocated(project: Path) -> None:
     loop.start(project, workspaces=("study",))
     packet = packets(project, loop.next_round(project))[0]

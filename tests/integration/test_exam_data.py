@@ -38,6 +38,50 @@ def test_current_past_questions_need_prepared_guidance(project: Path) -> None:
     assert not any("ws23-a-1" in flag["detail"] for flag in after)
 
 
+def test_report_locates_stray_periods_without_removing_paper_text(content: ExamContent) -> None:
+    raw = content.model_dump(mode="json")
+    question = raw["sittings"][0]["variants"][0]["questions"][0]
+    question["statement"][0]["points"] = ["An instruction.", ".", "Example: a.b"]
+    report = exam_report(ExamContent.model_validate(raw))
+    warnings = [r for r in report["targets"] if r["measure"] == "isolated period in question list"]
+    assert len(warnings) == 1
+    assert warnings[0]["item"] == f"question:{question['key']}"
+    assert warnings[0]["value"] == ["statement[0].points[1]"]
+
+
+def test_report_warns_when_the_guide_question_already_shows_the_solution_trace(
+    project: Path,
+) -> None:
+    from material_fixture import with_guided_paper
+
+    raw = with_guided_paper(exam_document(project))
+    question = raw["sittings"][0]["variants"][0]["questions"][0]
+    step = question["guidance"]["steps"][0]
+    trace = {
+        "kind": "diagram",
+        "description": "Trace the notification.",
+        "nodes": [{"key": "a", "label": "S", "row": 0, "col": 0}],
+        "edges": [],
+        "frames": [{"caption": "Begin."}, {"caption": "The station sends the update."}],
+        "sources": ["exam-ws23"],
+    }
+    question["solution"]["answers"][0]["blocks"].append(trace)
+
+    def warnings() -> list:
+        return [
+            row
+            for row in exam_report(ExamContent.model_validate(raw))["targets"]
+            if row["measure"] == "solution walkthrough visible before Compare"
+        ]
+
+    step["blocks"] = [dict(trace, frames=trace["frames"][:1])]
+    assert not warnings()
+    step["blocks"] = [dict(trace, title="Try it")]
+    assert warnings()[0]["value"] == [step["key"]]
+    question["statement"].append(trace)
+    assert not warnings()
+
+
 def test_workflow_expansions_must_add_to_the_step_or_case(project: Path) -> None:
     from tum_mcp.course.content.exam_data import practice_flags
 
@@ -118,6 +162,31 @@ def test_report_flags_targets_and_review_items_without_enforcing_them(content: E
     mock = report["blueprint"]["mocks"][0]
     assert mock["points"] == 18 and mock["novelty"] == {"variant": 1, "untested": 1}
     json.dumps(report)
+
+
+def test_report_distinguishes_copied_numbers_from_reusable_rules(content: ExamContent) -> None:
+    raw = content.model_dump(mode="json")
+    pattern = raw["patterns"][0]
+    drill = pattern["drill"][0]
+    pattern["pitfalls"] = [
+        {"situation": "Compare routes", "wrong": "First found", "right": "Cheapest", "why": ""}
+    ]
+
+    def warnings(reason: str, feedback: str) -> list:
+        pattern["pitfalls"][0]["why"] = reason
+        drill["explanation"] = feedback
+        return [
+            row
+            for row in exam_report(ExamContent.model_validate(raw))["targets"]
+            if row["measure"] == "numeric pitfall reused as drill feedback"
+        ]
+
+    repeated = warnings("The next route costs 7.", "The next route  costs 7.")
+    assert len(repeated) == 1
+    assert repeated[0]["item"] == f"pattern:{pattern['key']}"
+    assert repeated[0]["value"] == [drill["key"]]
+    assert not warnings("The next route costs 7.", "The next route costs 6.")
+    assert not warnings("Compare both routes.", "Compare both routes.")
 
 
 def test_blueprint_lists_each_topic_by_date_with_its_recurring_patterns(

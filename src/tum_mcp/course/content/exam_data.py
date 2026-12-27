@@ -40,7 +40,15 @@ from tum_mcp.course.content.exam import (
 from tum_mcp.course.content.exercises import ExerciseContent
 from tum_mcp.course.content.latex import inline_math
 from tum_mcp.course.content.store import file_digest, locate, read_document
-from tum_mcp.course.content.study import SourceVersion, StudyContent, compile_formulas, has_visual
+from tum_mcp.course.content.study import (
+    Block,
+    DiagramBlock,
+    SourceVersion,
+    StudyContent,
+    TextBlock,
+    compile_formulas,
+    has_visual,
+)
 from tum_mcp.course.project.models import StudyState
 from tum_mcp.course.project.store import confined
 from tum_mcp.errors import CampusError, Code
@@ -874,6 +882,27 @@ def meta_flags(content: ExamContent | None) -> list[dict[str, JsonValue]]:
     return flags
 
 
+def _visible_solution_steps(question: PastQuestion) -> list[JsonValue]:
+    """Compare frames, ignoring presentation changes such as a new diagram title."""
+    if not question.guidance or not question.solution:
+        return []
+
+    def traces(blocks: tuple[Block, ...]):
+        return [
+            block.frames
+            for block in blocks
+            if isinstance(block, DiagramBlock) and len(block.frames) > 1
+        ]
+
+    givens = traces(question.statement)
+    answers = [trace for trace in traces(question.solution.blocks) if trace not in givens]
+    return [
+        step.key
+        for step in question.guidance.steps
+        if any(trace in answers for trace in traces(step.blocks))
+    ]
+
+
 def exam_report(content: ExamContent) -> dict[str, JsonValue]:
     """What an agent needs before writing forecasts or reviewing: blueprint, risks, targets."""
     statistics = exam_statistics(content)
@@ -892,6 +921,29 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
     def flag(item: str, measure: str, value: JsonValue, target: JsonValue) -> None:
         targets.append({"item": item, "measure": measure, "value": value, "target": target})
 
+    for key, (_, _, question) in content.past_questions().items():
+        fragments: list[JsonValue] = [
+            f"statement[{index}].points[{point}]"
+            for index, block in enumerate(question.statement)
+            if isinstance(block, TextBlock)
+            for point, text in enumerate(block.points)
+            if text.strip() == "."
+        ]
+        if fragments:
+            flag(
+                f"question:{key}",
+                "isolated period in question list",
+                fragments,
+                "Compare with the paper. Restore missing text or remove an empty bullet.",
+            )
+        if exposed := _visible_solution_steps(question):
+            flag(
+                f"question:{key}",
+                "solution walkthrough visible before Compare",
+                exposed,
+                "Keep only givens in step.blocks. Move worked frames to step.explanation.",
+            )
+
     on_map = sum(concept.on_map for concept in content.concepts)
     if on_map > TARGETS["map_nodes"]:
         flag("map", "concepts on the map", on_map, TARGETS["map_nodes"])
@@ -905,6 +957,25 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
             )
         if len(pattern.cues) > TARGETS["cues"]:
             flag(f"pattern:{pattern.key}", "cues", len(pattern.cues), TARGETS["cues"])
+        # A rule can carry over, but a worked value may belong to the old inputs.
+        # Keep this advisory: even a repeated number can be a valid constant.
+        numeric_reasons = {
+            " ".join(pitfall.why.split())
+            for pitfall in pattern.pitfalls
+            if re.search(r"\d", pitfall.why)
+        }
+        copied: list[JsonValue] = [
+            drill.key
+            for drill in pattern.drill
+            if " ".join(drill.explanation.split()) in numeric_reasons
+        ]
+        if copied:
+            flag(
+                f"pattern:{pattern.key}",
+                "numeric pitfall reused as drill feedback",
+                copied,
+                "Recompute from each drill's inputs and check its Guide and Solution agree.",
+            )
         value = pattern.model_dump(mode="json")
         if missing := unexplained_variables(value, task=True):
             flag(f"pattern:{pattern.key}", "variables without a meaning", missing[:5], [])

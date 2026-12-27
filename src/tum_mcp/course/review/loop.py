@@ -1908,7 +1908,14 @@ def _record_item(
             and answer.get("checks", {}).get(link, {}).get("verdict") == "fail"
         ]
         wanted = _quote_wanted(quote)
-        if not (wanted and any(wanted in text for text in by_path.get(location, ()))):
+        # A stray punctuation-only bullet can itself be the defect. Accept it
+        # only as a whole passage at the supplied path, never as pass evidence.
+        at_location = by_path.get(location, ())
+        literal = quote.strip()
+        if not (
+            (literal and literal in at_location)
+            or (wanted and any(wanted in text for text in at_location))
+        ):
             matches = [path for path, text in plain_passages if wanted and wanted in text]
             if len(matches) != 1:
                 problem(
