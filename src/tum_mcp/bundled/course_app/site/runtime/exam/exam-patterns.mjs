@@ -206,7 +206,11 @@ function guidedCard(pattern, step, field, position, total, shownFiles) {
   if (step.code?.length) card.append(codeReferences(step.code, shownFiles));
   const check = step.case ? {
     kind: 'choice', correct: `case-${step.case}`,
-    options: pattern.workflow[step.step - 1].cases.map((item, index) => ({ key: `case-${index + 1}`, text: item.when, feedback: step.case_feedback[index] })),
+    options: pattern.workflow[step.step - 1].cases.map((item, index) => ({
+      key: `case-${index + 1}`,
+      text: step.case_options === 'then' ? item.then : item.when,
+      feedback: step.case_feedback[index],
+    })),
   } : step.check;
   card.append(...answerControls(check, `practice-${pattern.key}-${field}`, () => blocksWithoutTitles(step.answer), check?.kind !== 'self_check', (step.code || []).map(ref => ref.path), step.hint || ''));
   return card;

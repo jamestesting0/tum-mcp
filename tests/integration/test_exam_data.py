@@ -38,6 +38,32 @@ def test_current_past_questions_need_prepared_guidance(project: Path) -> None:
     assert not any("ws23-a-1" in flag["detail"] for flag in after)
 
 
+def test_report_checks_the_displayed_case_options_in_examples_and_guides(project: Path) -> None:
+    raw = exam_document(project)
+    pattern = raw["patterns"][0]
+    step = pattern["examples"][0]["steps"][1]
+    first, second = pattern["workflow"][1]["cases"]
+    first["when"], second["when"] = "BFS", "DFS"
+    step["prompt"] = "Using bfs, which move follows?"
+    pattern["drill"][0]["guide"] = [step.copy()]
+
+    def paths() -> list:
+        return [
+            row["value"]
+            for row in exam_report(ExamContent.model_validate(raw))["targets"]
+            if row["measure"] == "prompt repeats only the correct case option"
+        ]
+
+    assert paths() == [["examples[0].steps[1]", "drill[0].guide[0]"]]
+    step["case_options"] = "then"
+    guide = pattern["drill"][0]["guide"][0]
+    for prompt in ("BFS or DFS?", "Which move follows ABFS?", "Which move follows DFS?"):
+        guide["prompt"] = prompt
+        assert not paths()
+    step["prompt"] = "Should we push it?"
+    assert paths() == [["examples[0].steps[1]"]]
+
+
 def test_report_checks_sheet_steps_and_linked_paragraphs_separately(project: Path) -> None:
     raw = exam_document(project)
     pattern = raw["patterns"][0]

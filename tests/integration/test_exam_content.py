@@ -93,6 +93,24 @@ def which_case(value: dict, example: int) -> dict:
     return value["patterns"][0]["examples"][example]["steps"][1]
 
 
+def test_case_options_keep_legacy_revisions_and_require_distinct_actions(document: dict) -> None:
+    value = copy.deepcopy(document)
+    original = pattern_revision(ExamContent.model_validate(value).patterns[0])
+    step = which_case(value, 0)
+    step["case_options"] = "when"
+    assert pattern_revision(ExamContent.model_validate(value).patterns[0]) == original
+    step["case_options"] = "then"
+    assert pattern_revision(ExamContent.model_validate(value).patterns[0]) != original
+    cases = decision(value)["cases"]
+    cases[1]["then"] = cases[0]["then"].replace(" ", "   ")
+    with pytest.raises(ValidationError, match="distinct actions"):
+        ExamContent.model_validate(value)
+    step.pop("case_options")
+    value["patterns"][0]["examples"][0]["steps"][0]["case_options"] = "then"
+    with pytest.raises(ValidationError, match="needs a case"):
+        ExamContent.model_validate(value)
+
+
 def parts(value: dict, *names: str) -> None:
     for step, name in zip(value["patterns"][0]["examples"][1]["steps"], names, strict=True):
         step["part"] = name

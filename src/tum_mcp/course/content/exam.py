@@ -481,15 +481,30 @@ class GuidedStep(Frozen):
     part: Key | None = None
     # On a decision step: the case that applies, and for every case why it does or does not.
     case: int | None = Field(default=None, ge=1, le=6)
+    case_options: Literal["when", "then"] = Field(
+        default="when",
+        exclude_if=lambda value: value == "when",
+        description="Show the workflow conditions (when) or, if the question already "
+        "names the condition, ask for the next move and show the actions (then). "
+        "Keep case and case_feedback in workflow order.",
+    )
     case_feedback: tuple[Text, ...] = Field(default=(), max_length=6)
 
     @model_validator(mode="after")
     def which_case(self) -> "GuidedStep":
+        if self.case_options == "then" and self.case is None:
+            raise ValueError("A choice of workflow actions needs a case and feedback.")
         if (self.case is None) != (not self.case_feedback):
             raise ValueError("A which-case step gives its case and feedback for every case.")
         if self.case is not None and self.check is not None:
             raise ValueError("A which-case step asks only which case applies; it has no check.")
         return self
+
+    def check_options(self, cases: tuple[Case, ...]) -> None:
+        if self.case_options == "then" and len({" ".join(c.then.split()) for c in cases}) != len(
+            cases
+        ):
+            raise ValueError("Choosing the next move needs distinct actions in the workflow cases.")
 
 
 def answer_blocks(check: Check | None) -> tuple[Block, ...]:
@@ -582,6 +597,7 @@ class Pattern(Frozen):
                 if step.step > len(self.workflow):
                     raise ValueError(f"Drill {item.key}: a guide names a missing workflow step.")
                 cases = self.workflow[step.step - 1].cases
+                step.check_options(cases)
                 if step.case and (step.case > len(cases) or len(step.case_feedback) != len(cases)):
                     raise ValueError(
                         f"Drill {item.key}: a guide gives feedback for its workflow cases."
@@ -666,6 +682,7 @@ class Pattern(Frozen):
                     )
                 for index, step in enumerate(steps):
                     cases = self.workflow[step.step - 1].cases
+                    step.check_options(cases)
                     first = bool(cases) and step.step not in applied[:index]
                     if not first and step.case is not None:
                         raise ValueError(f"{where}: only a decision step asks which case applies.")

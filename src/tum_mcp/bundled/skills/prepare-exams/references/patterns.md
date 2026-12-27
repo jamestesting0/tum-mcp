@@ -98,11 +98,17 @@ concept. The page shows a Recall row for its `concepts`, which opens the Study p
   - Steps: each example, or each part, applies every workflow step in order (several
     steps may apply one workflow step). Each step asks for exactly that move, may give a
     hint and always shows the worked answer, written the way that step's `apply` shows.
-    On a decision step the first step asks which case applies: give `case` and one
+    On a decision step ask for the part the student must work out. Give `case` and one
     `case_feedback` line per case naming the given that decides it ("the counts sum to
     12, so the maximum is inside the interval"); "not this case" teaches nothing. Ask about
     this question ("Substitute \(x=2\). Which case is this?"), not a bare "Which case
-    applies?". The app shows the cases as the options. The student answers on paper; a choice is checked, anything
+    applies?". By default the options are the workflow's `when` conditions.
+    If the problem already names the condition, set `case_options: "then"` and
+    ask for the next move. The options now show the distinct `then` actions
+    in the same order. For example, with BFS given and a node waiting, ask
+    where the new children go. Explain why the waiting node keeps its place.
+    Check that neither the prompt nor an earlier answer gives the choice away.
+    This works in drill guides too. The student answers on paper; a choice is checked, anything
     else is compared. For code patterns, the steps that matter write code from a starter
     signature and compare with a model answer.
   - Size and format: match the exam. Use an input as large as the exam's (the same

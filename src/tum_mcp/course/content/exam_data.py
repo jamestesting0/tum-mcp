@@ -28,6 +28,7 @@ from tum_mcp.course.content.exam import (
     ExamContent,
     Mock,
     PastQuestion,
+    Pattern,
     SourceRole,
     block_text,
     concept_revision,
@@ -882,6 +883,31 @@ def meta_flags(content: ExamContent | None) -> list[dict[str, JsonValue]]:
     return flags
 
 
+def _prompted_options(pattern: Pattern) -> list[JsonValue]:
+    """Find a choice whose prompt quotes only the keyed option, as displayed."""
+    groups = [
+        (f"examples[{i}].steps", example.steps) for i, example in enumerate(pattern.examples)
+    ] + [(f"drill[{i}].guide", drill.guide) for i, drill in enumerate(pattern.drill)]
+    found: list[JsonValue] = []
+    for path, steps in groups:
+        for index, step in enumerate(steps):
+            if not step.case:
+                continue
+            cases = pattern.workflow[step.step - 1].cases
+            labels = [case.then if step.case_options == "then" else case.when for case in cases]
+            prompt = " ".join(step.prompt.casefold().split())
+            matches = [
+                i
+                for i, label in enumerate(labels, 1)
+                if re.search(
+                    r"(?<!\w)" + re.escape(" ".join(label.casefold().split())) + r"(?!\w)", prompt
+                )
+            ]
+            if matches == [step.case]:
+                found.append(f"{path}[{index}]")
+    return found
+
+
 def _dense_sheet_text(text: str) -> bool:
     # Expanded instructions can contain several separately rendered paragraphs.
     return any(
@@ -975,6 +1001,14 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
         flag("map", "concepts on the map", on_map, TARGETS["map_nodes"])
     linked = {concept.workflow_from for concept in content.concepts if concept.workflow_from}
     for pattern in content.patterns:
+        if prompted := _prompted_options(pattern):
+            flag(
+                f"pattern:{pattern.key}",
+                "prompt repeats only the correct case option",
+                prompted,
+                "Ask for the missing decision. If the condition is given, use "
+                "case_options='then' with distinct actions and feedback for each move.",
+            )
         if pattern.key in linked:
             expanded: list[JsonValue] = []
             for index, step in enumerate(pattern.workflow):

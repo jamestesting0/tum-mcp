@@ -35,6 +35,10 @@ def exam_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     cases = document["patterns"][0]["workflow"][1]["cases"]
     cases[0]["apply"]["text"] = cases[0]["then"]
     cases[1]["apply"] = {"text": cases[1]["then"]}
+    document["patterns"][0]["examples"][1]["steps"][1].update(
+        prompt="The dashboard and log need different fields. How should they get them?",
+        case_options="then",
+    )
     strategy = document["patterns"][1]["workflow"][0]
     strategy["apply"] = {"text": strategy["do"]}
     document["patterns"][0]["drill"][1]["guide"] = [
@@ -344,6 +348,10 @@ def test_patterns_drills_and_worked_practice(
     expect(practice.nth(2)).to_contain_text("Loop over displays.")
     page.get_by_role("button", name="Example 2").click()
     expect(practice.nth(0)).to_contain_text("Which object changes?")
+    expect(which.locator(".option")).to_have_count(2)
+    which.get_by_label("Let them pull").check()
+    which.get_by_role("button", name="Check").click()
+    expect(which.locator(".feedback")).to_contain_text("speed for one, fuel for the other")
     page.get_by_role("button", name="Example 1").click()
     expect(which.locator(".feedback")).to_contain_text("No display needs another field.")
     page.goto(exam_url + "#exam/patterns/strategy-swap")
