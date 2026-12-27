@@ -1,5 +1,16 @@
 # Changes
 
+## 0.37.0 — 2026-12-27
+
+- Drag the audio timeline or skip 15 seconds in either direction, including
+  from the floating player. Read along now switches to Back to playlist.
+  Download a single recording from the track header.
+- Course previews and builds pick up updated interfaces automatically while
+  preserving custom templates. Opening a preview never publishes the course.
+- The semester map shows summaries and an Expand all control below the last
+  level. Long topic names have more room, branch lines stay connected and
+  switching to the full graph keeps your place on the page.
+
 ## 0.36.0 — 2026-12-27
 
 - Explore the Exam cheatsheet one topic at a time or open the full graph to

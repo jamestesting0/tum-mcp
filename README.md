@@ -66,8 +66,8 @@ Zulip channel.
 - In the local preview, select a passage and use [Ask agent](docs/study.md#ask-agent)
   to ask a question or request an edit with Claude Code, Codex, Cursor or Antigravity.
   While an Audio or Video Note plays or is paused, Ask knows the moment you are at.
-- After upgrading, run `tum-mcp study refresh` in an existing course folder and
-  reload the preview to pick up the new interface.
+- After an upgrade, opening or building a course automatically updates its
+  unmodified interface. Reload any tab you already had open.
 - Ask the agent to refresh the app when sources change, or to address comments you
   left in it.
 - To add your own resources, such as past exams from other websites, put them in a
@@ -82,11 +82,13 @@ Zulip channel.
 - Lessons go from the source's reasoning to worked steps, then to practice.
 - In the Exam cheatsheet, open a topic to explore its concepts or choose
   **Full graph** to see the whole course. Select a group to zoom in.
+  At the last level, scan all the summaries or choose **Expand all** for details.
 - Video Notes series use one player. Choose a part above the video and scan its
   Key Ideas glossary and transcript directly below it.
 - Audio Notes organize tracks into Lessons, Exam and Exercises playlists
   with a persistent player, previous/next track controls, `0.75×`–`2×` playback
-  speed and synchronized Read Along.
+  speed and synchronized Read Along. Drag the timeline or skip 15 seconds
+  in either direction, even while reading in another workspace.
 - Exercise guides follow the solution step by step. Compare shows the full working;
   Solution shows only the answer.
 
@@ -175,9 +177,8 @@ tum-mcp uninstall
 Sessions, downloads, course projects and edited skills are preserved. Reload the
 client after updates. [Update and removal options](docs/setup.md#update-and-remove).
 
-Run `tum-mcp study refresh` inside a course folder when you want its local app
-to use the UI from the installed package. You can also ask the agent to update
-that course's UI. [Course app details](docs/study.md#the-course-app).
+The next launch or build of each course picks up the bundled interface.
+Local customizations are preserved. [Course app details](docs/study.md#the-course-app).
 
 [Command guide](docs/tum-mcp.md) · [Development](docs/development.md) ·
 [MIT](LICENSE) · [NOTICE](NOTICE) · [Report a problem](https://github.com/jamestesting0/tum-mcp/issues)
