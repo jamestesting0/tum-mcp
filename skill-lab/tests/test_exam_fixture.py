@@ -125,6 +125,61 @@ def test_exam_trial_refuses_symlinks(lab_state):
         exam_fixture.manifest(SCENARIO)
 
 
+def passed_loop():
+    from datetime import UTC, datetime
+
+    from tum_mcp.course.checks.preparation import PreparedScope
+    from tum_mcp.course.review.loop import LoopState, RoundLog
+
+    now = datetime.now(UTC)
+    return LoopState(
+        budget=1,
+        batch=PreparedScope(identifier="search", fingerprint="a" * 64),
+        scope=("exam/sheet", "exam/pattern/frontier"),
+        status="passed",
+        rounds=(
+            RoundLog(
+                round=1, started=now, closed=now, gate=True, packets=("one",), answered=("one",)
+            ),
+        ),
+    ).model_dump(mode="json")
+
+
+def test_exam_stage_requires_a_pass_for_the_complete_declared_batch(tmp_path):
+    import json
+
+    private = tmp_path / ".tum-mcp"
+    (private / "batches").mkdir(parents=True)
+    (private / "task.json").write_text(
+        json.dumps({"phase": "complete", "batch": "search", "review_rounds": 1})
+    )
+    items = ["exam/sheet", "exam/pattern/frontier"]
+    (private / "batches/search.json").write_text(json.dumps({"items": items}))
+    path = private / "loop.json"
+    good = passed_loop()
+    path.write_text(json.dumps(good))
+    assert exam_fixture.stage_scope(tmp_path, review=True, reservations=1)["items"] == sorted(items)
+    with pytest.raises(LabError):
+        exam_fixture.stage_scope(tmp_path, review=True, reservations=0)
+    for invalid in (
+        {"batch": "search"},
+        {"batch": {**good["batch"], "identifier": "another"}},
+        {"batch": {"identifier": "search"}},
+        {"scope": ["exam/sheet"]},
+        {"rounds": good["rounds"] * 2},
+        {"rounds": [{**good["rounds"][0], "answered": []}]},
+        {"rounds": [{**good["rounds"][0], "answered": ["one", "one"]}]},
+        {"rounds": [{**good["rounds"][0], "closed": None}]},
+        {"rounds": [{**good["rounds"][0], "gate": False}]},
+    ):
+        path.write_text(json.dumps({**good, **invalid}))
+        with pytest.raises(LabError):
+            exam_fixture.stage_scope(tmp_path, review=True, reservations=1)
+    path.write_text(json.dumps({**good, "status": "budget_spent"}))
+    with pytest.raises(LabError, match="budget_spent"):
+        exam_fixture.stage_scope(tmp_path, review=True, reservations=1)
+
+
 @pytest.mark.parametrize(
     "extra_edit", [None, "lesson", "new_file", "expired", "pending", "noop", "unmeasured"]
 )
@@ -209,17 +264,7 @@ def test_frozen_exam_runs_two_turns_with_fixed_settings_and_no_campus(
                 )
             )
         if review and extra_edit != "noop":
-            (private / "loop.json").write_text(
-                json.dumps(
-                    {
-                        "batch": "search",
-                        "status": "passed",
-                        "rounds": [
-                            {"closed": "now", "gate": True, "packets": ["one"], "answered": ["one"]}
-                        ],
-                    }
-                )
-            )
+            (private / "loop.json").write_text(json.dumps(passed_loop()))
             (raw.parents[1] / "checker.jsonl").write_text(
                 '{"event":"reserved","kind":"review_packet"}\n'
             )

@@ -131,17 +131,34 @@ def stage_scope(workspace: Path, *, review: bool, reservations: int = 0) -> dict
         if review:
             loop = read("loop.json")
             last = loop["rounds"][-1]
+            # The app binds a PreparedScope. Task completion already checks the
+            # fingerprint against the current batch in the installed variant.
+            binding = loop["batch"]
             if (
-                loop["batch"] != batch
-                or loop["status"] != "passed"
-                or len(loop["rounds"]) != 1
-                or not last["closed"]
-                or last["gate"] is not True
+                not isinstance(binding, dict)
+                or binding.get("identifier") != batch
+                or not re.fullmatch(r"[a-f0-9]{64}", binding.get("fingerprint", ""))
+                or sorted(loop["scope"]) != sorted(items)
+            ):
+                raise LabError("The review does not cover the declared exam batch.")
+            if len(loop["rounds"]) != 1:
+                raise LabError("The scored exam comparison requires exactly one review round.")
+            if (
+                not last["closed"]
+                or not isinstance(last["packets"], list)
                 or not last["packets"]
-                or set(last["packets"]) != set(last["answered"])
+                or not isinstance(last["answered"], list)
+                or sorted(last["packets"]) != sorted(last["answered"])
                 or reservations < len(last["packets"])
             ):
                 raise LabError("Finish a fresh checked review of the declared exam batch.")
+            if loop["status"] == "budget_spent":
+                raise LabError(
+                    "Exam review ended with budget_spent. Inspect the scorecard and "
+                    "current review status for outstanding findings or unverified repairs."
+                )
+            if loop["status"] != "passed" or last["gate"] is not True:
+                raise LabError("The declared exam batch did not pass its review gate.")
         elif (private / "loop.json").exists():
             raise LabError("Keep the exam review separate from the draft.")
         return {"batch": batch, "items": sorted(items)}
