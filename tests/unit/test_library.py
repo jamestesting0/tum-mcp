@@ -189,3 +189,40 @@ def test_changed_blob_retries_cleanup_on_reopen(tmp_path, monkeypatch):
     assert not old.exists() and lib.blob(item.id).read_bytes() == b"new"
     lib.put_content(item, Extracted(pages=[]))
     assert not list(lib.files.iterdir())
+
+
+def test_clipped_pages_survive_moodle_excerpt():
+    from tum_mcp.moodle.pagination import excerpt
+
+    data = Extracted(
+        pages=[TextPage(number=1, text="one", clipped=True), TextPage(number=2, text="two")]
+    )
+    result = excerpt(data, None, 50, None, None)
+    assert result["partial_text"] and result["pages"][0]["clipped"]
+    assert not excerpt(data, None, 50, 2, 2)["partial_text"]
+
+
+def test_clipped_search_coverage_and_bulk_removal_rollback(tmp_path):
+    from contextlib import closing
+
+    lib = Library(Paths(tmp_path), "one")
+    items = [material().model_copy(update={"id": str(i)}) for i in range(800)]
+    lib.put_materials(items)
+    lib.put_content(items[0], Extracted(pages=[TextPage(number=1, text="short", clipped=True)]))
+    assert lib.coverage(7)["partial_text"] == 1
+    assert not lib.search("absent", 7, 1)
+    with closing(lib.connect()) as db:
+        db.executemany(
+            "INSERT INTO search(material,page,text) VALUES (?,1,'target')", [(m.id,) for m in items]
+        )
+        db.commit()
+        for n in (100, 800):
+            statements = []
+            db.set_trace_callback(statements.append)
+            lib._remove_many(db, [m.id for m in items[:n]])
+            assert db.execute("SELECT COUNT(*) FROM search").fetchone()[0] == 800 - n
+            assert len([s for s in statements if s.startswith("DELETE FROM search WHERE")]) == 1
+            db.rollback()
+            assert db.execute("SELECT COUNT(*) FROM search").fetchone()[0] == 801
+    lib.put_content(items[0], Extracted(pages=[TextPage(number=1, text="complete")]))
+    assert "partial_text" not in lib.coverage(7)

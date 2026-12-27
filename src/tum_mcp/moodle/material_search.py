@@ -63,5 +63,5 @@ def moodle_search_materials(
         "hits": hits[:limit],
         "next_cursor": str(start + limit) if limit < len(hits) else None,
         "coverage": coverage,
-        "note": "Only indexed content was searched. Refresh to index missing materials.",
+        "note": "Only indexed text was searched. Check originals flagged by partial_text.",
     }

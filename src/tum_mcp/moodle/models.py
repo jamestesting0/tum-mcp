@@ -43,6 +43,12 @@ class Extracted(Model):
     pages: list[TextPage] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
+    @property
+    def partial_text(self) -> bool:
+        return any(page.clipped for page in self.pages) or any(
+            warning.startswith("Text limit reached") for warning in self.warnings
+        )
+
 
 class Post(Model):
     id: str

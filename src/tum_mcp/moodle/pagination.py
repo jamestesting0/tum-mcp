@@ -67,7 +67,14 @@ def excerpt(
             continue
         start = max(0, offset - skipped)
         text = page.text[start : start + remaining]
-        result.append({"number": page.number, "unit": page.unit, "text": text})
+        result.append(
+            {
+                "number": page.number,
+                "unit": page.unit,
+                "text": text,
+                **({"clipped": True} if page.clipped else {}),
+            }
+        )
         remaining -= len(text)
         skipped += len(page.text)
         if remaining <= 0 or len(result) >= 50:
@@ -84,5 +91,10 @@ def excerpt(
         "pages": result,
         "total_pages": len(extracted.pages),
         "warnings": list(extracted.warnings),
+        "partial_text": (
+            extracted.partial_text
+            if start_page is None and end_page is None
+            else any(page.clipped for page in pages)
+        ),
         "next_cursor": token,
     }

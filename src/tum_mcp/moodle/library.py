@@ -52,7 +52,13 @@ class Library:
                 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
                     material UNINDEXED, page UNINDEXED, text);
             """)
+            db.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in db.execute("PRAGMA table_info(materials)").fetchall()}
+            if "partial_text" not in columns:
+                db.execute("ALTER TABLE materials ADD COLUMN partial_text INTEGER DEFAULT 0")
+                db.execute("""UPDATE materials SET partial_text=1
+                    WHERE instr(extracted, '"clipped":true')>0
+                    OR instr(extracted, 'Text limit reached')>0""")
             for column in ("etag", "modified", "sha256"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE materials ADD COLUMN {column} TEXT DEFAULT ''")
@@ -63,6 +69,7 @@ class Library:
                 CREATE INDEX IF NOT EXISTS idx_materials_parent
                     ON materials(course, json_extract(data, '$.parent_id'));
             """)
+            db.execute("BEGIN IMMEDIATE")
             if not db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='membership'"
             ).fetchone():
@@ -150,11 +157,12 @@ class Library:
         removed = bool(expired)
         tracked_bytes = db.execute("SELECT COALESCE(SUM(size), 0) FROM materials").fetchone()[0]
         if _db_bytes(db) + tracked_bytes > CACHE_BYTES:
+            retiring = {row[0] for row in db.execute("SELECT name FROM retired_blobs")}
             with os.scandir(self.files) as entries:
                 file_bytes = sum(
                     entry.stat(follow_symlinks=False).st_size
                     for entry in entries
-                    if entry.is_file(follow_symlinks=False)
+                    if entry.is_file(follow_symlinks=False) and entry.name not in retiring
                 )
             for identity, blob_name in db.execute(
                 "SELECT id, blob FROM materials WHERE fetched IS NOT NULL ORDER BY fetched"
@@ -296,7 +304,7 @@ class Library:
             db.execute("DELETE FROM search WHERE material=?", (material.id,))
             db.execute(
                 "UPDATE materials SET fetched=?,extracted=?,blob=?,size=?,"
-                "etag=?,modified=?,sha256=? WHERE id=?",
+                "etag=?,modified=?,sha256=?,partial_text=? WHERE id=?",
                 (
                     time.time(),
                     extracted.model_dump_json(),
@@ -305,6 +313,7 @@ class Library:
                     etag,
                     modified,
                     digest,
+                    extracted.partial_text,
                     material.id,
                 ),
             )
@@ -352,9 +361,13 @@ class Library:
     def coverage(self, course_id: int) -> dict[str, int]:
         with closing(self.connect()) as db:
             row = db.execute(
-                "SELECT COUNT(*),COUNT(extracted) FROM materials WHERE course=?", (course_id,)
+                "SELECT COUNT(*),COUNT(extracted),SUM(partial_text) FROM materials WHERE course=?",
+                (course_id,),
             ).fetchone()
-        return {"discovered": row[0], "indexed": row[1], "pending": row[0] - row[1]}
+        result = {"discovered": row[0], "indexed": row[1], "pending": row[0] - row[1]}
+        if row[2]:
+            result["partial_text"] = row[2]
+        return result
 
     @staticmethod
     def _expression(query: str) -> str:
