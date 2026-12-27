@@ -2,10 +2,10 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireLock } from './lock.mjs';
-import { installationTarget, npmCli, packageName, packageStorage, runNpm } from './npm-command.mjs';
+import { installationTarget, npmCli, packageName, packageStorage, packedRelease, releaseVersion, runNpm } from './npm-command.mjs';
 
 function runLauncher(root, args, quiet = false) {
   const result = spawnSync(process.execPath, [join(root, 'npm/tum-mcp.mjs'), ...args], {
@@ -57,7 +57,8 @@ async function operate(job) {
       return;
     }
     const current = JSON.parse(readFileSync(join(job.root, 'package.json'), 'utf8')).version;
-    const latest = JSON.parse(runNpm(job.npm, ['view', `${packageName}@latest`, 'version', '--json', ...scope], true));
+    const versions = runNpm(job.npm, ['view', `${packageName}@latest`, 'version', '--json', ...scope], true);
+    const latest = releaseVersion(JSON.parse(versions));
     if (!newerVersion(latest, current)) {
       console.log(`TUM MCP ${current} is up to date. Refreshing your coding apps.`);
       runLauncher(job.root, ['update', '--local']);
@@ -65,10 +66,7 @@ async function operate(job) {
     }
     console.log(`Downloading TUM MCP ${latest}\u2026`);
     const packed = JSON.parse(runNpm(job.npm, ['pack', `${packageName}@${latest}`, '--pack-destination', job.temporary, '--json', ...scope], true));
-    if (!Array.isArray(packed) || packed.length !== 1 || packed[0].name !== packageName || packed[0].version !== latest || basename(packed[0].filename) !== packed[0].filename) {
-      throw new Error('npm package metadata did not match the selected release.');
-    }
-    const archive = join(job.temporary, packed[0].filename);
+    const archive = join(job.temporary, packedRelease(packed, latest).filename);
     const staging = join(job.temporary, 'prepared');
     runNpm(job.npm, ['install', '--prefix', staging, '--global=false', archive], true);
     const prepared = join(staging, 'node_modules', packageName);

@@ -5,6 +5,26 @@ import { delimiter, dirname, join, basename, resolve, relative, isAbsolute, sep 
 
 export const packageName = '@jamestesting888/tum-mcp';
 
+// npm 12 wraps even a single "view ... version" result in an array.
+export function releaseVersion(result) {
+  const version = Array.isArray(result) && result.length === 1 ? result[0] : result;
+  if (typeof version !== 'string') throw new Error('npm returned an invalid package version.');
+  return version;
+}
+
+// npm 12 keys pack results by package name. Earlier versions return an array.
+export function packedRelease(result, version) {
+  const entry = Array.isArray(result)
+    ? result.length === 1 && result[0]
+    : result && Object.keys(result).length === 1 && result[packageName];
+  if (!entry || entry.name !== packageName || entry.version !== version ||
+      typeof entry.filename !== 'string' || !entry.filename.endsWith('.tgz') ||
+      /[:/\\]/.test(entry.filename)) {
+    throw new Error('npm package metadata did not match the selected release.');
+  }
+  return entry;
+}
+
 function canonical(value) {
   let path = resolve(value.replace(/^~(?=$|[/\\])/, homedir()));
   const tail = [];

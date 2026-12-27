@@ -7,6 +7,7 @@ import { cp } from 'node:fs/promises';
 import { release } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { packedRelease } from './npm-command.mjs';
 
 export function isolatedWindowsProfile(root, env) {
   if (process.platform !== 'linux' || !(env.WSL_DISTRO_NAME || /microsoft|wsl/i.test(release()))) return () => {};
@@ -78,7 +79,7 @@ export async function futureRelease({ source, directory, python, version, run, n
   }));
   const packed = JSON.parse(await npm(['pack', staged, '--ignore-scripts', '--pack-destination', directory, '--json']));
   console.log(`Package fixture ${version}: packed release`);
-  return { manifest, path: join(directory, packed[0].filename) };
+  return { manifest, path: join(directory, packedRelease(packed, version).filename) };
 }
 
 export function requireWindowsJourney(report) {
