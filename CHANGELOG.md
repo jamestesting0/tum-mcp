@@ -1,6 +1,21 @@
 # Changes
 
-## Unreleased
+## 0.36.0 — 2026-12-27
+
+- Explore the Exam cheatsheet one topic at a time or open the full graph to
+  see the course before zooming in. Practice can ask for the next move when
+  a question already gives the condition. Inline workflow formulas explain
+  symbols shared across steps. Drill solutions show an explanation once when
+  the model answer already contains that paragraph.
+- Keep exercise progress when only the source changes. Reset clears answers
+  and automatic completions while preserving manual marks.
+- See when campus search results are incomplete. Interrupted lecture updates
+  recover their evidence, and resumed video renders check that inputs still match.
+- Course publishing asks separately before making a new repository public.
+  The published website remains public.
+- Review status now distinguishes repairs that still need a fresh check
+  from rounds that are ready to close.
+- Fixed package updates with npm 12 while keeping support for earlier npm versions.
 
 ## 0.35.2 — 2026-12-24
 

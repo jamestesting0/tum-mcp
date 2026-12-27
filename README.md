@@ -80,6 +80,8 @@ Zulip channel.
   while an exercise waits for clarification. The readiness report shows what
   still needs attention in each workspace.
 - Lessons go from the source's reasoning to worked steps, then to practice.
+- In the Exam cheatsheet, open a topic to explore its concepts or choose
+  **Full graph** to see the whole course. Select a group to zoom in.
 - Video Notes series use one player. Choose a part above the video and scan its
   Key Ideas glossary and transcript directly below it.
 - Audio Notes organize tracks into Lessons, Exam and Exercises playlists
