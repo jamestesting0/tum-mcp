@@ -1,19 +1,18 @@
 """The edit transaction around an Ask agent turn.
 
-The server does not trust the agent alone: it snapshots the authored content before a turn,
-reverts any change to protected files after it, gates the change on a local build and the
-course's lint checks, and keeps the previous files so the student can undo the edit while
-nothing changed since.
+Provider edits and lint checks run in a private working copy. Only changed authored
+files can be applied, conditional on the original bytes at the time of commit.
 """
 
 import json
 import shutil
-import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
+from filelock import FileLock
 from pydantic import ValidationError
 
 from tum_mcp.course.project.paths import APP
@@ -132,72 +131,83 @@ def problems(root: Path, names: Iterable[str]) -> dict[str, dict[str, str]]:
     return found
 
 
-class Baseline:
-    """The anchored item's lint problems before a turn, found while the agent works."""
+@contextmanager
+def working_copy(root: Path, before: Snapshot) -> Iterator[Path]:
+    """The live Claude process keeps this cwd between turns."""
+    work = private_path(root, "agent/working")
+    work.mkdir(parents=True, mode=0o700, exist_ok=True)
+    leftover = work.parent / f"interrupted-{uuid4().hex}"
+    for path in work.iterdir():
+        leftover.mkdir(mode=0o700, exist_ok=True)
+        path.rename(leftover / path.name)
+    try:
+        extra = {
+            name: read_bytes(confined(root, name))
+            for name in (
+                "app/terms.json",
+                ".tum-mcp/coverage.json",
+                ".tum-mcp/progress-continuity.json",
+            )
+        }
+        for name, body in (before.authored | before.protected | extra).items():
+            if body is not None:
+                target = confined(work, name)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(body)
+        yield work
+    finally:
+        for path in work.iterdir():
+            if path.is_symlink() or not path.is_dir():
+                path.unlink()
+            else:
+                shutil.rmtree(path)
 
-    def __init__(self, root: Path, names: list[str]) -> None:
-        self.root, self.names = root, names
-        self.before: dict[str, dict[str, str]] | None = None
-        self.seen: dict[str, bytes | None] = {}
-        self.thread: threading.Thread | None = None
-        if self.names:
-            self.thread = threading.Thread(target=self._find, daemon=True)
-            self.thread.start()
 
-    def _read(self) -> dict[str, bytes | None]:
-        return {name: read_bytes(confined(self.root, name)) for name in self.names}
+def check_candidate(
+    work: Path, changes: dict[str, tuple[bytes | None, bytes | None]]
+) -> tuple[str | None, bool]:
+    """Project and lint the candidate. A baseline never rewrites the student's files."""
+    from tum_mcp.course.app.build import current_data
 
-    def _find(self) -> None:
-        seen = self._read()
+    try:
+        current_data(work)
+    except CampusError as error:
+        return error.message, False
+    except ValueError as error:
+        return str(error)[:2000], False
+    try:
         try:
-            found = problems(self.root, self.names)
-        except (CampusError, ValidationError, OSError, ValueError):
-            return
-        # An edit that landed while this ran leaves no clean baseline; the gate redoes it.
-        if self._read() == seen:
-            self.before, self.seen = found, seen
-
-    def _restored(
-        self, changes: dict[str, tuple[bytes | None, bytes | None]], touched: set[str]
-    ) -> dict[str, dict[str, str]] | None:
-        """The problems of the files as they were before the turn, put back for the check."""
-        try:
-            for name in touched:
-                _put(confined(self.root, name), changes[name][0])
-            return problems(self.root, self.names)
-        except (CampusError, ValidationError, OSError, ValueError):
-            return None
+            for name, (old, _) in changes.items():
+                _put(confined(work, name), old)
+            before = problems(work, changes)
         finally:
-            for name in touched:
-                _put(confined(self.root, name), changes[name][1])
+            for name, (_, new) in changes.items():
+                _put(confined(work, name), new)
+        after = problems(work, changes)
+    except (CampusError, OSError, ValueError):
+        return "The changed items could not be checked.", True
+    lines = [
+        f"{key}: {detail}"
+        for key, current in after.items()
+        for signature, detail in current.items()
+        if signature not in before.get(key, {})
+    ]
+    return "\n".join(lines)[:2000] or None, True
 
-    def new_problems(self, changes: dict[str, tuple[bytes | None, bytes | None]]) -> str | None:
-        """The problems an edit of the anchored item introduced, as text the agent can act on.
 
-        None when there are none, when the edit left that item alone, or when the item cannot
-        be checked; the build gate still covers every edit.
-        """
-        if self.thread is not None:
-            self.thread.join()
-        touched = set(changes) & set(self.names)
-        if not touched:
-            return None
-        before = self.before
-        if before is None or any(self.seen.get(name) != changes[name][0] for name in touched):
-            before = self._restored(changes, touched)
-        if before is None:
-            return None
+def commit(root: Path, changes: dict[str, tuple[bytes | None, bytes | None]]) -> str | None:
+    """Check only the changed paths under the same lock as normal course builds."""
+    from tum_mcp.course.app.build import _build_locked
+
+    writes = tuple(Write(name, old, new) for name, (old, new) in changes.items())
+    with FileLock(str(private_path(root, "update.lock"))):
+        apply(root, writes)
         try:
-            after = problems(self.root, self.names)
-        except (CampusError, ValidationError, OSError, ValueError):
-            return None
-        lines = [
-            f"{key}: {detail}"
-            for key, current in after.items()
-            for signature, detail in current.items()
-            if signature not in before.get(key, {})
-        ]
-        return "\n".join(lines)[:2000] or None
+            _build_locked(root)
+        except (CampusError, OSError, ValueError) as error:
+            restore(root, changes)
+            return error.message if isinstance(error, CampusError) else str(error)[:2000]
+    return None
 
 
 def _put(path: Path, body: bytes | None) -> None:
@@ -264,25 +274,15 @@ def record(root: Path, changes: dict[str, tuple[bytes | None, bytes | None]]) ->
     private_write(folder / "manifest.json", json.dumps(manifest).encode())
     edits = sorted(_folder(root).iterdir(), key=lambda path: path.stat().st_mtime, reverse=True)
     for old in edits[KEEP:]:
-        shutil.rmtree(old, ignore_errors=True)
+        if not (old / "pending").exists():
+            shutil.rmtree(old, ignore_errors=True)
     return edit
 
 
-def recover_failed_turn(
-    root: Path, changes: dict[str, tuple[bytes | None, bytes | None]], edited: set[Path]
-) -> str:
-    """Undo reported paths only. Preserve even same-file concurrent work in a recovery copy."""
-    own = {name: pair for name, pair in changes.items() if root / name in edited}
-    message = ""
-    if own:
-        backup = record(root, {name: (new, old) for name, (old, new) in own.items()})
-        restore(root, own)
-        message = f"\n\nEdit undone. Recovery copy in .tum-mcp/agent/snapshots/{backup}."
-        if rebuild(root):
-            message += " The course still needs a rebuild."
-    if len(own) != len(changes):
-        message += "\n\nOther files changed during the turn. Review them before continuing."
-    return message
+def recover_failed_turn(root: Path, changes: dict[str, tuple[bytes | None, bytes | None]]) -> str:
+    """Keep the candidate for recovery without writing any live content."""
+    backup = record(root, {name: (new, old) for name, (old, new) in changes.items()})
+    return f"\n\nRecovery copy in .tum-mcp/agent/snapshots/{backup}."
 
 
 def _manifest(root: Path, edit: str) -> dict | None:
@@ -294,66 +294,83 @@ def _manifest(root: Path, edit: str) -> dict | None:
         return None
 
 
-def _matches(root: Path, manifest: dict, key: str) -> bool:
-    """Whether every file still has the content the edit record expects under `key`."""
+def _fingerprint(body: bytes | None) -> str | None:
+    return digest(body) if body is not None else None
+
+
+def undone(root: Path, edit: str) -> bool:
+    """The snapshot is authoritative even when saving the chat was interrupted."""
+    if not edit.isalnum():
+        return False
+    folder = _folder(root) / edit
+    pending = read_bytes(folder / "pending")
+    return pending == b"redo" if pending else (folder / "undone").exists()
+
+
+def _eligible(root: Path, edit: str, *, redo: bool) -> bool:
+    manifest = _manifest(root, edit)
+    if not manifest or undone(root, edit) != redo:
+        return False
+    pending = (_folder(root) / edit / "pending").exists()
+    source, target = ("before", "after") if redo else ("after", "before")
     for name, entry in manifest.items():
-        current = read_bytes(confined(root, name))
-        if (digest(current) if current is not None else None) != entry.get(key):
+        current = _fingerprint(read_bytes(confined(root, name)))
+        if current != entry[source] and not (pending and current == entry[target]):
             return False
     return True
 
 
-def _undone(root: Path, edit: str) -> bool:
-    return (_folder(root) / edit / "undone").exists()
-
-
 def undoable(root: Path, edit: str) -> bool:
-    manifest = _manifest(root, edit)
-    return manifest is not None and not _undone(root, edit) and _matches(root, manifest, "after")
+    return _eligible(root, edit, redo=False)
 
 
 def redoable(root: Path, edit: str) -> bool:
+    return _eligible(root, edit, redo=True)
+
+
+def _transition(root: Path, edit: str, *, redo: bool) -> None:
+    action = "Redo" if redo else "Undo"
     manifest = _manifest(root, edit)
-    return manifest is not None and _undone(root, edit) and _matches(root, manifest, "before")
-
-
-def undo(root: Path, edit: str) -> None:
-    """Puts the files back as they were before the edit, keeping the edited files for Redo."""
-    if not undoable(root, edit):
-        raise CampusError(Code.STALE_RESULT, "The page changed since this edit; undo is closed.")
+    if not manifest or undone(root, edit) != redo:
+        raise CampusError(Code.STALE_RESULT, f"{action} is no longer available.")
     folder = _folder(root) / edit
-    manifest = json.loads((folder / "manifest.json").read_bytes())
+    pending = folder / "pending"
+    retry = pending.exists()
     writes = []
     for index, (name, entry) in enumerate(manifest.items()):
         current = read_bytes(confined(root, name))
-        before = (folder / entry["file"]).read_bytes() if entry["file"] else None
-        entry["redo"] = f"{index}.after" if current is not None else None
-        if current is not None:
-            private_write(folder / entry["redo"], current)
-        entry["before"] = digest(before) if before is not None else None
-        writes.append(Write(name, current, before))
+        source = entry["before" if redo else "after"]
+        filename = entry["redo" if redo else "file"]
+        target = (folder / filename).read_bytes() if filename else None
+        if not redo and not retry:
+            entry["before"] = _fingerprint(target)
+        if _fingerprint(target) != entry["after" if redo else "before"]:
+            raise CampusError(Code.WORKSPACE_CONFLICT, "The recovery copy changed.")
+        if retry and current == target:
+            continue
+        if _fingerprint(current) != source:
+            raise CampusError(Code.STALE_RESULT, f"The page changed. {action} is closed.")
+        if not redo and not retry:
+            entry["redo"] = f"{index}.after" if current is not None else None
+            if current is not None:
+                private_write(folder / entry["redo"], current)
+        writes.append(Write(name, current, target))
+    if not retry:
+        private_write(folder / "manifest.json", json.dumps(manifest).encode())
+        private_write(pending, action.lower().encode())
     apply(root, tuple(writes))
     if error := rebuild(root):
-        raise CampusError(Code.WORKSPACE_CONFLICT, f"Undo restored the files but: {error}")
-    private_write(folder / "manifest.json", json.dumps(manifest).encode())
-    private_write(folder / "undone", b"")
+        raise CampusError(Code.WORKSPACE_CONFLICT, f"Retry {action} to finish rebuilding. {error}")
+    if redo:
+        (folder / "undone").unlink(missing_ok=True)
+    else:
+        private_write(folder / "undone", b"")
+    pending.unlink()
+
+
+def undo(root: Path, edit: str) -> None:
+    _transition(root, edit, redo=False)
 
 
 def redo(root: Path, edit: str) -> None:
-    """Puts the agent's edit back after an Undo, while the files are as the Undo left them."""
-    if not redoable(root, edit):
-        raise CampusError(Code.STALE_RESULT, "The page changed since the undo; redo is closed.")
-    folder = _folder(root) / edit
-    manifest = json.loads((folder / "manifest.json").read_bytes())
-    writes = tuple(
-        Write(
-            name,
-            read_bytes(confined(root, name)),
-            (folder / entry["redo"]).read_bytes() if entry.get("redo") else None,
-        )
-        for name, entry in manifest.items()
-    )
-    apply(root, writes)
-    if error := rebuild(root):
-        raise CampusError(Code.WORKSPACE_CONFLICT, f"Redo restored the edit but: {error}")
-    (folder / "undone").unlink(missing_ok=True)
+    _transition(root, edit, redo=True)

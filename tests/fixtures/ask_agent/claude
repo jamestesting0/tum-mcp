@@ -50,6 +50,11 @@ def turn(args: list[str], prompt: str) -> None:
     # Like Claude Code's print mode: a thinking block whose text is redacted.
     emit({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}})
     emit({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": ""}}})
+    if "SECOND_WRITER" in prompt:
+        root = Path(os.environ["FAKE_COURSE"])
+        for name in ("app/study/units/graphs.json", ".tum-mcp/state.json"):
+            other = root / name
+            other.write_bytes(other.read_bytes() + b"\n")
     target = re.search(r"file: (\S+) · blocks\[(\d+)\]", prompt)
     if target and any(word in prompt for word in ("IMPROVE", "BREAK", "SLOPPY")):
         path = Path.cwd() / target[1]
@@ -69,7 +74,7 @@ def turn(args: list[str], prompt: str) -> None:
         path.write_text(json.dumps(unit, indent=2), encoding="utf-8")
         if "FAIL_AFTER_WRITE" in prompt:
             # Simulate another local editor changing a different file during this turn.
-            (path.parent / "notes.txt").write_text("independent edit", encoding="utf-8")
+            (Path(os.environ["FAKE_COURSE"]) / "app/study/units/notes.txt").write_text("independent edit", encoding="utf-8")
             emit({"type": "result", "is_error": True, "result": "Turn interrupted."})
             return
         answer = f"Updated {block.get('title', 'the section')}: added the priority-queue rule."

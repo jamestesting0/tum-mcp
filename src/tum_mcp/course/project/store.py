@@ -191,9 +191,27 @@ Speak to the student in your own words: never link to or quote skill files.
 {END}"""
 
 
+MAX_STATE_BYTES = 8 * 1024 * 1024
+
+
+def state_bytes(state: StudyState) -> bytes:
+    body = state.model_dump_json(indent=2).encode()
+    if len(body) > MAX_STATE_BYTES:
+        raise CampusError(
+            Code.ACTION_REQUIRED,
+            "The resulting course inventory exceeds 8 MiB. Reduce the inventory before retrying.",
+        )
+    return body
+
+
 def load_state(root: Path) -> StudyState:
     path = private_path(root, "state.json")
-    if not path.is_file() or path.stat().st_size > 8 * 1024 * 1024:
+    if path.is_file() and path.stat().st_size > MAX_STATE_BYTES:
+        raise CampusError(
+            Code.ACTION_REQUIRED,
+            "Course inventory exceeds 8 MiB. Preserve state.json and restore a readable backup.",
+        )
+    if not path.is_file():
         raise CampusError(Code.ACTION_REQUIRED, "Initialize one course with study init first.")
     try:
         return StudyState.model_validate_json(path.read_bytes())

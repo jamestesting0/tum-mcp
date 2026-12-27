@@ -43,6 +43,7 @@ def preview(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> I
     path = [str(commands), str(Path(sys.executable).parent), *system]
     monkeypatch.setenv("PATH", os.pathsep.join(path))
     monkeypatch.setenv("FAKE_ASK_STATE", str(tmp_path))
+    monkeypatch.setenv("FAKE_COURSE", str(project))
     monkeypatch.setenv("FAKE_ASK_LOG", str(tmp_path / "prompt.txt"))
     with PreviewServer(
         ("127.0.0.1", 0), partial(Handler, directory=str(project / "app"))
@@ -185,6 +186,30 @@ def test_an_edit_is_built_recorded_undone_and_redone_while_unchanged(
     assert "Uniform-cost needs a priority queue." not in unit_text(project)
 
 
+@pytest.mark.parametrize("redo", [False, True])
+def test_retry_interrupted_ask_rebuild(preview, project, monkeypatch, redo):
+    from tum_mcp.course.app import ask_edits
+
+    token = call(preview, "status")["token"]
+    events = send(preview, token, {"text": "IMPROVE", "anchor": ANCHOR})
+    chat = events[0]["id"]
+    edit = events[-2]["message"]["change"]["id"]
+    if redo:
+        call(preview, f"chats/{chat}/undo/{edit}", {}, token=token)
+    action = "redo" if redo else "undo"
+    route = f"chats/{chat}/{action}/{edit}"
+    with monkeypatch.context() as patch:
+        patch.setattr(ask_edits, "rebuild", lambda *_: "interrupted")
+        assert request(preview, route, {}, {"X-Ask-Token": token})[0] == 409
+    change = call(preview, f"chats/{chat}", token=token)["messages"][-1]["change"]
+    assert change[action + "able"]
+    call(preview, route, {}, token=token)
+    assert ("priority queue" in unit_text(project)) is redo
+    assert (
+        "Uniform-cost needs a priority queue." in (project / "app/data.mjs").read_text()
+    ) is redo
+
+
 def test_undo_closes_once_the_page_changed_after_the_edit(preview: str, project: Path) -> None:
     token = call(preview, "status")["token"]
     events = send(preview, token, {"text": "IMPROVE it", "anchor": ANCHOR})
@@ -198,6 +223,19 @@ def test_undo_closes_once_the_page_changed_after_the_edit(preview: str, project:
     undo = f"chats/{chat}/undo/{change['id']}"
     assert request(preview, undo, {}, {"X-Ask-Token": token})[0] == 409
     assert "heap" in unit_text(project)
+
+
+@pytest.mark.parametrize("prompt", ["Why?", "IMPROVE", "BREAK", "BREAK FAIL_AFTER_WRITE"])
+def test_ask_preserves_an_external_writer(preview: str, project: Path, prompt: str) -> None:
+    token = call(preview, "status")["token"]
+    paths = [project / name for name in ("app/study/units/graphs.json", ".tum-mcp/state.json")]
+    original = [path.read_bytes() for path in paths]
+    events = send(preview, token, {"text": prompt + " SECOND_WRITER", "anchor": ANCHOR})
+    assert events[-1] == {"type": "done", "edited": False}
+    assert events[-2]["message"]["change"] is None
+    assert [path.read_bytes() for path in paths] == [body + b"\n" for body in original]
+    if prompt == "IMPROVE":
+        assert "Recovery copy" in events[-2]["message"]["text"]
 
 
 def test_failed_provider_turn_does_not_leave_a_partial_lesson(preview: str, project: Path) -> None:
@@ -430,7 +468,7 @@ def test_cursor_runs_auto_resumes_its_session_and_edits_through_the_gate(
     prompt = (tmp_path / "prompt.txt").read_text(encoding="utf-8")
     assert "--resume" not in args and "<ask-agent-instructions>" in prompt
     assert all("ask-agent-instructions" not in arg for arg in args)
-    assert Path(args[args.index("--workspace") + 1]) == project / "app"
+    assert Path(args[args.index("--workspace") + 1]) == project / ".tum-mcp/agent/working/app"
 
     chat = first[0]["id"]
     send(preview, token, {"chat": chat, "text": "And then?"})

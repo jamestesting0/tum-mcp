@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from typing import Annotated, Literal
 
+from filelock import FileLock
 from pydantic import Field, model_validator
 
 from tum_mcp.course.project.models import Digest, Key
@@ -31,6 +32,7 @@ MediaRef = Annotated[str, Field(pattern=r"^(video|audio)/[a-z0-9][a-z0-9_.-]{0,9
 class Task(Frozen):
     """A requested batch of course content, or published media with checked listening."""
 
+    revision: int = Field(default=0, ge=0)
     owner: str = Field(min_length=1, max_length=200)
     batch: Key | None = None
     media: tuple[MediaRef, ...] = Field(default=(), max_length=40)
@@ -70,9 +72,30 @@ def checker_task_batch(root: Path) -> str | None:
     return None
 
 
-def _save(root: Path, task: Task) -> Task:
-    apply(root, (Write(NAME, read_bytes(confined(root, NAME)), task.model_dump_json().encode()),))
-    return task
+def _save(root: Path, task: Task, previous: Task | None) -> Task:
+    # Validate outside the lock. Commit only against the exact task instance we checked.
+    with FileLock(str(private_path(root, "task.lock"))):
+        body = read_bytes(confined(root, NAME))
+        current = Task.model_validate_json(body) if body is not None else None
+        if current != previous:
+            raise CampusError(
+                Code.WORKSPACE_CONFLICT,
+                "The course task changed. Check its current owner and phase.",
+            )
+        updated = task.model_copy(update={"revision": (previous.revision if previous else 0) + 1})
+        apply(root, (Write(NAME, body, updated.model_dump_json().encode()),))
+        return updated
+
+
+def _stop_transition(root: Path, task: Task, **changes: object) -> bool:
+    """An obsolete hook must neither change a newer task nor request continuation for it."""
+    try:
+        _save(root, task.model_copy(update=changes), task)
+    except CampusError as error:
+        if error.code == Code.WORKSPACE_CONFLICT and read_task(root) != task:
+            return False
+        raise
+    return True
 
 
 def _owner(explicit: str | None = None) -> str:
@@ -115,7 +138,9 @@ def begin(
     ):
         if not existing.review_rounds or existing.review_requested_at is not None:
             return _save(
-                root, existing.model_copy(update={"phase": "pending", "stagnant": 0, "reason": ""})
+                root,
+                existing.model_copy(update={"phase": "pending", "stagnant": 0, "reason": ""}),
+                existing,
             )
     if existing and existing.phase in {"pending", "ready"}:
         if existing.owner != task.owner:
@@ -140,6 +165,7 @@ def begin(
                 "review_budget_before": review.budget if review else 0,
             }
         ),
+        existing,
     )
 
 
@@ -286,7 +312,7 @@ def finish(root: Path, *, owner: str | None = None) -> dict:
                 Code.ACTION_REQUIRED,
                 " ".join([*problems, "Continue its workflow through publish and listen."]),
             )
-        _save(root, task.model_copy(update={"phase": "ready", "inputs": media_inputs}))
+        _save(root, task.model_copy(update={"phase": "ready", "inputs": media_inputs}), task)
         return {
             "ready": True,
             "next_action": "Report each published item with its path, duration and checks.",
@@ -351,7 +377,7 @@ def finish(root: Path, *, owner: str | None = None) -> dict:
             raise CampusError(
                 Code.ACTION_REQUIRED, "Repair or explicitly address the remaining review findings."
             )
-    _save(root, task.model_copy(update={"phase": "ready", "inputs": inputs(root)}))
+    _save(root, task.model_copy(update={"phase": "ready", "inputs": inputs(root)}), task)
     return {
         "ready": True,
         "next_action": (
@@ -367,7 +393,8 @@ def pause(root: Path, reason: str, *, owner: str | None = None) -> Task:
         raise CampusError(
             Code.ACTION_REQUIRED, "Record the user's stop or the concrete external blocker."
         )
-    return _save(root, _owned(root, owner).model_copy(update={"phase": "paused", "reason": reason}))
+    task = _owned(root, owner)
+    return _save(root, task.model_copy(update={"phase": "paused", "reason": reason}), task)
 
 
 def stop(payload: dict) -> dict:
@@ -391,16 +418,14 @@ def stop(payload: dict) -> dict:
         if task is None or task.owner != owner or task.phase in {"complete", "paused", "stalled"}:
             continue
         if payload.get("hook_event_name") == "Interrupt":
-            _save(
-                root, task.model_copy(update={"phase": "paused", "reason": "The user interrupted."})
-            )
+            _stop_transition(root, task, phase="paused", reason="The user interrupted.")
             continue
         problems, media_inputs = _media_completion(root, task.media) if task.media else ([], "")
         current = (
             media_inputs if task.media and task.phase == "ready" else inputs(root, bool(task.media))
         )
         if task.phase == "ready" and not problems and task.inputs == current:
-            _save(root, task.model_copy(update={"phase": "complete"}))
+            _stop_transition(root, task, phase="complete")
             continue
         if task.media and task.phase == "ready":
             if not problems:
@@ -410,15 +435,14 @@ def stop(payload: dict) -> dict:
             current = inputs(root, True)
         stagnant = task.stagnant + 1 if task.last_inputs == current else 0
         if stagnant >= 3:
-            _save(root, task.model_copy(update={"phase": "stalled", "stagnant": stagnant}))
+            if not _stop_transition(root, task, phase="stalled", stagnant=stagnant):
+                continue
             stalled.append(f"{root}: three continuations made no progress; report its blocker.")
             continue
-        _save(
-            root,
-            task.model_copy(
-                update={"phase": "pending", "last_inputs": current, "stagnant": stagnant}
-            ),
-        )
+        if not _stop_transition(
+            root, task, phase="pending", last_inputs=current, stagnant=stagnant
+        ):
+            continue
         if task.media:
             reasons.append(
                 f"The registered media task in {root} is unfinished: "

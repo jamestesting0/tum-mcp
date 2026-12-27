@@ -59,6 +59,7 @@ class Chat(BaseModel):
     provider: Provider
     profile: str = ""
     session: str = ""
+    isolated: bool = False
     title: Annotated[str, Field(max_length=200)] = ""
     place: Annotated[str, Field(max_length=200)] = ""
     route: Annotated[str, Field(max_length=200)] = ""
@@ -187,4 +188,4 @@ def listing(root: Path) -> list[dict]:
 
 
 def public(chat: Chat) -> dict:
-    return json.loads(chat.model_dump_json(exclude={"session"}))
+    return json.loads(chat.model_dump_json(exclude={"session", "isolated"}))

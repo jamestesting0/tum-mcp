@@ -26,7 +26,6 @@ from tum_mcp.course.app.ask_context import (
     ANCHOR,
     MediaContext,
     View,
-    anchor_file,
     location,
     packet,
     previous_media_state,
@@ -379,26 +378,25 @@ class Service:
         provider: ask_runtime.Provider,
         chat: ask_threads.Chat,
         prompt: str,
+        work: Path,
         before: ask_edits.Snapshot,
         changes: ask_antigravity.Changes,
     ):
         chosen = self.options(provider, self.active) or {}
         model, effort = chosen.get("model", ""), chosen.get("effort", "")
         if provider == "antigravity":
-            return ask_antigravity.Turn(
-                self.root, before, changes, chat.session, prompt, model, effort
-            )
+            return ask_antigravity.Turn(work, before, changes, chat.session, prompt, model, effort)
         if provider == "cursor":
             # A Cursor model runs as the variant for the chosen effort (claude-opus-5-5-high).
             item = next((m for m in chosen.get("models", []) if m["id"] == model), {})
             model = item.get("variants", {}).get(effort, model)
             return ask_runtime.CursorTurn(
-                self.root, chat.session or None, prompt, model, key=self.active == "cursor-key"
+                work, chat.session or None, prompt, model, key=self.active == "cursor-key"
             )
         if provider == "codex":
             return ask_runtime.CodexTurn(
                 self.codex_server(self.active or "codex-subscription"),
-                self.root,
+                work,
                 chat.session or None,
                 prompt,
                 model,
@@ -411,9 +409,7 @@ class Service:
                 threading.Thread(target=live.close, daemon=True).start()
                 live = None
             if live is None:
-                live = ask_runtime.ClaudeSession(
-                    self.root, chat.session or None, model, effort, key=key
-                )
+                live = ask_runtime.ClaudeSession(work, chat.session or None, model, effort, key=key)
                 self.claude[chat.id] = live
         self._trim(keep=chat.id)
         return ask_runtime.ClaudeTurn(live, prompt)
@@ -424,7 +420,7 @@ class Service:
         Claude's subscription and key share one home, so a session resumes under either; each
         Codex and Cursor account keeps its sessions apart.
         """
-        if chat.provider != provider:
+        if chat.provider != provider or (chat.session and not chat.isolated):
             return True
         return provider != "claude" and (chat.profile or f"{provider}-subscription") != self.active
 
@@ -467,7 +463,7 @@ class Service:
                 stale = self.claude.pop(chat.id, None)
             if stale is not None:
                 threading.Thread(target=stale.close, daemon=True).start()
-        chat = chat.model_copy(update={"profile": self.active or ""})
+        chat = chat.model_copy(update={"profile": self.active or "", "isolated": True})
         # A follow-up repeats no context it already sent: a new selection, section in view, or
         # updated Audio/Video moment gets a brief packet, and the exact same moment gets none.
         section = request.scope == "section"
@@ -567,27 +563,24 @@ class Service:
             ),
         )
         yield {"type": "chat", "id": str(chat.id)}
-        # The anchored item's lint problems before the turn, computed while the agent works,
-        # so the edit gate blocks only the problems the edit introduced.
-        anchored = anchor or (ANCHOR.validate_python(chat.anchor) if chat.anchor else None)
-        names: list[str] = []
-        if resolved_media is not None and resolved_media.source_file:
-            names.append(resolved_media.source_file)
-        elif anchored is not None:
-            names.append(anchor_file(anchored))
-        yield from self._run(chat, provider, prompt, ask_edits.Baseline(self.root, names))
+        before = ask_edits.snapshot(self.root)
+        with ask_edits.working_copy(self.root, before) as work:
+            yield from self._run(chat, provider, prompt, work, before)
 
     def _run(
-        self, chat: ask_threads.Chat, provider: str, prompt: str, baseline: ask_edits.Baseline
+        self,
+        chat: ask_threads.Chat,
+        provider: str,
+        prompt: str,
+        work: Path,
+        before: ask_edits.Snapshot,
     ):
-        before = ask_edits.snapshot(self.root)
         log = WorkLog()
         text, error = "", None
         changes: dict[str, tuple[bytes | None, bytes | None]] = {}
-        edited: set[Path] = set()
         reverted: list[str] = []
         for attempt in range(2):
-            turn = self._turn(provider, chat, prompt, before, changes)
+            turn = self._turn(provider, chat, prompt, work, before, changes)
             with self.lock:
                 self.turns[chat.id] = turn
             try:
@@ -616,28 +609,25 @@ class Service:
                         changes = turn.commit()
                     except CampusError as conflict:
                         error = conflict.message
-                if error:
-                    if changes:
-                        ask_edits.restore(self.root, changes)
-                        ask_edits.rebuild(self.root)
-                    break
             else:
-                reverted = ask_edits.revert_protected(self.root, before)
-                changes = ask_edits.changed(self.root, before)
-                edited.update(self.root / path for path in turn.edited_paths)
-                if error and changes:
-                    error += ask_edits.recover_failed_turn(self.root, changes, edited)
+                reverted.extend(ask_edits.revert_protected(work, before))
+                changes = ask_edits.changed(work, before)
             if error or not changes:
+                if error and changes:
+                    error += ask_edits.recover_failed_turn(self.root, changes)
                 break
-            problem, checks = ask_edits.rebuild(self.root), False
+            yield log.take({"type": "status", "text": "Checking the edit", "after": True})
+            problem, checks = ask_edits.check_candidate(work, changes)
             if problem is None:
-                yield log.take({"type": "status", "text": "Checking the edit", "after": True})
-                problem, checks = baseline.new_problems(changes), True
+                try:
+                    problem = ask_edits.commit(self.root, changes)
+                    checks = False
+                except CampusError as conflict:
+                    error = conflict.message + ask_edits.recover_failed_turn(self.root, changes)
+                    break
             if problem is None:
                 break
             if attempt == 1:
-                ask_edits.restore(self.root, changes)
-                ask_edits.rebuild(self.root)
                 failed = "pass the course checks" if checks else "build"
                 changes, error = {}, f"The edit did not {failed}, so it was undone: {problem[:300]}"
                 break
@@ -697,6 +687,7 @@ class Service:
         found = ask_threads.public(ask_threads.read(self.root, chat))
         for message in found["messages"]:
             if change := message.get("change"):
+                change["undone"] = ask_edits.undone(self.root, change["id"])
                 if change["undone"]:
                     change["redoable"] = ask_edits.redoable(self.root, change["id"])
                 else:

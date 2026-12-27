@@ -28,6 +28,7 @@ from tum_mcp.course.project.store import (
     private_path,
     read_bytes,
     replace_agents,
+    state_bytes,
 )
 from tum_mcp.errors import CampusError, Code
 
@@ -235,7 +236,7 @@ def _reconcile(
             Write(
                 private_name(root, "state.json"),
                 read_bytes(record),
-                state.model_dump_json(indent=2).encode(),
+                state_bytes(state),
             ),
         )
     )

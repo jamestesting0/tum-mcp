@@ -147,3 +147,20 @@ def test_local_sources_stay_private_while_prepared_content_can_publish(
     assert report.path not in site
     assert b'"sources":{}' in site["data.mjs"]
     assert (course / report.path).read_bytes() == notes.read_bytes()
+
+
+def test_sync_refuses_unreadable_final_state_before_changing_materials(
+    course: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from tum_mcp.course.project import store
+
+    path = course / ".tum-mcp/state.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(store, "MAX_STATE_BYTES", len(before), raising=False)
+    assert load_state(course)
+    exam = tmp_path / "larger.pdf"
+    exam.write_bytes(pdf_bytes(["New examination"]))
+    with pytest.raises(CampusError, match="inventory"):
+        import_file(course, exam, "exam", "Additional examination")
+    assert path.read_bytes() == before
+    assert not list((course / "materials/exams").glob("*.pdf"))

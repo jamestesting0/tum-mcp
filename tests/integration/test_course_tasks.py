@@ -566,3 +566,22 @@ def test_media_inputs_hashes_media_and_private_state_without_app_or_materials(
     course_md = task_project / ".tum-mcp/course.md"
     course_md.write_text(course_md.read_text(encoding="utf-8") + "\nNote\n", encoding="utf-8")
     assert tasks.inputs(task_project, media=True) != after_media
+
+
+@pytest.mark.parametrize("replacement", ["author-a", "author-b"])
+def test_finish_does_not_replace_a_resumed_task(
+    project: Path, monkeypatch: pytest.MonkeyPatch, replacement: str
+):
+    media = ("audio/sample",)
+    tasks.begin(project, None, owner="author-a", media=media)
+
+    def resume(root, selection):
+        tasks.pause(root, "interrupted", owner="author-a")
+        tasks.begin(root, None, owner=replacement, media=selection)
+        return [], "a" * 64
+
+    monkeypatch.setattr(tasks, "_media_completion", resume)
+    with pytest.raises(CampusError, match="changed"):
+        tasks.finish(project, owner="author-a")
+    current = tasks.read_task(project)
+    assert current and current.owner == replacement and current.phase == "pending"

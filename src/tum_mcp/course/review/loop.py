@@ -11,11 +11,12 @@ import re
 from collections import Counter
 from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field, replace
-from functools import cache
+from functools import cache, wraps
 from importlib.resources import files
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Concatenate, Final, Literal
 
+from filelock import FileLock
 from pydantic import Field, JsonValue, ValidationError
 
 from tum_mcp.course.checks.plans import plan_problems, read_plan
@@ -884,6 +885,22 @@ def _workspace_scope(items: dict[str, ReviewItem], workspaces: tuple[str, ...]) 
     )
 
 
+def _review_write[T, **P](
+    operation: Callable[Concatenate[Path, P], T],
+) -> Callable[Concatenate[Path, P], T]:
+    """Serialize local read/modify/write operations. The checker runs before record()."""
+
+    @wraps(operation)
+    def locked(root: Path, *args: P.args, **kwargs: P.kwargs) -> T:
+        path = private_path(root.expanduser().resolve(), "review.lock")
+        # A change can call fix_many, so nested operations share the same lock.
+        with FileLock(str(path), is_singleton=True):
+            return operation(root, *args, **kwargs)
+
+    return locked
+
+
+@_review_write
 def start(
     root: Path,
     budget: int = DEFAULT_ROUNDS,
@@ -1171,6 +1188,7 @@ def _study_context(context: Context, item: ReviewItem) -> dict[str, JsonValue]:
     return {"outline": outline, "earlier_terms": earlier}
 
 
+@_review_write
 def next_round(root: Path) -> dict[str, JsonValue]:
     """Open the next round and write its packets: one profile each, small enough to read."""
     root = root.expanduser().resolve()
@@ -1225,6 +1243,7 @@ def next_round(root: Path) -> dict[str, JsonValue]:
     return _packet_result(number, state.budget, packets)
 
 
+@_review_write
 def verify_round(root: Path) -> dict[str, JsonValue]:
     """Refresh stale verdicts and verify fixes within the current round."""
     root = root.expanduser().resolve()
@@ -1669,6 +1688,7 @@ class AnswerError(CampusError):
         )
 
 
+@_review_write
 def record(
     root: Path,
     answers: dict,
@@ -2236,6 +2256,7 @@ def _finding(context: Context, key: str, finding_id: str) -> tuple[ItemRecord, i
     raise CampusError(Code.ACTION_REQUIRED, f"{key} has no finding {finding_id}.")
 
 
+@_review_write
 def change(
     root: Path,
     key: str,
@@ -2273,6 +2294,7 @@ def change(
     return updated
 
 
+@_review_write
 def fix_many(root: Path, key: str, ids: tuple[str, ...], block: str | None = None) -> list[Finding]:
     context = load(
         root,
@@ -2306,6 +2328,7 @@ def fix_many(root: Path, key: str, ids: tuple[str, ...], block: str | None = Non
     return updated
 
 
+@_review_write
 def resolve(
     root: Path, key: str, check_id: str, verdict: Literal["pass", "fail"], reason: str
 ) -> None:
@@ -2417,6 +2440,7 @@ def gate(context: Context, scope: tuple[str, ...]) -> dict[str, list[str]]:
     return result
 
 
+@_review_write
 def close_round(root: Path, *, incomplete: bool = False) -> dict[str, JsonValue]:
     root = root.expanduser().resolve()
     state = read_state(root)
@@ -2751,6 +2775,7 @@ def _stale_packets(context: Context, pending: list[str]) -> list[str]:
     return stale
 
 
+@_review_write
 def extend(root: Path, rounds: int) -> LoopState:
     root = root.expanduser().resolve()
     state = read_state(root)

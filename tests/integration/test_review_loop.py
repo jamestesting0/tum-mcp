@@ -1243,3 +1243,39 @@ def test_every_v1_check_is_kept_merged_or_retired_with_a_reason() -> None:
         assert set(check.profiles) <= set(registry.PROFILES)
     teaching = {check.id for check in registry.checks().values() if check.teaching}
     assert {"representation.process_shown", "intuition.reasons"} <= teaching
+
+
+def test_concurrent_packet_commits_retain_both_answers(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, BrokenBarrierError
+
+    monkeypatch.setattr(loop, "PACKET_VERDICTS", 8)
+    loop.start(project, workspaces=("study",))
+    first, second, *_ = packets(project, loop.next_round(project))
+    grade = loop._record_item
+    barrier = Barrier(2)
+
+    def overlapping(*args, **kwargs):
+        # If both recorders read the same round, force the conflicting interleaving.
+        # A serialized commit enters alone and releases the barrier on timeout.
+        try:
+            barrier.wait(timeout=1)
+        except BrokenBarrierError:
+            pass
+        return grade(*args, **kwargs)
+
+    monkeypatch.setattr(loop, "_record_item", overlapping)
+    with ThreadPoolExecutor(2) as pool:
+        calls = [
+            pool.submit(loop.record, project, answer(packet), "fresh") for packet in (first, second)
+        ]
+        for call in calls:
+            call.result(timeout=15)
+    state = loop.read_state(project)
+    assert state and set(state.rounds[-1].answered or ()) == {first["id"], second["id"]}
+    context = loop.load(project)
+    for packet in (first, second):
+        for item in packet["items"]:
+            assert set(item["needs"]) <= context.record(item["item"]).checks.keys()
