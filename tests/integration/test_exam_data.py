@@ -38,6 +38,37 @@ def test_current_past_questions_need_prepared_guidance(project: Path) -> None:
     assert not any("ws23-a-1" in flag["detail"] for flag in after)
 
 
+def test_report_checks_sheet_steps_and_linked_paragraphs_separately(project: Path) -> None:
+    raw = exam_document(project)
+    pattern = raw["patterns"][0]
+    entry = next(c for c in raw["concepts"] if c["key"] in pattern["concepts"])
+    dense = "Read the queue. Select a node. Stop when empty."
+    split = "Read the queue. Select a node.\n\nStop when empty. Report failure."
+    entry["line"] = dense
+    entry["details"] = [
+        {"kind": "text", "steps": [split, dense], "sources": [entry["sources"][0]["key"]]}
+    ]
+    pattern["workflow"][0]["apply"] = {"text": dense}
+    cases = pattern["workflow"][1]["cases"]
+    cases[0]["apply"] = {"text": split}
+    cases[1]["apply"] = {"text": dense}
+
+    def warnings() -> dict:
+        return {
+            row["item"]: row["value"]
+            for row in exam_report(ExamContent.model_validate(raw))["targets"]
+            if row["measure"] == "dense sheet instructions"
+        }
+
+    for concept in raw["concepts"]:
+        concept.pop("workflow_from", None)
+    assert warnings()[f"concept:{entry['key']}"] == ["line", "details[0].steps[1]"]
+    key = f"pattern:{pattern['key']}"
+    assert key not in warnings()
+    entry["workflow_from"] = pattern["key"]
+    assert warnings()[key] == ["workflow[0].apply.text", "workflow[1].cases[1].apply.text"]
+
+
 def test_report_locates_stray_periods_without_removing_paper_text(content: ExamContent) -> None:
     raw = content.model_dump(mode="json")
     question = raw["sittings"][0]["variants"][0]["questions"][0]

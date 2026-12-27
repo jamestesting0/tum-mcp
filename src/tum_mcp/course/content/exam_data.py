@@ -882,6 +882,14 @@ def meta_flags(content: ExamContent | None) -> list[dict[str, JsonValue]]:
     return flags
 
 
+def _dense_sheet_text(text: str) -> bool:
+    # Expanded instructions can contain several separately rendered paragraphs.
+    return any(
+        len(part.split()) > PARAGRAPH_WORDS or _sentences(part) > PARAGRAPH_SENTENCES
+        for part in re.split(r"\n\s*\n", text)
+    )
+
+
 def _visible_solution_steps(question: PastQuestion) -> list[JsonValue]:
     """Compare frames, ignoring presentation changes such as a new diagram title."""
     if not question.guidance or not question.solution:
@@ -921,6 +929,24 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
     def flag(item: str, measure: str, value: JsonValue, target: JsonValue) -> None:
         targets.append({"item": item, "measure": measure, "value": value, "target": target})
 
+    # Keep these advisory. Sentence boundaries in short rules can be ambiguous.
+    for concept in content.concepts:
+        dense: list[JsonValue] = ["line"] if _dense_sheet_text(concept.line) else []
+        dense.extend(
+            f"details[{index}].steps[{step}]"
+            for index, block in enumerate(concept.details)
+            if isinstance(block, TextBlock)
+            for step, text in enumerate(block.steps)
+            if _dense_sheet_text(text)
+        )
+        if dense:
+            flag(
+                f"concept:{concept.key}",
+                "dense sheet instructions",
+                dense,
+                "Keep the deciding condition and action together. Split extra steps under Expand.",
+            )
+
     for key, (_, _, question) in content.past_questions().items():
         fragments: list[JsonValue] = [
             f"statement[{index}].points[{point}]"
@@ -947,7 +973,23 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
     on_map = sum(concept.on_map for concept in content.concepts)
     if on_map > TARGETS["map_nodes"]:
         flag("map", "concepts on the map", on_map, TARGETS["map_nodes"])
+    linked = {concept.workflow_from for concept in content.concepts if concept.workflow_from}
     for pattern in content.patterns:
+        if pattern.key in linked:
+            expanded: list[JsonValue] = []
+            for index, step in enumerate(pattern.workflow):
+                if step.apply and step.apply.text and _dense_sheet_text(step.apply.text):
+                    expanded.append(f"workflow[{index}].apply.text")
+                for i, case in enumerate(step.cases):
+                    if case.apply and case.apply.text and _dense_sheet_text(case.apply.text):
+                        expanded.append(f"workflow[{index}].cases[{i}].apply.text")
+            if expanded:
+                flag(
+                    f"pattern:{pattern.key}",
+                    "dense sheet instructions",
+                    expanded,
+                    "Split the linked explanation at the next decision or stopping condition.",
+                )
         if len(pattern.workflow) > TARGETS["workflow_steps"]:
             flag(
                 f"pattern:{pattern.key}",

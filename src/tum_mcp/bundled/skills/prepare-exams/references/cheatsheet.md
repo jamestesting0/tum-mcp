@@ -39,7 +39,10 @@ Use tier `core` for what every student must know and `supporting` for the rest. 
 ## Write compactly
 
 - **line** (about 240 characters): the fact, rule or definition itself, with its key
-  condition. Readable without opening the entry. A definition is the course's fullest,
+  condition. Readable without opening the entry. Keep each paragraph within
+  two sentences and 45 words, including numbered steps and linked explanations.
+  Split at the next decision and keep each condition with its action.
+  A definition is the course's fullest,
   exam-ready form with every condition, even when a later lecture states it
   (`definition_refined` names it); never the informal first gloss.
 - **formula**: LaTeX with plain-text reading, symbols and conditions; `symbols` lists every

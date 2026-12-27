@@ -127,6 +127,11 @@ concept. The page shows a Recall row for its `concepts`, which opens the Study p
   for a full problem, a worked `solution`; only a multiple choice is checked on screen.
   A `self_check` already shows its full `model_answer` in that panel. Omit `solution`
   when it would repeat that answer; both fields are visible together.
+  Solve each version from its own inputs. Check every hint, Guide step and
+  explanation against that working. For a rejected sequence, give the first
+  differing position, the expected value and the actual value. End the trace
+  there. For a repeating choice, check the tie at the instant of selection.
+  Match the rubric to what the question actually asks the student to submit.
   Try solving the drill without its key workflow step. Ask for the relevant working
   or change the givens if a student can get full credit while skipping that step.
   Order items so neighbours need different cases. In a programming course, a drill on a
