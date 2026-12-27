@@ -96,8 +96,12 @@ concept. The page shows a Recall row for its `concepts`, which opens the Study p
     parts of one question (`part` on each step); a case that needs its own setting gets
     its own example. Each example adds a case the earlier ones left open.
   - Steps: each example, or each part, applies every workflow step in order (several
-    steps may apply one workflow step). Each step asks for exactly that move, may give a
-    hint and always shows the worked answer, written the way that step's `apply` shows.
+    steps may apply one workflow step). Ask for one move and show its worked answer
+    as the step's `apply` shows. For a long calculation in worked practice or a drill
+    Guide, give a `hint` that works the first operation on the actual inputs and
+    says how to continue. For example, compute one row and say how to combine
+    the rows. Leave the remaining rows and the decision for the student. If that
+    first operation would reveal the answer, point to the deciding input instead.
     On a decision step ask for the part the student must work out. Give `case` and one
     `case_feedback` line per case naming the given that decides it ("the counts sum to
     12, so the maximum is inside the interval"); "not this case" teaches nothing. Ask about

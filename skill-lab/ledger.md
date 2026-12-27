@@ -940,3 +940,25 @@ Both drafts finished and all drill keys matched the diagrams. The correction rep
 ### Decision
 
 Reject the complete variants. Keep specific authoring safeguards with direct replay evidence only. Stop generic wording experiments on these examples. Treat rereading cost, support in the text, answer accuracy and human learning as separate outcomes.
+
+## interval-v4 (2026-12-27)
+
+- scenario: exam-transfer-fai; confirm: None
+- author: codex:gpt-6.3-astra:medium:fast; probe judge: none
+- base: 85abd9c4ccf7 + 0 patch(es)
+
+### Weakness
+
+Some case prompts contained only the correct option verbatim. Long Guide calculations sometimes jumped from a question to all the results. Inline workflow formulas could lack an explanation even when the author supplied one elsewhere in the workflow.
+
+### Edits
+
+Tested a next-action choice using the existing workflow order and feedback. Flagged direct prompt giveaways for review. Separately replayed a hint that works the first operation and leaves the decision open. Extended the inline formula renderer and tested local definitions against conflicting cases.
+
+### Lesson
+
+The baseline and candidate produced correct drill keys. The candidate used both action choices. Independent readers solved all three new tasks even without notes, so the comparison shows no gain. Each full review left one repair unverified. A separate check accepted the repaired Guide calculation and a standalone practice example. Neither check qualifies the full workspace.
+
+### Decision
+
+Keep the targeted changes and the existing verification limits. Hold both drafts. Do not infer teaching quality from the number of rows in a solution. Use timed first attempts, fresh questions and delayed recall with students before estimating marks per hour.
