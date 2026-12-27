@@ -503,3 +503,32 @@ def test_explicit_visual_requests_cannot_bypass_whole_silence_gate(lecture_proje
     assert not any(
         "/files/" in path or "subtitles" in path or path.endswith(".ts") for path in visited
     )
+
+
+def test_interrupted_evidence_switch_and_changed_recording(lecture_project, tmp_path, monkeypatch):
+    root, _, _ = lecture_project
+    imported = tmp_path / "original.vtt"
+    imported.write_text("WEBVTT\n\n00:00.000 --> 00:10.000\nOriginal.\n")
+    args = ("prepare", str(root), "--recording", "https://live.rbg.tum.de/w/950943622/11")
+    invoke(*args, "--transcript", str(imported))
+    imported.write_text(imported.read_text().replace("Original", "Updated"))
+    replace = Path.replace
+
+    def interrupt(path, target):
+        if path.name == "pending-frames.json":
+            raise OSError("interrupted frame update")
+        return replace(path, target)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "replace", interrupt)
+        assert (
+            CliRunner().invoke(app, ["lecture", *args, "--transcript", str(imported)]).exit_code
+            != 0
+        )
+    assert (root / ".tum-mcp/lectures/live-2464-11/pending-receipt.json").exists()
+    invoke(*args)
+    assert b"Updated" in evidence_bytes(root, "live-2464-11", "transcript.json")
+    monkeypatch.setattr(preparation, "revision", lambda *_: "b" * 64)
+    failed = CliRunner().invoke(app, ["lecture", *args])
+    assert failed.exit_code != 0 and "--transcript" in str(failed.exception)
+    invoke(*args, "--transcript", str(imported))

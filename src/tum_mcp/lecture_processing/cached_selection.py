@@ -30,6 +30,11 @@ def previous_selection(
             return imported, targets, ()
         candidates: tuple[Preview, ...] = ()
         if imported is None and previous.imported_transcript_sha256 is not None:
+            if previous.metadata_revision != revision:
+                raise CampusError(
+                    Code.STALE_RESULT,
+                    "The recording changed. Check caption alignment and pass --transcript again.",
+                )
             path = confined(directory, "imported.vtt")
             if (
                 not path.is_file()

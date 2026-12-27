@@ -47,6 +47,8 @@ def webvtt(payload: bytes, validity: Validity) -> tuple[Passage, ...]:
         if index is None:
             raise CampusError(Code.INVALID_RESPONSE, "A caption cue lacks a timed interval.")
         left, right = lines[index].split(" --> ", 1)
+        if not right.split():
+            raise CampusError(Code.INVALID_RESPONSE, "Caption end time is missing.")
         start, end = seconds(left), seconds(right.split()[0])
         if (
             start < previous
@@ -59,6 +61,10 @@ def webvtt(payload: bytes, validity: Validity) -> tuple[Passage, ...]:
             )
         previous = start
         text = html.unescape(INLINE.sub("", "\n".join(lines[index + 1 :]))).strip()
+        if len(text) > 20000:
+            raise CampusError(
+                Code.INVALID_RESPONSE, "Split the caption exceeding 20000 characters."
+            )
         if not text:
             continue
         for span in validity.eligible:
