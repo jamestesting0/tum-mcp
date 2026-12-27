@@ -287,6 +287,13 @@ the family. Before a new group of checks, the broker counts launches already spe
 spending more calls. Concurrent requests still share the same launch limit. Both stages
 retain the offline broker and 30-minute limit. A refusal or an unfinished task remains
 a failed stage. A completed host turn alone does not establish a passed review.
+
+The two verification passes in a round and the checker launch limit are separate.
+If the round ends with `budget_spent`, compare `review status` with the scorecard.
+The scorecard records the state at close. Later repairs still need a fresh check.
+Keep any separately requested follow-up on a private copy and report its result
+separately. A later pass cannot qualify the original one-round comparison.
+
 Only after a demonstrated miss, install the candidate with `lab variant search-pair
 candidate --patch PATH` and repeat both stages using its own draft. Compare like stages.
 Keep solver trials and hidden scoring material private and separate from the author.

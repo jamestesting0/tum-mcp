@@ -7,7 +7,10 @@ inferred), format and locator. TUM papers often print a subquestion's points onl
 margin boxes beside it (0, 1, 2: the highest box is its points) or in brackets after a
 part; look at the page and record them, because the blueprint weighs topics by points
 only when every question has them. Store the statement when it will be shown: worked
-practices, guided past papers and the near-copy check need it.
+practices, guided past papers and the near-copy check need it. Compare each stored
+statement with its page before review. Keep the original instructions, options,
+labels and blanks, translating faithfully when needed. Put teaching prompts and
+simpler wording in the Guide.
 Statement block titles stay neutral ("Question 3") so they never name the method.
 
 Give each question a status:

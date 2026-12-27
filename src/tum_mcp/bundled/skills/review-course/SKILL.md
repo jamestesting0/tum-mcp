@@ -163,8 +163,10 @@ scores.
       Repair only findings this pass opened, then run `review verify PROJECT` again.
       This second pass includes newly added items and asks for stale checks, visuals,
       fixes and rulings on items changed since the first pass. Record its fresh
-      answers, then close. There are at most two verify passes per round. Report
-      repairs after the second as unverified. Another check needs another round
+      answers. If the second pass opens a finding, resolve it, register any repair
+      and recheck readiness before closing so the scorecard reflects the change.
+      There are at most two verify passes per round. Report repairs after the
+      second as unverified. Another check needs another round
       requested by the student.
    7. `tum-mcp review close-round PROJECT` computes the gate and writes
       `.tum-mcp/loop/scorecard.md`. Use `review status` to check progress while a

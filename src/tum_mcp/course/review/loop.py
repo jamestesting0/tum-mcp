@@ -2749,13 +2749,26 @@ def status(root: Path) -> dict[str, JsonValue]:
                 "answer will be refused. Leave items unchanged while their packets are pending."
             )
         elif pending:
-            action = "Record the pending packets, fix findings, then run review verify."
-        elif (card["fixes_to_verify"] or card["stale_items"]) and max(
-            state.rounds[-1].verify_passes, int(state.rounds[-1].verified)
-        ) < 2:
-            action = "tum-mcp review verify PROJECT"
+            action = "Record all pending packets before editing, then check review status."
+        elif card["gate"]:
+            action = "tum-mcp review close-round PROJECT"
+        elif isinstance(counts := card["findings_by_status"], dict) and (
+            counts.get("open") or counts.get("reopened")
+        ):
+            action = (
+                "Address the open findings first. Register repairs with review fix and "
+                "recheck readiness before spending a verify pass or closing the round."
+            )
+        elif card["fixes_to_verify"] or card["stale_items"]:
+            log = state.rounds[-1]
+            action = (
+                "tum-mcp review verify PROJECT"
+                if max(log.verify_passes, int(log.verified)) < 2
+                else "Both verify passes are spent. Close the round and report the "
+                "remaining unverified changes."
+            )
         else:
-            action = "Fix the recorded findings, then close the round."
+            action = "Review the remaining blockers before closing the round."
     else:
         action = "tum-mcp review next PROJECT"
     return {

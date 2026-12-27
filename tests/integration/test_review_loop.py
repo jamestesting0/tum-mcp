@@ -756,6 +756,48 @@ def test_uncertain_verdict_is_asked_again_in_verify_pass(project: Path) -> None:
     assert check in entry["needs"]
 
 
+def test_review_status_reserves_verification_for_finished_repairs(project: Path) -> None:
+    loop.start(project, workspaces=("study",))
+    for packet in packets(project, loop.next_round(project)):
+        loop.record(project, answer(packet), "fresh")
+    key = edit_first_block(project)
+    for packet in packets(project, loop.verify_round(project)):
+        loop.record(project, answer(packet, fail={key: "clarity.one_reading"}), "fresh")
+    finding = loop.load(project).record(key).findings[0]
+    edit_first_block(project)
+    # A changed passage is stale but its finding is still open. Register the fix
+    # before spending the last pass, or the checker won't be asked to verify it.
+    assert "review fix" in loop.status(project)["next"]
+    loop.change(project, key, finding.id, "fixed")
+    assert loop.status(project)["next"] == "tum-mcp review verify PROJECT"
+    for packet in packets(project, loop.verify_round(project)):
+        loop.record(project, answer(packet), "fresh")
+    status = loop.status(project)
+    assert status["fixes_to_verify"] == 0
+    assert loop.load(project).record(key).findings[0].status == "verified"
+    # This fixture still has unrelated lint problems.
+    assert not status["gate"] and "blockers" in status["next"]
+
+
+def test_last_pass_repair_is_reported_without_requesting_a_third_pass(project: Path) -> None:
+    loop.start(project, workspaces=("study",))
+    for packet in packets(project, loop.next_round(project)):
+        loop.record(project, answer(packet), "fresh")
+    key = edit_first_block(project)
+    for packet in packets(project, loop.verify_round(project)):
+        loop.record(project, answer(packet), "fresh")
+    edit_first_block(project)
+    for packet in packets(project, loop.verify_round(project)):
+        loop.record(project, answer(packet, fail={key: "clarity.one_reading"}), "fresh")
+    assert "review fix" in loop.status(project)["next"]
+    edit_first_block(project)
+    loop.change(project, key, loop.load(project).record(key).findings[0].id, "fixed")
+    status = loop.status(project)
+    assert status["fixes_to_verify"] == 1
+    assert "unverified" in status["next"] and "review verify" not in status["next"]
+    assert not loop.close_round(project)["gate"]
+
+
 def test_close_names_late_fixed_findings_and_stale_items(project: Path) -> None:
     loop.start(project, workspaces=("study",))
     for packet in packets(project, loop.next_round(project)):

@@ -962,3 +962,7 @@ The baseline and candidate produced correct drill keys. The candidate used both 
 ### Decision
 
 Keep the targeted changes and the existing verification limits. Hold both drafts. Do not infer teaching quality from the number of rows in a solution. Use timed first attempts, fresh questions and delayed recall with students before estimating marks per hour.
+
+### Follow-up outside the comparison
+
+Fresh checks on private copies confirmed the two outstanding repairs. Each sheet also needed a small clarification. After those fixes both complete batches passed in a second round. The scored attempts remain failed. A separate controller bug would have rejected even a passing review because the app stores a batch identifier and fingerprint together. The regression now uses the app's serialized review model.
