@@ -85,5 +85,5 @@ export function requireWindowsJourney(report) {
   assert.ok(report?.wsl === true && report.browsers?.some(row =>
     row.windowsHost === true && row.platform === 'Win32' && row.studyCoverage === 'full'
     && row.pipeTransport === true && row.savedProfile === true && row.encryptedSession === true
-    && row.studyWebsite), 'WSL needs a full Windows-host study journey with saved profile and pipe transport');
+    && row.studyWebsite?.passed === true), 'WSL needs a full Windows-host study journey with saved profile and pipe transport');
 }

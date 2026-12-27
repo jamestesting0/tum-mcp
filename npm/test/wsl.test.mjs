@@ -11,5 +11,6 @@ test('WSL requires all Windows journey evidence on one browser', () => {
   assert.throws(() => requireWindowsJourney({ wsl: false, browsers: [full] }));
   for (const key of Object.keys(full)) assert.throws(() => check([smoke, { ...full, [key]: null }]));
   assert.throws(() => check([{ ...full, windowsHost: false, platform: 'Linux' }]));
+  assert.throws(() => check([{ ...full, studyWebsite: { passed: false } }]));
   check([full, smoke]);
 });
