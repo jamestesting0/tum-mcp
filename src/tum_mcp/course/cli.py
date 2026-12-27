@@ -1005,6 +1005,7 @@ def lint(
     context = loop.load(
         root,
         answer_item=item,
+        focus_lint=True,
         include_media=False,
         include_course_map=(item == "course"),
     )

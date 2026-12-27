@@ -49,3 +49,15 @@ def test_inspect_lists_exact_groups_without_reading_text(tmp_path: Path) -> None
     groups = json.loads(result.output)["duplicate_sources"]
     assert groups == [{"sha256": groups[0]["sha256"], "keys": ["a", "b"], "preferred": "a"}]
     assert not (root / ".tum-mcp/cache/text").exists()
+
+
+def test_sketch_bound_keeps_every_possible_near_match():
+    from tum_mcp.course.sources.duplicates import NEAR_THRESHOLD, _possible, similarity
+
+    for size in (20, 64, 100, 128):
+        left = frozenset(range(size))
+        for overlap in range(size + 1):
+            right = frozenset(range(overlap)) | frozenset(range(500, 500 + 128 - overlap))
+            if similarity(left, right) >= NEAR_THRESHOLD:
+                assert _possible(left, right)
+    assert not _possible(frozenset(range(128)), frozenset(range(100, 228)))

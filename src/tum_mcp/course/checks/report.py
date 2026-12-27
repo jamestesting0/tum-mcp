@@ -2061,13 +2061,14 @@ def quality_flags(
     content: StudyContent | None,
     exercises: ExerciseContent | None,
     *,
+    focus_key: str | None = None,
     root: Path | None = None,
     unit_dumps: Mapping[str, dict] | None = None,
     exercise_dumps: Mapping[tuple[str, str], dict] | None = None,
     plans: dict[str, "Plan | None"] | None = None,
     state: StudyState | None = None,
 ) -> list[dict[str, JsonValue]]:
-    """Measurable signs of hard-to-learn content; each is a prompt to review, not a rule."""
+    """Item-local checks may be scoped. Preserve earlier introductions and course statistics."""
     flags: list[dict[str, JsonValue]] = []
 
     def flag(item: str, kind: str, detail: str) -> None:
@@ -2096,6 +2097,13 @@ def quality_flags(
             if unit_dumps is not None and unit.key in unit_dumps
             else unit.model_dump(mode="json")
         )
+        # Empty placeholders preserve original arithmetic paths and item indices.
+        opening, symbols, terms = _opening(unit.blocks, seen_symbols, seen_terms)
+        seen_symbols |= symbols
+        seen_terms |= terms
+        if focus_key is not None and unit.key != focus_key:
+            dumped_units[unit.key] = {}
+            continue
         dumped_units[unit.key] = dumped_unit
         if root is not None:
             plan_key = f"study/{unit.key}"
@@ -2109,7 +2117,6 @@ def quality_flags(
                 flags.extend(example_state_flags(plan, dumped_unit))
         flags.extend(variable_flags(unit.key, dumped_unit))
         flags.extend(visual_state_flags(unit.key, dumped_unit))
-        opening, symbols, terms = _opening(unit.blocks, seen_symbols, seen_terms)
         if len(opening) >= OPENING_NEW_IDEAS:
             flag(
                 unit.key,
@@ -2118,8 +2125,6 @@ def quality_flags(
                 "or worked case. Check whether a first-time reader learns what the idea describes, "
                 "why it matters and how it ties to what they know before its parts are named.",
             )
-        seen_symbols |= symbols
-        seen_terms |= terms
         drawings: dict[str, list[str]] = {}
         stage_by_index: dict[int, str] = {}
         for index, block in enumerate(unit.blocks):
@@ -2460,6 +2465,9 @@ def quality_flags(
                 "the sheet practises and keep provenance in the ledger.",
             )
         for exercise in group.exercises:
+            if focus_key is not None and exercise.key != focus_key:
+                dumped_exercises[(group.key, exercise.key)] = {}
+                continue
             flags.extend(item_block_flags(exercise.key, exercise))
             flags.extend(code_answer_flags(exercise, programming))
             flags.extend(project_flags(exercise, programming))

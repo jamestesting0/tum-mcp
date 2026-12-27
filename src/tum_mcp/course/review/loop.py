@@ -398,6 +398,7 @@ def load(
     root: Path,
     *,
     answer_item: str | None = None,
+    focus_lint: bool = False,
     answer_scope: tuple[str, ...] | None = None,
     batch_dependencies: bool = False,
     answer_workspaces: tuple[str, ...] = (),
@@ -515,6 +516,11 @@ def load(
     undecided_pairs: list[Linkable] | None = None
     flags: list[dict[str, JsonValue]] = []
     if include_flags:
+        focus = resolve_item(loaded_items, answer_item) if focus_lint and answer_item else None
+        # Some older quality findings use only the last segment. Check every
+        # matching owner, even across workspaces. Full review never sets focus.
+        if focus and not focus.startswith(("study/", "exercises/")):
+            focus = None
         links: list[dict[str, JsonValue]] = []
         if loaded_items:
             # Every exercise, cheatsheet entry, note and unit links each existing workspace or
@@ -558,6 +564,7 @@ def load(
                     loaded_content,
                     loaded_exercises,
                     root=root,
+                    focus_key=focus.rsplit("/", 1)[-1] if focus else None,
                     unit_dumps=shared_units,
                     exercise_dumps=shared_exercises,
                     plans=plan_cache,
@@ -624,6 +631,7 @@ def load(
                             else unit.model_dump(mode="json")
                         )
                         for unit in (loaded_content.units if loaded_content else ())
+                        if not focus or focus == f"study/{unit.key}"
                     },
                     **{
                         f"exercises/{group.key}/{exercise.key}": (
@@ -633,6 +641,7 @@ def load(
                         )
                         for group in (loaded_exercises.sets if loaded_exercises else ())
                         for exercise in group.exercises
+                        if not focus or focus == f"exercises/{group.key}/{exercise.key}"
                     },
                     **{
                         f"exam/pattern/{pattern.key}": (
@@ -640,11 +649,11 @@ def load(
                             if pattern.key in shared_patterns
                             else pattern.model_dump(mode="json")
                         )
-                        for pattern in (loaded_exam.patterns if loaded_exam else ())
+                        for pattern in (loaded_exam.patterns if loaded_exam and not focus else ())
                     },
                     **{
                         f"concept:{concept.key}": concept.model_dump(mode="json")
-                        for concept in (loaded_exam.concepts if loaded_exam else ())
+                        for concept in (loaded_exam.concepts if loaded_exam and not focus else ())
                     },
                 },
             ),

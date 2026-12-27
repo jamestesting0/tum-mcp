@@ -82,6 +82,12 @@ def similarity(left: frozenset[int], right: frozenset[int]) -> float:
     return sum(value in left and value in right for value in union) / len(union)
 
 
+def _possible(left: frozenset[int], right: frozenset[int]) -> bool:
+    # The sampled union contains at least the larger sketch and can contain
+    # no more common hashes than the complete intersection.
+    return len(left & right) >= NEAR_THRESHOLD * max(len(left), len(right))
+
+
 def near_candidates(
     root: Path, state: StudyState, kinds: frozenset[str] = frozenset({"exam", "exercise"})
 ) -> DuplicateReport:
@@ -114,7 +120,8 @@ def near_candidates(
         NearPair(left=left, right=right, similarity=round(value, 3))
         for index, left in enumerate(keys)
         for right in keys[index + 1 :]
-        if (value := similarity(signatures[left], signatures[right])) >= NEAR_THRESHOLD
+        if _possible(signatures[left], signatures[right])
+        and (value := similarity(signatures[left], signatures[right])) >= NEAR_THRESHOLD
     ]
     pairs.sort(key=lambda pair: (-pair.similarity, pair.left, pair.right))
     return DuplicateReport(

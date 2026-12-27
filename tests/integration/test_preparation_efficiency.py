@@ -693,3 +693,26 @@ def test_check_visuals_batches_divergent_width_plans_into_one_measure_call(
             "desktop": {"study/dfs"},
         }
     ]
+
+
+def test_focused_lint_matches_full_reports(demo_project):
+    from tum_mcp.course.cli import lint_item
+    from tum_mcp.course.review import loop
+
+    loaded = loop.load(
+        demo_project, include_media=False, include_course_map=False, run_answers=False
+    )
+    for key in loaded.items:
+        if not key.startswith(("study/", "exercises/")):
+            continue
+        focused = loop.load(
+            demo_project,
+            include_media=False,
+            include_course_map=False,
+            run_answers=False,
+            answer_item=key,
+            focus_lint=True,
+        )
+        assert lint_item(demo_project, focused, key, None) == lint_item(
+            demo_project, loaded, key, None
+        )
