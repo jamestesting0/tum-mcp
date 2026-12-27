@@ -16,6 +16,8 @@
 - Review status now distinguishes repairs that still need a fresh check
   from rounds that are ready to close.
 - Fixed package updates with npm 12 while keeping support for earlier npm versions.
+- Updates now check the Codex MCP connection even when its CLI is missing.
+  If the connection works, native loading remains marked **Not checked**.
 
 ## 0.35.2 — 2026-12-24
 

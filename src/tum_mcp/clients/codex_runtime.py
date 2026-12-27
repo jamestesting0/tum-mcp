@@ -17,6 +17,10 @@ from tum_mcp.errors import CampusError, Code
 from tum_mcp.services import close_process
 
 
+class CodexCLIUnavailable(CampusError):
+    """The CLI is absent, so native loading cannot be checked."""
+
+
 class Runtime:
     """One app-server. Responses answer `call`; with a listener, notifications and server
     requests go to it as they arrive (from the reader thread)."""
@@ -32,7 +36,7 @@ class Runtime:
     ) -> None:
         executable = shutil.which("codex")
         if executable is None:
-            raise CampusError(
+            raise CodexCLIUnavailable(
                 Code.ACTION_REQUIRED,
                 "Codex CLI is unavailable; automatic registration verification could not run. "
                 "In Codex, enable TUM MCP in Plugins and inspect Settings > Hooks "

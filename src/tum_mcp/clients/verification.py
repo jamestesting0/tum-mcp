@@ -188,12 +188,15 @@ def _native_check(
 ) -> tuple[State, str]:
     """Ask the app itself whether it loads TUM; read-only, so it may run beside the transport."""
     if name == "codex":
-        from tum_mcp.clients.codex_runtime import verify
+        from tum_mcp.clients.codex_runtime import CodexCLIUnavailable, verify
         from tum_mcp.clients.rendering import codex_cache_note
 
         if note := codex_cache_note(home):
             return State.ACTION, note
-        return State.READY, (codex_verified or verify(home, host)) + " TUM tools found."
+        try:
+            return State.READY, (codex_verified or verify(home, host)) + " TUM tools found."
+        except CodexCLIUnavailable as error:
+            return State.CONFIGURED, "TUM tools found. " + error.message
     if name == "claude":
         executable = shutil.which("claude")
         command = [executable, "mcp", "get", "tum"] if executable else None
@@ -291,10 +294,13 @@ def setup_activation(name: str, home: Path, host: ClientHost) -> Activation:
     """
     if name != "codex":
         return None
-    from tum_mcp.clients.codex_runtime import verify
+    from tum_mcp.clients.codex_runtime import CodexCLIUnavailable, verify
 
     try:
         return verify(home, host, install=True)
+    except CodexCLIUnavailable:
+        # Continue through the read-only registration and transport checks.
+        return None
     except (CampusError, OSError, ValueError, subprocess.TimeoutExpired) as error:
         return _setup_failure(error)
 

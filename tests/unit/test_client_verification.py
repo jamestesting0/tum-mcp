@@ -215,6 +215,15 @@ def test_client_cache_reuses_only_fresh_matching_success(
     assert len(calls) == probes
 
 
+def _make_codex_available(profile: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Setup cached a working transport with no CLI. Installing the CLI must invalidate it.
+    executable = profile / "codex"
+    executable.write_text("synthetic CLI")
+    commands = dict.fromkeys(("codex", "codex.exe", str(executable)), str(executable))
+    monkeypatch.setattr(codex_runtime.shutil, "which", commands.get)
+    monkeypatch.setattr(codex_runtime, "verify", lambda *args: "Native hooks verified.")
+
+
 def test_failed_refresh_discards_prior_success_and_retries(
     profile: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -226,7 +235,7 @@ def test_failed_refresh_discards_prior_success_and_retries(
             raise OSError("Synthetic unavailable transport")
 
     monkeypatch.setattr(verification, "transport", probe)
-    monkeypatch.setattr(codex_runtime, "verify", lambda *args: "Native hooks verified.")
+    _make_codex_available(profile, monkeypatch)
     assert verification.inspect("codex", profile, ClientHost.LOCAL, live=True)[0] == State.READY
     assert (
         verification.inspect("codex", profile, ClientHost.LOCAL, live=True, refresh=True)[0]
@@ -249,7 +258,7 @@ def test_doctor_refresh_clients_bypasses_cache_but_static_never_probes(
         calls.append(True)
 
     monkeypatch.setattr(verification, "transport", probe)
-    monkeypatch.setattr(codex_runtime, "verify", lambda *args: "Native hooks verified.")
+    _make_codex_available(profile, monkeypatch)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: profile))
     runner = CliRunner()
     for options, count in [([], 1), ([], 1), (["--refresh-clients"], 2), (["--static"], 2)]:
@@ -313,6 +322,41 @@ def test_setup_activates_in_order_then_verifies_clients_at_the_same_time(
         (State.READY, "claude checked after None."),
     ]
     assert events[:2] == ["activate codex", "activate claude"]
+
+
+def test_missing_codex_cli_still_checks_transport_without_claiming_native_loading(
+    profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    async def probe(*args):
+        calls.append(True)
+        if len(calls) > 1:
+            raise RuntimeError("transport unavailable")
+
+    monkeypatch.setattr(verification, "transport", probe)
+    activation = verification.setup_activation("codex", profile, ClientHost.LOCAL)
+    state, detail = verification.setup_check("codex", profile, ClientHost.LOCAL, activation)
+    assert calls == [True]
+    assert state == State.CONFIGURED
+    assert "TUM tools found" in detail and "native loading remains unverified" in detail
+    state, detail = verification.setup_check("codex", profile, ClientHost.LOCAL, activation)
+    assert calls == [True, True]
+    assert state == State.ACTION and "transport failed" in detail
+
+
+def test_codex_activation_error_still_requires_action(
+    profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.errors import Code
+
+    def disabled(*args, **kwargs):
+        raise CampusError(Code.ACTION_REQUIRED, "Codex hooks are disabled.")
+
+    monkeypatch.setattr(codex_runtime, "verify", disabled)
+    activation = verification.setup_activation("codex", profile, ClientHost.LOCAL)
+    state, detail = verification.setup_check("codex", profile, ClientHost.LOCAL, activation)
+    assert state == State.ACTION and "hooks are disabled" in detail
 
 
 def test_codex_setup_reuses_its_own_verification_instead_of_a_second_app_server(
