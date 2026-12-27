@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass, field
+from functools import cache
 from importlib.resources import files
 from pathlib import Path
 
@@ -164,6 +165,39 @@ def installed_template_files(root: Path, record: BuildRecord | None = None) -> t
     )
     retired = (name for name in RETIRED_TEMPLATE_FILES if name in record.files)
     return (*current, *retired)
+
+
+@cache
+def bundled_template_digests() -> dict[str, str]:
+    source = files("tum_mcp") / "bundled/course_app/site"
+    return {name: digest((source / name).read_bytes()) for name in TEMPLATE_FILES}
+
+
+def _ui_outdated(record: BuildRecord) -> bool:
+    installed = {name: value for name, value in record.files.items() if name != "data.mjs"}
+    return installed != bundled_template_digests()
+
+
+def _custom_ui(root: Path, record: BuildRecord) -> bool:
+    # Keep a customized renderer together, including its matching imports and styles.
+    for name in installed_template_files(root, record):
+        current = read_bytes(app_path(root, name))
+        if current is not None and digest(current) != record.files.get(name):
+            return True
+    return False
+
+
+def update_preview_ui(root: Path) -> None:
+    """Only rebuild on a template change. Never auto-publish on preview launch."""
+    _, record = _read_build_record(root)
+    if not record.files or not _ui_outdated(record):
+        return
+    _ = load_state(root)
+    with FileLock(str(private_path(root, "update.lock"))):
+        # A concurrent build may have updated the course while we waited.
+        _, record = _read_build_record(root)
+        if record.files and _ui_outdated(record):
+            _ = _build_locked(root, refresh_ui=True)
 
 
 class ProgressSource(Frozen):
@@ -588,6 +622,8 @@ def _build_locked(
         )
     folder = APP
     previous, record = _read_build_record(root)
+    if record.files and not refresh_ui and _ui_outdated(record):
+        refresh_ui = not _custom_ui(root, record)
     install_ui = refresh_ui or not record.files
     legacy = set(record.files).intersection(LEGACY_FLAT_FILES) if install_ui else set[str]()
     if legacy:

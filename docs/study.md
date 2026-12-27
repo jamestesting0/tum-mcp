@@ -987,9 +987,8 @@ Directly beneath the player, **Key ideas** opens as a borderless editorial gloss
 (open by default on single videos, collapsed on multi-part series) beside the direct
 **Transcript** link. Switching pauses the current video, and each part keeps its
 position while Content is open. The arrow keys move between tabs. Enter or Space
-selects the focused part. To apply the new player to an existing course, run
-`tum-mcp study refresh` from its folder after updating TUM MCP. Publish the refreshed
-course to apply the layout and include its playable parts on the hosted site.
+selects the focused part. After updating TUM MCP, open or build the course to pick
+up the new player. Publish the course to update the hosted layout and media.
 Existing video files can be reused.
 
 Exercise videos mount only when Solution (or
@@ -1029,12 +1028,16 @@ metadata is removed from the public export.
 ## The course app
 
 The shared course app is packaged in `bundled/course_app/site/`, separately from the
-skill instructions. It owns layout, styling and interaction for Study, Exercises and
-Lecture. `study build` installs the UI on the first build. Later content builds
-and publishes use the course's installed UI, including after a package upgrade.
+skill instructions. It owns layout, styling and interaction for Study, Exercises,
+Lecture and Exam. After upgrading TUM MCP, the next `tum-mcp study`,
+`study serve`, build or publication applies the bundled UI to an unmodified course.
+The updater checks each course on use, so it never needs to scan your folders.
+Reload any already-open tabs after that first launch or build.
 
-When you want the new UI, ask the agent to update this course's UI or run this
-from the course folder:
+Opening a preview only runs a local build when the bundled interface has changed.
+It never publishes. If the build is blocked, the launcher reports the problem and
+opens the previous preview. Customized templates stay together. To retry a local
+update after resolving a conflict, run this from the course folder:
 
 ```sh
 tum-mcp study refresh

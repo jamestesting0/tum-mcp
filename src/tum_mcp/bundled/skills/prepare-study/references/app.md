@@ -1,8 +1,9 @@
 # The course app
 
 The package ships one shared course app. `tum-mcp study build` installs it on the
-first build and generates `data.mjs` from your authored files. Content builds keep
-the installed UI. Run `tum-mcp study refresh` from the course root when the student
+first build and generates `data.mjs` from your authored files. Later launches and
+builds update unmodified interfaces automatically. Report any conflict and preserve
+local edits. Run `tum-mcp study refresh` from the course root when the student
 asks to apply the packaged UI. `tum-mcp study template` lists the bundled files
 and their revision. The app decides layout, typography, colors, components,
 keyboard behavior and responsive design. Keep teaching text focused on the

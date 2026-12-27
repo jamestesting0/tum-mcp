@@ -250,7 +250,7 @@ def test_refreshing_a_study_series_keeps_installed_media_and_revisions(
     receipt.write_text(json.dumps(record), encoding="utf-8")
     result = CliRunner().invoke(app, ["study", "build", str(series), "--local-only"])
     assert result.exit_code == 0, result.output or repr(result.exception)
-    assert all((site / name).read_bytes() == old for name in templates)
+    assert all((site / name).read_bytes() == current for name, current in templates.items())
     monkeypatch.chdir(series)
     result = CliRunner().invoke(app, ["study", "refresh"])
     assert result.exit_code == 0, result.output or repr(result.exception)

@@ -163,14 +163,6 @@ def _capture_digests(
 
 
 @cache
-def _bundled_template_digests() -> dict[str, str]:
-    from tum_mcp.course.app.build import TEMPLATE_FILES
-
-    bundled = files("tum_mcp.bundled").joinpath("course_app/site")
-    return {name: digest(bundled.joinpath(name).read_bytes()) for name in TEMPLATE_FILES}
-
-
-@cache
 def _checks_digest() -> str:
     bundled = files("tum_mcp.bundled")
     scripts = ("interaction_check.js", "visual_check.js", "visual_inject.js")
@@ -187,7 +179,11 @@ def build_files(root: Path) -> tuple[Digest, bool]:
 
 
 def _built(root: Path) -> tuple[dict[str, str], bool, str]:
-    from tum_mcp.course.app.build import TEMPLATE_FILES, installed_template_files
+    from tum_mcp.course.app.build import (
+        TEMPLATE_FILES,
+        bundled_template_digests,
+        installed_template_files,
+    )
 
     data = read_bytes(confined(root, "app/data.mjs"))
     if data is None:
@@ -201,7 +197,7 @@ def _built(root: Path) -> tuple[dict[str, str], bool, str]:
     hashes: dict[str, str] = {"data.mjs": digest(data)}
     templates = installed_template_files(root)
     managed = templates == TEMPLATE_FILES
-    bundled_digests = _bundled_template_digests() if managed else None
+    bundled_digests = bundled_template_digests() if managed else None
     app_hash = hashlib.sha256()
     for name in templates:
         actual = read_bytes(confined(root, f"app/{name}"))

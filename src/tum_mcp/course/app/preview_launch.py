@@ -87,6 +87,16 @@ def serve(project: Path, port: int | None, *, open_browser: bool = False) -> Non
     if not (site / "index.html").is_file():
         raise CampusError(Code.ACTION_REQUIRED, "Build the study site first.")
 
+    from tum_mcp.course.app.build import update_preview_ui
+
+    try:
+        update_preview_ui(root)
+    except CampusError as error:
+        # A local edit or an unfinished lesson must not take away the last working preview.
+        print(f"Course UI update skipped: {error.message}", flush=True)
+    except OSError as error:
+        print(f"Course UI update skipped: {error.strerror or 'local file error'}.", flush=True)
+
     def bind(candidate: int) -> ThreadingHTTPServer:
         return PreviewServer(("127.0.0.1", candidate), partial(Handler, directory=str(site)))
 
