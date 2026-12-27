@@ -896,3 +896,47 @@ A changed stopping event recovered two simulated points. Five other tasks were a
 ### Decision
 
 Keep the navigation and lab safeguards in local development. Hold both teaching patches. One candidate failed correctness and the next changed a frozen input. A complete review exceeded the pilot ceiling. Stop before confirmation, scale or publication. Fresh learner observations remain required.
+
+## traces-v2b (2026-12-27)
+
+- scenario: exam-transfer-fai; confirm: None
+- author: codex:gpt-6.3-astra:medium:fast; probe judge: none
+- base: 955cb7de4f32 + 0 patch(es)
+
+### Weakness
+
+A visible guided step exposed a worked sequence before the student could try it. An unrelated example supplied a number in new feedback. A review rejected an accurate quote of a punctuation-only list entry at its exact location. Retries then left too little room for verification.
+
+### Edits
+
+Explain which frames appear before the attempt. Flag repeated solution sequences, copied numerical feedback and isolated list periods for inspection. Accept a complete literal passage as a finding at the reported location. Count spent launches and outstanding packets together between groups.
+
+### Lesson
+
+Both drafts passed preparation. Neither full review fit its existing limit. Replaying the same two rejected checker answers against the updated installed package recorded both findings. One broader rewrite reversed an important decision on repeats. A shorter experiment clarified the order but exceeded its word budget and omitted evidence for a tie. Separate subject probes showed no clear advantage.
+
+### Decision
+
+Keep the verified safeguards. Hold both teaching rewrites. Isolate the feedback and rubric instruction on one smaller family. Compare only like stages and count simulated decisions separately from student outcomes.
+
+## prefix-v3 (2026-12-27)
+
+- scenario: exam-transfer-fai; confirm: None
+- author: codex:gpt-6.3-astra:medium:fast; probe judge: none
+- base: 9928da56f314 + 0 patch(es)
+
+### Weakness
+
+Some self-check rubrics demanded a justification even when the prompt requested only a selection. Feedback sometimes claimed the search continued after the answer was already settled. The early report missed long instructions in the scan line, numbered steps and linked explanations.
+
+### Edits
+
+Tested a drill instruction on one smaller family. Replayed faulty and changed examples separately from fresh authoring. Checked the same paragraph limits already used in review on more of the sheet. Kept the new warnings advisory.
+
+### Lesson
+
+Both drafts finished and all drill keys matched the diagrams. The correction replay showed a rubric benefit. The fresh drills tied. The unaided reader solved the new decisions using assumptions. The revised method missed one selection and neither sheet showed the marked evidence needed to prove a local tie rule. Both full reviews ran out of verification passes with unverified edits even though the checker totals were within budget.
+
+### Decision
+
+Reject the complete variants. Keep specific authoring safeguards with direct replay evidence only. Stop generic wording experiments on these examples. Treat rereading cost, support in the text, answer accuracy and human learning as separate outcomes.
