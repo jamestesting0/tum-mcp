@@ -48,7 +48,28 @@ GERMAN_NUMBERS = (
     "null eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf dreizehn "
     "vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn zwanzig"
 ).split()
-GERMAN_CRITICAL = set(GERMAN_NUMBERS) | set(
+GERMAN_TENS = "_ _ zwanzig dreißig vierzig fünfzig sechzig siebzig achtzig neunzig".split()
+
+
+def _german_integer(number: int) -> str:
+    if number < 20:
+        return GERMAN_NUMBERS[number]
+    if number < 100:
+        tens, ones = divmod(number, 10)
+        unit = "ein" if ones == 1 else GERMAN_NUMBERS[ones]
+        return (unit + "und" if ones else "") + GERMAN_TENS[tens]
+    if number < 1000000:
+        scale, word = (100, "hundert") if number < 1000 else (1000, "tausend")
+        high, low = divmod(number, scale)
+        return (
+            ("ein" if high == 1 else _german_integer(high))
+            + word
+            + (_german_integer(low) if low else "")
+        )
+    return str(number)
+
+
+GERMAN_CRITICAL = {_german_integer(n) for n in range(100)} | set(
     "nicht nie kein keine keinen keiner keinem keines ohne niemals weder noch außer höchstens "
     "mindestens größer kleiner vor nach links rechts komma prozent sekunden meter".split()
 )
@@ -499,6 +520,8 @@ _UNICODE_FRACTIONS: Final[dict[str, tuple[str, ...]]] = {
 
 def _token_spans(text: str, language: str = "en") -> list[tuple[str, int, int]]:
     result: list[tuple[str, int, int]] = []
+    mapping = dict(zip(ONES, GERMAN_NUMBERS, strict=False)) if language == "de" else {}
+    mapping.update({"point": "komma", "twenty": "zwanzig"})
     for match in re.finditer(
         (r"[+−-]?\d+,\d+|" if language == "de" else "") + r"\d+(?:\s*\.\s*\d+){2,}|"
         r"[+−-]?(?:0\s*\.\s*\d+|(?i:zero)\s*\.\s*\d+|\d+(?:(?:\s+\.\s*|\.)\d+)?|\.\d+)|"
@@ -539,6 +562,8 @@ def _token_spans(text: str, language: str = "en") -> list[tuple[str, int, int]]:
             whole, _, fraction = "".join(raw.split()).lstrip("+−-").partition(".")
             if not sign and not fraction and len(whole) >= 2 and whole.startswith("0"):
                 words = [ONES[int(digit)] for digit in whole]
+            elif language == "de":
+                words = [*sign, _german_integer(int(whole or "0"))]
             else:
                 words = [*sign, *_integer(int(whole or "0"))]
             if fraction:
@@ -551,8 +576,6 @@ def _token_spans(text: str, language: str = "en") -> list[tuple[str, int, int]]:
         else:
             words = [raw.replace("'", "")]
         if language == "de":
-            mapping = dict(zip(ONES, GERMAN_NUMBERS, strict=False))
-            mapping.update({"point": "komma", "twenty": "zwanzig"})
             words = [mapping.get(word, word) for word in words]
         result.extend((word, match.start(), match.end()) for word in words)
     return result
@@ -611,7 +634,10 @@ def _align_one(
         gap = max(gap, b - a)
         if any(
             word in SIGN_OR_NUMBER
-            or (language == "de" and word in GERMAN_CRITICAL)
+            or (
+                language == "de"
+                and (word in GERMAN_CRITICAL or "hundert" in word or "tausend" in word)
+            )
             or word in MEANING_TOKENS
             or word.isdecimal()
             for word in (*removed, *inserted)
@@ -1243,8 +1269,8 @@ def _write(
         "language": language,
         "comparison_tokens": sum(len(tokens(s["text"], language)) for s in expected),
         "method": "speech recognition (Whisper) aligned with the published script and timing",
-        "covers": "what was said, completeness, numbers and negations, timing, pauses and pace; "
-        "not voice naturalness or prosody",
+        "covers": "Recognition compared with the script, timed gaps, pauses and pace. "
+        "Check flagged words and intervals against the recording.",
         "duration": duration,
         **verdict,
         "sentences": aligned,
@@ -1272,6 +1298,11 @@ def _write(
         "elapsed_words_per_minute": verdict.get("elapsed_words_per_minute", 0),
         "flags": verdict["flags"],
         **({"pauses_checked": verdict["pauses_checked"]} if verdict.get("pauses_checked") else {}),
+        "review_windows": {
+            key: flags
+            for key, flags in verdict["sentence_flags"].items()
+            if key.startswith("review:")
+        },
         "flagged_sentences": [
             {
                 "key": s["key"],

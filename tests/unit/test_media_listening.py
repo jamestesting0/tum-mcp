@@ -660,6 +660,9 @@ def test_language_and_unassigned_speech():
     for original, changed in [(text, text.replace("nicht ", "")), ("Größe zwei", "Größe drei")]:
         expected[0]["text"] = original
         assert align(expected, words(changed, 0.0), "de")[0]["critical_edits"]
+    assert tokens("21 105 2026", "de") == tokens(
+        "einundzwanzig einhundertfünf zweitausendsechsundzwanzig", "de"
+    )
     assert tokens("−2,5", "de") == tokens("minus zwei Komma fünf", "de")
     expected[0]["text"] = "中文"
     assert align(expected, [])[0]["match"] == 0

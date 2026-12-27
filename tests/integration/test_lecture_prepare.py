@@ -532,3 +532,33 @@ def test_interrupted_evidence_switch_and_changed_recording(lecture_project, tmp_
     failed = CliRunner().invoke(app, ["lecture", *args])
     assert failed.exit_code != 0 and "--transcript" in str(failed.exception)
     invoke(*args, "--transcript", str(imported))
+
+
+def test_fragmented_caption_import_stops_before_frames(lecture_project, tmp_path, monkeypatch):
+    root, _, _ = lecture_project
+    imported = tmp_path / "fragmented.vtt"
+    imported.write_text(
+        "WEBVTT\n\n"
+        + "\n\n".join(
+            f"00:{i // 1000:02}.{i % 1000:03} --> 00:{(i + 1) // 1000:02}.{(i + 1) % 1000:03}\nx"
+            for i in range(0, 6002, 2)
+        )
+    )
+    monkeypatch.setattr(
+        preparation, "capture_frames", lambda *_a, **_k: pytest.fail("frame capture")
+    )
+    failed = CliRunner().invoke(
+        app,
+        [
+            "lecture",
+            "prepare",
+            str(root),
+            "--recording",
+            "https://live.rbg.tum.de/w/950943622/11",
+            "--transcript",
+            str(imported),
+            "--frame-at",
+            "1",
+        ],
+    )
+    assert failed.exit_code != 0 and "3000 intervals" in str(failed.exception)

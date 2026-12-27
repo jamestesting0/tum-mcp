@@ -106,6 +106,8 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    that show the wrong object for their sentence, render and publish again. For a
    recognizer quirk in the current report, run
    `listen PROJECT STEM --dispose 'SENTENCE=REASON'` with its flagged sentence key.
+   Listen to every `review_windows` interval. Use its key for a documented false alarm.
+   For `review:language`, verify the numbers and negations throughout the recording.
    Repeat the option for each affected sentence. Flags remain visible. New listening
    runs require fresh reasons. Human listening and formal review are separate. Never
    leave a requested video as a draft in `.build`. Details, records and recovery:

@@ -674,7 +674,9 @@ title, as that service's free plan requires. Downloaded originals, raw lecture
 evidence, credentials, AGENTS.md, course inventory, link packets, authoring plans,
 passage comments, personal progress, media drafts, storyboards, scene code, media
 build files and arbitrary files stay local. Sites are limited to 900 MiB and media
-files to 40 MiB each. A large first upload continues over several short publish
+files to 40 MiB each. When one playlist ZIP would exceed that limit, the hosted
+player offers numbered downloads in playlist order. Each track must fit in one
+volume. A large first upload continues over several short publish
 calls, and the site changes only once every file has arrived. Git itself is
 not required: the publisher uses authenticated GitHub API calls through the host's
 `gh` CLI. Publication settings contain no credentials.

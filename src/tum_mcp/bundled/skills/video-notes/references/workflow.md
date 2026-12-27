@@ -57,9 +57,12 @@ terminal. A run lints `chapters.py`, renders chapters in parallel, mixes narrati
 checks the result. Unchanged chapters come from the cache. A failed or interrupted
 run keeps its finished chapters; resume with the printed `--run` command. Use
 `--max-minutes` to fit a call inside your command timeout; the run stops at a
-chapter boundary and resumes later. `.build` over 5 GiB blocks new renders until
-`prune`, which keeps the newest `--keep` runs per video (default 1), removes older and
-abandoned runs and caches of older runtimes, and never touches a run still rendering.
+chapter boundary and resumes later. The 5 GiB build limit counts each file path, including
+hard links. Preview cleanup with `prune PROJECT --preview --include-current`.
+Remove `--preview` to apply it. The optional `--include-current` removes reusable
+chapter caches too. Cleanup keeps active and resumable renders and the newest
+`--keep` other idle runs per video (default 1). The space estimate excludes
+hard links retained elsewhere.
 
 ## Changes
 

@@ -62,8 +62,11 @@ Lecture has no quizzes or flashcards; broader teaching/practice stays in Study.
    stop before content, including cached transcripts/images. Missing duration can
    be resolved from bounded playlist metadata. Partial silence/cuts retain the
    original recording clock.
-2. Prefer existing captions or supplied original-time WebVTT. Otherwise the optional
-   pinned local recognizer scans retained audio in resumable chunks. It checks all
+2. Prefer existing captions or supplied original-time WebVTT. When the recording
+   revision changes, verify the timing before supplying the file again with
+   `--transcript`. Rerunning preparation finishes an interrupted evidence update.
+   Without captions, the optional pinned local recognizer scans retained audio
+   in resumable chunks. It checks all
    channels, preserves coverage gaps and flags uncertain/repetitive recognition. Only a
    flagged segment's time (with two seconds either side) becomes unclear; an issue with
    the whole chunk, such as poor audio or a language change, marks all of it.

@@ -984,6 +984,16 @@ def test_dual_mode_series_republish_reorder_and_incomplete_series_gate(
         with zipfile.ZipFile(io.BytesIO(body)) as volume:
             included.extend(Path(n).stem for n in volume.namelist() if n.endswith(".m4a"))
     assert included == expected_order
+    from tum_mcp.course.app import publish_media, publish_site
+
+    with pytest.MonkeyPatch.context() as override:
+        override.setattr(publish_site, "FILE_BUDGET", len(zip_bytes) - 1)
+        split = publish_media.media_files(demo)
+    assert json.loads(split["audio/index.json"])["volumes"] == 2
+    assert "audio/playlist.zip" not in split
+    for i, (_, payload) in enumerate(volumes, 1):
+        path = f"audio/playlist-{i}.zip"
+        assert publish_media.MEDIA.fullmatch(path) and split[path] == payload
     with pytest.raises(CampusError, match="Split the track"):
         hosted_playlists(demo, 1)
     assert zip_m3u == expected_order

@@ -102,6 +102,8 @@ All commands print JSON; prefix them with `tum-mcp audio-notes`.
    planned pauses (`>= 0.5 s` + terminal) directly from decoded PCM silence, and both
    articulation and elapsed WPM. Repair real issues, republish, and rerun `listen`; record
    genuine recognizer quirks with `--dispose 'SENTENCE=REASON'`.
+   Listen to every `review_windows` interval. Use its key for a documented false alarm.
+   For `review:language`, verify the numbers and negations throughout the recording.
 8. **Published site & Report.** Once all requested tracks (and full series) pass `listen`,
    run `tum-mcp study publish sync PROJECT --automatic` once if a hosted site exists, then
    finish the task with `study task finish` and report paths, modes, series parts, durations,
