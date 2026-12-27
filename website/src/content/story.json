@@ -896,8 +896,13 @@
         {
           "at": 0.56,
           "target": {
-            "css": "main a.audio-recall"
+            "css": "main button.audio-recall"
           },
+          "before": {
+            "css": "main button.audio-sub-tab[aria-selected=false]",
+            "text": "^Chapters"
+          },
+          "revealFirst": true,
           "label": "Recall",
           "line": "Each chapter opens its lesson."
         }

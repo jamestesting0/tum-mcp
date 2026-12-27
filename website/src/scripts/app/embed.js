@@ -428,6 +428,7 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     if (!scene.beats[scene.beat - 1]?.opens) dismiss();
     await landed();
     // `wait` gives a beat longer to find its control, such as the result of the agent's work.
+    if (beat.revealFirst && !match(beat.target) && revealTarget(beat)) await frames();
     let item = await find(beat.target, beat.wait ?? (inSidebar(beat) ? 300 : 900));
     const revealed = !item && inSidebar(beat) && live();
     if (revealed) item = await revealSidebar(beat, scene, animate, live);
@@ -608,6 +609,7 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
         const prior = scene.beats.slice(0, targetBeat);
         for (const beat of prior) {
           if (!beat.before && !beat.click && !beat.type && !beat.route) continue;
+          if (beat.revealFirst && !match(beat.target) && revealTarget(beat)) await frames();
           let item = await find(beat.target, beat.wait ?? (inSidebar(beat) ? 300 : 900));
           if (!item && inSidebar(beat)) item = await revealSidebar(beat, scene, false, () => id === run && !engaged);
           if (id !== run || engaged) return { ok: false, beat: -1 };
@@ -765,6 +767,7 @@ export function createAppEmbed({ documentText, stage, onEngage }) {
     if (demo) demo.instant = true;
     for (const beat of scene.beats.slice(0, Math.max(scene.beat, 0))) {
       if (!beat.before && !beat.click && !beat.type) continue;
+      if (beat.revealFirst && !match(beat.target) && revealTarget(beat)) await frames();
       let item = await find(beat.target, beat.wait ?? (inSidebar(beat) ? 300 : 900));
       if (!item && inSidebar(beat)) item = await revealSidebar(beat, scene, false, () => id === run);
       if (id !== run) return;

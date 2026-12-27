@@ -186,7 +186,7 @@ const SHIM = `(() => {
   window.fetch = (input, init = {}) => {
     const route = new URL(typeof input === 'string' ? input : input.url, 'https://app.invalid/').pathname;
     if (route === '/videos/index.json') return json(local(indexes.videos));
-    if (route === '/audio/index.json') return json(local(indexes.audio));
+    if (route === '/audio/index.json') return json({ ...local(indexes.audio), download: false });
     if (route === '/_study/comments') {
       return (init.method || 'GET') === 'GET' ? json(comments) : json({ error: 'Comments are saved in your local app.' }, 503);
     }

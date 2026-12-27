@@ -15,6 +15,7 @@
   let chat = null;
   let startedDemo = false;
   let streamId = 0;
+  let pending = null;
   let activeStreams = 0;
   const course = () => original ?? globalThis.__walkthroughData;
   const editedCourse = () => {
@@ -79,6 +80,11 @@
         activeStreams += 1;
         const put = event => { if (alive()) controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); };
         try {
+          pending = { id, stop() {
+            put({ type: 'error', text: 'Stopped. No change was applied.' });
+            streamId += 1;
+            pending = null;
+          } };
           put({ type: 'chat', id });
           put({ type: 'thinking', text: '' });
           await pause(560);
@@ -97,7 +103,6 @@
           }
           if (!alive()) return;
           original ??= structuredClone(globalThis.__walkthroughData);
-          edited = true;
           for (const piece of pieces(demo.answer)) {
             if (!alive()) return;
             put({ type: 'note', text: piece });
@@ -107,6 +112,7 @@
           put({ type: 'status', text: 'Checking the edit', after: true });
           await pause(380);
           if (!alive()) return;
+          edited = true;
           const student = { role: 'student', text: body.text, at: at(), quote: body.quote ?? '', section: body.section ?? '', change: null, log: [], worked: 0 };
           const message = {
             role: 'agent',
@@ -127,6 +133,7 @@
           put({ type: 'message', message });
           put({ type: 'done', edited: true });
         } finally {
+          if (alive()) pending = null;
           activeStreams -= 1;
           controller.close();
         }
@@ -151,7 +158,16 @@
     const body = init.body ? JSON.parse(init.body) : {};
     if (path[0] === 'status') return json(status);
     if (path[0] === 'chats' && path.length === 1) return json({ chats: chat ? [{ id: chat.id, title: chat.title, place: chat.place, route: chat.route, updated: chat.updated }] : [] });
-    if (path[0] === 'chats' && chat?.id === path[1]) {
+    if (path[0] === 'chats' && pending && pending.id === path[1] && path[2] === 'interrupt') {
+      pending.stop();
+      return json({ ok: true });
+    }
+    if (path[0] === 'chats' && chat && chat.id === path[1]) {
+      if (path[2] === 'delete') {
+        if (pending?.id === chat.id) pending.stop();
+        chat = null;
+        return json({ ok: true });
+      }
       if (path[2] === 'undo') return toggle(true);
       if (path[2] === 'redo') return toggle(false);
       if (path[2] === 'interrupt') return json({ ok: true });

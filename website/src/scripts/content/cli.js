@@ -11,14 +11,14 @@ const WORKFLOWS = ['Lecture', 'Audio Notes', 'Video Notes'];
 const text = line => line.map(([value]) => value).join('');
 
 // The capture cancels the workflow step so nothing installs. After Enter, setup prints the
-// answer ("done (4 selections)", questionary's wording) and one status row per workflow
+// answer (questionary's selection count) and one status row per workflow
 // (lifecycle._install_workflows: "On", "Installed."), then the same Next steps.
-function installed(screen) {
+export function installed(screen, selected) {
   const question = screen.findIndex(line => text(line).includes('Add optional workflows?'));
   const lines = screen.map(line => line.map(span => [...span]));
-  lines[question] = [...lines[question], [' done (4 selections)', 'accent']];
-  const width = Math.max(...WORKFLOWS.map(name => name.length));
-  const rows = WORKFLOWS.map(name => [[name.padEnd(width), ''], ['  ', ''], ['✓ ', 'ready'], ['On', ''], ['  Installed.', '']]);
+  lines[question] = [...lines[question], [` done (${selected.length} selection${selected.length === 1 ? '' : 's'})`, 'accent']];
+  const width = Math.max(0, ...selected.map(name => name.length));
+  const rows = selected.map(name => [[name.padEnd(width), ''], ['  ', ''], ['✓ ', 'ready'], ['On', ''], ['  Installed.', '']]);
   return [...lines.slice(0, question + 1), [], ...rows, ...lines.slice(question + 1)];
 }
 
@@ -118,7 +118,7 @@ function setupFrames(screens, host) {
     'pick-workflows': pickWorkflows,
     'clients-picked': pickAgent.at(-1),
     'workflows-picked': pickWorkflows.at(-1),
-    installed: installed(screens.next),
+    installed: installed(screens.next, [...ticked].map(index => WORKFLOWS[index])),
   };
 }
 

@@ -1,6 +1,8 @@
 // Checks the built walkthrough: size, self-containment, shared tokens and story consistency.
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { build } from 'esbuild';
+import { mediaDrift } from './lib/python.mjs';
 import { paths } from './lib/paths.mjs';
 
 const BUDGET = 6 * 1024 * 1024;
@@ -36,17 +38,29 @@ for (const selector of [':root', ':root[data-theme="dark"]']) {
 const story = JSON.parse(await readFile(path.join(paths.src, 'content/story.json'), 'utf8'));
 const chapters = new Set(story.chapters.map(chapter => chapter.key));
 // Screens cli.js derives from the recordings, and the series it builds for step-through pickers.
-const frames = new Set(['installed', 'clients-picked', 'workflows-picked', 'login-opening', 'login-done']);
-const sequences = new Set(['pick-agent', 'pick-workflows', 'login-pick']);
-for (const host of story.hosts) {
-  const recorded = JSON.parse(await readFile(path.join(paths.src, `content/cli/setup-${host.key}.json`), 'utf8'));
-  for (const name of Object.keys(recorded)) frames.add(name);
+const { outputFiles } = await build({
+  entryPoints: [path.join(paths.src, 'scripts/content/cli.js')],
+  bundle: true, write: false, format: 'esm',
+});
+const { cliFrames, installed } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
+const hosts = story.hosts.map(host => cliFrames(host.key));
+const text = line => line.map(([fragment]) => fragment).join('');
+for (const frames of hosts) {
+  const count = frames['workflows-picked'].filter(line => text(line).includes('●')).length;
+  const rows = frames.installed.filter(line => text(line).includes('Installed.'));
+  if (!count || count !== rows.length || !frames.installed.some(line => text(line).includes('(' + count + ' selections)'))) fail('Setup selections and installed rows disagree.');
 }
+for (const names of [[], ['Lecture'], ['Audio Notes', 'Video Notes']]) {
+  const lines = installed([[['Add optional workflows?', '']]], names).map(text);
+  if (!lines[0].includes('(' + names.length + ' selection') || lines.filter(line => line.includes('Installed.')).length !== names.length) fail('Wrong setup selection count.');
+}
+const drift = await mediaDrift({ project: paths.course, repo: paths.repo });
+for (const [item, reasons] of Object.entries(drift)) console.warn('Fixture review needed for ' + item + ' (' + reasons.join(', ') + '). Playback alone cannot verify teaching.');
 for (const step of story.steps) {
   if (!chapters.has(step.chapter)) fail(`Step ${step.key} names an unknown chapter ${step.chapter}.`);
   for (const block of step.terminal?.blocks ?? []) {
-    if (block.frame && !frames.has(block.frame)) fail(`Step ${step.key} shows an unknown terminal frame ${block.frame}.`);
-    if (block.sequence && !sequences.has(block.sequence)) fail(`Step ${step.key} plays an unknown terminal sequence ${block.sequence}.`);
+    if (block.frame && !hosts.every(frames => frames[block.frame]?.length)) fail(`Step ${step.key} shows an unknown terminal frame ${block.frame}.`);
+    if (block.sequence && !hosts.every(frames => frames[block.sequence]?.length && frames[block.sequence].every(screen => screen.length))) fail(`Step ${step.key} plays an unknown terminal sequence ${block.sequence}.`);
   }
   const files = [step.editor, ...(step.chat?.files ?? [])].filter(Boolean);
   for (const file of files) await stat(path.join(paths.course, file)).catch(() => fail(`Step ${step.key} shows ${file}, which the course does not contain.`));

@@ -496,7 +496,7 @@ function recallTarget(chapter) {
       continue;
     }
     const unit = data.units.find(value => value.key === item.unit), block = unit?.blocks[item.index];
-    if (block?.title) return { href: `#lessons/${unit.key}/content/${block.key}`, title: block.title, label: 'Lesson' };
+    if (block?.title && block.key) return { href: `#lessons/${unit.key}/content/${block.key}`, title: block.title, label: 'Lesson' };
   }
   const unit = data.units.find(value => (chapter.recall || []).some(item => item.unit === value.key));
   return unit ? { href: `#lessons/${unit.key}/content`, title: unit.title, label: 'Lesson' } : null;

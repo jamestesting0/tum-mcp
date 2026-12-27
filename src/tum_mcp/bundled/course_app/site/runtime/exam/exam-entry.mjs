@@ -83,7 +83,7 @@ export function entryLinks(concept) {
   for (const passage of concept.passages || []) {
     const unit = data.units.find(item => item.key === passage.unit);
     const block = unit?.blocks.find(item => item.key === passage.block);
-    if (!block) continue;
+    if (!block?.key) continue;
     add(quietLink(`Lesson: ${block.title || block.term || unit.title}`, `#lessons/${unit.key}/content/${block.key}`));
     linked.add(unit.key);
   }

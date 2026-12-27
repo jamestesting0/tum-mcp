@@ -54,3 +54,16 @@ export async function previewIndexes({ project, repo }) {
   ].join('\n');
   return JSON.parse(await python({ repo, code, args: [project] }));
 }
+
+export async function mediaDrift({ project, repo }) {
+  const code = [
+    'import json, sys',
+    'from pathlib import Path',
+    'from tum_mcp.course.app.build import load_state, read_content',
+    'from tum_mcp.course.media.inventory import discover',
+    'root = Path(sys.argv[1])',
+    'inventory = discover(root, load_state(root), read_content(root))',
+    'print(json.dumps({row.item: row.stale for row in inventory.items if row.stale}))',
+  ].join('\n');
+  return JSON.parse(await python({ repo, code, args: [project] }));
+}
