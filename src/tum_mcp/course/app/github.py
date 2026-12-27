@@ -23,6 +23,7 @@ class Account(Response):
 
 
 class Repository(Response):
+    id: int | None = None
     full_name: RepositoryName
     private: bool
     default_branch: str

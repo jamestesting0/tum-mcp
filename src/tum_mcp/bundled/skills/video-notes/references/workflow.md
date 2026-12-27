@@ -87,5 +87,5 @@ teaching review. It archives the previous files, installs the new ones, writes t
 manifest last and regenerates README, COVERAGE, SOURCES and the playlist. The app
 shows the video in the unit's Content view, the Exercise solution or the Exam pattern
 on the next page load; no study build is
-needed unless the installed app predates Video Notes. Hosted sites never include
-videos.
+needed unless the installed app predates Video Notes. Current full-site exports include installed videos and audio notes.
+Older version 2 publication settings exclude media until explicitly upgraded.

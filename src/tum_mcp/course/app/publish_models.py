@@ -37,6 +37,8 @@ class PublicationSetup(Frozen):
     public_site: Literal[True]
     # Public only when the account's plan cannot serve Pages from a private repository.
     repository_visibility: Literal["private", "public"] = "private"
+    created_id: int | None = None
+    initial_head: GitSha | None = None
     # Read saved selective settings without treating them as full-app consent.
     include_exercises: bool = Field(default=False, strict=True, exclude=True)
     include_lectures: bool = Field(default=False, strict=True, exclude=True)

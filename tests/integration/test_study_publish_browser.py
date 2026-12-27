@@ -341,6 +341,11 @@ def test_complete_public_app_keeps_learning_panels_and_lecture_timestamp_links(
             elif name == "exam-sheet":
                 # Related links stay behind the entry even when the fact needs no detail.
                 fact = page.locator("#concept-fifo")
+                if width == 390:
+                    expect(page.get_by_role("region", name="Semester map")).to_be_visible()
+                    expect(fact).to_be_hidden()
+                    page.get_by_role("button", name="All entries", exact=True).click()
+                expect(fact.locator("summary")).to_be_visible()
                 expect(fact.locator("details")).to_have_count(1)
                 expect(fact.locator(".exam-entry-links a").first).not_to_be_visible()
                 fact.locator("summary").click()

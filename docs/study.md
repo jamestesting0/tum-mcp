@@ -510,12 +510,14 @@ menus under the message box choose the model and the reasoning effort. While the
 works, a log above its answer shows its thinking, the notes it writes and each step; it
 folds to one line when the answer arrives, and is kept with the chat in short form.
 Answers show tables, lists, code and math. Ask a question, or say what to improve: "this is
-explained badly" or "add an example". An edit is checked by a build and the course
-checks, then the page shows it in place without moving, with the panel still open; **Undo** restores
-the previous version and **Redo** puts the edit back, while nothing else has changed
-since. If Claude Code, Codex or Cursor reports an error after editing, the preview
-restores the files the provider identified as edits and shows where it saved a recovery
-copy. Other changed lesson files stay in place for you to review.
+explained badly" or "add an example". The agent edits a working copy. The preview
+checks the changed items, verifies the original files still match, then applies the
+changes and builds the app. If another editor changed the same file, the preview
+keeps that version and reports the location of the agent's recovery copy.
+
+**Undo** restores the previous version and **Redo** puts the edit back while the
+affected files still match. If a rebuild is interrupted, reopen the chat and retry
+the same action. Other lessons remain editable throughout the turn.
 
 While the agent works, one line shows its current step; afterwards the steps
 fold above the answer. Edited items count as unreviewed until the next
@@ -575,11 +577,13 @@ keeps its own project drafts. If an older draft could belong to several exercise
 use **Load old draft** in the intended exercise. If the editor warns that a draft
 could not be saved, copy your code before closing or reloading the page.
 
-Changing a checked choice clears its verdict. Semantic changes start fresh progress
-for only that exercise, while retaining older
-browser records; source-hash review alone preserves progress.
-Reset on each workspace home affects only that workspace. Exercise passage comments
-use the existing private comment service; hosted exports do not expose it.
+Changing a checked choice clears its verdict. If two tabs change the same step,
+reopen the step and expand **Another saved response** to choose which answer to keep.
+Semantic changes start fresh progress for that exercise and clear its automatic
+completion. The older browser records remain available. A source-only refresh
+preserves progress. Reset clears responses and automatic completions in that
+workspace. Manual marks and older marks whose origin is unknown stay in place.
+Exercise passage comments stay private and are excluded from hosted exports.
 
 ## Prepare for exams
 
@@ -635,14 +639,15 @@ verification, then returns the website link. You do not need to run commands or
 choose workspace flags. If GitHub needs authentication, the agent starts sign-in
 and you complete account authorization.
 
-The Pages website is public. The GitHub repository is private when your plan serves
-Pages from private repositories (GitHub Pro, free with the Student Developer Pack).
-On GitHub Free, the publisher makes the new repository public before it uploads
-anything; a public repository also shows earlier versions of the site in its
-history. This workflow does not provide private website access. All prepared
-Study, Exercises, Exam and Lecture content is included, with statements, hints,
-solutions and required images, and so are installed video and audio notes. Review that content for the intended public audience. Missing workspaces
-are not generated merely to publish.
+The website is public. The repository defaults to private. If the account cannot
+serve Pages from a private repository, publication stops. To also make a new
+personal repository and its history public, use `--allow-public-repository` with
+`--public-site`. Earlier versions of the site will be visible.
+
+The full site includes prepared Study, Exercises, Exam and Lecture content,
+statements, hints, solutions, required images and installed video and audio notes.
+Review the content for its intended audience. Saved version 2 settings exclude
+media until you adopt the current scope with `--public-site`.
 
 Names use `study-<course>-<semester>` in lowercase with hyphens. A collision gets
 a stable course suffix; an existing repository is never made public. Settings in

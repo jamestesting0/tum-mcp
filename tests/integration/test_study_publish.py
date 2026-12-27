@@ -394,8 +394,12 @@ def test_free_plan_publishes_from_a_new_public_repository(
 ) -> None:
     # Given an account whose plan serves Pages only from public repositories.
     github.plan_eligible = False
-    # When the student publishes for the first time.
-    result = first_publish(project)
+    # Public site consent alone leaves repository history private.
+    refused = first_publish(project)
+    assert "--allow-public-repository" in str(refused.exception)
+    assert all(remote["private"] for remote in github.repositories.values())
+    assert not any(r.method == "PATCH" for r in github.requests)
+    result = first_publish(project, "--allow-public-repository")
     # Then the new repository turns public before any site file is uploaded, and stays so.
     assert result.exit_code == 0, result.output
     [(name, remote)] = github.repositories.items()
@@ -407,6 +411,40 @@ def test_free_plan_publishes_from_a_new_public_repository(
     assert saved.repository_visibility == "public" and saved.deployed_commit == saved.commit
     change_lesson(project)
     assert build(project).publication.status == "deployed"
+
+
+@pytest.mark.parametrize("drift", ["head", "identity"])
+def test_public_fallback_requires_the_same_untouched_repository(project, github, drift):
+    github.plan_eligible = False
+    assert first_publish(project).exit_code != 0
+    name = next(iter(github.repositories))
+    if drift == "head":
+        github.edit(name, "extra.txt", b"unrelated")
+    else:
+        github.repositories[name]["id"] += 1
+    assert first_publish(project, "--allow-public-repository").exit_code != 0
+    assert github.repositories[name]["private"]
+    assert not any(r.method == "PATCH" for r in github.requests)
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_interrupted_visibility_reconciles_either_outcome(project, github, monkeypatch, applied):
+    github.plan_eligible = False
+    respond = github.respond
+
+    def interrupt(method, endpoint, body):
+        if method == "PATCH":
+            if applied:
+                respond(method, endpoint, body)
+            return 500, {}
+        return respond(method, endpoint, body)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(github, "respond", interrupt)
+        assert first_publish(project, "--allow-public-repository").exit_code != 0
+    assert first_publish(project, "--allow-public-repository").exit_code == 0
+    assert len(github.repositories) == 1
+    assert load_publication(project).repository_visibility == "public"
 
 
 def test_an_organization_repository_never_turns_public(

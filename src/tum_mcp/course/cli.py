@@ -34,7 +34,7 @@ lazy_groups(
         ),
         "publish": (
             "tum_mcp.course.app.publish_cli",
-            "Publish a study website in a private GitHub repository.",
+            "Publish a public study website. Repository history stays private by default.",
             "Publish",
         ),
     },

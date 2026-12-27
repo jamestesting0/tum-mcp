@@ -157,10 +157,12 @@ course/
 
 Sessions are encrypted locally. Your agent uses your configured AI provider to
 process selected material. Publishing requires local GitHub CLI authentication
-and an eligible GitHub plan: **the repository is private; the website is public**.
-Say "publish the study app" and the agent handles setup, all prepared workspaces,
-image export, updates and deployment verification. Local-document references are
-removed; external lecture timestamp links remain. Review content before publishing.
+and an eligible GitHub plan. **The website is public.** Repository history stays
+private by default. If Pages needs a public repository, the publisher asks for
+separate consent to expose the new personal repository and earlier site versions.
+The full site includes all prepared workspaces, solutions, exam content, images
+and installed video and audio notes. Local-document references are removed.
+External lecture timestamp links remain. Review content before publishing.
 [Publishing details](docs/study.md#publish-a-study-website).
 
 ```sh

@@ -121,6 +121,7 @@ class GitHubFixture:
     def create(self, name: str) -> dict[str, JsonValue]:
         tree = self.tree({"README.md": b"Synthetic generated study repository\n"})
         self.repositories[name] = {
+            "id": len(self.repositories) + 1,
             "full_name": name,
             "private": True,
             "default_branch": "main",

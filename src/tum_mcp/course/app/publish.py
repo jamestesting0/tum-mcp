@@ -33,12 +33,31 @@ from tum_mcp.course.project.store import (
 from tum_mcp.errors import CampusError, Code
 
 
+def _head(github: GitHub, remote: Repository) -> str:
+    branch = quote(remote.default_branch, safe="")
+    return github.require(f"repos/{remote.full_name}/git/ref/heads/{branch}", Head).object.sha
+
+
+def _save_setup(root: Path, setup: PublicationSetup) -> None:
+    apply(
+        root,
+        (
+            Write(
+                private_name(root, SETUP),
+                read_bytes(private_path(root, SETUP)),
+                setup.model_dump_json().encode(),
+            ),
+        ),
+    )
+
+
 def configure(
     root: Path,
     *,
     repository: str | None = None,
     site: dict[str, bytes] | None = None,
     consent: bool = True,
+    allow_public_repository: bool = False,
 ) -> Publication:
     """Create the repository only after the caller explicitly requests a public site.
 
@@ -87,8 +106,8 @@ def configure(
                 Code.ACTION_REQUIRED, "Use a GitHub repository in OWNER/NAME form."
             ) from None
         remote = github.api(f"repos/{chosen}", Repository, missing_ok=True)
-        # Only a repository this setup created may become public; it holds just its README.
-        created = interrupted is not None and remote is not None
+        # A saved name alone does not establish ownership of a repository.
+        setup = interrupted
         if remote is not None and repository is None and interrupted is None:
             owner, name = chosen.split("/")
             chosen = f"{owner}/{name[:91].rstrip('-')}-{course_identity(course)[:8]}"
@@ -100,22 +119,12 @@ def configure(
                 )
         if remote is None:
             owner, name = chosen.split("/")
-            setup_path = private_path(root, SETUP)
             setup = PublicationSetup(
                 course_identity=course_identity(course),
                 repository=chosen,
                 public_site=True,
             )
-            apply(
-                root,
-                (
-                    Write(
-                        private_name(root, SETUP),
-                        read_bytes(setup_path),
-                        setup.model_dump_json().encode(),
-                    ),
-                ),
-            )
+            _save_setup(root, setup)
             endpoint = (
                 "user/repos"
                 if owner.casefold() == account.login.casefold()
@@ -132,8 +141,36 @@ def configure(
                     "description": "Generated course study website",
                 },
             )
-            created = True
-        visibility = interrupted.repository_visibility if interrupted else "private"
+            if (
+                remote.private
+                and remote.id is not None
+                and remote.full_name.casefold() == chosen.casefold()
+            ):
+                setup = setup.model_copy(
+                    update={"created_id": remote.id, "initial_head": _head(github, remote)}
+                )
+                _save_setup(root, setup)
+        visibility = setup.repository_visibility if setup else "private"
+        if (
+            interrupted
+            and setup
+            and setup.created_id is not None
+            and (remote.id != setup.created_id or _head(github, remote) != setup.initial_head)
+        ):
+            raise CampusError(
+                Code.WORKSPACE_CONFLICT,
+                "The setup repository or its history changed. Review it before publishing.",
+            )
+        if visibility == "public":
+            if not (setup and setup.created_id and consent and allow_public_repository):
+                raise CampusError(
+                    Code.ACTION_REQUIRED,
+                    "Review the interrupted public repository setup before continuing "
+                    "with --public-site --allow-public-repository.",
+                )
+            # A visibility request may have failed before GitHub changed anything.
+            if remote.private:
+                visibility = "private"
         if (
             remote.private != (visibility == "private")
             or remote.full_name.casefold() != chosen.casefold()
@@ -153,32 +190,37 @@ def configure(
                 _ = create_pages(github, draft)
             except PagesPlanRequired:
                 owner = remote.full_name.split("/")[0]
-                if not created or owner.casefold() != account.login.casefold():
+                if (
+                    not remote.private
+                    or not setup
+                    or not setup.created_id
+                    or owner.casefold() != account.login.casefold()
+                ):
                     raise
+                if not (consent and allow_public_repository):
+                    raise CampusError(
+                        Code.ACTION_REQUIRED,
+                        "This plan requires a public repository for Pages. "
+                        "To expose its history too, "
+                        "rerun with --public-site --allow-public-repository.",
+                    ) from None
+                if _head(github, remote) != setup.initial_head:
+                    raise CampusError(
+                        Code.WORKSPACE_CONFLICT, "Repository history changed before publication."
+                    ) from None
                 visibility = "public"
-                setup = PublicationSetup(
-                    course_identity=course_identity(course),
-                    repository=remote.full_name,
-                    public_site=True,
-                    repository_visibility=visibility,
-                )
-                apply(
-                    root,
-                    (
-                        Write(
-                            private_name(root, SETUP),
-                            read_bytes(private_path(root, SETUP)),
-                            setup.model_dump_json().encode(),
-                        ),
-                    ),
-                )
+                _save_setup(root, setup.model_copy(update={"repository_visibility": visibility}))
                 remote = github.require(
                     f"repos/{remote.full_name}",
                     Repository,
                     method="PATCH",
                     payload={"visibility": "public"},
                 )
-                if remote.private:
+                if (
+                    remote.private
+                    or remote.id != setup.created_id
+                    or remote.full_name.casefold() != chosen.casefold()
+                ):
                     raise CampusError(
                         Code.INVALID_RESPONSE, "GitHub did not make the repository public."
                     ) from None

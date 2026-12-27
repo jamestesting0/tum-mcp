@@ -1974,7 +1974,7 @@ def _write_documents(root: Path) -> None:
         "",
         "Narrated videos adapt prepared Study concepts or solve selected prepared Exercises.",
         "Open the local course app with `tum-mcp study`: concept videos are in Content;",
-        "walkthroughs stay inside Solution disclosures. Hosted sites never include media.",
+        "walkthroughs stay inside Solution disclosures. Full-site exports include installed media.",
         "Each MP4 has a fixed theme; it does not switch with the app's theme.",
         "",
         f"Published videos: {len(published)}, total {total / 60:.1f} min.",

@@ -33,18 +33,28 @@ def setup(
     public_site: Annotated[
         bool,
         typer.Option(
-            "--public-site", help="Authorize public website content in a private repository."
+            "--public-site",
+            help="Publish all prepared workspaces, solutions and installed audio and video notes.",
+        ),
+    ] = False,
+    allow_public_repository: Annotated[
+        bool,
+        typer.Option(
+            "--allow-public-repository",
+            help="Allow Pages to make a new personal repository and its history public.",
         ),
     ] = False,
     wait_seconds: Annotated[int, typer.Option(min=0, max=60)] = 60,
 ) -> None:
-    """Preview publication; add --public-site to create a private repository and publish."""
+    """Preview a public site. Use --public-site to publish. The repository defaults to private."""
     if context.invoked_subcommand is not None:
         return
     from tum_mcp.course.app.publish import build_for_publication, configure, publish
 
     root = project.expanduser().resolve()
     existing = load_publication(root)
+    if allow_public_repository and not public_site:
+        raise CampusError(Code.ACTION_REQUIRED, "Use --allow-public-repository with --public-site.")
     if existing is None and not public_site:
         course = load_state(root).course
         typer.echo(
@@ -54,8 +64,8 @@ def setup(
                     "suggested_name": repository_name(course),
                     "repository_visibility": "private",
                     "public_repository_when": (
-                        "The GitHub plan cannot serve Pages from a private repository "
-                        "(GitHub Free). The repository then shows earlier site versions "
+                        "Only with --allow-public-repository when private Pages is unavailable. "
+                        "A new personal repository then shows earlier site versions "
                         "in its history."
                     ),
                     "website_visibility": "public",
@@ -90,7 +100,13 @@ def setup(
     media = public_site or (existing is not None and existing.schema_version == 3)
     with FileLock(str(private_path(root, "publish.lock")), is_singleton=True):
         site = build_for_publication(root, media=media)
-        _ = configure(root, repository=repository, site=site, consent=public_site)
+        _ = configure(
+            root,
+            repository=repository,
+            site=site,
+            consent=public_site,
+            allow_public_repository=allow_public_repository,
+        )
         result = publish(root, wait_seconds=wait_seconds, site=site, verify_unchanged=True)
     report(json.dumps(asdict(result), indent=2), result.status)
 
