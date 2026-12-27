@@ -20,18 +20,13 @@ import time
 from collections.abc import Callable
 
 import pyte
+from environment import capture_environment
 
 BINARY, PYTHON, OUT, HOME = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 COLUMNS, LINES = 88, 30
 ESCAPE = "\x1b"
 
-environment = dict(
-    os.environ,
-    HOME=HOME,
-    TERM="xterm-256color",
-    COLUMNS=str(COLUMNS),
-    LINES=str(LINES),
-)
+environment = capture_environment(HOME, COLUMNS, LINES)
 _ = subprocess.run(  # noqa: S603 - the repo's own interpreter writes the Lecture record
     [
         PYTHON,

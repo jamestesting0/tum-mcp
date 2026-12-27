@@ -218,3 +218,24 @@ def test_update_does_not_silently_downgrade_a_newer_managed_client(
     # Then its newer registration and record remain untouched.
     assert client_config_path("cursor", home).read_bytes() == before
     assert json.loads(record.read_text(encoding="utf-8"))["version"] == "99.0.0"
+
+
+def test_late_customization_during_commit_survives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from tum_mcp.clients import installs
+    from tum_mcp.errors import CampusError
+
+    first, second = tmp_path / "a", tmp_path / "b"
+    for path in (first, second):
+        path.write_bytes(b"old")
+    write = installs.private_write
+
+    def interleave(path: Path, content: bytes):
+        write(path, content)
+        if path == first and content == b"new":
+            second.write_bytes(b"customized")
+
+    monkeypatch.setattr(installs, "private_write", interleave)
+    with pytest.raises(CampusError):
+        installs.commit_writes(tuple(installs.Write(p, b"old", b"new") for p in (first, second)))
+    assert first.read_bytes() == b"old"
+    assert second.read_bytes() == b"customized"

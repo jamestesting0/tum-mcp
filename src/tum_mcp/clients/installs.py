@@ -153,26 +153,31 @@ def managed_writes(
     return tuple(writes)
 
 
+def _check_destination(item: Write) -> None:
+    if (
+        item.path.is_symlink()
+        or (item.path.read_bytes() if item.path.is_file() else None) != item.before
+    ):
+        raise CampusError(Code.WORKSPACE_CONFLICT, "Client files changed during setup; retry.")
+
+
 def commit_writes(writes: tuple[Write, ...]) -> None:
     """Preflight all writes, then restore our changes if an ordinary I/O failure occurs."""
     applied: list[Write] = []
     try:
         for item in writes:
-            actual = item.path.read_bytes() if item.path.is_file() else None
-            if item.path.is_symlink() or actual != item.before:
-                raise CampusError(
-                    Code.WORKSPACE_CONFLICT, "Client files changed during setup; retry."
-                )
+            _check_destination(item)
         for item in writes:
             if item.before == item.after:
                 continue
             item.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            _check_destination(item)
             if item.after is None:
                 item.path.unlink()
             else:
                 private_write(item.path, item.after)
             applied.append(item)
-    except (OSError, CampusError):
+    except (OSError, CampusError) as error:
         recovered = True
         for item in reversed(applied):
             try:
@@ -186,6 +191,8 @@ def commit_writes(writes: tuple[Write, ...]) -> None:
                     private_write(item.path, item.before)
             except OSError:
                 recovered = False
+        if recovered and isinstance(error, CampusError):
+            raise
         message = (
             "Client update failed; previous files were restored. Check permissions and retry."
             if recovered

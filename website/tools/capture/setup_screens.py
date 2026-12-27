@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 
 import pyte
+from environment import capture_environment
 
 BINARY, OUT, ROW, HOME = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 COLUMNS, LINES = 88, 30
@@ -25,14 +26,7 @@ DOWN, ESCAPE = "\x1b[B", "\x1b"
 
 screen = pyte.Screen(COLUMNS, LINES)
 stream = pyte.ByteStream(screen)
-environment = dict(
-    os.environ,
-    HOME=HOME,
-    PATH=os.path.join(HOME, "bin") + os.pathsep + os.environ["PATH"],
-    TERM="xterm-256color",
-    COLUMNS=str(COLUMNS),
-    LINES=str(LINES),
-)
+environment = capture_environment(HOME, COLUMNS, LINES)
 pid, terminal = pty.fork()
 if pid == 0:
     os.chdir(HOME)
