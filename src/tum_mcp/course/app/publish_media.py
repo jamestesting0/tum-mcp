@@ -15,7 +15,7 @@ MEDIA: Final = re.compile(
     r"(videos/(tracks|captions|chapters|posters|narration)/[0-9a-z][0-9a-z_.-]{0,120}"
     r"\.(mp4|vtt|jpg|txt)|audio/tracks/[0-9a-z][0-9a-z_.-]{0,120}\.m4a"
     r"|audio/scripts/[0-9a-z][0-9a-z_.-]{0,120}\.txt"
-    r"|videos/index\.json|audio/index\.json|audio/playlist\.zip)\Z"
+    r"|videos/index\.json|audio/index\.json|audio/playlist(?:-[1-9][0-9]{0,2})?\.zip)\Z"
 )
 # Published free-plan ElevenLabs content must name it in its title.
 CREDIT: Final = " (elevenlabs.io)"
@@ -42,7 +42,8 @@ def installed(root: Path) -> bool:
 
 def media_files(root: Path) -> dict[str, bytes]:
     """Indexes plus every file an index entry names; empty indexes when nothing is installed."""
-    from tum_mcp.course.media.audio_app import playlist_zip
+    from tum_mcp.course.app.publish_site import FILE_BUDGET
+    from tum_mcp.course.media.audio_app import hosted_playlists
     from tum_mcp.course.media.audio_app import preview_index as audio_index
     from tum_mcp.course.media.video_project import preview_index as video_index
 
@@ -69,7 +70,12 @@ def media_files(root: Path) -> dict[str, bytes]:
         add(track["track"])
         add(track["script"])
     if audio["tracks"]:
-        name, output["audio/playlist.zip"] = playlist_zip(root, strict_plan=True)
-        audio["download"] = name
+        volumes = hosted_playlists(root, FILE_BUDGET)
+        if len(volumes) == 1:
+            audio["download"], output["audio/playlist.zip"] = volumes[0]
+        else:
+            audio["volumes"] = len(volumes)
+            for index, (_, body) in enumerate(volumes, 1):
+                output[f"audio/playlist-{index}.zip"] = body
         output["audio/index.json"] = json.dumps(audio, ensure_ascii=True).encode()
     return output

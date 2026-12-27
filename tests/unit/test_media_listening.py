@@ -650,3 +650,24 @@ def test_tokens_handles_whisper_split_zero_decimals_without_merging_sentences() 
     ]
     # Non-zero sentence break followed by a digit must NOT merge into a decimal.
     assert tokens("Step 1. 2 tasks remain.") == ["step", "one", "two", "tasks", "remain"]
+
+
+def test_language_and_unassigned_speech():
+    text = "Diese Bewegung ist unter diesen Bedingungen nicht erlaubt"
+    expected = [dict(key="a", start=0.0, end=3.2, text=text)]
+    clean = words(text, 0.0)
+    assert not judge(align(expected, clean, "de"), clean, language="de")["flags"]
+    for original, changed in [(text, text.replace("nicht ", "")), ("Größe zwei", "Größe drei")]:
+        expected[0]["text"] = original
+        assert align(expected, words(changed, 0.0), "de")[0]["critical_edits"]
+    assert tokens("−2,5", "de") == tokens("minus zwei Komma fünf", "de")
+    expected[0]["text"] = "中文"
+    assert align(expected, [])[0]["match"] == 0
+    expected = [
+        dict(key="a", start=0.0, end=1.0, text="one two"),
+        dict(key="b", start=3.0, end=4.0, text="three four"),
+    ]
+    speech = words("one two", 0.0) + words("extra", 1.8) + words("three four", 3.0)
+    aligned = align(expected, speech)
+    assert [a["heard"] for a in aligned] == ["one two", "three four"]
+    assert list(judge(aligned, speech)["sentence_flags"]) == ["review:gap:1"]

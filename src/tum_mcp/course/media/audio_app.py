@@ -167,7 +167,43 @@ def playlist_zip(root: Path, *, strict_plan: bool = True) -> tuple[str, bytes]:
     tracks = _published(root, strict_plan=strict_plan)
     if not tracks:
         raise CampusError(Code.ACTION_REQUIRED, "No published audio tracks.")
+    return _archive(load_state(root).course, tracks)
+
+
+def hosted_playlists(root: Path, limit: int) -> list[tuple[str, bytes]]:
+    from tum_mcp.course.project.store import load_state
+
     course = load_state(root).course
+    tracks = _published(root, strict_plan=True)
+    groups = []
+    batch = []
+    size = 0
+    for item in tracks:
+        length = item[1].stat().st_size
+        # Stored ZIP members have no compression. Account for the directory, names
+        # and per-volume text without reading any track into a candidate archive.
+        if (
+            batch
+            and size + length + len(_archive(course, [*batch, item], headers_only=True)[1]) > limit
+        ):
+            groups.append(batch)
+            batch = []
+            size = 0
+        if not batch and length + len(_archive(course, [item], headers_only=True)[1]) > limit:
+            raise CampusError(
+                Code.ACTION_REQUIRED,
+                f"{item[1].name} cannot fit in one hosted audio volume. Split the track.",
+            )
+        batch.append(item)
+        size += length
+    if batch:
+        groups.append(batch)
+    return [_archive(course, group) for group in groups]
+
+
+def _archive(
+    course, tracks: list[tuple[AudioReceipt, Path]], *, headers_only: bool = False
+) -> tuple[str, bytes]:
     title = getattr(course, "title", None) or course.key
     name = re.sub(r"[^a-z0-9]+", "-", title.casefold()).strip("-") or "course"
     playlist = ["#EXTM3U"]
@@ -175,8 +211,11 @@ def playlist_zip(root: Path, *, strict_plan: bool = True) -> tuple[str, bytes]:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
         for receipt, path in tracks:
-            with path.open("rb") as source, archive.open(_member(path.name), "w") as target:
-                shutil.copyfileobj(source, target)
+            if headers_only:
+                archive.writestr(_member(path.name), b"")
+            else:
+                with path.open("rb") as source, archive.open(_member(path.name), "w") as target:
+                    shutil.copyfileobj(source, target)
             playlist += [f"#EXTINF:{round(receipt.duration)},{receipt.title}", path.name]
             readme.append(f"{path.name}  {receipt.title} ({_clock(receipt.duration)})")
         voice = tracks[0][0].voice

@@ -774,7 +774,8 @@ def render(
     if _size(videos(root, ".build")) > BUILD_BUDGET:
         raise CampusError(
             Code.ACTION_REQUIRED,
-            "videos/.build exceeds its 5 GiB budget; run tum-mcp video-notes prune first.",
+            "videos/.build exceeds its 5 GiB budget; preview cleanup with "
+            "tum-mcp video-notes prune PROJECT --preview --include-current.",
         )
     runtime = status()
     if not runtime.installed:
@@ -903,6 +904,12 @@ def _render_run(
                 [
                     shared,
                     classes.get(key.upper(), ""),
+                    # Runtime labels resolve globally, including keys owned by other scenes.
+                    [
+                        item.model_dump(mode="json")
+                        for beat in storyboard.beats()
+                        for item in beat.on_screen
+                    ],
                     spec.model_dump(mode="json"),
                     [symbol.model_dump(mode="json") for symbol in storyboard.symbols],
                     beat_times,
@@ -1925,32 +1932,66 @@ def _video_state(
     return state
 
 
-def prune(root: Path, *, keep: int) -> dict:
+def prune(root: Path, *, keep: int, preview: bool = False, include_current: bool = False) -> dict:
     from tum_mcp.course.media.video_runtime import render_profile
 
     current = render_profile()[-25:].replace("-", "")
     freed = 0
     removed = []
+    links = {}
+
+    def discard(folder):
+        nonlocal freed
+        for path in folder.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                stat = path.stat()
+                key = (stat.st_dev, stat.st_ino)
+                count, size = links.get(key, (stat.st_nlink, stat.st_size))
+                links[key] = (count - 1, size)
+        freed += _size(folder)
+        if not preview:
+            shutil.rmtree(folder)
+        removed.append(_display(root, folder))
+
     with locked(root):
         build = videos(root, ".build")
-        for stem_dir in sorted(p for p in build.iterdir() if p.is_dir()):
-            runs = stem_dir / "runs"
+        for stem_dir in sorted(p for p in build.glob("*") if not p.is_symlink() and p.is_dir()):
+            runs = confined(stem_dir, "runs")
+            busy = False
             if runs.is_dir():
-                # Snapshot ages first: probing a run's lock touches its folder.
-                aged = sorted((p.stat().st_mtime, p) for p in runs.iterdir() if p.is_dir())
-                idle = [folder for _, folder in aged if _idle(folder)]
+                aged = sorted(
+                    (p.stat().st_mtime, p)
+                    for p in runs.iterdir()
+                    if not p.is_symlink() and p.is_dir()
+                )
+                idle = []
+                for _, folder in aged:
+                    if not _idle(folder):
+                        busy = True
+                        continue
+                    state = _pending(folder) or {}
+                    if state.get("stage") == "render" and state.get("inputs"):
+                        continue
+                    idle.append(folder)
                 for folder in idle[: max(0, len(idle) - keep)]:
-                    freed += _size(folder)
-                    shutil.rmtree(folder)
-                    removed.append(_display(root, folder))
-            cache = stem_dir / "cache"
-            if cache.is_dir():
-                for folder in cache.iterdir():
-                    if folder.is_dir() and folder.name != current:
-                        freed += _size(folder)
-                        shutil.rmtree(folder)
-                        removed.append(_display(root, folder))
-    return {"removed": removed, "freed_bytes": freed, "build_bytes": _size(videos(root, ".build"))}
+                    discard(folder)
+            cache = confined(stem_dir, "cache")
+            if cache.is_dir() and not busy:
+                for folder in sorted(cache.iterdir()):
+                    if (
+                        not folder.is_symlink()
+                        and folder.is_dir()
+                        and (include_current or folder.name != current)
+                    ):
+                        discard(folder)
+    return {
+        "preview": preview,
+        "candidates" if preview else "removed": removed,
+        "logical_bytes": freed,
+        "freed_bytes": 0 if preview else sum(size for count, size in links.values() if count == 0),
+        "reclaimable_bytes": sum(size for count, size in links.values() if count == 0),
+        "build_bytes": _size(videos(root, ".build")),
+    }
 
 
 def _managed(path: Path, block: str) -> None:

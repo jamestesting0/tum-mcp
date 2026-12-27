@@ -974,6 +974,18 @@ def test_dual_mode_series_republish_reorder_and_incomplete_series_gate(
             if line.endswith(".m4a")
         ]
         zip_names = set(zf.namelist())
+    from tum_mcp.course.media.audio_app import hosted_playlists
+
+    volumes = hosted_playlists(demo, len(zip_bytes) - 1)
+    assert len(volumes) == 2
+    included = []
+    for _, body in volumes:
+        assert len(body) < len(zip_bytes)
+        with zipfile.ZipFile(io.BytesIO(body)) as volume:
+            included.extend(Path(n).stem for n in volume.namelist() if n.endswith(".m4a"))
+    assert included == expected_order
+    with pytest.raises(CampusError, match="Split the track"):
+        hosted_playlists(demo, 1)
     assert zip_m3u == expected_order
     assert f"{p2_stem}.m4a" not in zip_names
     exported = export_site(demo)

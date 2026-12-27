@@ -30,8 +30,8 @@ from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
 from tum_mcp.settings import Frozen
 
-METHOD_VERSION: Final = 3
-LEGACY_METHOD_VERSIONS: Final = frozenset({2, METHOD_VERSION})
+METHOD_VERSION: Final = 4
+LEGACY_METHOD_VERSIONS: Final = frozenset({2, 3, METHOD_VERSION})
 WINDOW = 590.0
 STEP = 580.0
 MATCH_FLOOR = 0.8
@@ -44,6 +44,14 @@ ONES = (
     "fifteen sixteen seventeen eighteen nineteen"
 ).split()
 TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+GERMAN_NUMBERS = (
+    "null eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf dreizehn "
+    "vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn zwanzig"
+).split()
+GERMAN_CRITICAL = set(GERMAN_NUMBERS) | set(
+    "nicht nie kein keine keinen keiner keinem keines ohne niemals weder noch außer höchstens "
+    "mindestens größer kleiner vor nach links rechts komma prozent sekunden meter".split()
+)
 SIGN_OR_NUMBER = (
     NEGATIONS
     | set(ONES)
@@ -489,16 +497,18 @@ _UNICODE_FRACTIONS: Final[dict[str, tuple[str, ...]]] = {
 }
 
 
-def _token_spans(text: str) -> list[tuple[str, int, int]]:
+def _token_spans(text: str, language: str = "en") -> list[tuple[str, int, int]]:
     result: list[tuple[str, int, int]] = []
     for match in re.finditer(
-        r"\d+(?:\s*\.\s*\d+){2,}|"
+        (r"[+−-]?\d+,\d+|" if language == "de" else "") + r"\d+(?:\s*\.\s*\d+){2,}|"
         r"[+−-]?(?:0\s*\.\s*\d+|(?i:zero)\s*\.\s*\d+|\d+(?:(?:\s+\.\s*|\.)\d+)?|\.\d+)|"
         r"[½¼¾⅓⅔⅛⅜⅝⅞]|"
-        r"[A-Z]?[a-z]+(?:['’][a-z]+)?|[A-Z]+",
+        r"[A-ZÄÖÜ]?[a-zäöüß]+(?:['’][a-z]+)?|[A-ZÄÖÜ]+",
         text,
     ):
         raw = match.group().lower().replace("’", "'")
+        if language == "de" and "," in raw:
+            raw = raw.replace(",", ".")
         if raw in _UNICODE_FRACTIONS:
             words = list(_UNICODE_FRACTIONS[raw])
         elif raw[0].isdigit() and raw.count(".") >= 2:
@@ -540,13 +550,17 @@ def _token_spans(text: str) -> list[tuple[str, int, int]]:
             words = ["can", "not"]
         else:
             words = [raw.replace("'", "")]
+        if language == "de":
+            mapping = dict(zip(ONES, GERMAN_NUMBERS, strict=False))
+            mapping.update({"point": "komma", "twenty": "zwanzig"})
+            words = [mapping.get(word, word) for word in words]
         result.extend((word, match.start(), match.end()) for word in words)
     return result
 
 
-def tokens(text: str) -> list[str]:
+def tokens(text: str, language: str = "en") -> list[str]:
     """Lowercase spoken words; digits become the words a narrator says for them."""
-    return [word for word, _, _ in _token_spans(text)]
+    return [word for word, _, _ in _token_spans(text, language)]
 
 
 def _sentence_bounds(
@@ -563,10 +577,14 @@ def _sentence_bounds(
 
 
 def _align_one(
-    sentence: ExpectedSentence, words: list[TimedWord], lower: float, upper: float
+    sentence: ExpectedSentence,
+    words: list[TimedWord],
+    lower: float,
+    upper: float,
+    language: str = "en",
 ) -> AlignedSentence:
     heard = [word for word in words if lower <= (word["start"] + word["end"]) / 2 < upper]
-    want = tokens(sentence["text"])
+    want = tokens(sentence["text"], language)
     text = " ".join(word["word"].strip() for word in heard)
     ends: list[int] = []
     cursor = 0
@@ -576,7 +594,7 @@ def _align_one(
         cursor += 1
     got: list[str] = []
     timings: list[tuple[float, float]] = []
-    for word, start, end in _token_spans(text):
+    for word, start, end in _token_spans(text, language):
         got.append(word)
         timings.append(
             (heard[bisect_right(ends, start)]["start"], heard[bisect_left(ends, end)]["end"])
@@ -592,7 +610,10 @@ def _align_one(
         missing.extend(removed)
         gap = max(gap, b - a)
         if any(
-            word in SIGN_OR_NUMBER or word in MEANING_TOKENS or word.isdecimal()
+            word in SIGN_OR_NUMBER
+            or (language == "de" and word in GERMAN_CRITICAL)
+            or word in MEANING_TOKENS
+            or word.isdecimal()
             for word in (*removed, *inserted)
         ):
             start = timings[c][0] if c < len(timings) else timings[-1][1] if timings else None
@@ -644,7 +665,7 @@ def _align_one(
     return {
         **base,
         "heard": text,
-        "match": round(1 - len(missing) / len(want), 3) if want else 1.0,
+        "match": round(1 - len(missing) / len(want), 3) if want else 0.0,
         "missing": missing,
         "gap": gap,
         "critical_edits": edits,
@@ -656,9 +677,11 @@ def _align_one(
     }
 
 
-def align(expected: list[ExpectedSentence], words: list[TimedWord]) -> list[AlignedSentence]:
+def align(
+    expected: list[ExpectedSentence], words: list[TimedWord], language: str = "en"
+) -> list[AlignedSentence]:
     return [
-        _align_one(sentence, words, *_sentence_bounds(expected, index))
+        _align_one(sentence, words, *_sentence_bounds(expected, index), language)
         for index, sentence in enumerate(expected)
     ]
 
@@ -777,11 +800,14 @@ def judge(
     words: list[TimedWord],
     *,
     duration: float | None = None,
+    language: str = "en",
 ) -> ListeningCheck:
     sentence_flags: dict[str, list[str]] = {}
     for item in aligned:
         flags: list[str] = []
-        if item["match"] < MATCH_FLOOR:
+        if not tokens(item["text"], language):
+            flags.append(f"unassessed {item['key']}: listen to the original audio")
+        elif item["match"] < MATCH_FLOOR:
             flags.append(f"unclear {item['key']}: heard '{item['heard'][:120]}'")
         elif item["gap"] >= GAP:
             flags.append(f"dropped {item['key']}: {item['gap']} words in a row not heard")
@@ -799,6 +825,26 @@ def judge(
         if flags:
             sentence_flags[item["key"]] = flags
     track_flags: list[str] = []
+    if language not in {"en", "de"}:
+        sentence_flags["review:language"] = [
+            f"Review numbers and negation manually for language {language}."
+        ]
+    # Keep speech outside all alignment windows separate from reviewed sentences.
+    bounds = [_sentence_bounds(aligned, i) for i in range(len(aligned))]
+    starts = [lo for lo, _ in bounds]
+    outside = {}
+    for word in words:
+        mid = (word["start"] + word["end"]) / 2
+        index = bisect_right(starts, mid) - 1
+        if index < 0 or mid >= bounds[index][1]:
+            if word["word"].strip():
+                outside.setdefault(index, []).append(word)
+    for index, group in outside.items():
+        sentence_flags.setdefault(f"review:gap:{index + 1}", []).append(
+            f"Review {len(group)} unassigned words at "
+            f"{group[0]['start']:.2f}-{group[-1]['end']:.2f} s"
+        )
+
     planned = [(a["end"], b["start"]) for a, b in zip(aligned, aligned[1:], strict=False)]
     for before, after in zip(words, words[1:], strict=False):
         gap = after["start"] - before["end"]
@@ -882,10 +928,10 @@ def judge(
     if spoken and not PACE[0] <= pace <= PACE[1]:
         track_flags.append(f"pace {pace} words per minute")
     elapsed_wpm = round(60 * total_spoken_words / elapsed_dur) if elapsed_dur else 0
-    expected = sum(len(tokens(item["text"])) for item in aligned)
-    heard = sum(round(item["match"] * len(tokens(item["text"]))) for item in aligned)
+    expected = sum(len(tokens(item["text"], language)) for item in aligned)
+    heard = sum(round(item["match"] * len(tokens(item["text"], language))) for item in aligned)
     result_check: ListeningCheck = {
-        "match": round(heard / expected, 3) if expected else 1.0,
+        "match": round(heard / expected, 3) if expected else 0.0,
         "words_per_minute": pace,
         "elapsed_words_per_minute": elapsed_wpm,
         "flags": [*(flag for flags in sentence_flags.values() for flag in flags), *track_flags],
@@ -1145,7 +1191,7 @@ def _recheck(
         # Use the exact same half-open ownership interval [lo, hi) for isolated alignment,
         # removal from track_words, and splicing back in so neighbor words can never duplicate.
         owned = [w for w in words if lo <= (w["start"] + w["end"]) / 2 < hi]
-        again = _align_one(sentence, owned, lo, hi)
+        again = _align_one(sentence, owned, lo, hi, language)
         if _better_recheck(again, sentence):
             sentence.update(again)
             if track_words is not None:
@@ -1156,7 +1202,7 @@ def _recheck(
                         was_rechecked = aligned[neighbor].get("rechecked")
                         n_lo, n_hi = _sentence_bounds(aligned, neighbor)
                         aligned[neighbor].update(
-                            _align_one(aligned[neighbor], track_words, n_lo, n_hi)
+                            _align_one(aligned[neighbor], track_words, n_lo, n_hi, language)
                         )
                         if was_rechecked:
                             aligned[neighbor]["rechecked"] = True
@@ -1181,10 +1227,11 @@ def _write(
     words: list[TimedWord],
     duration: float,
     recheck: Callable[[list[AlignedSentence]], None],
+    language: str = "en",
 ) -> tuple[dict, list[dict], list[AlignedSentence]]:
-    aligned = align(expected, words)
+    aligned = align(expected, words, language)
     recheck(aligned)
-    verdict = judge(aligned, words, duration=duration)
+    verdict = judge(aligned, words, duration=duration, language=language)
     if not aligned:
         raise CampusError(
             Code.ACTION_REQUIRED, "There are no published narration sentences to check."
@@ -1193,6 +1240,8 @@ def _write(
         "item": item,
         "artifact_sha256": artifact_sha256,
         "method_version": METHOD_VERSION,
+        "language": language,
+        "comparison_tokens": sum(len(tokens(s["text"], language)) for s in expected),
         "method": "speech recognition (Whisper) aligned with the published script and timing",
         "covers": "what was said, completeness, numbers and negations, timing, pauses and pace; "
         "not voice naturalness or prosody",
@@ -1303,6 +1352,7 @@ def listen_audio(root: Path, stem: str, dispositions: tuple[str, ...] = ()) -> d
             words,
             duration,
             lambda aligned: _recheck(build, track, language, aligned, words),
+            language=language,
         )
     return {**summary, "evidence": evidence}
 
@@ -1369,6 +1419,7 @@ def listen_video(root: Path, stem: str, dispositions: tuple[str, ...] = ()) -> d
                 words,
                 duration,
                 lambda aligned: _recheck(build, track, receipt.language[:2], aligned, words),
+                language=receipt.language[:2],
             )
         video_executable = listen.video_executable()
     spoken = [s for s in aligned if s["start"] < duration]

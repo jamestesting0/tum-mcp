@@ -760,6 +760,16 @@ def test_prune_keeps_rendering_runs_and_removes_abandoned_ones(
     runs = {path.name for path in runs_dir.iterdir()}
     assert runs == {"r-11111111", second["run"]} and first["run"] not in runs
     assert result["freed_bytes"] > 0
+    cache = runs_dir.parent / "cache"
+    shared = next(cache.rglob("*.mp4"))
+    link = tmp_path / "retained.mp4"
+    link.hardlink_to(shared)
+    preview = project.prune(course, keep=1, include_current=True, preview=True)
+    assert preview["candidates"] and shared.exists()
+    assert preview["logical_bytes"] > preview["reclaimable_bytes"]
+    removed = project.prune(course, keep=1, include_current=True)
+    assert not shared.exists() and link.exists()
+    assert removed["freed_bytes"] == preview["reclaimable_bytes"]
     with pytest.raises(CampusError, match="not a render run id"):
         project.recheck(course, STEM, "../plan")
     assert Storyboard.model_validate_json((course / f"videos/storyboards/{STEM}.json").read_bytes())

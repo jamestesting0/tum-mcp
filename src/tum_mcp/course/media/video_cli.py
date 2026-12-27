@@ -385,9 +385,13 @@ def acknowledge(
 @app.command()
 def prune(
     project: Path,
+    preview: Annotated[bool, typer.Option(help="List candidates without deleting them.")] = False,
+    include_current: Annotated[
+        bool, typer.Option(help="Also remove idle, rebuildable chapter caches.")
+    ] = False,
     keep: Annotated[int, typer.Option(min=0, max=20, help="Newest idle runs kept per video.")] = 1,
 ) -> None:
     """Remove older idle runs and caches of older runtimes from videos/.build."""
     from tum_mcp.course.media.video_project import prune as run
 
-    _emit(run(_project(project), keep=keep))
+    _emit(run(_project(project), keep=keep, preview=preview, include_current=include_current))

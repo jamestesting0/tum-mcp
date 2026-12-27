@@ -3,7 +3,7 @@ import { node, studyText, append, button } from '../shell/dom.mjs';
 import { iconGlyph } from '../shell/navigation.mjs';
 
 // The local preview builds the index on request; a published site carries it as a file.
-let tracks = [], playlistName = '';
+let tracks = [], playlistName = '', volumes = 1;
 export async function loadAudio() {
   try {
     const options = { signal: AbortSignal.timeout(10000) };
@@ -12,7 +12,9 @@ export async function loadAudio() {
     const value = response.ok ? await response.json() : null;
     if (Array.isArray(value?.tracks)) tracks = value.tracks;
     // The preview names the download in its header; a static host needs the name here.
-    if (typeof value?.download === 'string') playlistName = value.download;
+    playlistName = typeof value?.download === 'string' ? value.download : '';
+    volumes = value?.download === false ? 0
+      : Number.isInteger(value?.volumes) && value.volumes > 1 && value.volumes <= 999 ? value.volumes : 1;
   } catch { /* opened without the local preview */ }
   return tracks;
 }
@@ -734,7 +736,19 @@ function libraryPage(missing, requestedType) {
   download.append(iconGlyph('download'));
   const heroActions = node('div', 'audio-pl-actions');
   if (available.length > 1) heroActions.append(node('span', 'small audio-pl-meta', minutes(plDuration)));
-  heroActions.append(heroPlay, download);
+  heroActions.append(heroPlay);
+  if (volumes === 1) heroActions.append(download);
+  if (volumes > 1) {
+    const parts = node('details', 'audio-volumes');
+    parts.append(node('summary', '', 'Download audio (' + volumes + ' parts)'));
+    for (let i = 1; i <= volumes; i++) {
+      const link = node('a', '', 'Part ' + i + ' of ' + volumes + ' (.zip)');
+      link.href = 'audio/playlist-' + i + '.zip';
+      link.download = '';
+      parts.append(node('div', '', ''), link);
+    }
+    inner.append(parts);
+  }
   toolbar.append(heroActions);
   inner.append(toolbar);
 
