@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { requireWindowsJourney } from './package-fixtures.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, release } from 'node:os';
@@ -188,6 +189,7 @@ for name in ('cursor','antigravity'):
     writeFileSync(browserScript, combined, { mode: 0o600 });
     browserEvidence = JSON.parse(run(first.python, ['-I', browserScript], 300000, browserEnv));
   }
+  if (process.env.TUM_MCP_REQUIRE_WINDOWS_JOURNEY === '1') requireWindowsJourney(browserEvidence);
   const protocol = `import os,sys,anyio
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters,stdio_client

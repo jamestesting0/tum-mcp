@@ -42,6 +42,7 @@ jobs:
         run: |
           node npm/build.mjs
           npm pack --ignore-scripts --pack-destination dist
+          uv run --no-project --python 3.13 python scripts/check_artifacts.py npm
       - name: Record WSL package version
         run: |
           $version = wsl.exe --version
@@ -66,6 +67,8 @@ jobs:
           tar -xJf /tmp/tum-node.tar.xz -C /opt/tum-ci-node --strip-components=1
           export PATH="/opt/tum-ci-node/bin:$PATH"
           export TUM_MCP_STUDY_BROWSER_JOURNEYS=primary
+          export TUM_MCP_BROWSER_INTEGRATION=1
+          export TUM_MCP_REQUIRE_WINDOWS_JOURNEY=1
           export UV_CACHE_DIR=/tmp/tum-ci-uv-cache
           export UV_PYTHON_INSTALL_DIR=/tmp/tum-ci-uv-python
           export UV_CONCURRENT_INSTALLS=2

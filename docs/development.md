@@ -204,6 +204,10 @@ package-lifecycle fixture checks managed-file conflicts on a synthetic upgrade. 
 The package-lifecycle check uses a local synthetic registry and real isolated
 global npm prefixes to verify downloads, backend validation, replacement,
 failure ordering and one-command removal. It does not publish a test release.
+Before installed checks, the build inspects the npm archive and its embedded wheel
+against the checkout. The source job checks the standalone wheel and source archive.
+Both WSL engines require a full Windows-host study journey with saved-profile,
+encrypted-session and pipe-transport evidence from the same browser.
 All eight jobs must pass on the exact pushed commit before completion is claimed.
 Desktop jobs additionally install the optional hash-locked CPU recognizer and
 transcribe the synthetic speech fixture; supported Apple Silicon runners also

@@ -80,3 +80,10 @@ export async function futureRelease({ source, directory, python, version, run, n
   console.log(`Package fixture ${version}: packed release`);
   return { manifest, path: join(directory, packed[0].filename) };
 }
+
+export function requireWindowsJourney(report) {
+  assert.ok(report?.wsl === true && report.browsers?.some(row =>
+    row.windowsHost === true && row.platform === 'Win32' && row.studyCoverage === 'full'
+    && row.pipeTransport === true && row.savedProfile === true && row.encryptedSession === true
+    && row.studyWebsite), 'WSL needs a full Windows-host study journey with saved profile and pipe transport');
+}
