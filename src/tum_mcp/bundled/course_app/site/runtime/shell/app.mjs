@@ -7,6 +7,7 @@ import { renderPractice } from '../study/learning.mjs';
 import { renderFlashcards, flashcardShortcut } from '../study/flashcards.mjs';
 import { renderSidebar, nextStep, contentsOutline, iconGlyph, workspacePicker } from './navigation.mjs';
 import { revisionDeck, topicPicker, itemKey } from '../study/revision.mjs';
+import { clearExerciseCompletions } from './completion.mjs';
 import { exerciseState, exercisePrefix } from '../exercises/exercise-state.mjs';
 import { renderExercises, exerciseOutline } from '../exercises/exercises.mjs';
 import { renderLectures, lectureOutline } from '../lecture/lectures.mjs';
@@ -26,7 +27,7 @@ function readStored(key, fallback) {
   catch { memoryOnly = true; return fallback; }
 }
 function store(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { memoryOnly = true; showPersistence(); }
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { memoryOnly = true; showPersistence(); return false; }
 }
 const workspaces = [...(data.workspaces || ['study'])];
 const positionKey = `course-app:${data.course.identity}:positions:v1`;
@@ -292,7 +293,7 @@ function confirmReset(trigger) {
   confirmAction({
     title: 'Reset progress?', action: 'Reset', trigger,
     message: isExam ? 'This clears review marks, guided past-paper progress and practice exam attempts. Other workspaces and comments stay.'
-      : isExercise ? 'This clears exercise responses, hints and review status for this course. Lesson progress and comments stay.' : 'This clears practice answers and card ratings for this course. Comments and topic choices stay.',
+      : isExercise ? 'This clears exercise responses, hints and automatic completions. Manual marks, lesson progress and comments stay.' : 'This clears practice answers and card ratings for this course. Comments and topic choices stay.',
     onConfirm() {
       if (isExam) {
         try {
@@ -301,10 +302,14 @@ function confirmReset(trigger) {
         delete positions.exam; store(positionKey, positions); location.reload(); return;
       }
       if (isExercise) {
-        try {
-          for (const key of Object.keys(localStorage)) if (key.startsWith(exercisePrefix)) localStorage.removeItem(key);
-        } catch { memoryOnly = true; }
-        exercises.clear(); delete positions.exercises; store(positionKey, positions);
+        return exercises.reset(() => {
+          try {
+            for (const key of Object.keys(localStorage)) if (key.startsWith(exercisePrefix)) localStorage.removeItem(key);
+          } catch { memoryOnly = true; }
+          clearExerciseCompletions();
+          delete positions.exercises; store(positionKey, positions);
+          render(); document.querySelector('.home-reset')?.focus();
+        });
       } else {
         progress.cards = {}; progress.questions = {}; states.clear(); answers.clear();
         try {

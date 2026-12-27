@@ -114,7 +114,7 @@ export function semesterMap(openList, initialKey) {
   const panel = node('div');
   const find = button('Find', search, 'quiet');
   find.prepend(iconGlyph('search'));
-  const full = button('Full graph', showFull, 'quiet');
+  const full = button('Full graph', () => showFull(), 'quiet');
   full.prepend(iconGlyph('network'));
   openList.prepend(iconGlyph('section'));
   const tools = append(node('div', 'exam-layer-tools'), find, full, openList);
@@ -128,19 +128,23 @@ export function semesterMap(openList, initialKey) {
     if (!current.key) return;
     opened.set(current.key, [...panel.querySelectorAll('details')].map(detail => detail.open));
   }
-  section.addEventListener('click', event => {
+  function saveLocation(event) {
     const link = event.target.closest('a[href^="#"]');
-    if (!current.key || !link || event.defaultPrevented || event.metaKey || event.ctrlKey) return;
+    if ((!current.key && !graph) || !link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     remember();
-    const examMap = { key: current.key, trail: previous.map(item => item.key),
-      opened: [...opened], index: [...panel.querySelectorAll('a')].indexOf(link),
+    const examMap = { key: current.key, graph: graph?.snapshot(),
+      path: pathTo(current).slice(1).map(item => item.key || item.topic || item.title),
+      trail: previous.map(item => item.key),
+      opened: [...opened], index: [...(graph || panel).querySelectorAll('a')].indexOf(link),
       href: link.hash, top: link.getBoundingClientRect().top };
     history.replaceState({ ...history.state, examMap }, '');
-  });
+  }
+  section.addEventListener('click', saveLocation);
 
-  function showFull() {
+  function showFull(saved) {
     const topic = pathTo(current).find(part => part.topic);
-    graph = renderMap(topic?.topic, current.key, root);
+    graph = renderMap(topic?.topic, current.key, root, leaves, saved);
+    graph.addEventListener('click', saveLocation);
     const back = button('Browse topics', () => {
       graph.dispose(); graph = null;
       host.replaceChildren(section);
@@ -347,13 +351,20 @@ export function semesterMap(openList, initialKey) {
   });
   host.dispose = () => graph?.dispose();
   const saved = history.state?.examMap;
-  if (saved && leaves.has(saved.key)) {
+  if (saved && (saved.graph || leaves.has(saved.key))) {
     previous.push(...saved.trail.map(key => leaves.get(key)).filter(Boolean));
     for (const [key, flags] of saved.opened) opened.set(key, flags);
-    show(leaves.get(saved.key), false, true);
+    let origin = root;
+    for (const id of saved.path || []) {
+      const child = origin.children?.find(item => (item.key || item.topic || item.title) === id);
+      if (!child) break;
+      origin = child;
+    }
+    show(leaves.get(saved.key) || origin, false, true);
+    if (saved.graph && leaves.has(saved.graph.key)) showFull(saved.graph);
     history.replaceState({ ...history.state, examMap: null }, '');
     requestAnimationFrame(() => {
-      const link = panel.querySelectorAll('a')[saved.index];
+      const link = (graph || panel).querySelectorAll('a')[saved.index];
       if (!link?.isConnected || link.hash !== saved.href) return;
       link.focus({ preventScroll: true });
       const scroller = matchMedia('(max-width: 799px)').matches ? window : link.closest('main');

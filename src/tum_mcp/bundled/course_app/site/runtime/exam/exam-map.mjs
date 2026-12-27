@@ -42,7 +42,7 @@ function legendItem(dashed, text) {
 // The smallest scale a map opens at, so 13px card titles stay legible.
 const READABLE = 0.75;
 
-export function renderMap(topicKey, conceptKey, tree) {
+export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   const phone = matchMedia('(max-width: 719px)');
   const map = exam.map;
   const root = node('section', 'exam-map'); root.setAttribute('aria-labelledby', 'exam-map-title');
@@ -63,13 +63,19 @@ export function renderMap(topicKey, conceptKey, tree) {
   const ordered = [...map.nodes].sort((a, b) => a.column - b.column || a.y - b.y || a.x - b.x);
   const elements = new Map();
   let selected = null, scope = tree;
+  const trail = [];
+  root.snapshot = () => ({
+    key: selected, trail: [...trail], flags: [...card.querySelectorAll('details')].map(item => item.open),
+    view: { ...view }, width: scroller.clientWidth, height: scroller.clientHeight,
+  });
   function zoomBranch(index) {
     scope = scope.children[index];
     redraw();
     reset.focus({ preventScroll: true });
   }
   function up() {
-    if (selected) deselect();
+    if (trail.length) select(trail.at(-1));
+    else if (selected) deselect();
     else if (scope.parent) {
       const previous = scope;
       scope = scope.parent;
@@ -86,6 +92,11 @@ export function renderMap(topicKey, conceptKey, tree) {
       const details = card.querySelector('details');
       if (details) details.open = !details.open;
       return;
+    }
+    if (clustered && selected) {
+      const index = trail.indexOf(key);
+      if (index < 0) trail.push(selected);
+      else trail.splice(index);
     }
     selected = key;
     const related = new Set([key, ...links.get(key).map(link => link.other)]);
@@ -129,6 +140,7 @@ export function renderMap(topicKey, conceptKey, tree) {
   }
   function deselect(restoreFocus = true) {
     const key = selected;
+    trail.length = 0;
     selected = null; card.hidden = true; card.replaceChildren(); status.textContent = '';
     if (clustered) {
       redraw();
@@ -338,7 +350,7 @@ export function renderMap(topicKey, conceptKey, tree) {
     short = innerHeight < 740;
     bounds = draw(scope, selected, narrow, short);
     const deeper = scope !== tree || !!selected;
-    title.textContent = deeper && !root.classList.contains('expanded') ? plainText(scope.title) : 'Semester map';
+    title.textContent = deeper && !root.classList.contains('expanded') ? plainText((leaves.get(selected)?.parent || scope).title) : 'Semester map';
     root.classList.toggle('has-scope', deeper);
     root.classList.toggle('has-selection', !!selected);
     picker.value = selected || '';
@@ -475,6 +487,17 @@ export function renderMap(topicKey, conceptKey, tree) {
     event.preventDefault();
     if (event.ctrlKey || event.metaKey) zoomAt(Math.exp(-event.deltaY * 0.0025), ...local(event)); else pan(-event.deltaX, -event.deltaY);
   }, { passive: false });
+  if (clustered) scroller.addEventListener('focusin', event => {
+    const label = event.target.closest('.cluster-nodes > g:focus-visible')?.querySelector('.cluster-name');
+    if (!label) return;
+    const box = label.getBoundingClientRect(), frame = svg.getBoundingClientRect();
+    function shift(start, end, low, high) {
+      if (end - start > high - low) return (low + high - start - end) / 2;
+      return Math.max(0, low - start) + Math.min(0, high - end);
+    }
+    pan(shift(box.left, box.right, frame.left + 4, frame.right - 4),
+      shift(box.top, box.bottom, frame.top + 4, frame.bottom - 4));
+  });
   scroller.addEventListener('keydown', event => {
     if (event.target !== scroller) return;
     const step = 48, moves = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
@@ -565,7 +588,9 @@ export function renderMap(topicKey, conceptKey, tree) {
       picker.append(group);
     }
     picker.addEventListener('change', () => {
-      scope = tree;
+      scope = leaves.get(picker.value)?.parent || tree;
+      trail.length = 0;
+      selected = null;
       if (picker.value) select(picker.value); else deselect(false);
     });
     reset.hidden = true;
@@ -628,7 +653,21 @@ export function renderMap(topicKey, conceptKey, tree) {
   // The key sits under the heading, where it never covers the map.
   if (!clustered) heading.append(legend);
   root.append(append(frame, scroller, tools), card, ...(clustered ? [] : [overview]), status);
-  if (!clustered && conceptKey && position.has(conceptKey)) select(conceptKey, true);
+  if (saved && leaves.has(saved.key)) {
+    if (clustered) {
+      trail.push(...saved.trail.filter(key => leaves.has(key)));
+      scope = leaves.get(trail[0] || saved.key).parent;
+    }
+    select(saved.key, true);
+    card.querySelectorAll('details').forEach((item, index) => { item.open = !!saved.flags[index]; });
+    requestAnimationFrame(() => {
+      if (disposed || selected !== saved.key) return;
+      if (scroller.clientWidth === saved.width && scroller.clientHeight === saved.height) {
+        Object.assign(view, saved.view);
+        apply();
+      }
+    });
+  } else if (!clustered && conceptKey && position.has(conceptKey)) select(conceptKey, true);
   else if (clustered) redraw();
   return root;
 }

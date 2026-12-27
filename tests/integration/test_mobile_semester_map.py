@@ -276,6 +276,15 @@ def test_whole_course_clusters_zoom_and_return(course_browser, map_site, width, 
         initial = camera(page)[2]
         page.get_by_role("button", name="Zoom in").click()
         assert camera(page)[2] > initial
+        for _ in range(3):
+            page.get_by_role("button", name="Zoom in").click()
+        page.locator(".exam-map-scroll").focus()
+        page.keyboard.press("Tab")
+        assert graph.evaluate("""svg => {
+            const b = document.activeElement.querySelector('.cluster-name').getBoundingClientRect();
+            const r = svg.getBoundingClientRect();
+            return b.top >= r.top && b.bottom <= r.bottom && b.right > r.left && b.left < r.right;
+        }""")
         page.get_by_role("button", name="Fit", exact=True).click()
         assert camera(page)[2] == pytest.approx(initial)
         graph.get_by_role("button", name="Behavioral patterns").click()
@@ -283,6 +292,30 @@ def test_whole_course_clusters_zoom_and_return(course_browser, map_site, width, 
         graph.locator('[data-concept="observer"]').click()
         expect(page.locator(".exam-map-card")).to_contain_text("A subject notifies")
         expect(graph.locator(".selected")).to_have_count(1)
+        graph.locator('[data-concept="loose-coupling"]').click()
+        graph.locator('[data-concept="decorator"]').click()
+        expect(page.locator(".exam-map-heading h2")).to_have_text("Structural patterns")
+        back = page.get_by_role("button", name="Back", exact=True)
+        back.click()
+        expect(graph.locator(".selected")).to_have_attribute("data-concept", "loose-coupling")
+        back.click()
+        expect(graph.locator(".selected")).to_have_attribute("data-concept", "observer")
+        link = page.locator(".exam-map-card").get_by_role("link", name="View in full sheet")
+        link.click()
+        page.wait_for_url("**/#exam/sheet/observer")
+        expect(page.locator("#concept-observer summary").first).to_be_focused()
+        page.go_back()
+        expect(graph.locator(".selected")).to_have_attribute("data-concept", "observer")
+        expect(link).to_be_focused()
+        page.locator(".exam-map-card .exam-entry-row").click()
+        steps = page.locator(".exam-map-card details.workflow-apply")
+        steps.first.locator("summary").click()
+        practice = page.locator(".exam-map-card").get_by_role("link", name="Practise", exact=True)
+        practice.click()
+        expect(page.locator(".exam-drill-prompt").first).to_be_visible()
+        page.go_back()
+        expect(steps.first).to_have_attribute("open", "")
+        expect(practice).to_be_focused()
         page.get_by_role("button", name="Back", exact=True).click()
         expect(graph.locator('[data-concept="observer"]')).to_be_visible()
         page.keyboard.press("Escape")

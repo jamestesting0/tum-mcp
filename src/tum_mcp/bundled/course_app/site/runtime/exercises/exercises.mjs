@@ -204,6 +204,11 @@ export function exercisePage(exercise, options) {
   const videoController = new AbortController();
   const root = node('div', 'exercise-workspace');
   const value = state.get(exercise);
+  const notice = node('p', 'notice');
+  notice.setAttribute('role', 'status');
+  notice.hidden = true;
+  function notify(message) { notice.hidden = false; notice.textContent = message; }
+  const save = finish => state.save(exercise, notify, finish);
   const requestedStep = stepKey || value.lastStep;
   const workspaceFiles = filesIn(exercise.statement);
   const heading = studyText('h1', '', exercise.title), header = node('div', 'unit-header');
@@ -224,7 +229,7 @@ export function exercisePage(exercise, options) {
     });
     header.append(practice);
   }
-  root.append(header);
+  root.append(header, notice);
   const projectBlock = exercise.statement.find(block => block.kind === 'files');
   // Under a "Question N" heading the statement's own block titles would only repeat it.
   const statement = options.untitledStatement
@@ -336,7 +341,7 @@ export function exercisePage(exercise, options) {
       event.currentTarget.focus({ preventScroll: true });
       const savedStep = value.steps[steps[index].key];
       if (savedStep.checked === null && !savedStep.compared) savedStep.skipped = true;
-      state.save(exercise);
+      save();
       location.hash = options.link(steps[cycleIndex(index + 1, steps.length)].key);
     });
     navigation.append(append(node('p', 'small'), counter), prev, next);
@@ -360,6 +365,14 @@ export function exercisePage(exercise, options) {
         body.append(rich);
       }
       if (step.code?.length) body.append(codeReferences(step.code, workspaceFiles, { compact: Boolean(projectBlock) }));
+      for (const copy of state.alternatives(exercise, step)) {
+        const other = node('details', 'notice');
+        other.append(node('summary', '', 'Another saved response'),
+          node('p', '', copy.draft || 'No answer entered'),
+          button('Use this response', () => copy.resolve(true, notify), 'quiet'),
+          button('Keep current response', () => copy.resolve(false, notify), 'quiet'));
+        body.append(other);
+      }
       const feedback = node('div', 'exercise-feedback');
       feedback.setAttribute('role', 'status'); feedback.setAttribute('aria-live', 'polite');
       let checked = saved.checked === saved.draft && saved.checked !== null;
@@ -369,7 +382,7 @@ export function exercisePage(exercise, options) {
       const response = renderResponse(check, saved.draft, text => {
         const wasCompared = saved.compared, wasChecked = checked;
         saved.draft = text.slice(0, 64000); saved.checked = null; checked = false; saved.compared = false;
-        state.save(exercise);
+        save();
         if (!compares || wasCompared || wasChecked) { update(); activityChanged(); }
       // In the workspace the step's own file is already open beside it.
       }, `exercise-${exercise.key}-${step.key}`, [...(step.code || []).map(ref => ref.path), ...(projectBlock && check?.file ? [check.file] : [])]);
@@ -381,7 +394,7 @@ export function exercisePage(exercise, options) {
         if ((checked && result.correct) || (compares && saved.compared)) { advance(); return; }
         if (compares) { saved.compared = true; state.attempt(exercise, step); }
         else if (result.valid) { saved.checked = saved.draft; checked = true; state.attempt(exercise, step, result.correct); }
-        state.save(exercise); update(); activityChanged();
+        save(); update(); activityChanged();
       }, 'primary');
       primary.addEventListener('keydown', event => { if (event.repeat) event.preventDefault(); });
       const hints = node('div', 'exercise-hints stack');
@@ -393,7 +406,7 @@ export function exercisePage(exercise, options) {
       const hint = button('', () => {
         if (saved.hints >= step.hints.length) return;
         saved.hints++; announce(step.hints[saved.hints - 1]);
-        paintHelp(); update(); state.save(exercise); activityChanged();
+        paintHelp(); update(); save(); activityChanged();
       }, 'secondary');
       const finishes = index === steps.length - 1 && lastGroup;
       function update() {
@@ -430,20 +443,20 @@ export function exercisePage(exercise, options) {
         // The last step of one part leads to the next part's guide.
         if (!lastGroup) { location.hash = options.link(groups[groupIndex + 1].steps[0].key); return; }
         // Finishing the last step marks the exercise completed, as right-clicking its entry does.
-        if (options.completes) { markCompleted(options.completes); announce('Marked completed.'); }
+        if (options.completes) save(() => {
+          markCompleted(options.completes, exercise.revision);
+          announce('Marked completed.');
+        });
         const destination = onward?.querySelector('a');
         if (destination) { scrollReadingTo(onward); destination.focus({ preventScroll: true }); }
       }
-      update(); state.save(exercise); if (root.dataset.citations !== undefined) shareCitations(root, eyebrow); return title;
+      update(); if (root.dataset.citations !== undefined) shareCitations(root, eyebrow); return title;
     }
     return { part: group.part, reveal: () => {}, steps, panel, navigation, owns, opened, paint, ensurePainted: () => (painted ? lastTitle : paint()), get painted() { return painted; }, get title() { return lastTitle; }, get index() { return index; }, set index(value) { index = value; } };
   });
   const active = guides.find(guide => guide.owns(requestedStep)) || guides[0];
   if (stepKey) active?.ensurePainted();
-  if (active) {
-    value.lastStep = active.steps[active.index].key;
-    state.save(exercise);
-  }
+  if (active) value.lastStep = active.steps[active.index].key;
   root.append(help);
   let trim = null;
   // Guide and Solution share one pill and one panel per part; the open segment is remembered.
@@ -459,7 +472,7 @@ export function exercisePage(exercise, options) {
       if (guide) { value.lastStep = guide.steps[guide.index].key; usePager(guide.panel); }
       if (solution) saveSolution(chosen === 'solution');
       if (chosen && root.dataset.citations !== undefined) shareCitations(root, eyebrow);
-      state.save(exercise); activityChanged();
+      save(); activityChanged();
     };
     const pill = pillPanel('Help', segments, { selected, onChange: choose });
     for (const guide of own) guide.reveal = () => { pill.open(guideValue(guide)); choose(guideValue(guide)); };

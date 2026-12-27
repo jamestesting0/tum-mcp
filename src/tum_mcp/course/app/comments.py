@@ -237,26 +237,44 @@ def keyed(value: object, key: str) -> dict | None:
     return None
 
 
+def _child(parent: dict, collection: str, key: str) -> dict:
+    # Only direct children can own the next part of the anchor. A nested card,
+    # for example, can have the same key as a later unit.
+    return next((row for row in parent.get(collection, ()) if row.get("key") == key), {})
+
+
 def _exists(anchor: object, data: dict[str, dict]) -> bool:
     """Whether the item a comment is anchored to is still in the course."""
     match anchor:
         case ExploreAnchor():
-            unit = keyed(data["content"].get("units", []), anchor.unit_key)
-            item = keyed((unit or {}).get("explore", []), anchor.item_key)
-            return keyed((item or {}).get("blocks", []), anchor.block_key) is not None
+            unit = _child(data["content"], "units", anchor.unit_key)
+            item = _child(unit, "explore", anchor.item_key)
+            return bool(_child(item, "blocks", anchor.block_key))
         case LectureAnchor():
-            lecture = keyed(data["lectures"].get("lectures", []), anchor.lecture_key)
-            return keyed(list((lecture or {}).values()), anchor.section_key) is not None
-        case ExerciseAnchor():
-            group = keyed(data["exercises"].get("sets", []), anchor.set_key)
-            return keyed((group or {}).get("exercises", []), anchor.exercise_key) is not None
-        case ExamAnchor():
-            return keyed(data["exam"], anchor.item_key.partition(":")[2]) is not None
-        case Anchor():
-            unit = keyed(data["content"].get("units", []), anchor.unit_key)
-            return unit is not None and (
-                anchor.item_key is None or keyed(unit, anchor.item_key) is not None
+            lecture = _child(data["lectures"], "lectures", anchor.lecture_key)
+            return any(
+                _child(lecture, group, anchor.section_key)
+                for group in ("chapters", "notes", "highlights")
             )
+        case ExerciseAnchor():
+            group = _child(data["exercises"], "sets", anchor.set_key)
+            return bool(_child(group, "exercises", anchor.exercise_key))
+        case ExamAnchor():
+            kind, _, key = anchor.item_key.partition(":")
+            exam = data["exam"]
+            if kind == "question":
+                return any(
+                    _child(variant, "questions", key)
+                    for sitting in exam.get("sittings", ())
+                    for variant in sitting["variants"]
+                )
+            return bool(_child(exam, kind + "s", key))
+        case Anchor():
+            unit = _child(data["content"], "units", anchor.unit_key)
+            if anchor.item_key is None:
+                return bool(unit)
+            collection = "flashcards" if anchor.view == "flashcards" else "questions"
+            return bool(_child(unit, collection, anchor.item_key))
     return True
 
 

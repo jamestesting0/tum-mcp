@@ -180,6 +180,73 @@ def test_paper_only_review_and_direct_solution_do_not_require_a_form(
         context.close()
 
 
+def test_reset_removes_only_automatic_exercise_marks(course_browser, readonly_exercise_url):
+    with course_browser.new_context(viewport={"width": 1440, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(readonly_exercise_url + "#exercises/sheet-1/sample-relaxation/transfer-choice")
+        page.get_by_label("Keep 8", exact=True).check()
+        page.get_by_role("button", name="Check", exact=True).click()
+        page.get_by_role("button", name="Finish", exact=True).click()
+        outline = page.locator(".sidebar a.unit-link")
+        automatic = outline.filter(has_text="Exercise 1").first
+        manual = outline.filter(has_text="Exercise 2").first
+        expect(automatic.locator(".done-mark")).to_be_visible()
+        manual.click(button="right")
+        page.get_by_role("menuitem", name="Mark as completed").click()
+        expect(manual.locator(".done-mark")).to_be_visible()
+        page.goto(readonly_exercise_url + "#exercises")
+        page.get_by_role("button", name="Reset progress", exact=True).click()
+        page.get_by_role("button", name="Reset", exact=True).click()
+        page.reload()
+        expect(manual.locator(".done-mark")).to_be_visible()
+        expect(automatic.locator(".done-mark")).to_have_count(0)
+
+
+def test_shared_exercise_tabs_keep_edits_and_respect_reset(course_browser, readonly_exercise_url):
+    with course_browser.new_context() as context:
+        home, writer, competing = [context.new_page() for _ in range(3)]
+        root = readonly_exercise_url + "#exercises"
+        exercise = root + "/sheet-1/sample-relaxation/"
+        home.goto(root)
+        writer.goto(exercise + "transfer-choice")
+        competing.goto(exercise + "transfer-choice")
+
+        def choice(page):
+            return page.get_by_label("Keep 8", exact=True)
+
+        expect(choice(competing)).not_to_be_checked()
+        writer.get_by_label("Replace with 6", exact=True).check()
+        writer.wait_for_function("""() => Object.entries(localStorage).some(([key,value]) =>
+            key.startsWith('course-exercises:')
+            && JSON.parse(value)?.steps?.['transfer-choice']?.draft)""")
+        home.goto(exercise + "transfer-choice")
+        expect(home.get_by_label("Replace with 6", exact=True)).to_be_checked()
+        home.goto(exercise + "candidate")
+        home.get_by_role("button", name="Compare", exact=True).click()
+        choice(competing).check()
+        expect(competing.get_by_text("Both responses are saved", exact=False)).to_be_visible()
+        competing.reload()
+        expect(competing.get_by_label("Replace with 6", exact=True)).to_be_checked()
+        competing.get_by_text("Another saved response", exact=True).click()
+        competing.get_by_role("button", name="Use this response").click()
+        expect(choice(competing)).to_be_checked()
+        home.reload()
+        expect(home.get_by_role("heading", name="Answer", exact=True)).to_be_visible()
+        home.goto(root)
+        home.get_by_role("button", name="Reset progress", exact=True).click()
+        home.get_by_role("button", name="Reset", exact=True).click()
+        home.wait_for_function(
+            "() => !Object.keys(localStorage).some(k => k.startsWith('course-exercises:'))"
+        )
+        choice(writer).check()
+        expect(writer.get_by_text("Progress was reset in another tab", exact=False)).to_be_visible()
+        writer.reload()
+        expect(choice(writer)).not_to_be_checked()
+        assert not writer.evaluate(
+            "Object.keys(localStorage).some(k => k.startsWith('course-exercises:'))"
+        )
+
+
 def test_choice_feedback_revision_recovery_and_workspace_reset(
     course_browser: Browser, exercise_url: str, exercise_project: Path
 ) -> None:
@@ -209,6 +276,9 @@ def test_choice_feedback_revision_recovery_and_workspace_reset(
         build(exercise_project, publish=False)
         page.reload()
         # A changed exercise starts fresh, while the older record stays in storage.
+        expect(
+            page.locator('.sidebar a[href="#exercises/sheet-1/sample-relaxation"] .done-mark')
+        ).to_have_count(0)
         expect(page.get_by_label("Keep 8", exact=True)).not_to_be_checked()
         expect(page.get_by_text("Exercise updated · previous responses", exact=True)).to_have_count(
             0

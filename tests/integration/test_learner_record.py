@@ -246,3 +246,43 @@ def test_a_failed_setup_default_leaves_no_choice(
     with pytest.raises(OSError, match="No space"):
         record.default_consent(course)
     assert not record.decided(course)
+
+
+def test_forget_resolves_recorded_sets_without_cross_workspace_deletion(course: Path):
+    items = [
+        "exam/concept/shared",
+        "exercises/set/old/exercise/shared",
+        "exercises/set/old/exercise/shared/step/first",
+    ]
+    record._save(
+        course,
+        [
+            record.Event(kind="attempt", id=str(i), at=days(0), item=item, outcome="hint")
+            for i, item in enumerate(items)
+        ],
+    )
+    before = record.events(course)
+    with pytest.raises(CampusError, match="Ambiguous"):
+        record.forget(course, item="shared")
+    assert record.events(course) == before
+    assert record.forget(course, item="exercises/set/old") == {"forgotten": 2, "kept": 1}
+    assert record.events(course) == before[:1]
+
+
+def test_unicode_plan_survives_reload_and_brief_uses_wire_bytes(course: Path):
+    plan = "Review\u2028next\u2029" + "学" * 280
+    record.record(on(course), "plan", text=plan)
+    assert record.events(course)[0].text == plan
+    assert (
+        len(json.dumps(record.brief(course), ensure_ascii=False).encode()) + 1 <= record.BRIEF_BYTES
+    )
+
+
+def test_retries_preserve_changed_outcomes_and_fourteen_dates(course: Path):
+    on(course)
+    for age in (14, 13, 0):
+        record.record(course, "attempt", item=PRACTICE, outcome="wrong", on=days(age))
+    record.record(course, "attempt", item=PRACTICE, outcome="solved")
+    assert record.record(course, "attempt", item=PRACTICE, outcome="wrong")["recorded"]
+    assert not record.record(course, "attempt", item=PRACTICE, outcome="wrong")["recorded"]
+    assert record.brief(course)["last_14_days"] == {"wrong": 3, "solved": 1, "hint": 0}

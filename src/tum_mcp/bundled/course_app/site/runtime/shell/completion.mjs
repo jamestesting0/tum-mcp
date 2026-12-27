@@ -3,16 +3,39 @@ import { node, svgNode, button } from './dom.mjs';
 
 // Entries a student marked as completed, by link, in every workspace's sidebar.
 const storageKey = `course-app:${data.course.identity}:completed:v1`;
-const completed = (() => {
+function load() {
   try {
     const value = JSON.parse(localStorage.getItem(storageKey) || '{}');
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   } catch { return {}; }
-})();
+}
+let completed = load();
+addEventListener('storage', event => {
+  if (event.key !== storageKey) return;
+  completed = load();
+  document.querySelectorAll('a.unit-link:not(.revision-link)').forEach(paint);
+});
 const save = () => { try { localStorage.setItem(storageKey, JSON.stringify(completed)); } catch { /* storage blocked: marks last for this visit */ } };
 const target = link => link.getAttribute('href');
-const isDone = link => completed[target(link)] === true;
-export const isCompleted = href => completed[href] === true;
+const isDone = link => isCompleted(target(link));
+export function isCompleted(href) {
+  if (completed[href] !== true) return false;
+  const revision = completed[href + ':automatic'];
+  if (!revision) return true; // Manual and legacy marks have no revision.
+  const [, group, key] = href.split('/');
+  const exercise = data.exercises?.sets.find(item => item.key === group)?.exercises.find(item => item.key === key);
+  return exercise?.revision === revision || exercise?.progressFrom === revision;
+}
+
+export function clearExerciseCompletions() {
+  completed = load();
+  for (const key of Object.keys(completed)) {
+    if (!key.startsWith('#exercises/') || !key.endsWith(':automatic')) continue;
+    delete completed[key.slice(0, -':automatic'.length)];
+    delete completed[key];
+  }
+  save();
+}
 let menu = null;
 
 function paint(link) {
@@ -35,8 +58,11 @@ function paint(link) {
 }
 
 // Mark an entry completed from elsewhere, such as finishing an exercise's last step.
-export function markCompleted(href) {
-  completed[href] = true; save();
+export function markCompleted(href, revision) {
+  if (completed[href] && !completed[href + ':automatic']) return;
+  completed[href] = true;
+  completed[href + ':automatic'] = revision;
+  save();
   document.querySelectorAll('a.unit-link:not(.revision-link)').forEach(link => { if (target(link) === href) paint(link); });
 }
 
@@ -65,6 +91,7 @@ export function enableCompletion(root) {
     const done = isDone(link);
     menu = node('div', 'context-menu'); menu.setAttribute('role', 'menu');
     const item = button(done ? 'Mark as not completed' : 'Mark as completed', () => {
+      delete completed[target(link) + ':automatic'];
       if (done) delete completed[target(link)]; else completed[target(link)] = true;
       save(); links().forEach(other => { if (target(other) === target(link)) paint(other); }); close(link);
     }, 'context-menu-item');

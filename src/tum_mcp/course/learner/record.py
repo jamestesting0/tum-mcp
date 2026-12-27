@@ -107,7 +107,7 @@ def events(root: Path) -> list[Event]:
         return []
     return [
         Event.model_validate_json(line)
-        for line in path.read_text(encoding="utf-8").splitlines()
+        for line in path.read_text(encoding="utf-8").split("\n")
         if line
     ]
 
@@ -188,7 +188,14 @@ def record(
             raise CampusError(Code.ACTION_REQUIRED, f"No recorded mistake {ref!r}.")
         if kind != "plan":
             identity = (kind, item, outcome, event.at, ref)
-            for row in rows:
+            for row in reversed(rows):
+                # An intervening result on this item makes a later retry a new observation.
+                if (
+                    kind == row.kind == "attempt"
+                    and (row.item, row.at) == (item, event.at)
+                    and row.outcome != outcome
+                ):
+                    break
                 if (row.kind, row.item, row.outcome, row.at, row.ref) != identity:
                     continue
                 if kind == "mistake" and (row.note, row.source) != (event.note, event.source):
@@ -196,6 +203,27 @@ def record(
                 return {"id": row.id, "recorded": False}
         _save(root, [*rows, event])
     return {"id": event.id, "recorded": True}
+
+
+def _forget_scope(rows: list[Event], item: str) -> set[str]:
+    """Resolve against recorded identities, including sets no longer in the course."""
+    needle = item.strip().strip("/")
+    ids = {row.item for row in rows if row.item}
+    sets = {"/".join(ref.split("/")[:3]) for ref in ids if ref.startswith("exercises/set/")}
+    choices = ids | sets
+    if needle not in choices:
+        matches = sorted(ref for ref in choices if ref.endswith("/" + needle))
+        if not matches:
+            return set()
+        if len(matches) > 1:
+            raise CampusError(
+                Code.ACTION_REQUIRED,
+                f"Ambiguous item. Use a full recorded ID from {', '.join(matches[:5])}.",
+            )
+        needle = matches[0]
+    if needle in sets:
+        return {ref for ref in ids if ref == needle or ref.startswith(needle + "/")}
+    return {needle}
 
 
 def forget(
@@ -211,14 +239,13 @@ def forget(
             return True
         if event is not None and event in {row.id, row.ref}:
             return True
-        if item is not None and row.item is not None:
-            needle = item.strip("/")
-            if row.item == needle or row.item.endswith("/" + needle) or f"/{needle}/" in row.item:
-                return True
+        if row.item is not None and row.item in selected:
+            return True
         return before is not None and row.at < before
 
     with _consent_lock(root):
         rows = events(root)
+        selected = _forget_scope(rows, item) if item is not None and not everything else set()
         removed = {row.id for row in rows if gone(row)}
         kept = [row for row in rows if row.id not in removed and row.ref not in removed]
         _save(root, kept)
@@ -277,7 +304,9 @@ def brief(root: Path) -> dict:
     ][:5]
     plans = [row for row in rows if row.kind == "plan"]
     recent = [
-        row for row in rows if row.kind == "attempt" and (today - row.at).days <= 14 and row.outcome
+        row
+        for row in rows
+        if row.kind == "attempt" and 0 <= (today - row.at).days < 14 and row.outcome
     ]
     result: dict = {
         "learner": "on",
@@ -292,7 +321,7 @@ def brief(root: Path) -> dict:
         "use": USE,
     }
     for key in ("last_14_days", "plan", "due", "open_mistakes"):
-        while len(json.dumps(result, ensure_ascii=False)) > BRIEF_BYTES:
+        while len(json.dumps(result, ensure_ascii=False).encode("utf-8")) + 1 > BRIEF_BYTES:
             value = result[key]
             if isinstance(value, list) and value:
                 value.pop()

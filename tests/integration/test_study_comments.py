@@ -482,3 +482,27 @@ def test_build_deletes_comments_whose_unit_is_gone(project: Path) -> None:
     assert report.comments_removed == 1
     assert [item["id"] for item in read_comments(project)["comments"]] == [str(kept.id)]
     assert build(project, publish=False).comments_removed == 0
+
+
+def test_pruning_matches_only_the_owning_unit_and_activity():
+    from tum_mcp.course.app.comments import _exists
+
+    data = {
+        "content": {
+            "units": [
+                {"key": "early", "flashcards": [{"key": "later"}]},
+                {"key": "later", "flashcards": [{"key": "keep"}], "questions": [{"key": "other"}]},
+            ]
+        }
+    }
+    anchor = Anchor(
+        view="flashcards",
+        unit_key="later",
+        unit_revision="a" * 64,
+        block_title="Title",
+        item_key="keep",
+        field="front",
+        quote="Prompt",
+    )
+    assert _exists(anchor, data)
+    assert not _exists(anchor.model_copy(update={"item_key": "other"}), data)
