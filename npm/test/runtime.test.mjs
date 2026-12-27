@@ -111,3 +111,26 @@ test('corrupt runtime metadata is rejected before cleanup changes files', () => 
   await assert.rejects(removeRuntimeFiles(), /selection metadata is unreadable/);
   assert.ok(existsSync(runtime));
 }));
+
+for (const stage of ['writeFile','rename']) {
+  test(`an interrupted owner ${stage} leaves setup retryable`, async t => isolated(async root => {
+    const { default: fs } = await import('node:fs/promises');
+    const { syncBuiltinESMExports } = await import('node:module');
+    const original = fs[stage];
+    const stub = t.mock.method(fs, stage, async (...args) => {
+      if (stage === 'writeFile') await original(...args);
+      throw new Error('injected disk failure');
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(acquireSetupLock(), /injected disk failure/);
+    } finally {
+      stub.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(existsSync(join(root, 'setup.lock')), false);
+    assert.equal(existsSync(join(root, 'setup.claim')), false);
+    const release = await acquireSetupLock();
+    await release();
+  }));
+}

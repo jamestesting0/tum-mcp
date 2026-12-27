@@ -15,7 +15,7 @@ from tum_mcp.moodle.errors import MoodleError
 from tum_mcp.settings import Frozen
 
 # Bump when extraction output changes so older cache records are recomputed.
-EXTRACTOR = 1
+EXTRACTOR = 2
 MAX_FILE = 50 * 1024 * 1024
 
 
@@ -23,6 +23,7 @@ class TextPage(Frozen):
     number: int = Field(ge=1)
     text: str
     available: bool
+    clipped: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class TextRecord(Frozen):
@@ -35,7 +36,7 @@ class TextRecord(Frozen):
     @property
     def needs_visual(self) -> tuple[int, ...]:
         """Pages without a text layer: scans, figures or slides that must be viewed."""
-        return tuple(page.number for page in self.pages if not page.available)
+        return tuple(page.number for page in self.pages if not page.available and not page.clipped)
 
 
 def _kind(path: Path, body: bytes) -> Literal["pdf", "text", "office", "image"]:
@@ -61,6 +62,7 @@ def _extract(path: Path, body: bytes, sha256: str) -> TextRecord:
                         number=item["number"],
                         text=item["text"],
                         available=item["text_available"],
+                        clipped=item.get("clipped", False),
                     )
                     for item in result["pages"]
                 )
@@ -68,7 +70,12 @@ def _extract(path: Path, body: bytes, sha256: str) -> TextRecord:
             case "office":
                 extracted = run_extraction(body, "application/octet-stream")
                 pages = tuple(
-                    TextPage(number=page.number, text=page.text, available=bool(page.text.strip()))
+                    TextPage(
+                        number=page.number,
+                        text=page.text,
+                        available=bool(page.text.strip()),
+                        clipped=page.clipped,
+                    )
                     for page in extracted.pages
                 )
                 truncated = bool(extracted.warnings)
@@ -227,6 +234,7 @@ def find_sources(root: Path, query: str | None, kind: str | None = None, limit: 
     pages: list[dict] = []
     skipped: dict[str, list[str]] = {}
     without_text: dict[str, int] = {}
+    partial: dict[str, list[int]] = {}
     for item in items:
         key = item.resource.key
         label = unicodedata.normalize("NFKC", f"{item.resource.title} {key}")
@@ -240,6 +248,8 @@ def find_sources(root: Path, query: str | None, kind: str | None = None, limit: 
         except CampusError as error:
             skipped.setdefault(error.message, []).append(key)
             continue
+        if record.truncated:
+            partial[key] = [page.number for page in record.pages if page.clipped]
         if record.needs_visual:
             without_text[key] = len(record.needs_visual)
         for page in record.pages:
@@ -265,6 +275,7 @@ def find_sources(root: Path, query: str | None, kind: str | None = None, limit: 
         "pages": pages[:limit],
         "total_pages": len(pages),
         "pages_without_text": without_text,
+        "partial_text": partial,
         "not_searched": skipped,
     }
 

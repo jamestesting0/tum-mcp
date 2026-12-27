@@ -140,7 +140,9 @@ searched node by node, is already drawn: record no `input` and never draw it twi
 When the source shows outcome states in the run, list them in `marks`: `cutoff` for an
 item stopped at a limit, `discarded` for one rejected or pruned. Code checks that the
 walkthrough marks each one on its picture, not only in a caption.
-An input that is genuinely a table records no `input`.
+For a separate picture, give its teaching block key in `input.block`. Several examples
+can name the same map. Show it before the first decision. A practice question cannot
+supply the lesson's input. An input that is genuinely a table records no `input`.
 A geometric proof keeps its construction; a physical law keeps its free-body diagram;
 a legal distinction keeps the contrasting cases and their decisive facts.
 Mentioning the idea in `instance` does not select its demonstration.

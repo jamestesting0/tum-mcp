@@ -468,7 +468,7 @@ def assess(root: Path, identifier: str, context: "Context | None" = None) -> Rea
     )
     exercises = context.get_exercises() if context is not None else read_exercises(root)
     items, workspace_problems = _draft_items(scope, ledger, study, exercises)
-    scope_blocked = bool(problems)
+    scope_blocked = tuple(problems)
     problems.extend(problem for issues in workspace_problems.values() for problem in issues)
     mapped_start = len(problems)
     if scope_blocked or all(workspace_problems.values()):
@@ -477,7 +477,8 @@ def assess(root: Path, identifier: str, context: "Context | None" = None) -> Rea
             items=items,
             problems=tuple(problems),
             workspace_problems={
-                workspace: tuple(issues) for workspace, issues in workspace_problems.items()
+                workspace: (*scope_blocked, *issues)
+                for workspace, issues in workspace_problems.items()
             },
         )
 

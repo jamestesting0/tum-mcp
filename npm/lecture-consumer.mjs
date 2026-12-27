@@ -7,7 +7,8 @@ export function lectureLifecycle(root, command) {
   assert.equal(installed.enabled, true);
   const destination = join(root, 'lecture-export');
   command(['skills', 'export', destination]);
-  assert.equal(readdirSync(destination).length, 8);
+  const installedSkills = readdirSync(destination).length;
+  assert.equal(installedSkills, 8);
   for (const name of ['SKILL.md', 'agents/openai.yaml', 'references/sources.md', 'references/authoring.md', 'references/content.md', 'references/verification.md']) {
     assert.ok(existsSync(join(destination, 'prepare-lecture', name)));
   }
@@ -49,5 +50,5 @@ export function lectureLifecycle(root, command) {
   for (const [path, before] of notes) assert.ok(readFileSync(path).equals(before));
   assert.ok(existsSync(image));
   assert.match(readFileSync(entry, 'utf8'), /Personal lecture preference/);
-  return { base_skills: 7, installed_skills: 8, update_preserved: true, notes_and_customization_preserved: true };
+  return { base_skills: after.checked_skills.length, installed_skills: installedSkills, all_extensions_skills: all.checked_skills.length, update_preserved: true, notes_and_customization_preserved: true };
 }

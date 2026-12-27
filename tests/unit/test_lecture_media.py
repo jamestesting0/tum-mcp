@@ -227,3 +227,24 @@ def test_disk_guard_scandir_rejects_symlinks_and_enforces_limit(tmp_path) -> Non
     with pytest.raises(CampusError) as error:
         disk_guard(folder)
     assert error.value.code == Code.WORKSPACE_CONFLICT
+
+
+def test_cache_sorts_only_when_eviction_is_needed(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    body = tmp_path / ("a" * 64 + ".bin")
+    body.write_bytes(b"hello")
+    cache = MediaCache(tmp_path, None, limit=10)
+    calls = []
+    glob = Path.glob
+
+    def counted(path, pattern):
+        calls.append(pattern)
+        return glob(path, pattern)
+
+    monkeypatch.setattr(Path, "glob", counted)
+    cache._make_room(0)
+    cache._make_room(5)
+    assert not calls and body.is_file()
+    cache._make_room(6)
+    assert calls == ["*.bin"] and not body.exists()

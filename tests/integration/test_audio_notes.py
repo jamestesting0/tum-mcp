@@ -2196,3 +2196,18 @@ def test_adaptive_prosodic_pacing_smoothing_overrides_and_kokoro_patches(demo: P
     )
     slow_report = audio_project.check(demo, stem)
     assert any("voice.slow_base_speed" in w for w in slow_report["warnings"])
+
+
+def test_playlist_bytes_depend_on_content_not_file_times(published):
+    import os
+
+    from tum_mcp.course.media.audio_app import playlist_zip
+
+    track = published / "audio/tracks/01_structures.m4a"
+    _, before = playlist_zip(published)
+    os.utime(track, (1000000000, 1000000000))
+    _, after = playlist_zip(published)
+    assert before == after
+    with zipfile.ZipFile(io.BytesIO(after)) as archive:
+        assert all(member.date_time == (1980, 1, 1, 0, 0, 0) for member in archive.infolist())
+        assert archive.read(track.name) == track.read_bytes()

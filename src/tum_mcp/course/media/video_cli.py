@@ -177,9 +177,11 @@ def outline(
 def plan(project: Path, selection: Annotated[Path, typer.Option(help="Selection JSON.")]) -> None:
     """Select Study units, Exercises or Exam patterns for videos; keep video numbers."""
     require_video_notes()
-    from tum_mcp.course.media.video_project import plan as run
+    from tum_mcp.course.media.video_project import plan_request
+    from tum_mcp.course.workflow.tasks import media_registration
 
-    _emit(run(_project(project), selection.expanduser().resolve()))
+    result, refs = plan_request(_project(project), selection.expanduser().resolve())
+    _emit(result.model_dump(mode="json") | {"media_refs": refs}, media_registration(refs))
 
 
 @storyboard_app.command("check")

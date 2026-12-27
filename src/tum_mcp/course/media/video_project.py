@@ -271,6 +271,11 @@ def _guard_layout(root: Path) -> None:
 
 
 def plan(root: Path, selection_file: Path) -> VideoPlan:
+    return plan_request(root, selection_file)[0]
+
+
+def plan_request(root: Path, selection_file: Path) -> tuple[VideoPlan, list[str]]:
+    """Keep earlier plan entries while registering only this selection."""
     _guard_layout(root)
     selection = _read(selection_file, SelectionFile, limit=1024**2)
     if selection is None:
@@ -308,9 +313,15 @@ def plan(root: Path, selection_file: Path) -> VideoPlan:
             exam_sha256=sources.exam_sha256,
             videos=entries,
         )
+        selected = {source_key(item) for item in chosen}
+        refs = [
+            f"video/{item.stem}"
+            for item in entries
+            if item.stem and source_key(item).partition("#")[0] in selected
+        ]
         _write_json(videos(root, "plan.json"), result)
         _write_documents(root)
-        return result
+        return result, refs
 
 
 def _earlier_lessons(root: Path, plan_: VideoPlan | None, stem: str) -> list:
@@ -2040,7 +2051,7 @@ def _write_documents(root: Path) -> None:
         "",
     ]
     for receipt in published:
-        source = inventory.items.get(source_key(receipt))
+        source = inventory.lookup(source_key(receipt))
         if source is not None:
             cited = ", ".join(f"{s.key} ({s.sha256[:12]})" for s in source.source_references)
             sources.append(f"- `{receipt.stem}` <- `{source.identity}`: {cited}")
@@ -2106,7 +2117,7 @@ def preview_index(root: Path) -> dict:
             case Receipt():
                 entries.setdefault(receipt.unit, {})[receipt.part] = entry
             case ExerciseReceipt():
-                source = inventory.items.get(source_key(receipt))
+                source = inventory.lookup(source_key(receipt))
                 entry["sourceStale"] = (
                     source is None
                     or source.stale
@@ -2117,7 +2128,7 @@ def preview_index(root: Path) -> dict:
                 )
                 exercise_entries[receipt.exercise.key] = entry
             case PatternReceipt():
-                source = inventory.items.get(source_key(receipt))
+                source = inventory.lookup(source_key(receipt))
                 entry["sourceStale"] = (
                     source is None
                     or source.teaching_hash != receipt.pattern_hash

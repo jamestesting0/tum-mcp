@@ -97,3 +97,34 @@ def test_extract_pdf_closes_document_when_page_limit_is_exceeded(
     with pytest.raises(MoodleError, match="1,500-page limit"):
         extraction.extract_pdf(b"%PDF-1.4")
     assert closed is True
+
+
+@pytest.mark.parametrize("size", [199999, 200000, 200001])
+def test_extraction_marks_only_clipped_pages(monkeypatch, size):
+    from types import SimpleNamespace
+
+    text = "A" * size
+    pdf = SimpleNamespace(
+        encrypted=False, count=1, text=lambda _: text, close=lambda: None, fallback=[]
+    )
+    monkeypatch.setattr(extraction, "PdfText", lambda _: pdf)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "word/document.xml", f'<w:document xmlns:w="urn:word"><w:t>{text}</w:t></w:document>'
+        )
+    for result in (extraction.extract_pdf(b"%PDF-1.4"), extract_office(buffer.getvalue())):
+        assert len(result.pages[0].text) == min(size, 200000)
+        assert bool(result.warnings) == (size > 200000)
+
+
+def test_clipped_page_does_not_skip_the_next_or_hide_an_exhausted_budget():
+    from types import SimpleNamespace
+
+    chunks = ["x" * 200001, "next", *(["x" * 200000] * 10)]
+    result = extraction.pdf_text_layer(SimpleNamespace(count=len(chunks), text=chunks.__getitem__))
+    pages = result["pages"]
+    assert result["truncated"] and pages[0]["clipped"]
+    assert pages[1]["text"] == "next"
+    assert sum(len(p["text"]) for p in pages) == 2000000
+    assert pages[-1]["text"] == "" and pages[-1]["clipped"]

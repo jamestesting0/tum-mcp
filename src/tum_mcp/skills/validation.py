@@ -12,7 +12,7 @@ from tum_mcp.extension_selection import ExtensionSelection
 from tum_mcp.settings import Frozen
 from tum_mcp.skills.catalog import BUNDLED_SKILLS, OPTIONAL_SKILLS, active_skills
 
-_TOOL_REF = re.compile(r"`((?:moodle|tum|zulip|artemis)_[a-z0-9_]+)`")
+_TOOL_REF = re.compile(r"`((?:moodle|tum|tumonline|zulip|artemis)_[a-z0-9_]+)`")
 _LINK_REF = re.compile(r"\]\(([^)]+)\)")
 
 
@@ -64,9 +64,12 @@ def validate_skills(
                 text = resource.read_text(encoding="utf-8")
                 if resource.name != "SKILL.md":
                     reference_characters += len(text)
-            for tool in _TOOL_REF.findall(text):
+            for match in _TOOL_REF.finditer(text):
+                tool = match[1]
                 if tool not in registered:
-                    errors.append(f"{info.name}: unregistered tool {tool}")
+                    line = text.count("\n", 0, match.start()) + 1
+                    relative = resource.relative_to(chosen).as_posix()
+                    errors.append(f"{info.name}/{relative}:{line}: unregistered tool {tool}")
             rel_parent = PurePosixPath(info.name) / resource.relative_to(chosen).parent
             for reference in _LINK_REF.findall(text):
                 if reference.startswith(("https://", "http://", "#")):
@@ -76,6 +79,9 @@ def validate_skills(
                 )
                 if not virtual.parts or virtual.parts[0] not in BUNDLED_SKILLS:
                     errors.append(f"{info.name}: missing or invalid reference {reference}")
+                    continue
+                if virtual.parts[0] not in names:
+                    errors.append(f"{info.name}: reference omitted from this export {reference}")
                     continue
                 if (
                     virtual.parts[0] != info.name

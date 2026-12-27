@@ -2313,7 +2313,10 @@ def test_a_definition_title_study_does_not_show_is_reported() -> None:
         "statement": "The share of time the tasks need.",
         "sources": [source],
     }
-    unit["blocks"] += [definition | {"title": "Utilisation"}, definition | {"title": "Bounds"}]
+    unit["blocks"] += [
+        definition | {"title": "Utilisation"},
+        definition | {"term": "Capacity", "title": "Bounds"},
+    ]
     flags = quality_flags(StudyContent.model_validate(value), None)
     hidden = [f for f in flags if f["flag"] == "definition_title_unshown"]
     assert [f["item"] for f in hidden] == [f"{unit['key']}/Bounds"]

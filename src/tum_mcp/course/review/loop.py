@@ -618,7 +618,7 @@ def load(
                 loaded_state,
                 {
                     **{
-                        unit.key: (
+                        f"study/{unit.key}": (
                             shared_units[unit.key]
                             if unit.key in shared_units
                             else unit.model_dump(mode="json")
@@ -626,7 +626,7 @@ def load(
                         for unit in (loaded_content.units if loaded_content else ())
                     },
                     **{
-                        exercise.key: (
+                        f"exercises/{group.key}/{exercise.key}": (
                             shared_exercises[(group.key, exercise.key)]
                             if (group.key, exercise.key) in shared_exercises
                             else exercise.model_dump(mode="json")

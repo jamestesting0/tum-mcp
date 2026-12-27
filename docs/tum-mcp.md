@@ -396,7 +396,13 @@ The activation corpus covers the reading, study and audio workflows, with
 development and held-out partitions. It covers explicit/implicit requests, unrelated
 negatives, missing credentials and unsupported-action negatives. Old trial
 results must not be reused against the consolidated skill labels. `skills evaluate TRIALS.jsonl` scores supplied fresh-session
-records separately by host/version/model. Each record follows `Trial` in
+records separately by host/version/model. Precision and recall count every
+held-out row. Check positive and negative trial counts and case coverage before
+interpreting them. Each observed positive case has equal weight in `case_recall`.
+A repeated trace digest anywhere in that held-out group withholds this measure
+until the input is reviewed. `duplicate_trace_ids` counts distinct repeated digests.
+`unknown_selections` counts choices outside the corpus skill names, excluding
+an explicit null choice. Each record follows `Trial` in
 `skills/validation.py` and references its retained raw trace by SHA-256. The scorer
 does not launch other agents or certify the supplied traces, summary quality,
 or platform acceptance. Inspect traces and backend effects before approving a

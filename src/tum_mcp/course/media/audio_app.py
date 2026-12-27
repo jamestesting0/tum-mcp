@@ -2,6 +2,7 @@
 
 import io
 import re
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -152,6 +153,14 @@ def _clock(seconds: float) -> str:
     return f"{whole // 60}:{whole % 60:02d}"
 
 
+def _member(name: str) -> zipfile.ZipInfo:
+    # Fixed ZIP epoch, platform and permissions keep exports identical across checkouts.
+    member = zipfile.ZipInfo(name)
+    member.create_system = 3
+    member.external_attr = 0o100644 << 16
+    return member
+
+
 def playlist_zip(root: Path, *, strict_plan: bool = True) -> tuple[str, bytes]:
     from tum_mcp.course.project.store import load_state
 
@@ -166,7 +175,8 @@ def playlist_zip(root: Path, *, strict_plan: bool = True) -> tuple[str, bytes]:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
         for receipt, path in tracks:
-            archive.write(path, path.name)
+            with path.open("rb") as source, archive.open(_member(path.name), "w") as target:
+                shutil.copyfileobj(source, target)
             playlist += [f"#EXTINF:{round(receipt.duration)},{receipt.title}", path.name]
             readme.append(f"{path.name}  {receipt.title} ({_clock(receipt.duration)})")
         voice = tracks[0][0].voice
@@ -176,6 +186,6 @@ def playlist_zip(root: Path, *, strict_plan: bool = True) -> tuple[str, bytes]:
             "Each track has chapters; open playlist.m3u to play them in order.",
             f"Narration: {voice.provider} voice {voice.voice}, {made}.",
         ]
-        archive.writestr("playlist.m3u", "\n".join(playlist) + "\n")
-        archive.writestr("README.txt", "\n".join(readme) + "\n")
+        archive.writestr(_member("playlist.m3u"), "\n".join(playlist) + "\n")
+        archive.writestr(_member("README.txt"), "\n".join(readme) + "\n")
     return f"{name}-audio-notes.zip", buffer.getvalue()

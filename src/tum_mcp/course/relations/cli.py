@@ -46,12 +46,17 @@ def register(app: typer.Typer) -> None:
         source: Annotated[str, typer.Option(help="Changed source key.")],
         limit: Annotated[int, typer.Option(min=1, max=30)] = 12,
         max_bytes: Annotated[int, typer.Option(min=2048, max=65536)] = 24000,
+        cursor: Annotated[
+            str | None, typer.Option(help="Continue with next_cursor from the same source.")
+        ] = None,
     ) -> None:
         """Read direct dependents and possible review targets for one source."""
         from tum_mcp.course.relations.packet import encoded
         from tum_mcp.course.relations.query import impact as get_impact
 
         typer.echo(
-            encoded(get_impact(project, source, limit=limit, max_bytes=max_bytes)).decode(),
+            encoded(
+                get_impact(project, source, limit=limit, max_bytes=max_bytes, cursor=cursor)
+            ).decode(),
             nl=False,
         )

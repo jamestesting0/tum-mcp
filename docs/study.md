@@ -1142,6 +1142,11 @@ reports links an author recorded as not fitting.
 its owner (lesson, exercise, exam item or lecture) and evidence status, then possible
 review targets reached through authored links. Unknown and unmapped sources remain
 explicit. After a source refresh, `sync-course` runs it for each changed key.
+If the response includes `next_cursor`, repeat the command with `--cursor VALUE`
+until that field disappears. Direct rows come first. The limit applies to review
+candidates per page. For paged results, owners describe the current page and
+totals cover the whole traversal. Restart after a snapshot change. A traversal
+or verification warning can remain even when every available row has been read.
 
 For teaching, reuse one narrow packet within the request, then read its actual source
 pages. Long queries may match partial terms; those matches are navigation only. Context

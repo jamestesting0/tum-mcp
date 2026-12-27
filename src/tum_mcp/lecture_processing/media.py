@@ -78,6 +78,8 @@ class MediaCache:
         return None
 
     def _make_room(self, extra: int) -> None:
+        if self.used + extra <= self.limit:
+            return
         for body in sorted(self.root.glob("*.bin"), key=lambda p: p.lstat().st_mtime):
             if self.used + extra <= self.limit:
                 return

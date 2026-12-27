@@ -355,7 +355,7 @@ def _flagged_items(
 ) -> list[str]:
     """The review items a quality flag points into: a unit or exercise key, a block or step
     under it, or the JSON path of an arithmetic error."""
-    if item.startswith(("study/", "exam/pattern/")) or item == SHEET:
+    if item.startswith(("study/", "exercises/", "exam/pattern/")) or item == SHEET:
         return [item]
     if item.startswith("concept:"):
         return [SHEET]

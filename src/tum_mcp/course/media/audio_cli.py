@@ -98,14 +98,10 @@ def plan(
 ) -> None:
     """Plan audio tracks, multi-part Study series partitions, and playback order."""
     from tum_mcp.course.media.audio_project import plan_tracks
+    from tum_mcp.course.workflow.tasks import media_registration
 
     result = plan_tracks(_ready(project), spec.expanduser().resolve())
-    refs = " ".join(f"--media {ref}" for ref in result["media_refs"])
-    _emit(
-        result,
-        f"Register all planned stems with `study task start PROJECT {refs}`, "
-        "then outline each stem.",
-    )
+    _emit(result, media_registration(result["media_refs"]))
 
 
 @app.command()

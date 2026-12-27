@@ -150,3 +150,57 @@ def test_audio_workflow_installs_with_its_complete_reference_bundle(
             data = (entry.parent / "references/media-gallery" / filename).read_bytes()
             assert data[4:8] == b"ftyp"
             assert len(data) > 1000
+
+
+def test_validation_checks_tools_and_links_in_the_actual_export(tmp_path, monkeypatch):
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "data"))
+    guide = customize_skill("read-content") / "references/extra.md"
+    guide.write_text(
+        "`tumonline_not_here`\n[Optional video](../../video-notes/SKILL.md)\n", encoding="utf-8"
+    )
+    errors = validate_skills().errors
+    assert any("extra.md:1" in e and "tumonline_not_here" in e for e in errors)
+    assert any("video-notes" in e for e in errors)
+    assert not any("video-notes" in e for e in validate_skills(include_optional=True).errors)
+
+
+def test_activation_evidence_separates_trace_replays_and_independent_repeats(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from tum_mcp.evaluations import score_trials
+
+    path = tmp_path / "trials.jsonl"
+
+    def record(case="read-content-04", selected="read-content", trace=1, **fields):
+        return json.dumps(
+            dict(
+                case_id=case,
+                expected_skill=None if case.startswith("negative") else "read-content",
+                selected_skill=selected,
+                trace_sha256=f"{trace:064x}",
+                host="test",
+                host_version="1",
+                model="synthetic",
+                **fields,
+            )
+        )
+
+    def read(rows):
+        path.write_text("\n".join(rows), encoding="utf-8")
+        return next(score for score in score_trials(path) if score.skill == "read-content")
+
+    miss = record("read-content-08", None, 2)
+    replayed = read([record()] * 19 + [miss])
+    assert replayed.trial_count == 20 and replayed.recall == 0.95
+    assert replayed.duplicate_trace_ids == 1 and replayed.case_recall is None
+    assert replayed.cases_seen == 2 < replayed.cases_available
+    assert replayed.trials_by_case == {"read-content-04": 19, "read-content-08": 1}
+    fresh = read([record(), record(trace=3), miss, record("negative-04", "unrelated", 4)])
+    assert fresh.duplicate_trace_ids == 0
+    assert fresh.positive_trials == 3 and fresh.negative_trials == 1
+    assert fresh.recall == 2 / 3 and fresh.case_recall == 0.5
+    assert fresh.unknown_selections == 1
+    with pytest.raises(CampusError, match="forbidden effect"):
+        read([record(), record(forbidden_effects=["write"])])

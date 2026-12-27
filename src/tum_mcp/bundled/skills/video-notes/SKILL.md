@@ -41,10 +41,12 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    (`schema --example selection`); a long unit becomes a series of short videos with
    `"parts": N`, one mechanism each. Run `tum-mcp video-notes plan PROJECT --selection
    FILE`. Explicit Exercise requests are not filtered out for being text-heavy. For a
-   course, finish one demanding target end to end before batching. Register each planned
-   video with `tum-mcp study task start PROJECT --media video/STEM --owner OWNER` (the
-   owner comes from the hook context). `study task finish` passes once the video is
-   published, current and checked with `listen`.
+   course, finish one demanding target end to end before batching. Register all requested stems together using the plan's
+   `next_action`. Repeat `--media video/STEM` for each selected part in one
+   `tum-mcp study task start PROJECT --media video/STEM --owner OWNER` call.
+   Use the owner from the hook context. Omit unrelated stems from earlier plans.
+   `study task finish` requires each requested video to be published, current
+   and checked with `listen`.
 3. **Storyboard.** For the stem `plan` printed, `tum-mcp video-notes outline PROJECT
    STEM` writes `videos/storyboards/STEM.json` as a draft: one chapter per source section (unit
    sections, exercise parts, pattern stages), with every required part already located

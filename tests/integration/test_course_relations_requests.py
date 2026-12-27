@@ -100,7 +100,12 @@ def test_context_reports_native_reference_issues_omitted_by_its_cap(tmp_path: Pa
     path = content_file(root, "study")
     value = json.loads(path.read_bytes())
     template = value["units"][0]
-    value["units"].extend(template | {"key": f"extra-{i}"} for i in range(4))
+    for i in range(4):
+        blocks = [
+            b | {"term": f"Term {i}"} if b["kind"] == "definition" else b
+            for b in template["blocks"]
+        ]
+        value["units"].append(template | {"key": f"extra-{i}", "blocks": blocks})
     for i, unit in enumerate(value["units"]):
         unit["lectures"] = [f"missing-{i}-{j}" for j in range(6)]
     path.write_text(json.dumps(value))
@@ -110,3 +115,44 @@ def test_context_reports_native_reference_issues_omitted_by_its_cap(tmp_path: Pa
     assert len(packet["issues"]) == 30
     assert packet["omitted"]["issues"] == 6
     assert packet["status"] == "partial"
+
+
+def test_impact_pages_cover_the_same_rows_and_reject_a_changed_snapshot(demo_project, monkeypatch):
+    import json
+
+    root = demo_project
+    complete = impact(root, "components", limit=30, max_bytes=65536)
+    assert complete["direct"] and complete["review_candidates"]
+    page = impact(root, "components", limit=1, max_bytes=2048)
+    from tum_mcp.course.relations import query
+
+    original = query.project
+
+    def reverse_edges(inputs):
+        graph = original(inputs)
+        graph.edges = list(reversed(list(graph.edges)))
+        return graph
+
+    monkeypatch.setattr(query, "project", reverse_edges)
+    assert page == impact(root, "components", limit=1, max_bytes=2048)
+    cursor = page["next_cursor"]
+    rows = []
+    while True:
+        assert len(encoded(page)) <= 2048 and page["items"]
+        assert page["owners"] == sorted(
+            {r["owner"] for r in page["items"] if r["id"] in page["direct"]}
+        )
+        rows.extend(page["items"])
+        assert len(rows) <= len(complete["items"])
+        if not page.get("next_cursor"):
+            break
+        page = impact(root, "components", limit=1, max_bytes=2048, cursor=page["next_cursor"])
+    assert rows == complete["items"]
+    with pytest.raises(CampusError):
+        impact(root, "other", cursor=cursor)
+    path = content_file(root, "study")
+    value = json.loads(path.read_bytes())
+    value["units"][0]["title"] = "Changed"
+    path.write_text(json.dumps(value))
+    with pytest.raises(CampusError, match="restart"):
+        impact(root, "components", cursor=cursor)

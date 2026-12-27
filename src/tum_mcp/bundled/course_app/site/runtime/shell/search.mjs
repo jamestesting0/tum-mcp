@@ -134,9 +134,19 @@ function snippet(text, words, foldedText = null, sortedWords = null) {
     const cut = text.slice(0, 140).replace(/\s+\S*$/, '');
     return { text: `${cut} …`, folded: sameLength ? `${folded.slice(0, cut.length)} …` : null };
   }
-  let from = Math.max(0, first - 50), to = Math.min(text.length, first + 110);
-  if (from > 0) from = text.indexOf(' ', from) + 1;
-  if (to < text.length) to = text.lastIndexOf(' ', to);
+  // Only trim context. A compound or identifier may contain no spaces at all.
+  const end = first + longest.length;
+  let from = Math.max(0, first - 50), to = Math.min(text.length, Math.max(first + 110, end));
+  if (from > 0) {
+    const space = text.indexOf(' ', from);
+    if (space >= 0 && space < first) from = space + 1;
+    if (/[\uDC00-\uDFFF]/.test(text[from])) from--;
+  }
+  if (to < text.length) {
+    const space = text.lastIndexOf(' ', to);
+    if (space >= end) to = space;
+    if (/[\uDC00-\uDFFF]/.test(text[to])) to++;
+  }
   const prefix = from > 0 ? '… ' : '', suffix = to < text.length ? ' …' : '';
   return {
     text: `${prefix}${text.slice(from, to)}${suffix}`,

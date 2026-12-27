@@ -10,8 +10,8 @@ from pydantic import JsonValue
 
 from tum_mcp.course.relations.evidence import EvidenceChecks
 from tum_mcp.course.relations.graph import Edge, Graph, Node
-from tum_mcp.course.relations.models import Purpose, normalized
-from tum_mcp.course.relations.packet import envelope, excerpt, fit, item_view, validity
+from tum_mcp.course.relations.models import Purpose, canonical_digest, normalized
+from tum_mcp.course.relations.packet import encoded, envelope, excerpt, fit, item_view, validity
 from tum_mcp.course.relations.projection import project
 from tum_mcp.course.relations.store import read_inputs
 from tum_mcp.errors import CampusError, Code
@@ -407,11 +407,20 @@ def owner_of(ref: str) -> str:
     return "/".join(parts[:size])
 
 
-def impact(project_path: Path, source: str, *, limit: int = 12, max_bytes: int = 24000) -> dict:
+def impact(
+    project_path: Path,
+    source: str,
+    *,
+    limit: int = 12,
+    max_bytes: int = 24000,
+    cursor: str | None = None,
+) -> dict:
     _limits(limit, max_bytes)
     graph = project(read_inputs(project_path))
     ref = f"source/{source}"
     if ref not in graph.nodes:
+        if cursor is not None:
+            raise CampusError(Code.STALE_RESULT, "The impact source changed. Please restart.")
         packet = envelope(graph, {"source": excerpt(source, 200)})
         packet.update(
             unknown_source=True, unmapped=False, direct=[], review_candidates=[], items=[]
@@ -434,15 +443,29 @@ def impact(project_path: Path, source: str, *, limit: int = 12, max_bytes: int =
     )
     # Items that apply a changed item (a workflow using a concept, a question assessing it)
     # point at it, so the outward walk misses them; they depend on it most directly.
-    users = {
-        edge.start: edge
-        for edge in graph.edges
-        if edge.end in direct_set
-        and edge.origin == "native"
-        and edge.relation in AUTHORED - {"prerequisite_of"}
-        and edge.start not in direct_set
-        and graph.nodes[edge.start].workspace in LEARNING
-    }
+    users: dict[str, Edge] = {}
+
+    # Prefer the same relation order as the candidate's workspace, then its
+    # referenced ID. Set iteration order must not decide which reason fits.
+    def reason(edge: Edge):
+        order = PRIORITY[graph.nodes[edge.start].workspace]
+        return (
+            order.index(edge.relation) if edge.relation in order else len(order),
+            edge.end,
+            edge.relation,
+        )
+
+    for edge in graph.edges:
+        if (
+            edge.end in direct_set
+            and edge.origin == "native"
+            and edge.relation in AUTHORED
+            and edge.relation != "prerequisite_of"
+            and edge.start not in direct_set
+            and graph.nodes[edge.start].workspace in LEARNING
+            and (edge.start not in users or reason(edge) < reason(users[edge.start]))
+        ):
+            users[edge.start] = edge
     candidates = sorted(users) + [other for other in candidates if other not in users]
 
     def view(target: str) -> dict:
@@ -468,17 +491,9 @@ def impact(project_path: Path, source: str, *, limit: int = 12, max_bytes: int =
     # One compact row per dependent, ordered by owner, replaces full views and paths: the
     # whole affected set fits where eight full items used to.
     packet = envelope(graph, {"source": source})
-    packet["items"] = sorted(
-        (view(target) for target in direct), key=lambda r: (r["owner"], r["id"])
-    )
-    packet["items"] += [candidate(target) for target in candidates[:limit]]
-    packet["direct"] = direct
-    packet["review_candidates"] = candidates[:limit]
-    packet["owners"] = sorted({owner_of(target) for target in direct})
-    packet["paths"], packet["nodes"], packet["gaps"] = [], [], []
-    packet["omitted"] = (
-        {"review_candidates": len(candidates) - limit} if len(candidates) > limit else {}
-    )
+    # Verify in one stable order so every page observes the same bounded evidence.
+    rows = sorted((view(target) for target in direct), key=lambda row: (row["owner"], row["id"]))
+    rows.extend(candidate(target) for target in candidates)
     stored = graph.inputs.resources.get(source)
     packet.update(
         unknown_source=stored is None,
@@ -489,4 +504,57 @@ def impact(project_path: Path, source: str, *, limit: int = 12, max_bytes: int =
     packet["truncation"].update(traversal=exhausted, verification=evidence.exhausted)
     packet["scope"]["checked"] = sorted(evidence.payloads)
     packet["snapshot_digest"] = graph.inputs.reader.verify()
-    return fit(packet, max_bytes)
+    if not rows:
+        if cursor is not None:
+            raise CampusError(Code.STALE_RESULT, "The impact rows changed. Please restart.")
+        return fit(packet | {"direct": [], "owners": [], "review_candidates": []}, max_bytes)
+    identity = canonical_digest([source, packet["snapshot_digest"], [row["id"] for row in rows]])
+    start = 0
+    if cursor is not None:
+        match = re.fullmatch(r"([1-9][0-9]{0,8})[.]([0-9a-f]{64})", cursor)
+        if not match or match[2] != identity or int(match[1]) >= len(rows):
+            raise CampusError(Code.STALE_RESULT, "Invalid or stale impact cursor. Please restart.")
+        start = int(match[1])
+    stop = min(len(rows), max(start, len(direct)) + limit)
+
+    def page(end: int) -> dict:
+        direct_rows = rows[start : min(end, len(direct))]
+        batch = packet | {
+            "items": rows[start:end],
+            "direct": [r["id"] for r in direct_rows],
+            "owners": sorted({r["owner"] for r in direct_rows}),
+            "review_candidates": [r["id"] for r in rows[max(start, len(direct)) : end]],
+        }
+        if start or end < len(rows):
+            batch.update(
+                offset=start,
+                totals={"direct": len(direct), "review_candidates": len(candidates)},
+                owner_scope="page",
+            )
+        if end < len(rows):
+            batch.update(
+                next_cursor=f"{end}.{identity}",
+                status="partial",
+                omitted={
+                    "direct": max(0, len(direct) - end),
+                    "review_candidates": len(rows) - max(end, len(direct)),
+                },
+                truncation=packet["truncation"] | {"output_budget": end < stop},
+            )
+        return batch
+
+    # Try the complete requested page first. Within a partial page adding a row
+    # always costs more than any reduction in the remaining-count fields.
+    result = page(stop)
+    if len(encoded(result)) <= max_bytes:
+        return result
+    low, high = start, stop
+    while low + 1 < high:
+        mid = (low + high) // 2
+        if len(encoded(page(mid))) <= max_bytes:
+            low = mid
+        else:
+            high = mid
+    if low == start:
+        raise CampusError(Code.INVALID_RESPONSE, "Increase --max-bytes to fit one impact row.")
+    return page(low)

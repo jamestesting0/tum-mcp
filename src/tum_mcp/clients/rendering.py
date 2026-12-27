@@ -86,7 +86,9 @@ def _entry_json(launch: StdioLaunch, *, typed: bool = False) -> dict[str, JsonVa
     return cast(dict[str, JsonValue], dict(launch.entry(typed=typed)))
 
 
-def stage_skill_pack(*, extensions: ExtensionSelection | None = None) -> StagedPack:
+def stage_skill_pack(
+    *, extensions: ExtensionSelection | None = None, include_lecture: bool = False
+) -> StagedPack:
     """Validate and load the active skills into memory once per batch."""
     previous = skill_pack.legacy_overrides()
     if previous:
@@ -99,6 +101,8 @@ def stage_skill_pack(*, extensions: ExtensionSelection | None = None) -> StagedP
         )
     root = skill_pack.bundled()
     allowed = set(active_skills(extensions=extensions))
+    if include_lecture:
+        allowed.add("prepare-lecture")
     files: dict[str, bytes] = {}
     no_implicit: set[str] = set()
     skill_count = 0

@@ -81,17 +81,31 @@ def restore(root: Path, changes: dict[str, tuple[bytes | None, bytes | None]]) -
 
 
 def _items(items: Iterable[str], names: Iterable[str]) -> list[str]:
-    """The review items behind app files: same workspace, key ending in the file's name."""
-    keys: list[str] = []
+    """Match split documents and manifests to the review collector's routes."""
+    prefixes = set()
     for name in names:
-        parts = PurePosixPath(name).parts
-        if len(parts) < 3:
-            continue
-        stem = PurePosixPath(name).stem
-        for key in items:
-            if key.split("/")[0] == parts[1] and key.rsplit("/", 1)[-1] == stem and key not in keys:
-                keys.append(key)
-    return keys
+        path = PurePosixPath(name)
+        stem = path.stem
+        match path.parts:
+            case ("app", "study", "units", _):
+                prefixes.add(f"study/{stem}")
+            case ("app", "exercises", group, _):
+                prefixes.add(f"exercises/{group}/{stem}")
+            case ("app", "exam", "concepts", _):
+                prefixes.add("exam/sheet")
+            case ("app", "exam", "patterns", _):
+                prefixes.add(f"exam/pattern/{stem}")
+            case ("app", "exam", "mocks", _):
+                prefixes.add(f"exam/mock/{stem}")
+            case ("app", "lectures", "lectures", _):
+                prefixes.add(f"lecture/{stem}")
+            case ("app", workspace, *_):
+                prefixes.add("lecture" if workspace == "lectures" else workspace)
+    return [
+        key
+        for key in items
+        if any(key == route or key.startswith(route + "/") for route in prefixes)
+    ]
 
 
 def problems(root: Path, names: Iterable[str]) -> dict[str, dict[str, str]]:

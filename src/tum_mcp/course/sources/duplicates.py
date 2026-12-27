@@ -37,6 +37,7 @@ class DuplicateReport(BaseModel):
     near: tuple[NearPair, ...] = ()
     needs_visual: tuple[str, ...] = ()
     unreadable: tuple[str, ...] = ()
+    partial_text: tuple[str, ...] = ()
 
 
 def _rank(state: StudyState, item: ResourceState) -> tuple[int, str]:
@@ -86,7 +87,7 @@ def near_candidates(
 ) -> DuplicateReport:
     """Find likely copies of the same document (re-uploads, re-exports, solutions)."""
     exact = exact_groups(state)
-    same = {(a, b) for group in exact for a in group.keys for b in group.keys if a < b}
+    partial = []
     signatures: dict[str, frozenset[int]] = {}
     needs_visual, unreadable = [], []
     seen: set[str] = set()
@@ -100,6 +101,8 @@ def near_candidates(
         except CampusError:
             unreadable.append(item.resource.key)
             continue
+        if record.truncated:
+            partial.append(item.resource.key)
         signature = sketch(" ".join(page.text for page in record.pages))
         if signature is None:
             needs_visual.append(item.resource.key)
@@ -111,8 +114,7 @@ def near_candidates(
         NearPair(left=left, right=right, similarity=round(value, 3))
         for index, left in enumerate(keys)
         for right in keys[index + 1 :]
-        if (left, right) not in same
-        and (value := similarity(signatures[left], signatures[right])) >= NEAR_THRESHOLD
+        if (value := similarity(signatures[left], signatures[right])) >= NEAR_THRESHOLD
     ]
     pairs.sort(key=lambda pair: (-pair.similarity, pair.left, pair.right))
     return DuplicateReport(
@@ -120,4 +122,5 @@ def near_candidates(
         near=tuple(pairs),
         needs_visual=tuple(needs_visual),
         unreadable=tuple(unreadable),
+        partial_text=tuple(partial),
     )

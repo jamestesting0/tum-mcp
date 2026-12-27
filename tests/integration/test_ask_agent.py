@@ -1359,3 +1359,55 @@ def test_ask_tracks_audio_note_pause_read_along_and_video_note_in_browser(
         expect(page.locator(".audio-dock")).to_be_visible()
         expect(page.locator(".ask-context-slot .ask-context.is-audio")).to_be_visible()
         page.locator(".audio-dock .audio-main").click()
+
+
+def test_ask_checks_sheet_mock_and_lecture_children_together():
+    from tum_mcp.course.app.ask_edits import _items
+
+    routes = [
+        "exam/sheet",
+        "exam/mock/m/q1",
+        "exam/mock/m/q2",
+        "lecture/topic",
+        "lecture/topic/intro",
+        "lecture/topic/end",
+    ]
+    assert set(
+        _items(
+            routes + ["study/topic", "exam/mock/other/q1"],
+            [
+                "app/exam/concepts/queue.json",
+                "app/exam/mocks/m.json",
+                "app/lectures/lectures/topic.json",
+            ],
+        )
+    ) == set(routes)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+@pytest.mark.parametrize("failure", ["read", "write", "corrupt"])
+def test_tab_storage_does_not_interrupt_ask(preview, course_browser, failure):
+    with course_browser.new_page() as page:
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.add_init_script(
+            """(() => {
+            const failure='FAILURE';
+            const blocked=()=>{throw new DOMException('unavailable','SecurityError')};
+            if (failure==='read') Object.defineProperty(window,'sessionStorage',{get:blocked});
+            else if (failure==='write') {
+                Object.defineProperty(Storage.prototype,'setItem',{value:blocked});
+            } else Object.defineProperty(Storage.prototype,'getItem',{
+                value:key=>key.endsWith(':ask-restore')?'{':null
+            });
+        })()""".replace("FAILURE", failure)
+        )
+        page.goto(preview + "/#graphs/content")
+        page.get_by_role("button", name="Ask agent", exact=True).click(timeout=3000)
+        box = page.get_by_role("textbox", name="Message")
+        box.fill("Why?", timeout=2500)
+        box.press("Enter")
+        expect(page.locator(".ask-answer")).to_contain_text("orders the frontier", timeout=4500)
+        assert not errors

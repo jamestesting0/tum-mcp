@@ -423,3 +423,79 @@ def test_pending_provisional_sheets_are_distinct_in_the_learner_payload(
         ("sheet-1", ["3"], True),
         (None, ["Full sheet"], True),
     ]
+
+
+def test_outcome_identity_is_local_to_one_source():
+    from pydantic import ValidationError
+
+    from tum_mcp.course.ledger.coverage import SourceCoverage
+
+    a = {"key": "queue", "text": "Trace the queue.", "locator": "Page 1"}
+    b = a | {"locator": "Page 2"}
+    row = {"source": "search", "status": {"checked_at": "2026-10-29"}}
+    for pair in ([a, b], [b, a]):
+        with pytest.raises(ValidationError, match="queue") as error:
+            SourceCoverage.model_validate(row | {"outcomes": pair})
+        assert all(page in str(error.value) for page in ("Page 1", "Page 2"))
+    SourceCoverage.model_validate(row | {"outcomes": [a, b | {"key": "later"}]})
+
+
+def test_empty_sheet_is_uninspected_until_accounted_for(project):
+    from tum_mcp.course.ledger.coverage import coverage_report
+
+    state = load_state(project)
+    sheet = next(r for r in state.resources if r.resource.kind == "exercise")
+    state = state.model_copy(update={"resources": (sheet,)})
+    key = sheet.resource.key
+    for items, complete in [
+        ([], False),
+        ([{"label": "All", "status": "out_of_scope", "note": "Answer key only."}], True),
+        ([{"label": "1", "role": "bonus"}], True),
+    ]:
+        ledger(
+            project,
+            [
+                {
+                    "source": key,
+                    "status": {"availability": "released", "checked_at": "2026-10-29"},
+                    "items": items,
+                }
+            ],
+        )
+        report = coverage_report(state, None, None, read_ledger(project))
+        assert report["complete"] is report["core_complete"] is complete
+        assert [x["source"] for x in report["not_inspected"]] == ([] if complete else [key])
+
+
+def test_sheet_cannot_claim_another_sheets_original(exercise_project):
+    from tum_mcp.course.content.exercise_data import read_exercises
+    from tum_mcp.course.ledger.coverage import _check_items
+
+    _, sheet = declare_sheet(exercise_project)
+    ledger(
+        exercise_project,
+        [{"source": "other-sheet", "status": {"checked_at": "2026-10-29"}, "items": linked()}],
+    )
+    with pytest.raises(CampusError) as error:
+        _check_items(read_ledger(exercise_project), read_exercises(exercise_project))
+    assert "other-sheet" in str(error.value) and sheet in str(error.value)
+
+
+@pytest.mark.parametrize("second", ["Queue", "QUEUE"])
+def test_a_repeated_definition_cannot_replace_the_first(project, second):
+    from pydantic import ValidationError
+
+    from tum_mcp.course.content.study import StudyContent
+
+    data = json.loads(content_file(project, "study").read_bytes())
+    blocks = data["units"][0]["blocks"]
+    definition = {
+        "kind": "definition",
+        "sources": blocks[0]["sources"],
+        "term": "Queue",
+        "statement": "First in, first out.",
+        "key": "first",
+    }
+    blocks.extend([definition, definition | {"key": "last", "term": second}])
+    with pytest.raises(ValidationError, match="first.*last"):
+        StudyContent.model_validate(data)

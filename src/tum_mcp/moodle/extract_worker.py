@@ -232,22 +232,9 @@ if __name__ == "__main__":
                     _ = page.get_contents()
             sys.stdout.write(json.dumps({"pages": pdf.count}))
         elif sys.argv[2] == "application/x-tum-pdf-text":
-            pages, total, truncated = [], 0, False
-            for index in range(pdf.count):
-                extracted = pdf.text(index)[:200_000] if not truncated else ""
-                total += len(extracted)
-                if total > 2_000_000:
-                    extracted, truncated = "", True
-                pages.append(
-                    {
-                        "number": index + 1,
-                        "text": extracted,
-                        "text_available": bool(extracted.strip()),
-                    }
-                )
-            sys.stdout.write(
-                json.dumps({"pages": pages, "total_pages": len(pages), "truncated": truncated})
-            )
+            from tum_mcp.moodle.extraction import pdf_text_layer
+
+            sys.stdout.write(json.dumps(pdf_text_layer(pdf)))
         else:
             raise ValueError("Unknown PDF request")
     else:

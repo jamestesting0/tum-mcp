@@ -147,3 +147,45 @@ def test_three_quiet_samples_cannot_discard_speech_elsewhere(
     )
     assert result.processed == (Interval(start_s=0, end_s=1200),)
     assert result.passages and "representative_sample_uncertain" in result.issues
+
+
+@pytest.mark.parametrize("fail", [None, 0, 595, "abort"])
+def test_only_successful_neighbors_share_overlap(tmp_path, monkeypatch, fail):
+    from types import SimpleNamespace
+
+    from tum_mcp.lecture_processing.transcript_models import Word
+
+    chosen = []
+
+    def recognize(validity, span, segments, directory, revision, language):
+        if span.end_s - span.start_s <= 30:
+            return SimpleNamespace(
+                quality=SimpleNamespace(uncertain=False),
+                passages=(True,),
+                issues=(),
+                language="de" if span.start_s < 200 else "en",
+            ), False
+        chosen.append(language)
+        if span.start_s == fail:
+            raise CampusError(Code.INVALID_RESPONSE, "Unavailable window")
+        if span.start_s == 595 and fail == "abort":
+            raise RecognizerUnavailable(Code.CAPABILITY_UNSUPPORTED, "Unavailable")
+        words = tuple(
+            Word(start=t, end=t + 0.2, word=w, probability=1)
+            for t, w in [(596, "Answer"), (599, " corrected")]
+        )
+        p = Passage(
+            interval=Interval(start_s=596, end_s=599.2),
+            text="Answer corrected",
+            words=words,
+            origin="asr",
+        )
+        return SimpleNamespace(passages=(p,), issues=()), False
+
+    monkeypatch.setattr(preparation_audio, "run_span", recognize)
+    validity = evaluate(RecordingTiming(duration_s=1170))
+    samples = preparation_audio.sample_spans(validity)
+    monkeypatch.setattr(preparation_audio, "sample_spans", lambda _: (samples[-1], samples[0]))
+    result = prepare_audio(validity, tmp_path, "fixture", lambda span: ())
+    assert [w.word for p in result.passages for w in p.words] == ["Answer", " corrected"]
+    assert chosen == ["de", "de"]

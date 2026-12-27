@@ -492,11 +492,14 @@ def test_publication_refuses_stale_silent_or_failing_runs(
 
 
 def test_a_unit_series_is_planned_listed_and_played_in_order(
-    course: Path, runtime: FakeRuntime, tmp_path: Path
+    course: Path, runtime: FakeRuntime, tmp_path: Path, built_project: Path
 ) -> None:
+    from tum_mcp.course.media.inventory import MediaItem, discover
     from tum_mcp.course.media.video_content import Manifest
+    from tum_mcp.course.project.store import load_state
 
     runtime.seconds = 2.1
+    shutil.copytree(built_project, course, dirs_exist_ok=True)
     prepare(course, tmp_path)
     selection = tmp_path / "series.json"
     selection.write_text(
@@ -533,6 +536,13 @@ def test_a_unit_series_is_planned_listed_and_played_in_order(
     path.write_text(manifest.model_dump_json(), encoding="utf-8")
     entry = project.preview_index(course)["videos"]["bfs"]
     assert entry["part"] == 1 and [part["part"] for part in entry["series"]] == [1, 2]
+    inventory = discover(course, load_state(course), read_content(course))
+    assert not inventory.invalid
+    for stem in stems:
+        item = inventory.requested(f"video/{stem}")
+        assert isinstance(item, MediaItem), item
+    project._write_documents(course)
+    assert "study/bfs#2" in (course / "videos/SOURCES.md").read_text()
 
 
 def test_the_player_lists_the_key_ideas_to_know_before_watching(
@@ -1324,3 +1334,26 @@ def test_published_chapters_and_input_snapshots_are_not_unchecked_declarations(
         }
     else:
         assert found.invalid and not found.items
+
+
+def test_plan_registers_only_selected_series(course, tmp_path, monkeypatch, capsys):
+    from tum_mcp.course.media import video_cli
+    from tum_mcp.course.workflow.tasks import Task
+
+    monkeypatch.setattr(video_cli, "require_video_notes", lambda: None)
+    path = tmp_path / "selection.json"
+    for unit, parts in [("dfs", 1), ("bfs", 2)]:
+        path.write_text(
+            json.dumps(
+                {"units": [dict(unit=unit, parts=parts, decision="video", reason="Trace it.")]}
+            )
+        )
+        video_cli.plan(course, path)
+        report = json.loads(capsys.readouterr().out)
+        selected = ["video/" + item["stem"] for item in report["videos"] if item["unit"] == unit]
+        assert report["media_refs"] == selected and len(selected) == parts
+        assert (
+            report["next_action"].count("--media ") == parts
+            and "--owner OWNER" in report["next_action"]
+        )
+    assert len(Task(owner="test", media=tuple(f"audio/{i}" for i in range(41))).media) == 41

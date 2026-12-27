@@ -58,8 +58,35 @@ for (const previousVersion of ['0.9.0']) {
     assert.ok(existsSync(previous.python), 'Previous runtime must remain for pinned clients.');
     assert.equal(run(previous.python, ['-I', '-m', 'tum_mcp', 'version']).trim(), previousVersion);
     const expectedSkills = ['prepare-exams', 'prepare-exercises', 'prepare-study', 'publish-course', 'read-content', 'review-course', 'sync-course', 'prepare-lecture'].sort();
-    assert.deepEqual(readdirSync(join(source, 'skills')).filter(name => existsSync(join(source, 'skills', name, 'SKILL.md'))).sort(), expectedSkills);
-    assert.equal(JSON.parse(readFileSync(join(home, '.claude.json'))).mcpServers.tum.command, current.python);
+    // Inspect the first migration before any later refresh can repair a missed client.
+    const gemini = join(home, '.gemini/config/mcp_config.json');
+    const destinations = {
+      codex: [join(source, 'mcp.json'), join(source, 'skills')],
+      claude: [join(home, '.claude.json'), join(home, '.claude/skills')],
+      generic: [join(env.TUM_MCP_CONFIG_DIR, 'mcp.json')],
+      cursor: [join(home, '.cursor/mcp.json'), join(home, '.cursor/skills')],
+      antigravity: [existsSync(gemini) ? gemini : join(home, '.gemini/antigravity/mcp_config.json'), join(home, '.gemini/config/skills')],
+    };
+    const migration = {};
+    for (const name of clients) {
+      const [config, directory] = destinations[name];
+      const entry = JSON.parse(readFileSync(config, 'utf8')).mcpServers?.tum;
+      assert.ok(entry, name + ' missing migrated server');
+      if (name === 'codex') {
+        assert.equal(entry.command, 'node');
+        assert.deepEqual(entry.args, ['${PLUGIN_ROOT}/scripts/serve.mjs']);
+        const wrapper = readFileSync(join(source, 'scripts/serve.mjs'), 'utf8');
+        const executable = wrapper.match(/const backend = spawn\(("(?:[^"\\]|\\.)*"),/);
+        assert.ok(executable, 'Codex launcher missing managed runtime');
+        assert.equal(JSON.parse(executable[1]), current.python);
+      } else {
+        assert.equal(entry.command, current.python, name + ' runtime');
+        assert.deepEqual(entry.args, ['-I', '-m', 'tum_mcp', 'serve'], name + ' arguments');
+      }
+      const skills = directory ? readdirSync(directory).filter(key => existsSync(join(directory, key, 'SKILL.md'))).sort() : null;
+      if (directory) assert.deepEqual(skills, expectedSkills, name + ' migrated skills');
+      migration[name] = { currentRuntime: true, skills: skills?.length ?? null };
+    }
     assert.equal(readFileSync(note, 'utf8'), 'retain this user note');
     assert.equal(readFileSync(credential, 'utf8'), 'synthetic-private-record');
     const first = readFileSync(join(root, 'data/runtime.json'), 'utf8');
@@ -93,7 +120,7 @@ for (const previousVersion of ['0.9.0']) {
     assert.ok(!existsSync(join(root, 'data/runtimes')));
     assert.ok(!existsSync(join(source, 'plugin.json')) && existsSync(note));
     assert.ok(existsSync(credential) && existsSync(work) && existsSync(download));
-    records.push({ from: previousVersion, to: version, clients: clients.length, skills: 6, optionalExtensionsPreserved: true, idempotent: true, failedPreparationRetainedRuntime: true, damagedRuntimeRepaired: true, oldRuntimeRetainedUntilExplicitRemoval: true, removalKeptWorkAndCredentials: true, realAccountsUsed: false });
+    records.push({ from: previousVersion, to: version, clients: Object.keys(migration).length, skills: migration.codex.skills, migration, lectureLifecycle: lectureEvidence, optionalExtensionsPreserved: true, idempotent: true, failedPreparationRetainedRuntime: true, damagedRuntimeRepaired: true, oldRuntimeRetainedUntilExplicitRemoval: true, removalKeptWorkAndCredentials: true, realAccountsUsed: false });
     console.log(JSON.stringify(records.at(-1)));
   } finally { releaseWindowsProfile(); rmSync(root, { recursive: true, force: true }); }
 }

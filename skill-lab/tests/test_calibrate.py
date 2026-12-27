@@ -99,6 +99,10 @@ def test_exercise_defects_are_planted_into_an_exercises_only_course(tmp_path):
         names = {defect["defect"] for defect in planted["defects"]}
         assert "ex_plain_math" in names
         assert all(defect["item"].startswith("exercises/") for defect in planted["defects"])
+        assert not calibrate.recall(tmp_path, planted)["found"]
+        write_document(root, "exercises", payload)
+        result = calibrate.recall(tmp_path, planted)
+        assert [row["defect"] for row in result["defects"] if not row["fixed"]] == []
 
 
 def test_catalogue_covers_ten_dimensions_without_breaking_content_schema(tmp_path):
@@ -132,6 +136,11 @@ def test_catalogue_covers_ten_dimensions_without_breaking_content_schema(tmp_pat
     assert {defect["dimension"] for defect in planted["defects"]} == set(DIMENSIONS)
     StudyContent.model_validate(read_document(root, "study"))
     ExamContent.model_validate(read_document(root, "exam"))
+    assert not calibrate.recall(tmp_path, planted)["found"]
+    write_document(root, "study", content)
+    write_document(root, "exam", json.loads(example.joinpath("exam.json").read_bytes()))
+    result = calibrate.recall(tmp_path, planted)
+    assert [row["defect"] for row in result["defects"] if not row["fixed"]] == []
 
 
 def test_a_numeric_practice_question_takes_the_defects_that_fit_it(tmp_path):
@@ -145,3 +154,37 @@ def test_a_numeric_practice_question_takes_the_defects_that_fit_it(tmp_path):
     planted = calibrate.plant(tmp_path)
     names = {defect["defect"] for defect in planted["defects"]}
     assert "unpractised_outcome" in names and "empty_feedback" not in names
+
+
+def test_calibration_tracks_the_figure_and_unicode_prose(tmp_path):
+    project = course(tmp_path)
+    content = read_document(project, "study")
+    blocks = content["units"][0]["blocks"]
+    blocks.extend(
+        [
+            {"kind": "text", "key": "dense", "paragraphs": ["Größe.", "A → B."]},
+            {
+                "kind": "figure",
+                "key": "fig",
+                "alt": "Größe",
+                "caption": "Look at the starting value.",
+            },
+        ]
+    )
+    write_document(project, "study", content)
+    planted = json.loads(json.dumps(calibrate.plant(tmp_path)))
+
+    def score():
+        return {r["defect"]: r["fixed"] for r in calibrate.recall(tmp_path, planted)["defects"]}
+
+    assert not any(score().values())
+    current = read_document(project, "study")
+    current_blocks = current["units"][0]["blocks"]
+    for key in ("dense", "fig"):
+        target = next(b for b in current_blocks if b.get("key") == key)
+        target.update(next(b for b in blocks if b.get("key") == key))
+    write_document(project, "study", current)
+    assert score()["dense_section"] and score()["repeated_caption"]
+    current_blocks.remove(target)
+    write_document(project, "study", current)
+    assert not score()["repeated_caption"]

@@ -131,7 +131,7 @@ def prepare_audio(
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     issues: list[str] = []
     failures: list[AudioFailure] = []
-    result: list[Passage] = []
+    recognized: list[tuple[Passage, ...]] = []
     processed: list[Interval] = []
     uncertain: list[Interval] = []
     reused = 0
@@ -140,7 +140,7 @@ def prepare_audio(
     # Samples never invalidate a lecture. Their media is reused during the full scan.
     with worker_session():
         samples = sample_spans(validity)
-        for span in samples:
+        for span in sorted(samples, key=lambda span: span.start_s):
             try:
                 started = time.monotonic()
                 segments = staged("acquire", acquire, span)
@@ -169,7 +169,8 @@ def prepare_audio(
                 reused=reused,
                 inference_s=inference_s,
             )
-        expected = language or (max(set(detected), key=detected.count) if detected else "")
+        # A tie goes to the earliest trusted sample, keeping the checkpoint key stable.
+        expected = language or max(detected, key=detected.count, default="")
         windows = chunks(validity)
         for index, span in enumerate(windows):
             try:
@@ -178,17 +179,7 @@ def prepare_audio(
                 chunk, cached = run_span(validity, span, segments, directory, revision, expected)
                 inference_s += time.monotonic() - started if not cached else 0
                 reused += cached
-                owned = Interval(
-                    start_s=span.start_s
-                    + (2.5 if index and windows[index - 1].end_s > span.start_s else 0),
-                    end_s=span.end_s
-                    - (
-                        2.5
-                        if index + 1 < len(windows) and windows[index + 1].start_s < span.end_s
-                        else 0
-                    ),
-                )
-                result.extend(owned_passages(chunk.passages, owned))
+                recognized.append(chunk.passages)
                 processed.append(span)
                 if chunk.issues:
                     uncertain.extend(chunk.uncertain or (span,))
@@ -207,6 +198,16 @@ def prepare_audio(
                         reused=reused,
                     )
                 )
+    # Split an overlap only between successful neighbors. A failed or aborted
+    # window cannot claim any of the surviving neighbor's timed words.
+    result: list[Passage] = []
+    for index, span in enumerate(processed):
+        start, end = span.start_s, span.end_s
+        if index and processed[index - 1].end_s > start:
+            start = (processed[index - 1].end_s + start) / 2
+        if index + 1 < len(processed) and processed[index + 1].start_s < end:
+            end = (end + processed[index + 1].start_s) / 2
+        result.extend(owned_passages(recognized[index], Interval(start_s=start, end_s=end)))
     return AudioResult(
         passages=deduplicate(tuple(result)),
         processed=merge_intervals(tuple(processed)),

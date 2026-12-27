@@ -1279,3 +1279,55 @@ def test_concurrent_packet_commits_retain_both_answers(
     for packet in (first, second):
         for item in packet["items"]:
             assert set(item["needs"]) <= context.record(item["item"]).checks.keys()
+
+
+@pytest.mark.parametrize("bad_lesson", [True, False])
+@pytest.mark.parametrize("collision", [True, False])
+def test_citation_uses_full_review_route(exercise_project, monkeypatch, bad_lesson, collision):
+    from types import SimpleNamespace
+
+    from tum_mcp.course.app.build import read_content
+    from tum_mcp.course.content.exercise_data import read_exercises
+
+    root = exercise_project
+    study = read_content(root)
+    exercises = read_exercises(root)
+    unit = study.units[0]
+    group = exercises.sets[0]
+    ex = group.exercises[0]
+    if collision:
+        ex = ex.model_copy(update={"key": unit.key})
+    if bad_lesson:
+        unit = unit.model_copy(
+            update={
+                "blocks": (unit.blocks[0].model_copy(update={"pages": "999"}), *unit.blocks[1:])
+            }
+        )
+    else:
+        ex = ex.model_copy(
+            update={
+                "statement": (
+                    ex.statement[0].model_copy(update={"pages": "999"}),
+                    *ex.statement[1:],
+                )
+            }
+        )
+    group = group.model_copy(update={"exercises": (ex, *group.exercises[1:])})
+    monkeypatch.setattr(
+        "tum_mcp.course.sources.text.cached_record", lambda *_: SimpleNamespace(pages=[None] * 100)
+    )
+    ctx = loop.load(
+        root,
+        content=study.model_copy(update={"units": (unit, *study.units[1:])}),
+        exercises=exercises.model_copy(update={"sets": (group,)}),
+        include_course_map=False,
+        include_media=False,
+        answer_scope=(),
+    )
+    owners = [
+        key
+        for key, flags in ctx.flags_by_item.items()
+        for flag in flags
+        if flag["flag"] == "citation_page" and "999" in flag["detail"]
+    ]
+    assert owners == [f"study/{unit.key}" if bad_lesson else f"exercises/{group.key}/{ex.key}"]

@@ -141,3 +141,50 @@ def test_batch_install_prevalidates_all_skills_and_commits_clients_once(
         "video_notes": True,
         "future_tool": True,
     }
+
+
+@pytest.mark.parametrize("failure", ["invalid_receipt", "second_write"])
+def test_mixed_lecture_and_media_install_is_atomic(config, monkeypatch, failure):
+    from tum_mcp import updates
+    from tum_mcp.clients import installs
+
+    original = installs.private_write
+    args = ["install", "lecture", "audio-notes", "--no-asr", "--json"]
+    with monkeypatch.context() as faults:
+        if failure == "invalid_receipt":
+            issue = updates.ClientUpdate("cursor", "native", "needs_review", "unreadable")
+            faults.setattr(updates, "installation_targets", lambda: ((), [issue]))
+        else:
+
+            def failed(path, body):
+                if path.name == "extensions.json":
+                    raise OSError("no space")
+                original(path, body)
+
+            faults.setattr(installs, "private_write", failed)
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code != 0
+        assert not (config / "lecture-extension.json").exists()
+        assert not (config / "extensions.json").exists()
+    retry = CliRunner().invoke(app, args)
+    assert retry.exit_code == 0, retry.output
+    assert (config / "lecture-extension.json").exists() and selection().audio_notes
+
+
+def test_mixed_install_activation_failure_keeps_files_and_reports_each_choice(config, monkeypatch):
+    from tum_mcp.commands.ui import State
+
+    monkeypatch.setattr(
+        "tum_mcp.clients.verification.setup_check", lambda *a: (State.READY, "ready")
+    )
+    install_client("cursor", Path.home(), announce=False)
+    monkeypatch.setattr(
+        "tum_mcp.clients.verification.setup_check", lambda *a: (State.ACTION, "check setup")
+    )
+    result = CliRunner().invoke(app, ["install", "audio-notes", "lecture", "--no-asr", "--json"])
+    assert result.exit_code == 2, result.output or repr(result.exception)
+    audio, lecture = json.loads(result.output)
+    assert audio["state"] == "enabled_needs_review"
+    assert lecture["clients"]["updated"] == lecture["clients"]["needs_review"] == 1
+    for name in ("prepare-lecture", "audio-notes"):
+        assert (Path.home() / ".cursor/skills" / name / "SKILL.md").is_file()

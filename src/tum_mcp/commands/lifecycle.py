@@ -91,10 +91,12 @@ def _install_workflows(
             metadata(selected_skill(SKILLS[media_name]))
         media_updates = dict.fromkeys(media_names, True)
 
-        def write_media() -> None:
-            media_states.update(set_extensions(media_updates, sync_clients=False))
+        from tum_mcp.clients.installs import Write
 
-        lecture_report = install_lecture(asr=asr, before_refresh=write_media)
+        def write_media(lecture: Write) -> None:
+            media_states.update(set_extensions(media_updates, lecture_write=lecture))
+
+        lecture_report = install_lecture(asr=asr, commit_selection=write_media)
         by_name[ExtensionName.LECTURE] = (
             lecture_report,
             bool(lecture_report["clients"]["needs_review"]),
@@ -109,7 +111,9 @@ def _install_workflows(
         media_states = set_extensions(dict.fromkeys(media_names, True))
     for media_name in media_names:
         ext_name = ExtensionName(media_name)
-        by_name[ext_name] = ({"extension": ext_name, "state": media_states[media_name]}, False)
+        review = has_lecture and by_name[ExtensionName.LECTURE][1]
+        state = "enabled_needs_review" if review else media_states[media_name]
+        by_name[ext_name] = ({"extension": ext_name, "state": state}, review)
     reports: list[object] = []
     rows: list[tuple[str, State, str]] = []
     needs_review = False
@@ -121,7 +125,7 @@ def _install_workflows(
             (
                 LABELS[name],
                 State.ACTION if review else State.ENABLED,
-                "Installed; customized coding-app files need review." if review else "Installed.",
+                "Installed. Check the coding app setup and activation." if review else "Installed.",
             )
         )
     if rows and not json_output:
@@ -305,7 +309,8 @@ def update() -> None:
     for item in report["clients"]:
         match item["state"]:
             case "updated":
-                state = State.UPDATED
+                activation = item.get("activation")
+                state = State.UPDATED if activation in (None, State.READY) else activation
             case "needs_review":
                 state = State.ACTION
             case "not_registered" | "skipped":

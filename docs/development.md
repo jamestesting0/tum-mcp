@@ -196,9 +196,11 @@ libraries' path normalization for drive-letter and UNC paths. Every
 saved directory is checked against its application-owned location before use or
 deletion. Credential forgetting deletes managed browser data and encrypted profile
 sessions, retaining other browser data. The browser owns its native profile storage.
-Upgrade checks start from public 0.9.0 and cover all five clients, optional-extension
-retention, customized-file conflicts, failed preparation, runtime repair and
-removal that preserves work/credentials. Earlier releases are outside this matrix.
+Upgrade checks start from public 0.9.0. Before a second update, the fixture reads
+all five server configurations, the Codex launcher and all four skill directories.
+It checks optional-extension retention, unrelated personal files, failed preparation,
+runtime repair and removal that preserves work and credentials. The separate
+package-lifecycle fixture checks managed-file conflicts on a synthetic upgrade. Earlier releases are outside this matrix.
 The package-lifecycle check uses a local synthetic registry and real isolated
 global npm prefixes to verify downloads, backend validation, replacement,
 failure ordering and one-command removal. It does not publish a test release.

@@ -239,3 +239,27 @@ def test_late_customization_during_commit_survives(tmp_path: Path, monkeypatch: 
         installs.commit_writes(tuple(installs.Write(p, b"old", b"new") for p in (first, second)))
     assert first.read_bytes() == b"old"
     assert second.read_bytes() == b"customized"
+
+
+@pytest.mark.parametrize("activation", ["Ready", "Not verified", "Action needed"])
+def test_refresh_reports_activation_separately(tmp_path, monkeypatch, activation):
+    from tum_mcp import updates
+    from tum_mcp.commands.ui import State
+
+    monkeypatch.setenv("TUM_MCP_DATA_DIR", str(tmp_path / "data"))
+    home = tmp_path / "profile"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(
+        "tum_mcp.clients.verification.setup_check", lambda *a: (State.READY, "ready")
+    )
+    install_client("cursor", home)
+    monkeypatch.setattr(
+        updates, "install_clients", lambda *a, **kw: [(State(activation), "verification")]
+    )
+    result = updates.refresh_clients()
+    assert result["updated"] == 1
+    assert result["needs_review"] == int(activation == "Action needed")
+    assert (
+        next(row for row in result["clients"] if row["client"] == "cursor")["activation"]
+        == activation
+    )

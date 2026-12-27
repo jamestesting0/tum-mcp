@@ -9,6 +9,17 @@ import { renderCode, codeHead, languageName } from '../reading/code.mjs';
 import { MARKS } from './marks.mjs';
 
 const API = '/_study/agent/';
+// Persistence is optional. Losing tab storage must never interrupt a streamed reply.
+function tabRead(key) {
+  try { return sessionStorage.getItem(key); } catch { return null; }
+}
+function tabSave(key, value = null) {
+  try {
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, value);
+  } catch { /* The current conversation stays in memory. */ }
+}
+
 const restoreKey = `course-app:${data.course.identity}:ask-restore`;
 const chatKey = `course-app:${data.course.identity}:ask-chat`;
 const narrow = matchMedia('(max-width: 799px)');
@@ -416,7 +427,7 @@ function header(title, back) {
   if (back) name.append(iconButton('Back to chat', 'left', back));
   name.append(node('h2', '', title));
   const actions = node('div', 'ask-actions');
-  if (!back && view === 'chat') actions.append(iconButton('Chats', 'history', showChats), iconButton('New chat', 'plus', () => { chat = null; sessionStorage.removeItem(chatKey); showChat(); }));
+  if (!back && view === 'chat') actions.append(iconButton('Chats', 'history', showChats), iconButton('New chat', 'plus', () => { chat = null; tabSave(chatKey); showChat(); }));
   if (view !== 'connect' && status?.profiles?.length) actions.append(accounts());
   actions.append(iconButton('Close', 'close', close));
   append(head, name, actions);
@@ -626,8 +637,8 @@ async function showChats() {
     const row = node('li'); if (entry.id === chat?.id) row.setAttribute('aria-current', 'true');
     const open = node('button', 'ask-row');
     append(open, node('span', 'ask-row-title', entry.title), node('span', 'ask-row-meta', [entry.place, new Date(entry.updated).toLocaleDateString()].filter(Boolean).join(' · ')));
-    open.addEventListener('click', async () => { chat = await call(`chats/${entry.id}`); sessionStorage.setItem(chatKey, chat.id); showChat(); });
-    const remove = iconButton('Delete chat', 'trash', async () => { await call(`chats/${entry.id}/delete`, {}); if (entry.id === chat?.id) { chat = null; sessionStorage.removeItem(chatKey); } row.remove(); });
+    open.addEventListener('click', async () => { chat = await call(`chats/${entry.id}`); tabSave(chatKey, chat.id); showChat(); });
+    const remove = iconButton('Delete chat', 'trash', async () => { await call(`chats/${entry.id}/delete`, {}); if (entry.id === chat?.id) { chat = null; tabSave(chatKey); } row.remove(); });
     append(row, open, remove); list.append(row);
   }
   if (!chats.length) list.append(node('li', 'ask-empty', 'No chats yet.'));
@@ -698,7 +709,7 @@ async function refresh() {
 // accounts, the chat this tab had open, and the Markdown lexer.
 let warming = null;
 function warm() {
-  const saved = !chat && sessionStorage.getItem(chatKey);
+  const saved = !chat && tabRead(chatKey);
   warming ||= Promise.all([
     loadMarked().catch(() => {}),
     call('status').then(value => { status = value; }),
@@ -922,7 +933,7 @@ async function ask(text, setRunning) {
       for (const line of lines) {
         if (!line) continue;
         const event = JSON.parse(line);
-        if (event.type === 'chat') { chat = { id: event.id, messages: [] }; sessionStorage.setItem(chatKey, event.id); }
+        if (event.type === 'chat') { chat = { id: event.id, messages: [] }; tabSave(chatKey, event.id); }
         else if (event.type === 'status') work.step(event.text);
         else if (event.type === 'thinking') work.thinking(event.text);
         // Until the turn ends, text belongs to the log: before a tool call it is narration, and
@@ -1057,7 +1068,7 @@ function flash(section, block) {
 }
 
 function reloadAt(section) {
-  sessionStorage.setItem(restoreKey, JSON.stringify({ chat: chat?.id, section, scroll: document.querySelector('main')?.scrollTop || 0 }));
+  tabSave(restoreKey, JSON.stringify({ chat: chat?.id, section, scroll: document.querySelector('main')?.scrollTop || 0 }));
   location.replace(`/_v/${Date.now().toString(36)}/${location.hash}`);
 }
 
@@ -1139,9 +1150,12 @@ export async function openAsk(item = null) {
 }
 
 async function restore() {
-  const saved = sessionStorage.getItem(restoreKey); if (!saved) return;
-  sessionStorage.removeItem(restoreKey);
-  const { chat: id, section, scroll } = JSON.parse(saved);
+  const saved = tabRead(restoreKey); if (!saved) return;
+  tabSave(restoreKey);
+  let state;
+  try { state = JSON.parse(saved); } catch { return; }
+  if (!state || !Number.isFinite(state.scroll)) return;
+  const { chat: id, section, scroll } = state;
   await new Promise(resolve => setTimeout(resolve, 300));
   const main = document.querySelector('main'); if (main) main.scrollTop = scroll;
   flash(section, 'start');

@@ -195,14 +195,14 @@ def prepare_client(
 
     base = base.resolve()
     launch = _resolve_client_launch(host)
-    if selected == "codex" and any(
-        (base / ".agents/skills" / item["name"]).exists()
-        for item in [
-            *inspect_skills(extensions=extensions),
-            *({"name": name} for name in LEGACY_SKILLS),
-        ]
-    ):
-        raise CampusError(Code.WORKSPACE_CONFLICT, "Duplicate global campus skill; review it.")
+    if selected == "codex":
+        names = (
+            {name.partition("/")[0] for name in pack.files}
+            if pack is not None
+            else {item["name"] for item in inspect_skills(extensions=extensions)}
+        )
+        if any((base / ".agents/skills" / name).exists() for name in names.union(LEGACY_SKILLS)):
+            raise CampusError(Code.WORKSPACE_CONFLICT, "Duplicate global campus skill; review it.")
     desired, server, catalog, messages = rendered_client(
         selected, launch, host, extensions=extensions, pack=pack
     )

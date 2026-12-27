@@ -207,7 +207,17 @@
               "hints": [
                 "Follow the parent of G back to S."
               ],
-              "explanation": "G's parent is A and A's parent is S: S, A, G uses 2 roads."
+              "explanation": [
+                {
+                  "kind": "text",
+                  "sources": ["search"],
+                  "steps": [
+                    "Follow the parents from G. G came from A and A came from S.",
+                    "Reverse G, A, S to read the route from the start as S, A, G.",
+                    "Count the roads from S to A and from A to G. There are 2."
+                  ]
+                }
+              ]
             }
           ],
           "solution": {
@@ -238,18 +248,9 @@
                 "label": "(b)",
                 "blocks": [
                   {
-                    "kind": "example",
-                    "sources": [
-                      "search"
-                    ],
-                    "given": [
-                      "Parents: A from S, G from A"
-                    ],
-                    "steps": [
-                      "Follow G back: G, A, S.",
-                      "Reverse it."
-                    ],
-                    "result": "Route S, A, G with 2 roads."
+                    "kind": "text",
+                    "sources": ["search"],
+                    "paragraphs": ["Route S, A, G with 2 roads."]
                   }
                 ]
               }

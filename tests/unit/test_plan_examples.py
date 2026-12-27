@@ -723,3 +723,39 @@ def test_legacy_approval_remains_valid_and_history_accepts_indices(tmp_path) -> 
     assert saved.fingerprint() == current.fingerprint()
     assert saved.gate is not None
     assert [entry.state for entry in saved.gate.history] == ["resolved", "resolved"]
+
+
+def test_worked_example_requires_its_input_and_ordered_phases():
+    current = plan(
+        example=UCS | {"input": ROADS, "states": 2, "phases": ["Remove", "Enqueue"]},
+        blocks=["ucs-romania"],
+    )
+    walk = {
+        "key": "ucs-romania",
+        "kind": "walkthrough",
+        "steps": [{"subgoal": "Enqueue"}, {"subgoal": "Remove"}],
+    }
+    value = {"blocks": [walk], "questions": [{"picture": diagram(3)}]}
+    assert {f["flag"] for f in example_state_flags(current, value)} == {
+        "source_input_missing",
+        "source_phases_missing",
+    }
+    value["blocks"] = [{"key": "map", **diagram(3)}, walk]
+    walk["steps"].reverse()
+    assert not example_state_flags(current, value)
+    value["blocks"].insert(0, {"key": "other", **diagram(4)})
+    assert [f["flag"] for f in example_state_flags(current, value)] == ["source_input_missing"]
+    bound = plan(
+        example=UCS | {"input": ROADS | {"block": "map"}, "states": 2}, blocks=["ucs-romania"]
+    )
+    assert not example_state_flags(bound, value)
+    value["blocks"][1] = {"key": "map", **diagram(2)}
+    assert example_state_flags(bound, value)
+
+
+def test_plan_reports_walkthrough_capacity_before_review():
+    for n in (199, 200):
+        assert plan(example=UCS | {"states": n})
+    for field in ({"states": 201}, {"script": ["p.3 state"] * 201}):
+        with pytest.raises(ValidationError, match="200"):
+            plan(example=UCS | field)

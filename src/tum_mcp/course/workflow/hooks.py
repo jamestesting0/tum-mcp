@@ -3,8 +3,6 @@
 import shlex
 from typing import Literal
 
-from tum_mcp.course.workflow import tasks
-
 Host = Literal["codex", "claude", "cursor", "antigravity"]
 
 
@@ -39,6 +37,7 @@ def handle(host: Host, payload: dict, event: str | None = None) -> dict:
             "Finish the task before the final report. A requested video or audio track records "
             "no batch: once its plan or script names the stem, run tum-mcp study task start "
             f"PROJECT --media video/STEM (or audio/STEM) --owner {shlex.quote(owner)}. "
+            "For several requested stems, repeat --media in one task start command. "
             "Course setup, source sync and ordinary course questions need no task."
         )
         if host == "cursor":
@@ -55,6 +54,8 @@ def handle(host: Host, payload: dict, event: str | None = None) -> dict:
         interrupted = payload.get("terminationReason") != "model_stop"
     if host == "claude" and payload.get("background_tasks") and not interrupted:
         return {}
+    from tum_mcp.course.workflow import tasks
+
     result = tasks.stop(
         {
             "session_id": owner,

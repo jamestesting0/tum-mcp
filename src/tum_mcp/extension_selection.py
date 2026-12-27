@@ -3,12 +3,15 @@
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError, model_validator
 
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.settings import config_dir, config_path
+
+if TYPE_CHECKING:
+    from tum_mcp.clients.installs import Write
 
 type MediaExtension = Literal["audio-notes", "video-notes"]
 
@@ -80,6 +83,7 @@ def set_extensions(
     updates: Mapping[MediaExtension, bool],
     *,
     sync_clients: bool = True,
+    lecture_write: "Write | None" = None,
 ) -> dict[MediaExtension, str]:
     """Enable only after all clients preflight; disable before trying to prune files."""
     if not updates:
@@ -108,6 +112,8 @@ def set_extensions(
         after = desired.serialized()
         enabling = [name for name, enabled in updates.items() if enabled]
         disabling = [name for name, enabled in updates.items() if not enabled]
+        if lecture_write is not None:
+            metadata(selected("prepare-lecture"))
         for name in enabling:
             metadata(selected(SKILLS[name]))
         if not sync_clients:
@@ -134,12 +140,16 @@ def set_extensions(
                 if read_client_config(target, for_update=True).mcpServers.get("tum") is None:
                     continue
                 if client in MANAGED_ROOTS and staged_pack is None:
-                    staged_pack = stage_skill_pack(extensions=desired)
+                    staged_pack = stage_skill_pack(
+                        extensions=desired, include_lecture=lecture_write is not None
+                    )
                 planned, deleted, _ = prepare_client(
                     client, home, host=host, extensions=desired, pack=staged_pack
                 )
                 writes.extend(planned)
                 removed.append((home, deleted))
+            if lecture_write is not None:
+                writes.append(lecture_write)
             if enabling:
                 writes.append(Write(path, before, after))
             commit_writes(tuple(writes))

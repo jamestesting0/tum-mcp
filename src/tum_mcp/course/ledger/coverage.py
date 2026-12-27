@@ -160,13 +160,16 @@ class SourceCoverage(Frozen):
     exam: tuple[ExamRequirement, ...] = Field(default=(), max_length=100)
 
     @model_validator(mode="after")
-    def enrichment_keys(self) -> "SourceCoverage":
+    def outcome_keys(self) -> "SourceCoverage":
+        locations = {}
         for outcome in self.outcomes:
-            if (
-                outcome.role == "enrichment"
-                and sum(other.key == outcome.key for other in self.outcomes) != 1
-            ):
-                raise ValueError("Enrichment outcome keys must be distinct within a source.")
+            if outcome.key in locations:
+                raise ValueError(
+                    f"{self.source}: outcome keys must be distinct within a source. "
+                    f"{outcome.key} occurs at {locations[outcome.key]} and {outcome.locator}. "
+                    "Give them separate keys and check the matching demands and deferrals."
+                )
+            locations[outcome.key] = outcome.locator
         return self
 
 
@@ -268,7 +271,7 @@ def _numbers(exercise: "Exercise") -> set[str]:
 def _check_items(ledger: CoverageLedger, exercises: ExerciseContent | None) -> None:
     """Every prepared problem part is recorded exactly once, and no record hides one."""
     originals = {
-        exercise.key: exercise
+        exercise.key: (group.sheet, exercise)
         for group in (exercises.sets if exercises else ())
         for exercise in group.exercises
         if exercise.kind == "original"
@@ -294,11 +297,17 @@ def _check_items(ledger: CoverageLedger, exercises: ExerciseContent | None) -> N
                         f'"exercise": "{match.key}" instead of recording it as {item_state(item)}.',
                     )
                 continue
-            exercise = originals.get(item.exercise)
-            if exercise is None:
+            original = originals.get(item.exercise)
+            if original is None:
                 raise CampusError(
                     Code.INVALID_RESPONSE,
                     f"Item {item.label} names exercise {item.exercise}, which is not prepared.",
+                )
+            sheet, exercise = original
+            if sheet and entry.source != sheet:
+                raise CampusError(
+                    Code.INVALID_RESPONSE,
+                    f"{entry.source}: item {item.label} links {exercise.key} from {sheet}.",
                 )
             if item.part is not None and item.part not in exercise.parts:
                 raise CampusError(
@@ -461,7 +470,11 @@ def coverage_report(
     uninspected = [
         {"source": item.resource.key, "title": item.resource.title, "kind": item.resource.kind}
         for item in current
-        if item.resource.kind in {"content", "exercise"} and item.resource.key not in recorded
+        if item.resource.kind in {"content", "exercise"}
+        and (
+            item.resource.key not in recorded
+            or (item.resource.kind == "exercise" and not recorded[item.resource.key].items)
+        )
     ]
     gaps = [
         {

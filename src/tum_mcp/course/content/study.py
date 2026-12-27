@@ -1707,9 +1707,18 @@ class StudyContent(Frozen):
     def unit_keys(self, info: ValidationInfo) -> "StudyContent":
         if len({unit.key for unit in self.units}) != len(self.units):
             raise ValueError("Study units must have unique keys.")
-        terms = [term.casefold() for term in self.definitions()]
-        if len(set(terms)) != len(terms):
-            raise ValueError("Define each term once across the course.")
+        terms = {}
+        for unit in self.units:
+            for index, block in enumerate(unit.blocks, 1):
+                if isinstance(block, DefinitionBlock):
+                    term = block.term.casefold()
+                    location = f"{unit.key}/{block.key or index}"
+                    if term in terms:
+                        raise ValueError(
+                            f"Define each term once across the course. {block.term} is defined "
+                            f"at {terms[term]} and {location}."
+                        )
+                    terms[term] = location
         # The reader passes the course term list's forms; a marker may name one of them.
         listed: set[str] = (info.context or {}).get("listed", set())
         if unknown := term_markers(self) - set(terms) - listed:

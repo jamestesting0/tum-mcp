@@ -35,7 +35,8 @@ class Task(Frozen):
     revision: int = Field(default=0, ge=0)
     owner: str = Field(min_length=1, max_length=200)
     batch: Key | None = None
-    media: tuple[MediaRef, ...] = Field(default=(), max_length=40)
+    # Each current plan can contain 300 stems, including series parts.
+    media: tuple[MediaRef, ...] = Field(default=(), max_length=600)
     review_rounds: int = Field(default=0, ge=0, le=20)
     phase: Literal["pending", "ready", "complete", "paused", "stalled"] = "pending"
     inputs: Digest | None = None
@@ -55,6 +56,16 @@ class Task(Frozen):
         if self.media and self.review_rounds:
             raise ValueError("Media tasks have no review rounds.")
         return self
+
+
+def media_registration(refs: list[str]) -> str:
+    if not refs:
+        return "No recordings selected."
+    flags = " ".join(f"--media {ref}" for ref in refs)
+    return (
+        f"Register the selected stems together with `tum-mcp study task start PROJECT {flags} "
+        "--owner OWNER`. Use the owner from the hook context."
+    )
 
 
 def read_task(root: Path) -> Task | None:

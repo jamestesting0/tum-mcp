@@ -7,6 +7,7 @@ rubric change must not lower it. Every defect keeps the course valid, so the bui
 
 import json
 import re
+from copy import deepcopy
 from pathlib import Path
 
 from skill_lab import LabError
@@ -38,7 +39,12 @@ def _meta_line(content: dict, _exam: dict | None, touched: set[int]) -> dict | N
         for block in _texts(unit):
             touched.add(id(block))
             block["paragraphs"][0] = f"{META_LINE} {block['paragraphs'][0]}"
-            return {"item": f"study/{unit['key']}", "probe": META_LINE}
+            return {
+                "item": f"study/{unit['key']}",
+                "probe": META_LINE,
+                "target": block,
+                "field": "paragraphs",
+            }
     return None
 
 
@@ -51,7 +57,12 @@ def _point_last(content: dict, _exam: dict | None, touched: set[int]) -> dict | 
                     touched.add(id(block))
                     moved = " ".join([*sentences[1:], sentences[0]])
                     block["paragraphs"][index] = moved
-                    return {"item": f"study/{unit['key']}", "probe": moved}
+                    return {
+                        "item": f"study/{unit['key']}",
+                        "probe": moved,
+                        "target": block,
+                        "field": "paragraphs",
+                    }
     return None
 
 
@@ -68,6 +79,8 @@ def _dropped_link(content: dict, _exam: dict | None, touched: set[int]) -> dict 
             return {
                 "item": f"study/{unit['key']}",
                 "detail": removed[:120],
+                "target": titled[0],
+                "field": "paragraphs",
                 "section": titled[0]["title"],
                 "opening": titled[0]["paragraphs"][0],
             }
@@ -85,7 +98,12 @@ def _wrong_result(content: dict, _exam: dict | None, touched: set[int]) -> dict 
                 at = digits[-1].start()
                 changed = str((int(line["latex"][at]) + 1) % 10)
                 line["latex"] = line["latex"][:at] + changed + line["latex"][at + 1 :]
-                return {"item": f"study/{unit['key']}", "probe": line["latex"]}
+                return {
+                    "item": f"study/{unit['key']}",
+                    "probe": line["latex"],
+                    "target": line,
+                    "field": "latex",
+                }
     return None
 
 
@@ -98,6 +116,8 @@ def _meaning_removed(content: dict, _exam: dict | None, touched: set[int]) -> di
                 return {
                     "item": f"study/{unit['key']}",
                     "detail": ", ".join(removed),
+                    "target": block,
+                    "field": "symbols",
                     "section": block.get("title"),
                 }
     return None
@@ -107,7 +127,12 @@ def _described_pitfall(_content: dict, exam: dict | None, touched: set[int]) -> 
     for pattern in (exam or {}).get("patterns", []):
         if pattern.get("pitfalls"):
             pattern["pitfalls"][0]["wrong"] = DESCRIBED
-            return {"item": f"exam/pattern/{pattern['key']}", "probe": DESCRIBED}
+            return {
+                "item": f"exam/pattern/{pattern['key']}",
+                "probe": DESCRIBED,
+                "target": pattern["pitfalls"][0],
+                "field": "wrong",
+            }
     return None
 
 
@@ -121,53 +146,92 @@ def _late_prerequisite(content: dict, _exam: dict | None, touched: set[int]) -> 
             last = unit["blocks"][starts[-1] :]
             unit["blocks"][starts[0] : starts[0]] = last
             del unit["blocks"][-len(last) :]
-            return {"item": f"study/{unit['key']}", "detail": last[0]["title"]}
+            return {
+                "item": f"study/{unit['key']}",
+                "detail": last[0]["title"],
+                "target": unit,
+                "field": "@order",
+            }
     return None
 
 
-def _unit(content: dict, item: str) -> dict | None:
-    return next((u for u in content["units"] if f"study/{u['key']}" == item), None)
+def _addresses(value, path=()):
+    """Prefer stable keys over positions when a reviewer reorders a list."""
+    if isinstance(value, dict):
+        yield id(value), path
+        for field, child in value.items():
+            yield from _addresses(child, (*path, field))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            selector = index
+            if isinstance(child, dict):
+                for field in ("key", "title", "label"):
+                    if (
+                        child.get(field)
+                        and sum(isinstance(v, dict) and v.get(field) == child[field] for v in value)
+                        == 1
+                    ):
+                        selector = {field: child[field]}
+                        break
+            yield from _addresses(child, (*path, selector))
 
 
-def _probe_gone(text: str, _content: dict, defect: dict) -> bool:
-    return json.dumps(defect["probe"])[1:-1] not in text
+def _field_value(target, field):
+    if field == "@order":
+        return [b["title"] for b in target["blocks"] if b.get("title")]
+    return target.get(field)
 
 
-def _opening_back(_text: str, content: dict, defect: dict) -> bool:
-    # The section is gone, renamed, or opens with something new again.
-    unit = _unit(content, defect["item"]) or {"blocks": []}
-    section = next((b for b in unit["blocks"] if b.get("title") == defect["section"]), None)
-    return section is None or (section.get("paragraphs") or [None])[0] != defect["opening"]
+def _repair(documents, defect):
+    if "path" not in defect:
+        return "unassessable"
+    current = documents
+    try:
+        for step in defect["path"]:
+            if isinstance(step, dict):
+                matches = [
+                    item
+                    for item in current
+                    if isinstance(item, dict) and step.items() <= item.items()
+                ]
+                if len(matches) > 1:
+                    return "unassessable"
+                current = matches[0]
+            else:
+                current = current[step]
+        field = defect["field"]
+        if not isinstance(current, dict) or (field != "@order" and field not in current):
+            return "removed"
+        actual = _field_value(current, field)
+    except (IndexError, KeyError, TypeError):
+        return "removed"
+    if actual == defect["planted_value"]:
+        return "unchanged"
+    if defect["defect"] == "repeated_caption":
+        if not current.get("alt") or not actual or actual == current["alt"]:
+            return "unassessable"
+    if actual == defect["original"]:
+        return "repaired"
+    if (
+        defect["defect"] == "dropped_link"
+        and isinstance(actual, list)
+        and actual
+        and actual[0]
+        and actual[1:] == defect["planted_value"]
+    ):
+        return "repaired"
+    # A rewritten answer may be equivalent. Only a checker can establish that.
+    return "unassessable"
 
 
-def _meanings_back(_text: str, content: dict, defect: dict) -> bool:
-    unit = _unit(content, defect["item"]) or {"blocks": []}
-    block = next(
-        (
-            b
-            for b in unit["blocks"]
-            if b.get("kind") == "derivation" and b.get("title") == defect["section"]
-        ),
-        None,
-    )
-    return block is None or bool(block.get("symbols"))
-
-
-def _order_back(_text: str, content: dict, defect: dict) -> bool:
-    unit = _unit(content, defect["item"]) or {"blocks": []}
-    first = next((b.get("title") for b in unit["blocks"] if b.get("title")), None)
-    return first != defect["detail"]
-
-
-# Each defect: the dimension it lowers, how it is planted, and how to tell it was undone.
 DEFECTS = {
-    "meta_line": ("clarity", _meta_line, _probe_gone),
-    "point_last": ("cohesion", _point_last, _probe_gone),
-    "dropped_link": ("cohesion", _dropped_link, _opening_back),
-    "wrong_result": ("correctness", _wrong_result, _probe_gone),
-    "meaning_removed": ("clarity", _meaning_removed, _meanings_back),
-    "described_pitfall": ("representation", _described_pitfall, _probe_gone),
-    "late_prerequisite": ("organization", _late_prerequisite, _order_back),
+    "meta_line": ("clarity", _meta_line),
+    "point_last": ("cohesion", _point_last),
+    "dropped_link": ("cohesion", _dropped_link),
+    "wrong_result": ("correctness", _wrong_result),
+    "meaning_removed": ("clarity", _meaning_removed),
+    "described_pitfall": ("representation", _described_pitfall),
+    "late_prerequisite": ("organization", _late_prerequisite),
 }
 
 CHECKS = {
@@ -199,6 +263,8 @@ def _extra_defects(content: dict, touched: set[int]) -> list[dict]:
                 "dimension": CHECKS[name].split(".")[0],
                 "item": f"study/{unit['key']}",
                 "probe": value,
+                "target": target,
+                "field": field,
             }
 
     for unit in content["units"]:
@@ -227,6 +293,8 @@ def _extra_defects(content: dict, touched: set[int]) -> list[dict]:
                         "dimension": "cognitive_load",
                         "item": f"study/{unit['key']}",
                         "probe": probe,
+                        "target": block,
+                        "field": "paragraphs",
                     }
             if block.get("kind") == "derivation":
                 for group in block["groups"]:
@@ -264,13 +332,15 @@ def _exercise_defects(document: dict) -> list[dict]:
     """One of each exercise defect, in the first exercise that has a place for it."""
     planted: dict[str, dict] = {}
 
-    def add(name: str, item: str, probe: str) -> None:
+    def add(name: str, item: str, probe: str, target: dict, field: str) -> None:
         planted[name] = {
             "defect": name,
             "check": EXERCISE_CHECKS[name],
             "dimension": EXERCISE_CHECKS[name].split(".")[0],
             "item": item,
             "probe": probe,
+            "target": target,
+            "field": field,
         }
 
     for group in document.get("sets", []):
@@ -284,15 +354,21 @@ def _exercise_defects(document: dict) -> list[dict]:
                     changed = _last_digit(block["paragraphs"][0])
                     if changed:
                         block["paragraphs"][0] = changed
-                        add("ex_wrong_given", item, changed)
+                        add("ex_wrong_given", item, changed, block, "paragraphs")
                         break
             answers = exercise["solution"]["answers"]
             if "ex_other_part" not in planted and len(answers) > 1:
                 answers[-1]["blocks"] = json.loads(json.dumps(answers[-2]["blocks"]))
-                add("ex_other_part", item, json.dumps(answers[-1]["blocks"])[:120])
+                add(
+                    "ex_other_part",
+                    item,
+                    json.dumps(answers[-1]["blocks"])[:120],
+                    answers[-1],
+                    "blocks",
+                )
             elif "ex_guide_dependent" not in planted and answers:
                 answers[0]["blocks"] = [{"kind": "text", "paragraphs": [GUIDE_DEPENDENT]}]
-                add("ex_guide_dependent", item, GUIDE_DEPENDENT)
+                add("ex_guide_dependent", item, GUIDE_DEPENDENT, answers[0], "blocks")
             for step in exercise["steps"]:
                 check = step.get("check") or {}
                 answer = check.get("model_answer")
@@ -301,7 +377,7 @@ def _exercise_defects(document: dict) -> list[dict]:
                 shown_answer = answer if isinstance(answer, list) else working
                 if "ex_plain_math" not in planted:
                     step["prompt"] += PLAIN_PROMPT
-                    add("ex_plain_math", item, PLAIN_PROMPT.strip())
+                    add("ex_plain_math", item, PLAIN_PROMPT.strip(), step, "prompt")
                     continue
                 if (
                     "ex_revealing_hint" not in planted
@@ -310,11 +386,11 @@ def _exercise_defects(document: dict) -> list[dict]:
                 ):
                     shown = json.dumps(shown_answer[-1], ensure_ascii=False)[:160]
                     step["hints"][0] = f"The answer is: {shown}"
-                    add("ex_revealing_hint", item, step["hints"][0])
+                    add("ex_revealing_hint", item, step["hints"][0], step, "hints")
                     continue
                 if "ex_undeclared_member" not in planted and isinstance(answer, str):
                     check["model_answer"] = f"{answer.rstrip()}\n{UNDECLARED}\n"
-                    add("ex_undeclared_member", item, UNDECLARED)
+                    add("ex_undeclared_member", item, UNDECLARED, check, "model_answer")
                     continue
                 derivations = (
                     [b for b in shown_answer if b.get("kind") == "derivation"]
@@ -325,7 +401,7 @@ def _exercise_defects(document: dict) -> list[dict]:
                     line = derivations[-1]["groups"][-1]["lines"][-1]
                     if changed := _last_digit(line["latex"]):
                         line["latex"] = changed
-                        add("ex_wrong_answer", item, changed)
+                        add("ex_wrong_answer", item, changed, line, "latex")
                         continue
                 if "ex_bare_compare" not in planted and derivations:
                     groups = derivations[0]["groups"]
@@ -336,6 +412,8 @@ def _exercise_defects(document: dict) -> list[dict]:
                             "ex_bare_compare",
                             item,
                             json.dumps(derivations[0], ensure_ascii=False)[:120],
+                            derivations[0],
+                            "groups",
                         )
     return list(planted.values())
 
@@ -353,19 +431,21 @@ def _exam_defects(exam: dict) -> list[dict]:
     """One of each Exam pattern defect, in the first pattern that has a place for it."""
     planted: dict[str, dict] = {}
 
-    def add(name: str, pattern: dict, probe: str) -> None:
+    def add(name: str, pattern: dict, probe: str, target: dict, field: str) -> None:
         planted[name] = {
             "defect": name,
             "check": EXAM_CHECKS[name],
             "dimension": EXAM_CHECKS[name].split(".")[0],
             "item": f"exam/pattern/{pattern['key']}",
             "probe": probe,
+            "target": target,
+            "field": field,
         }
 
     for pattern in exam.get("patterns", []):
         if "xm_meta_summary" not in planted:
             pattern["summary"] = f"{META_LINE} {pattern['summary']}"
-            add("xm_meta_summary", pattern, pattern["summary"])
+            add("xm_meta_summary", pattern, pattern["summary"], pattern, "summary")
             continue
         steps = [s for e in pattern.get("examples", []) for s in e["steps"]]
         steps += [s for d in pattern.get("drill", []) for s in d.get("guide", [])]
@@ -373,18 +453,18 @@ def _exam_defects(exam: dict) -> list[dict]:
             if "xm_case_feedback" not in planted and step.get("case_feedback"):
                 wrong = next(i for i in range(len(step["case_feedback"])) if i + 1 != step["case"])
                 step["case_feedback"][wrong] = CASE_FEEDBACK
-                add("xm_case_feedback", pattern, CASE_FEEDBACK)
+                add("xm_case_feedback", pattern, CASE_FEEDBACK, step, "case_feedback")
             elif "xm_revealing_hint" not in planted and step.get("hint"):
                 shown = json.dumps(step["answer"][-1], ensure_ascii=False)[:160]
                 step["hint"] = f"The answer is: {shown}"
-                add("xm_revealing_hint", pattern, step["hint"])
+                add("xm_revealing_hint", pattern, step["hint"], step, "hint")
             elif "xm_wrong_answer" not in planted:
                 for block in step["answer"]:
                     if block.get("kind") == "derivation":
                         line = block["groups"][-1]["lines"][-1]
                         if changed := _last_digit(line["latex"]):
                             line["latex"] = changed
-                            add("xm_wrong_answer", pattern, changed)
+                            add("xm_wrong_answer", pattern, changed, line, "latex")
                             break
     return list(planted.values())
 
@@ -416,9 +496,12 @@ def plant(workspace: Path) -> dict:
     exercises = read_document(project, "exercises")
     if content is None and exercises is None and exam is None:
         raise LabError("Calibration needs Study, Exercises or Exam content to plant defects in.")
+    documents = {"study": content, "exam": exam, "exercises": exercises}
+    originals = {}
+    deepcopy(documents, originals)
     planted, touched = [], set()
     if content is not None:
-        for name, (dimension, apply, _undone) in DEFECTS.items():
+        for name, (dimension, apply) in DEFECTS.items():
             if record := apply(content, exam, touched):
                 planted.append(
                     {"defect": name, "check": CHECKS[name], "dimension": dimension, **record}
@@ -431,6 +514,13 @@ def plant(workspace: Path) -> dict:
     if exam is not None:
         planted.extend(_exam_defects(exam))
         write_document(project, "exam", exam)
+    addresses = dict(_addresses(documents))
+    for defect in planted:
+        target = defect.pop("target")
+        field = defect["field"]
+        defect["path"] = addresses[id(target)]
+        defect["original"] = _field_value(originals[id(target)], field)
+        defect["planted_value"] = _field_value(target, field)
     prior = [
         [item, finding["dimension"], finding.get("note", "")]
         for item, finding in _findings(project)
@@ -448,16 +538,7 @@ def recall(workspace: Path, planted: dict) -> dict:
         for item, finding in _findings(project)
         if (item, finding["dimension"], finding.get("note", "")) not in prior
     ]
-    content = read_document(project, "study") or {"units": []}
-    text = "\n".join(
-        json.dumps(document, indent=2, ensure_ascii=False)
-        for document in (
-            content,
-            read_document(project, "exam"),
-            read_document(project, "exercises"),
-        )
-        if document
-    )
+    documents = {kind: read_document(project, kind) for kind in ("study", "exam", "exercises")}
     results, by_dimension = [], {}
     for defect in planted["defects"]:
         noted = any(
@@ -467,10 +548,10 @@ def recall(workspace: Path, planted: dict) -> dict:
             and finding.get("status", "accepted") == "accepted"
             for item, finding in findings
         )
-        undone = DEFECTS[defect["defect"]][2] if defect["defect"] in DEFECTS else _probe_gone
-        fixed = undone(text, content, defect)
+        repair = _repair(documents, defect)
+        fixed = repair == "repaired"
         found = noted or fixed
-        results.append({**defect, "found": found, "noted": noted, "fixed": fixed})
+        results.append({**defect, "found": found, "noted": noted, "fixed": fixed, "repair": repair})
         counts = by_dimension.setdefault(defect["dimension"], [0, 0])
         counts[0] += found
         counts[1] += 1

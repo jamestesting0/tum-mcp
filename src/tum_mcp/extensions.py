@@ -18,6 +18,7 @@ from tum_mcp.moodle.config import private_write
 from tum_mcp.settings import Frozen, config_dir, config_path
 
 if TYPE_CHECKING:
+    from tum_mcp.clients.installs import Write
     from tum_mcp.lecture_processing.runtime import RuntimeStatus
     from tum_mcp.updates import UpdateSummary
 
@@ -79,7 +80,7 @@ def prepare_recognizer(requested: bool) -> "RuntimeStatus":
 
 
 def install_lecture(
-    *, asr: bool = True, before_refresh: Callable[[], None] | None = None
+    *, asr: bool = True, commit_selection: Callable[["Write"], None] | None = None
 ) -> LectureReport:
     from filelock import FileLock, Timeout
 
@@ -87,7 +88,9 @@ def install_lecture(
 
     try:
         with FileLock(str(config_dir() / "lecture-extension.lock"), timeout=0):
+            path = config_dir() / "lecture-extension.json"
             previous = lecture_installation(strict=True)
+            before = path.read_bytes() if previous is not None else None
             capability = prepare_recognizer(asr)
             selected = LectureInstallation(
                 enabled=True,
@@ -97,11 +100,13 @@ def install_lecture(
                 package_version=__version__,
                 asr_requested=asr,
             )
-            private_write(
-                config_dir() / "lecture-extension.json", selected.model_dump_json(indent=2).encode()
-            )
-            if before_refresh is not None:
-                before_refresh()
+            from tum_mcp.clients.installs import Write, commit_writes
+
+            record = Write(path, before, selected.model_dump_json(indent=2).encode())
+            if commit_selection is None:
+                commit_writes((record,))
+            else:
+                commit_selection(record)
             clients = refresh_clients()
             return {
                 "extension": "lecture",

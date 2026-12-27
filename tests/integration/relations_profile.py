@@ -39,6 +39,9 @@ def scaled_course(folder: Path, units: int, *, crowded: bool = False) -> Path:
     for i in range(units):
         unit = copy.deepcopy(template)
         unit.update(key=f"unit-{i:03}", title=f"Topic {i}", lectures=[], explore=[])
+        for block in unit["blocks"]:
+            if block["kind"] == "definition":
+                block["term"] = f"Term {i}"
         if crowded:
             resource = copy.deepcopy(original)
             key = f"source-{i:03}"

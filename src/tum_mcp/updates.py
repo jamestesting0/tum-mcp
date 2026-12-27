@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from tum_mcp.clients import CLIENTS, client_config_path, install_clients, read_client_config
 from tum_mcp.clients.hosts import ClientHost, client_home
 from tum_mcp.clients.installs import ClientName, Installation, receipt_path
+from tum_mcp.commands.ui import State
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.browsers import BrowserSetupError, is_wsl
 from tum_mcp.settings import config_path
@@ -20,6 +21,7 @@ class ClientUpdate:
     host: str
     state: Literal["updated", "needs_review", "not_registered", "skipped"]
     detail: str
+    activation: State | None = None
 
 
 class ClientUpdateInfo(TypedDict):
@@ -27,6 +29,7 @@ class ClientUpdateInfo(TypedDict):
     host: str
     state: Literal["updated", "needs_review", "not_registered", "skipped"]
     detail: str
+    activation: State | None
 
 
 def _needs_review(
@@ -118,16 +121,23 @@ def refresh_clients() -> UpdateSummary:
             continue
         name, host, _ = entry
         match next(installed):
-            case (_, detail):
-                results.append(ClientUpdate(name, host.value, "updated", detail))
+            case (activation, detail):
+                results.append(ClientUpdate(name, host.value, "updated", detail, activation))
             case error:
                 results.append(_needs_review(name, host, error))
     return {
         "updated": sum(item.state == "updated" for item in results),
-        "needs_review": sum(item.state == "needs_review" for item in results),
+        "needs_review": sum(
+            item.state == "needs_review" or item.activation in (State.ACTION, State.FAILED)
+            for item in results
+        ),
         "clients": [
             ClientUpdateInfo(
-                client=item.client, host=item.host, state=item.state, detail=item.detail
+                client=item.client,
+                host=item.host,
+                state=item.state,
+                detail=item.detail,
+                activation=item.activation,
             )
             for item in results
         ],

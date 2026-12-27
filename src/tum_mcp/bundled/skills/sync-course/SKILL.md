@@ -52,6 +52,9 @@ prepare skills take their scope from it. An item rebound to a changed source's n
 changes, so the review loop checks it again; new sources join the next loop's scope.
 For each changed source key, run `tum-mcp study impact PROJECT --source KEY`: its
 `review_candidates` build on the changed items through authored links, so check them too.
+Follow each `next_cursor` with the same command and `--cursor VALUE`. Collect owners
+across pages. Restart if the source changes. If traversal or verification remains
+limited, report that review scope is incomplete.
 
 Report the course, imported/indexed/changed material, handbook review, coverage and conflicts.
 Inspect stale Study units and Exercises once when relevant. Continue with the

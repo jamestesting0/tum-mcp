@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError, model_validator
 
 from tum_mcp.course.content.study import (
+    MAX_WALK_STEPS,
     Label,
     Text,
 )
@@ -43,7 +44,15 @@ PICTURES = {"figure", "diagram", "uml", "tree"}
 WORKED_KINDS = {"procedure", "algorithm", "model"}
 
 
-class GraphInput(Frozen):
+class ExampleInput(Frozen):
+    block: Key | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Teaching block key. Required when several pictures fit.",
+    )
+
+
+class GraphInput(ExampleInput):
     """A graph the source draws as the input a process runs on."""
 
     kind: Literal["graph"]
@@ -51,7 +60,7 @@ class GraphInput(Frozen):
     directed: bool
 
 
-class GridInput(Frozen):
+class GridInput(ExampleInput):
     """Boards or grids the source draws as the input a process runs on."""
 
     kind: Literal["grid"]
@@ -122,6 +131,11 @@ class Example(Frozen):
             raise ValueError("A lecture example names its source and pages.")
         if self.origin == "constructed" and not self.why:
             raise ValueError("A constructed example says why a lecture example does not fit.")
+        if self.state_count and self.state_count > MAX_WALK_STEPS:
+            raise ValueError(
+                f"{self.block} needs {self.state_count} states. The limit is {MAX_WALK_STEPS}. "
+                "Report the representation limit and preserve the entire run."
+            )
         if self.script and self.states is not None and self.states != len(self.script):
             raise ValueError(
                 f"`states` is {self.states} but `script` has {len(self.script)} lines; "
@@ -510,6 +524,17 @@ def _input_drawn(planned: GraphInput | GridInput, value: dict) -> bool:
     return False
 
 
+def _example_input_drawn(planned: GraphInput | GridInput, walk: dict, blocks: list[dict]) -> bool:
+    if planned.block:
+        return any(
+            block.get("key") == planned.block and _input_drawn(planned, block) for block in blocks
+        )
+    if _input_drawn(planned, walk):
+        return True
+    # Older plans can still use one unambiguous shared teaching picture.
+    return sum(_input_drawn(planned, block) for block in blocks if block is not walk) == 1
+
+
 def example_state_flags(plan: Plan, value: dict) -> list[dict[str, JsonValue]]:
     """Compare a selected example with the source states, phases and input its planner recorded."""
     blocks = {block.get("key"): block for block in value.get("blocks", [])}
@@ -519,7 +544,9 @@ def example_state_flags(plan: Plan, value: dict) -> list[dict[str, JsonValue]]:
         if example is None or (block := blocks.get(example.block)) is None:
             continue
         item = f"{plan.item.removeprefix('study/')}/{example.block}"
-        if example.input is not None and not _input_drawn(example.input, value):
+        if example.input is not None and not _example_input_drawn(
+            example.input, block, value.get("blocks", [])
+        ):
             shape = (
                 f"a graph with {example.input.edges} "
                 f"{'directed' if example.input.directed else 'undirected'} edges"
@@ -531,8 +558,8 @@ def example_state_flags(plan: Plan, value: dict) -> list[dict[str, JsonValue]]:
                     "item": item,
                     "flag": "source_input_missing",
                     "detail": f"{concept.name}: the source draws the input of {example.block} "
-                    f"as {shape}, but this unit does not draw it. Draw the input itself; a "
-                    "caption, table or derived tree does not show it.",
+                    f"as {shape}. Draw the input and set input.block to the key of the "
+                    "teaching block that shows it if several pictures fit.",
                 }
             )
         if block.get("kind") != "walkthrough":
@@ -576,15 +603,19 @@ def example_state_flags(plan: Plan, value: dict) -> list[dict[str, JsonValue]]:
                     "in the step whose action gives it; it may stay current as well.",
                 }
             )
-        groups = {_normalized(step["subgoal"]) for step in steps if step.get("subgoal")}
+        groups = [_normalized(step["subgoal"]) for step in steps if step.get("subgoal")]
         missing = [phase for phase in example.phases if _normalized(phase) not in groups]
-        if example.phases and (missing or any(not step.get("subgoal") for step in steps)):
+        ordered = iter(groups)
+        if example.phases and (
+            len(groups) != len(steps)
+            or any(_normalized(phase) not in ordered for phase in example.phases)
+        ):
             flags.append(
                 {
                     "item": item,
                     "flag": "source_phases_missing",
                     "detail": f"{concept.name}: group walkthrough {example.block}'s steps with "
-                    f"`subgoal` covering the planned source phases: {', '.join(example.phases)}."
+                    f"`subgoal` in the planned phase order: {', '.join(example.phases)}."
                     + (f" Missing: {', '.join(missing)}." if missing else "")
                     + " Keep all steps in this one walkthrough, including any continuation.",
                 }

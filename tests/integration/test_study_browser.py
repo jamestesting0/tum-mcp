@@ -1127,3 +1127,24 @@ def test_a_numeric_answer_of_zero_accepts_only_a_typed_zero(
         *(True, True, True, True, False, False, False, True, True, False),
         *(True, False, True, False, False),
     ]
+
+
+def test_search_snippet_keeps_the_matched_word(course_browser, readonly_study_url):
+    with course_browser.new_page() as page:
+        page.goto(readonly_study_url + "#bfs/content")
+        page.locator("[data-block-index]").first.wait_for()
+        page.evaluate("""async () => {
+            const {default:data} = await import('./data.mjs');
+            data.units[0].blocks[0].paragraphs = [
+                'x'.repeat(65)+'needleone tail '+ 'x '.repeat(100),
+                'lead needletwo'+'x'.repeat(200),
+                'x'.repeat(200)+'needlethree'+'x'.repeat(200)
+            ];
+            const {openSearch}=await import('./runtime/shell/search.mjs');
+            openSearch();
+        }""")
+        for term in ("needleone", "needletwo", "needlethree"):
+            page.locator(".search-input").fill(term)
+            snippet = page.locator(".search-snippet").first
+            expect(snippet.locator("mark").first).to_have_text(term, timeout=1400)
+            assert len(snippet.inner_text()) <= 166

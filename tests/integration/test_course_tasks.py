@@ -498,6 +498,7 @@ def test_native_context_supplies_identity_without_starting_a_task(
 
     result = handle(host, native_payload(host, task_project), "SessionStart")
     assert f"--owner {host}:native" in json.dumps(result)
+    assert "repeat --media" in json.dumps(result)
     assert tasks.read_task(task_project) is None
 
 
@@ -585,3 +586,17 @@ def test_finish_does_not_replace_a_resumed_task(
         tasks.finish(project, owner="author-a")
     current = tasks.read_task(project)
     assert current and current.owner == replacement and current.phase == "pending"
+
+
+def test_blocked_scope_cannot_report_prepared(task_project):
+    from tum_mcp.course.checks.preparation import assess
+
+    path = task_project / ".tum-mcp/preparation/bounded.json"
+    scope = json.loads(path.read_bytes())
+    scope["inventory"][0]["sha256"] = "f" * 64
+    write(path, scope)
+    readiness = assess(task_project, "bounded")
+    assert not readiness.ready
+    action = readiness.report()["workspace_actions"]["study"]
+    assert action["status"] == "pending"
+    assert action["prerequisite"] == readiness.problems[0] and action["command"]

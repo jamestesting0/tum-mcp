@@ -602,19 +602,27 @@ def graded(name: str, label: str) -> list[dict]:
     ]
 
 
-def usage(row: dict, field: str) -> int:
-    return int((row.get("usage") or {}).get(field, 0))
+def _known_usage(row: dict) -> bool:
+    data = row.get("usage")
+    return (
+        isinstance(data, dict)
+        and all(
+            type(data.get(k)) is int and data[k] >= 0
+            for k in ("input_tokens", "output_tokens", "cached_input_tokens")
+        )
+        and data["cached_input_tokens"] <= data["input_tokens"]
+    )
 
 
 # Cost is what the provider bills at full rate: uncached input plus output. Cached input is
 # reported separately because it is billed at a fraction and dominates the raw input count.
 METRICS: dict[str, Callable[[dict], float]] = {
     "cost": lambda r: (
-        usage(r, "input_tokens") - usage(r, "cached_input_tokens") + usage(r, "output_tokens")
+        r["usage"]["input_tokens"] - r["usage"]["cached_input_tokens"] + r["usage"]["output_tokens"]
     ),
     "seconds": lambda r: float(r["seconds"]),
     "requests": lambda r: float(r["commands"] or 1),
-    "cached_input": lambda r: float(usage(r, "cached_input_tokens")),
+    "cached_input": lambda r: float(r["usage"]["cached_input_tokens"]),
 }
 
 
@@ -656,6 +664,20 @@ def summarize(rows: list[dict], pairs: tuple[tuple[str, str], ...]) -> dict:
     arms = sorted({row["arm"] for row in rows})
     tasks = sorted(kinds)
 
+    def matched(task, left, right):
+        trials = [[row.get("trial", 1) for row in by[(task, arm)]] for arm in (left, right)]
+        return bool(trials[0]) and all(
+            sorted(ids) == list(range(1, len(trials[0]) + 1)) for ids in trials
+        )
+
+    unknown = {arm for arm in arms if any(not _known_usage(r) for r in rows if r["arm"] == arm)}
+    incomplete = [
+        (task, left, right)
+        for left, right in pairs
+        for task in tasks
+        if not matched(task, left, right)
+    ]
+
     def mean(task: str, arm: str, metric: Callable[[dict], float]) -> float:
         found = by[(task, arm)]
         return sum(metric(r) for r in found) / len(found)
@@ -663,7 +685,9 @@ def summarize(rows: list[dict], pairs: tuple[tuple[str, str], ...]) -> dict:
     success = {
         kind: {
             arm: sum(
-                mean(t, arm, lambda r: float(r["success"])) > 0.5 for t in tasks if kinds[t] == kind
+                mean(t, arm, lambda r: float(r["success"])) > 0.5
+                for t in tasks
+                if kinds[t] == kind and by[(t, arm)]
             )
             for arm in arms
         }
@@ -688,7 +712,14 @@ def summarize(rows: list[dict], pairs: tuple[tuple[str, str], ...]) -> dict:
             per_task = {
                 t: mean(t, left, metric) / mean(t, right, metric)
                 for t in tasks
-                if by[(t, left)] and by[(t, right)] and mean(t, right, metric)
+                if matched(t, left, right)
+                and all(
+                    not row.get("error")
+                    and (name not in {"cost", "cached_input"} or _known_usage(row))
+                    for arm in (left, right)
+                    for row in by[(t, arm)]
+                )
+                and mean(t, right, metric)
             }
             values = list(per_task.values())
             # The change under test rarely touches control tasks, so a control ratio far
@@ -702,6 +733,8 @@ def summarize(rows: list[dict], pairs: tuple[tuple[str, str], ...]) -> dict:
             }
     return {
         "episodes": {arm: sum(len(by[(t, arm)]) for t in tasks) for arm in arms},
+        "missing_usage": sorted(unknown),
+        "unmatched_trials": incomplete,
         "speed_tiers": {
             arm: sorted({row.get("speed_tier", "standard") for row in rows if row["arm"] == arm})
             for arm in arms
@@ -718,7 +751,9 @@ def summarize(rows: list[dict], pairs: tuple[tuple[str, str], ...]) -> dict:
         },
         "totals": {
             arm: {
-                name: round(sum(metric(r) for r in rows if r["arm"] == arm))
+                name: None
+                if arm in unknown and name in {"cost", "cached_input"}
+                else round(sum(metric(r) for r in rows if r["arm"] == arm))
                 for name, metric in METRICS.items()
             }
             for arm in arms
@@ -739,8 +774,17 @@ def summarize(rows: list[dict], pairs: tuple[tuple[str, str], ...]) -> dict:
     }
 
 
+def _comparable(summary: dict) -> bool:
+    return bool(summary["episodes"]) and not (
+        summary["errors"]
+        or summary["missing_usage"]
+        or summary["unmatched_trials"]
+        or summary["protected_writes"]
+    )
+
+
 def improved(summary: dict, pair: str, threshold: float) -> bool:
-    return any(
+    return _comparable(summary) and any(
         (entry := summary["ratios"].get(f"{pair} {metric}"))
         and entry["median"] is not None
         and entry["median"] <= threshold
@@ -750,7 +794,9 @@ def improved(summary: dict, pair: str, threshold: float) -> bool:
 
 
 def accurate(summary: dict, arm: str, *others: str) -> bool:
-    return not summary["protected_writes"] and all(
+    if not _comparable(summary) or not {arm, *others} <= summary["episodes"].keys():
+        return False
+    return all(
         summary["success"][kind][arm] >= summary["success"][kind][other]
         for kind in ("relational", "control")
         for other in others
@@ -833,6 +879,8 @@ def render(summary: dict, title: str) -> str:
             for name, v in summary["ratios"].items()
         ),
         "",
+        f"Missing usage {summary['missing_usage'] or 'none'}. "
+        f"Unmatched trials {summary['unmatched_trials'] or 'none'}.",
         f"Memory calls by arm and task kind: {summary['memory_calls']}.",
         f"Protected writes: {summary['protected_writes'] or 'none'}. "
         f"Errors: {summary['errors'] or 'none'}.",

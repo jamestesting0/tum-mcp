@@ -279,7 +279,11 @@ files. WSL Windows registrations keep their distribution/user/data paths.
 Ownership receipts track the entries and files installed by TUM MCP. Unchanged
 managed files advance; unrelated settings and extra files stay intact. Direct
 edits to an entry or skill stop that client's update and are reported for review;
-other clients can still advance. Old runtime generations remain available for
+other clients can still advance. The updated count covers file changes. Each client
+also reports activation. `Not verified` means verification was unavailable.
+`Action needed` counts toward review and makes the local update exit with code 2
+even when the files were saved. Follow the client-specific message and retry setup.
+Old runtime generations remain available for
 existing pinned clients. Interrupted setup can recover a stopped lock owner;
 an ownerless/unknown legacy lock requires local review. A failed new runtime is
 not selected, and a damaged runtime is repaired into a fresh generation. A newer

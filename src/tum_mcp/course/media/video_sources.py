@@ -146,12 +146,16 @@ class VideoSources:
     exam: ExamContent | None = None
     exam_sha256: str | None = None
 
-    def get(self, key: str) -> VideoSource:
+    def lookup(self, key: str) -> VideoSource | None:
         # A later part of a unit's series ("study/unit#2") teaches from the unit itself.
         base = key.partition("#")[0]
         item = self.items.get(base)
         if item is not None and base != key:
             item = replace(item, identity=key)
+        return item
+
+    def get(self, key: str) -> VideoSource:
+        item = self.lookup(key)
         if item is None:
             raise CampusError(Code.STALE_RESULT, f"Prepared source '{key}' was removed or moved.")
         if item.stale:

@@ -136,6 +136,48 @@ class PdfText:
             self._pdfium.close()
 
 
+PAGE_CHARS = 200_000
+DOCUMENT_CHARS = 2_000_000
+
+
+def bounded_page(number: int, text: str, remaining: int = PAGE_CHARS) -> TextPage:
+    kept = text[: min(PAGE_CHARS, remaining)]
+    return TextPage(number=number, text=kept, clipped=len(kept) < len(text))
+
+
+def clipping_warning(page: TextPage) -> str:
+    return (
+        f"{page.unit.capitalize()} {page.number} is partial. Only the first "
+        f"{len(page.text)} characters were retained. Check the original for the rest."
+    )
+
+
+def pdf_text_layer(pdf: PdfText) -> dict:
+    """Preserve page numbering even when the document budget is exhausted."""
+    pages = []
+    remaining = DOCUMENT_CHARS
+    for index in range(pdf.count):
+        if remaining:
+            page = bounded_page(index + 1, pdf.text(index), remaining)
+            remaining -= len(page.text)
+            text, clipped = page.text, page.clipped
+        else:
+            text, clipped = "", True
+        pages.append(
+            {
+                "number": index + 1,
+                "text": text,
+                "text_available": bool(text.strip()),
+                **({"clipped": True} if clipped else {}),
+            }
+        )
+    return {
+        "pages": pages,
+        "total_pages": len(pages),
+        "truncated": any(p.get("clipped") for p in pages),
+    }
+
+
 def extract_pdf(
     body: bytes,
     *,
@@ -177,9 +219,12 @@ def extract_pdf(
                 warnings.append(
                     f"Page {number} uses OCR; verify equations and diagrams in the original."
                 )
-            pages.append(TextPage(number=number, text=text[:200_000]))
-            total += len(text)
-            if total > 2_000_000:
+            retained = bounded_page(number, text, DOCUMENT_CHARS - total)
+            pages.append(retained)
+            if retained.clipped:
+                warnings.append(clipping_warning(retained))
+            total += len(retained.text)
+            if total == DOCUMENT_CHARS and number < end:
                 warnings.append(
                     "Text limit reached; only the first part of this document is indexed."
                 )
@@ -222,9 +267,11 @@ def extract_office(body: bytes) -> Extracted:
                 node.text for node in root.iter() if node.tag.endswith("}t") and node.text
             )
             pages.append(
-                TextPage(number=number, text=text[:200_000], unit="slide" if slides else "section")
+                bounded_page(number, text).model_copy(
+                    update={"unit": "slide" if slides else "section"}
+                )
             )
-        return Extracted(pages=pages)
+        return Extracted(pages=pages, warnings=[clipping_warning(p) for p in pages if p.clipped])
 
 
 def extract(

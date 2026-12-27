@@ -300,7 +300,7 @@ def _video_item(
         name: file_hash(root, f"videos/{file.path}", file.sha256, file.size)
         for name, file in receipt.files.items()
     }
-    source = inventory.items.get(source_key(receipt))
+    source = inventory.lookup(source_key(receipt))
     stale = []
     if source is None:
         stale.append("source_removed_or_moved")
@@ -762,7 +762,7 @@ def discover(root: Path, state: StudyState, content: StudyContent | None) -> Med
                         "missing"
                         if source_inventory is None
                         else "removed"
-                        if identity not in source_inventory.items
+                        if source_inventory.lookup(identity) is None
                         else "changed"
                         if old is not None and source_key(old) != identity
                         else "removed"

@@ -36,6 +36,7 @@ class TextPage(Model):
     number: int
     text: str
     unit: Literal["page", "slide", "section", "post"] = "page"
+    clipped: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class Extracted(Model):

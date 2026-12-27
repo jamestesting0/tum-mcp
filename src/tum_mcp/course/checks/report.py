@@ -2969,7 +2969,7 @@ def citation_flags(
     flags: list[dict[str, JsonValue]] = []
     cropped = figure_provenance(root)
 
-    def visit(item: str, value: object) -> None:
+    def visit(item: str, value: object, location: str = "") -> None:
         if isinstance(value, dict):
             if value.get("kind") == "figure" and isinstance(image := value.get("image"), str):
                 if whole_slide(root, image, cropped.get(image)):
@@ -2990,15 +2990,15 @@ def citation_flags(
                         {
                             "item": item,
                             "flag": "citation_page",
-                            "detail": f"Pages {pages} of '{first}' cite past its "
+                            "detail": f"{location or item}: Pages {pages} of '{first}' exceed "
                             f"{counts[first]} pages.",
                         }
                     )
-            for child in value.values():
-                visit(item, child)
+            for name, child in value.items():
+                visit(item, child, f"{location}.{name}" if location else name)
         elif isinstance(value, list):
-            for child in value:
-                visit(item, child)
+            for index, child in enumerate(value):
+                visit(item, child, f"{location}[{index}]")
 
     for item, value in documents.items():
         visit(item, value)

@@ -132,3 +132,21 @@ def test_find_lists_sources_and_ranks_pages_that_mention_every_word(tmp_path: Pa
     (root / "materials/other/material-notes.md").write_bytes(b"# Notes\nEdited locally")
     edited = find_sources(root, "composite")
     assert edited["pages"] == [] and list(edited["not_searched"].values()) == [["notes"]]
+
+
+def test_search_reports_partial_office_text_even_for_no_matches(tmp_path):
+    import io
+    import zipfile
+
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="urn:word"><w:t>' + "A" * 200000 + "omitted</w:t></w:document>",
+        )
+    root = material_project(tmp_path, {"sheet": ("exercise", stream.getvalue())})
+    record = document_text(root, "sheet")
+    assert record.truncated
+    assert document_text(root, "sheet") == record
+    result = find_sources(root, "omitted")
+    assert result["total_pages"] == 0 and result["partial_text"] == {"sheet": [1]}

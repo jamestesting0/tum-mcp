@@ -30,7 +30,7 @@ def test_agent_comparison_gates_timing_ratio_but_preserves_quality_and_cost():
         "arm": "A",
         "success": True,
         "seconds": 10,
-        "usage": {"input_tokens": 100},
+        "usage": {"input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 0},
         "commands": 1,
         "memory_calls": 0,
         "protected_writes": [],
@@ -245,3 +245,45 @@ def test_metrics_accepts_in_memory_payloads_and_clone_tree_falls_back(tmp_path, 
     monkeypatch.setattr(memory_bench.subprocess, "run", lambda *a, **kw: Failed())
     memory_bench._clone_tree(src, dst)
     assert (dst / "sub" / "a.txt").read_text() == "hello"
+
+
+def test_systematic_missing_usage_cannot_create_a_benchmark_win():
+    from skill_lab.memory_bench_agent import accurate, improved
+
+    rows = []
+    for task in range(12):
+        for trial in range(1, 4):
+            for arm in ("A", "B"):
+                rows.append(
+                    dict(
+                        task=str(task),
+                        trial=trial,
+                        arm=arm,
+                        kind="control" if task < 4 else "relational",
+                        success=True,
+                        commands=1,
+                        memory_calls=0,
+                        protected_writes=[],
+                        seconds=10,
+                        usage={
+                            "input_tokens": 100 if arm == "A" else 60,
+                            "output_tokens": 0,
+                            "cached_input_tokens": 0,
+                        },
+                    )
+                )
+
+    def report():
+        return summarize(rows, (("B", "A"),))
+
+    assert improved(report(), "B/A", 0.9) and accurate(report(), "B", "A")
+    removed = rows.pop()
+    assert not accurate(report(), "B", "A")
+    rows.append(removed)
+    for row in rows:
+        if row["arm"] == "B" and row["trial"] == 3:
+            row.update(error="timeout", usage=None, seconds=600, success=False)
+    summary = report()
+    assert not accurate(summary, "B", "A")
+    assert not improved(summary, "B/A", 0.9)
+    assert summary["totals"]["B"]["cost"] is None

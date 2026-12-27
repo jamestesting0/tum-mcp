@@ -544,6 +544,7 @@ def check_series(page, url: str) -> None:  # noqa: ANN001 - Playwright page
     [
         ("chromium", 320, "light", False),
         ("chromium", 1440, "dark", False),
+        ("chromium", 390, "dark", True),
         ("webkit", 390, "dark", True),
     ],
 )
