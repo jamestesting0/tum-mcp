@@ -8,6 +8,7 @@ called its mock a prediction.
 """
 
 import json
+import math
 import re
 import shutil
 from pathlib import Path
@@ -111,13 +112,23 @@ def parse_tags(text: str, gold: dict) -> list[dict]:
     blocks = JSON_BLOCK.findall(text)
     if not blocks:
         raise LabError("The tagger did not return a ```json block.")
-    questions = json.loads(blocks[-1]).get("questions")
+    body = json.loads(blocks[-1])
+    questions = body.get("questions") if isinstance(body, dict) else None
     if not isinstance(questions, list):
         raise LabError("The tagger's JSON lacks a questions list.")
     vocabulary = gold["vocabulary"]
     for question in questions:
-        for part in question.get("parts", []):
-            if part.get("tag") not in vocabulary.get(part.get("topic"), ()):
+        if not isinstance(question, dict) or not isinstance(question.get("parts"), list):
+            raise LabError("Expected a list of parts for each mock question.")
+        for part in question["parts"]:
+            if (
+                not isinstance(part, dict)
+                or not isinstance(part.get("topic"), str)
+                or part["topic"] not in vocabulary
+                or not isinstance(part.get("tag"), str)
+            ):
+                raise LabError("Each part needs a recognized topic and tag.")
+            if part["tag"] not in vocabulary[part["topic"]]:
                 part["tag"] = "other"
     return questions
 
@@ -129,10 +140,44 @@ def topic_sittings(gold: dict, fold: str, topic: str) -> int:
     )
 
 
+def checked_tags(mock: Mock, tagged: list[dict]) -> list[dict]:
+    """Align the returned answers to the frozen mock before any score is computed."""
+    expected = {question.number: question for question in mock.questions}
+    if len(expected) != len(mock.questions) or len(tagged) != len(expected):
+        raise LabError("Match each mock question exactly once.")
+    rows = {}
+    for row in tagged:
+        number = row.get("number")
+        if not isinstance(number, str) or number not in expected or number in rows:
+            raise LabError("Unknown or repeated mock question.")
+        question = expected[number]
+        if (
+            type(row.get("correct")) is not bool
+            or "choice_ok" not in row
+            or (row["choice_ok"] is not None and type(row["choice_ok"]) is not bool)
+            or (question.format == "choice" and row["choice_ok"] is None)
+        ):
+            raise LabError(f"Question {number} needs a correctness and choice assessment.")
+        parts = row.get("parts")
+        if not isinstance(parts, list) or not parts:
+            raise LabError(f"Missing parts for question {number}.")
+        total = 0.0
+        for part in parts:
+            points = part.get("points")
+            if type(points) not in (int, float) or not 0 <= points <= question.points:
+                raise LabError(f"Invalid points for question {number}.")
+            total += points
+        if not math.isclose(total, question.points, rel_tol=0, abs_tol=1e-6):
+            raise LabError(f"Part totals do not match question {number}.")
+        rows[number] = row
+    return [rows[number] for number in expected]
+
+
 def score(gold: dict, fold: str, exam: ExamContent, tagged: list[dict]) -> dict:
     heldout = _sitting(gold, gold["folds"][fold]["heldout"])
     mock = prediction(exam)
-    parts = [part for question in tagged for part in question.get("parts", [])]
+    tagged = checked_tags(mock, tagged)
+    parts = [part for question in tagged for part in question["parts"]]
     tags = {(part["topic"], part["tag"]) for part in parts}
     counts = training_counts(gold, fold)
     useful = _tags(heldout) | {tag for tag, n in counts.items() if n >= 2}
@@ -211,7 +256,7 @@ def tag_run(round_id: str, run_id: str, fold: str, tagger: ModelSpec | None = No
     spec = tagger or ModelSpec.from_dict(config["roles"]["judge"])
     models.validate(spec, role="judge", profile_home=paths.profile_home(spec.host))
     rounds.check_budget(round_id, "judge_sessions", 1)
-    directory = paths.round_dir(round_id) / "forecast" / run_id
+    directory = rounds.attempt_directory(round_id, "forecast", run_id)
     packet = directory / "packet"
     write_packet(exam, gold, packet)
     result = hosts.run_turn(
@@ -221,11 +266,13 @@ def tag_run(round_id: str, run_id: str, fold: str, tagger: ModelSpec | None = No
         environment=hosts.clean_environment({}, paths.profile_home(spec.host), None, spec.host),
         session=None,
         timeout=int(config["budget"]["turn_timeout_min"]) * 60,
-        raw=directory / f"raw-{spec.host}.jsonl",
+        raw=rounds.reserve_session(round_id, directory, spec),
         judge=True,
     )
     if result.is_error:
         raise LabError(f"The tagger failed: {result.error}")
+    if models.reported_matches(spec, result.model_reported) is not True:
+        raise LabError("Cannot verify the requested forecast tagger.")
     tagged = parse_tags(result.text, gold)
     outcome = {
         "run": f"{round_id}/{run_id}",

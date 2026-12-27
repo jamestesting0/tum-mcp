@@ -23,7 +23,14 @@ DIMENSIONS = (
     "practice",
     "intuition",
 )
-RUBRIC_FILES = ("rubric.md", "logic.md", "text.md", "visuals.md", "interaction.md", "intuition.md")
+SHEET_DIMENSIONS = (
+    "correctness",
+    "coverage",
+    "clarity",
+    "representation",
+    "organization",
+    "redundancy",
+)
 JSON_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 # The judge compares only workspaces both runs built; the others are named, not judged.
 WORKSPACE_FOLDERS = {
@@ -51,8 +58,8 @@ def default_pairs(round_id: str) -> list[list[str]]:
         latest = [
             run
             for run in rounds.runs_of(round_id)
-            if run["author"].split(":")[:3] == baseline["author"].split(":")[:3]
-            and run["status"] == "completed"
+            if rounds.author_identity(run["author"]) == rounds.author_identity(baseline["author"])
+            and rounds.comparable(baseline, run)
         ]
         if not latest:
             raise LabError(
@@ -96,9 +103,9 @@ def pick_run(
         run
         for run in runs
         if run["variant"] == reference
-        and run["status"] == "completed"
+        and rounds.eligible(run)
         and bool(run.get("confirm")) == confirm
-        and run["author"] == author
+        and rounds.author_identity(run["author"]) == rounds.author_identity(author)
         and (scenario is None or run["scenario"] == scenario)
     ]
     if not candidates:
@@ -117,10 +124,100 @@ def copy_candidate(run: dict, destination: Path) -> None:
     if project is None:
         (destination / "NO_PROJECT.txt").write_text("This run produced no course project.\n")
         return
-    for relative in ("app", ".tum-mcp/visuals"):
-        source = project / relative
-        if source.is_dir():
-            shutil.copytree(source, destination / relative.replace(".tum-mcp/", ""))
+    for folder in WORKSPACE_FOLDERS:
+        source = project / "app" / folder
+        for path in source.rglob("*.json"):
+            target = destination / path.relative_to(project)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_symlink():
+                raise LabError("Linked authored content cannot enter a judge packet.")
+            shutil.copyfile(path, target)
+
+
+def candidate_files(run: dict, destination: Path) -> dict:
+    from tum_mcp.course.app.browser_evidence import current_sheets
+    from tum_mcp.course.content.figures import FIGURE_IMAGE, figure_bytes, figure_images
+    from tum_mcp.course.project.store import confined
+
+    app = destination / "app"
+    workspaces = {
+        name: [str(path.relative_to(destination)) for path in sorted((app / name).rglob("*.json"))]
+        for name in WORKSPACE_FOLDERS
+        if (app / name).is_dir()
+    }
+    captures = {}
+    figures = set()
+    if workspaces and run.get("project"):
+        project = paths.round_dir(run["round"]) / "runs" / run["id"] / "workspace" / run["project"]
+        # Only figures referenced by retained workspaces belong in the blind packet.
+        for files in workspaces.values():
+            for relative in files:
+                content = json.loads((destination / relative).read_bytes())
+                for image in figure_images(content):
+                    if FIGURE_IMAGE.fullmatch(image):
+                        figures.add("app/" + image)
+        for name in sorted(figures):
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(figure_bytes(confined(project, name)))
+        for item, widths in current_sheets(project).items():
+            owner = item.partition("/")[0]
+            if ("lectures" if owner == "lecture" else owner) not in workspaces:
+                continue
+            for width, names in widths.items():
+                for name in names:
+                    source = confined(project, name)
+                    target = destination / source.relative_to(project / ".tum-mcp")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, target)
+                    captures.setdefault(item, {}).setdefault(width, []).append(
+                        str(target.relative_to(destination))
+                    )
+    return {"workspaces": workspaces, "figures": sorted(figures), "verified_captures": captures}
+
+
+def packet_manifest(packet: Path, runs: dict[str, dict], reference: dict) -> dict:
+    candidates = {
+        key: candidate_files(run, packet / "candidates" / key) for key, run in runs.items()
+    }
+    references = rubric_references(reference)
+    guides = []
+    for source in sorted(references.rglob("*")):
+        if source.is_file() and not source.is_symlink():
+            target = packet / "rubric" / source.relative_to(references)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            guides.append(str(target.relative_to(packet)))
+    common = set.intersection(*(set(data["workspaces"]) for data in candidates.values()))
+    dimensions = DIMENSIONS
+    if common == {"exam"}:
+        # A sheet by itself has a distinct rubric. An exam with practice also
+        # needs the comparison dimensions covering solutions and guidance.
+        practice = False
+        for key in runs:
+            index = packet / "candidates" / key / "app/exam/exam.json"
+            if index.exists():
+                exam = json.loads(index.read_bytes())
+                practice |= bool(exam.get("patterns") or exam.get("mocks"))
+        if not practice:
+            dimensions = SHEET_DIMENSIONS
+    manifest = {
+        "candidates": candidates,
+        "guides": guides,
+        "dimensions": list(dimensions),
+        "score_keys": sorted("lessons" if key == "study" else key for key in common),
+    }
+    (packet / "packet.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
+
+
+def instructions(packet: Path, template: str) -> tuple[str, dict]:
+    manifest = json.loads((packet / "packet.json").read_bytes())
+    if not manifest["score_keys"] or "rubric/rubric.md" not in manifest["guides"]:
+        raise LabError("No shared authored workspace or reference rubric to judge.")
+    prompt = (paths.PROMPTS / template).read_text(encoding="utf-8")
+    prompt = prompt.replace("{dimensions}", ", ".join(manifest["dimensions"]))
+    return prompt.replace("{score_keys}", ", ".join(manifest["score_keys"])), manifest
 
 
 def build_packet(pair_key: str, left: dict, right: dict, packet: Path) -> dict:
@@ -139,16 +236,8 @@ def build_packet(pair_key: str, left: dict, right: dict, packet: Path) -> dict:
         if len(built) == 1:
             unjudged[workspace] = runs[ids[built[0]]]["id"]
             shutil.rmtree(apps[built[0]] / name)
-    # The bundled data repeats every workspace, including any left out above.
-    for app in apps.values():
-        (app / "data.mjs").unlink(missing_ok=True)
     same_materials = None if None in inventories.values() else inventories["A"] == inventories["B"]
-    # The rubric comes from the reference run's variant, in whichever round it ran.
-    references = rubric_references(left)
-    (packet / "rubric").mkdir(parents=True)
-    for name in RUBRIC_FILES:
-        if (references / name).is_file():
-            shutil.copy2(references / name, packet / "rubric" / name)
+    packet_manifest(packet, {key: runs[side] for key, side in ids.items()}, left)
     return {
         "ids": ids,
         "unjudged": unjudged,
@@ -157,16 +246,37 @@ def build_packet(pair_key: str, left: dict, right: dict, packet: Path) -> dict:
     }
 
 
-def parse_verdict(text: str) -> dict:
+def parse_verdict(text: str, dimensions: tuple[str, ...] = DIMENSIONS) -> dict:
     blocks = JSON_BLOCK.findall(text)
     if not blocks:
         raise LabError("The judge did not return a ```json verdict block.")
     verdict = json.loads(blocks[-1])
+    if not isinstance(verdict, dict):
+        raise LabError("The judge verdict must be an object.")
     for key in ("scores", "preference", "overall"):
         if key not in verdict:
             raise LabError(f"The judge verdict lacks {key!r}.")
-    if verdict["overall"] not in {"A", "B", "tie"}:
+    choices = ("A", "B", "tie")
+    if verdict["overall"] not in choices:
         raise LabError("The judge verdict's overall must be A, B or tie.")
+    scores, preferences = verdict["scores"], verdict["preference"]
+    if not isinstance(scores, dict) or set(scores) != {"A", "B"}:
+        raise LabError("Provide separate scores for A and B.")
+    for row in scores.values():
+        if (
+            not isinstance(row, dict)
+            or set(row) != set(dimensions)
+            or any(type(value) is not int or value not in (1, 2, 3) for value in row.values())
+        ):
+            raise LabError("Score every requested dimension from 1 to 3.")
+    if (
+        not isinstance(preferences, dict)
+        or set(preferences) != set(dimensions)
+        or any(choice not in choices for choice in preferences.values())
+    ):
+        raise LabError("Give a valid preference for every requested dimension.")
+    if not isinstance(verdict.get("why"), str) or not verdict["why"].strip():
+        raise LabError("Provide evidence for the verdict.")
     return verdict
 
 
@@ -210,27 +320,28 @@ def judge_pair(
     author = str(ModelSpec.from_dict(config["roles"]["author"]))
     left = pick_run(round_id, left_variant, confirm=confirm, author=author, scenario=None)
     right = pick_run(round_id, right_variant, confirm=confirm, author=left["author"], scenario=None)
-    if left["author"] != right["author"]:
+    if rounds.author_identity(left["author"]) != rounds.author_identity(right["author"]):
         raise LabError("Judged runs must share the author model.")
-    # A baseline from an earlier round keeps its round in its name.
-    label = {
-        run["id"]: f"{run['round']}/{run['id']}" if run["round"] != round_id else run["id"]
-        for run in (left, right)
-    }
+    if not rounds.comparable(left, right):
+        raise LabError("Require completed runs of the same scenario, scope and stage.")
+
+    def label(run: dict) -> str:
+        return f"{run['round']}/{run['id']}" if run["round"] != round_id else run["id"]
+
+    left_id, right_id = label(left), label(right)
+    if left_id == right_id:
+        raise LabError("Cannot compare a run with itself.")
     left_variant, right_variant = left["variant"], right["variant"]
     if left_variant == right_variant or left["round"] != right["round"]:
-        left_variant, right_variant = label[left["id"]], label[right["id"]]
-    pair_key = f"{round_id}|{label[left['id']]}|{label[right['id']]}|{int(confirm)}"
-    pair_id = f"{'confirm-' if confirm else ''}{label[left['id']]}-vs-{right['id']}".replace(
-        "/", "-"
-    )
-    directory = paths.round_dir(round_id) / "judge" / pair_id
+        left_variant, right_variant = left_id, right_id
+    pair_key = f"{round_id}|{left_id}|{right_id}|{int(confirm)}"
+    pair_id = f"{'confirm-' if confirm else ''}{left_id}-vs-{right_id}".replace("/", "-")
+    directory = rounds.attempt_directory(round_id, "judge", pair_id)
     packet = directory / "packet"
     built = build_packet(pair_key, left, right, packet)
     ids = built["ids"]
     names = {"left": left_variant, "right": right_variant}
-    prompt = (paths.PROMPTS / "judge.md").read_text(encoding="utf-8")
-    prompt = prompt.replace("{dimensions}", ", ".join(DIMENSIONS))
+    prompt, manifest = instructions(packet, "judge.md")
     prompt += (
         "\nUse `sources/A/` for candidate A and `sources/B/` for candidate B. "
         "These directories hold available materials for each candidate, with each project's "
@@ -248,7 +359,7 @@ def judge_pair(
             environment=environment,
             session=None,
             timeout=timeout,
-            raw=directory / f"raw-{spec.host}.jsonl",
+            raw=rounds.reserve_session(round_id, directory, spec),
             judge=True,
         )
         entry: dict = {
@@ -260,37 +371,41 @@ def judge_pair(
             entry["error"] = result.error
         else:
             try:
-                entry["verdict"] = unblind(parse_verdict(result.text), ids, names)
+                verdict = parse_verdict(result.text, tuple(manifest["dimensions"]))
+                entry["verdict"] = unblind(verdict, ids, names)
+                entry["choice"] = ids.get(verdict["overall"], "tie")
             except (LabError, ValueError) as error:
                 entry["error"] = str(error)
         return entry
 
     sessions = _run_judges(judges, run_judge)
-    winners = [s["verdict"]["overall"] for s in sessions if "verdict" in s]
+    valid = bool(sessions) and all(s.get("matches") is True and "choice" in s for s in sessions)
     outcome = {
         "pair": pair_id,
         "confirm": confirm,
-        "left": {"variant": left_variant, "run": label[left["id"]], "scenario": left["scenario"]},
+        "left": {"variant": left_variant, "run": left_id, "scenario": left["scenario"]},
         "right": {
             "variant": right_variant,
-            "run": label[right["id"]],
+            "run": right_id,
             "scenario": right["scenario"],
         },
         "author": left["author"],
+        "authors": {"left": left["author"], "right": right["author"]},
         "unjudged": built["unjudged"],
         "same_materials": built["same_materials"],
         "available_source_inventories": built["available_source_inventories"],
         "ids": ids,
         "sessions": sessions,
-        "all_prefer_right": bool(winners)
-        and len(winners) == len(sessions)
-        and all(w == right_variant for w in winners),
+        "conclusive": valid and built["same_materials"] is True,
+        "all_prefer_right": valid
+        and built["same_materials"] is True
+        and all(s["choice"] == "right" for s in sessions),
     }
     (directory / "result.json").write_text(json.dumps(outcome, indent=2), encoding="utf-8")
     return outcome
 
 
-def parse_review(text: str) -> dict:
+def parse_review(text: str, manifest: dict | None = None) -> dict:
     blocks = JSON_BLOCK.findall(text)
     if not blocks:
         raise LabError("The reviewer did not return a ```json block.")
@@ -298,6 +413,19 @@ def parse_review(text: str) -> dict:
     for key in ("scores", "findings"):
         if key not in review:
             raise LabError(f"The review lacks {key!r}.")
+    if manifest:
+        scores = review["scores"]
+        if not isinstance(scores, dict) or set(scores) != set(manifest["score_keys"]):
+            raise LabError("Score every workspace listed in packet.json.")
+        for row in scores.values():
+            if (
+                not isinstance(row, dict)
+                or set(row) != set(manifest["dimensions"])
+                or any(type(v) is not int or v not in (1, 2, 3) for v in row.values())
+            ):
+                raise LabError("Score the requested rubric dimensions from 1 to 3.")
+        if not isinstance(review["findings"], list):
+            raise LabError("Give findings as a list.")
     return review
 
 
@@ -317,19 +445,14 @@ def review_run(round_id: str, run_id: str, *, judges: list[ModelSpec] | None = N
     for spec in judges:
         models.validate(spec, role="judge", profile_home=paths.profile_home(spec.host))
     rounds.check_budget(round_id, "judge_sessions", len(judges))
-    directory = paths.round_dir(round_id) / "judge" / f"review-{run_id}"
+    directory = rounds.attempt_directory(round_id, "judge", f"review-{run_id}".replace("/", "-"))
     packet = directory / "packet"
     if packet.exists():
         shutil.rmtree(packet)
     copy_candidate(run, packet / "candidates" / "A")
     copy_sources(run, packet / "sources")
-    references = rubric_references(run)
-    (packet / "rubric").mkdir(parents=True)
-    for name in RUBRIC_FILES:
-        if (references / name).is_file():
-            shutil.copy2(references / name, packet / "rubric" / name)
-    prompt = (paths.PROMPTS / "review.md").read_text(encoding="utf-8")
-    prompt = prompt.replace("{dimensions}", ", ".join(DIMENSIONS))
+    packet_manifest(packet, {"A": run}, run)
+    prompt, manifest = instructions(packet, "review.md")
     prompt += "\nThe sources directory contains available materials. Reads are unverified.\n"
     timeout = int(config["budget"]["turn_timeout_min"]) * 60
 
@@ -341,7 +464,7 @@ def review_run(round_id: str, run_id: str, *, judges: list[ModelSpec] | None = N
             environment=hosts.clean_environment({}, paths.profile_home(spec.host), None, spec.host),
             session=None,
             timeout=timeout,
-            raw=directory / f"raw-{spec.host}.jsonl",
+            raw=rounds.reserve_session(round_id, directory, spec),
             judge=True,
         )
         entry: dict = {
@@ -353,7 +476,7 @@ def review_run(round_id: str, run_id: str, *, judges: list[ModelSpec] | None = N
             entry["error"] = result.error
         else:
             try:
-                entry["review"] = parse_review(result.text)
+                entry["review"] = parse_review(result.text, manifest)
             except (LabError, ValueError) as error:
                 entry["error"] = str(error)
         return entry

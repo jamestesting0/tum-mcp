@@ -112,7 +112,9 @@ def checker(
                 stream.write(json.dumps({"event": "refused", "reason": reason}) + "\n")
                 print(reason, file=sys.stderr)
                 return 2
-            stream.write(json.dumps({"event": "reserved", "log": os.path.basename(log)}) + "\n")
+            stream.write(
+                json.dumps({"event": "reserved", "log": os.path.basename(log), "kind": kind}) + "\n"
+            )
     with open(log, "a", encoding="utf-8") as handle:
         handle.write(
             json.dumps(

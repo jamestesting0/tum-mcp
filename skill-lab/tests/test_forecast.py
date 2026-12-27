@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
-from skill_lab import forecast
+import pytest
+from skill_lab import LabError, forecast
 
 GOLD = {
     "vocabulary": {"search": ["order", "heuristic", "theory"], "logic": ["cnf", "sat"]},
@@ -52,6 +54,10 @@ def test_references_measure_what_history_alone_predicts() -> None:
 class _Exam:
     def __init__(self, points: float) -> None:
         mock = type("M", (), {"kind": "exam", "points": points, "duration_minutes": 20})()
+        mock.questions = (
+            SimpleNamespace(number="1", points=3, format="short"),
+            SimpleNamespace(number="2", points=7, format="choice"),
+        )
         self.mocks = [mock]
 
 
@@ -61,6 +67,7 @@ def test_score_counts_recall_precision_order_and_misses() -> None:
             "number": "1",
             "parts": [{"topic": "logic", "tag": "cnf", "points": 3}],
             "correct": True,
+            "choice_ok": None,
         },
         {
             "number": "2",
@@ -80,6 +87,44 @@ def test_score_counts_recall_precision_order_and_misses() -> None:
     assert result["missing_recurring"] == ["search.order"]
     assert result["topics"]["in_lecture_order"] is False
     assert result["wrong_answers"] == ["2"] and result["choice_issues"] == ["2"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing",
+        "duplicate",
+        "unknown",
+        "correct",
+        "choice",
+        -1,
+        6,
+        8,
+        float("nan"),
+        float("inf"),
+        True,
+    ],
+)
+def test_unreconciled_mock_cannot_earn_a_score(change):
+    rows = [
+        {"number": "1", "parts": [{"points": 3}], "correct": True, "choice_ok": None},
+        {"number": "2", "parts": [{"points": 7}], "correct": False, "choice_ok": False},
+    ]
+    match change:
+        case "missing":
+            rows.pop()
+        case "duplicate":
+            rows[1]["number"] = "1"
+        case "unknown":
+            rows[1]["number"] = "3"
+        case "correct":
+            del rows[1]["correct"]
+        case "choice":
+            rows[1]["choice_ok"] = None
+        case _:
+            rows[1]["parts"][0]["points"] = change
+    with pytest.raises(LabError):
+        forecast.score(GOLD, "x", _Exam(10), rows)
 
 
 def test_parse_tags_maps_unknown_tags_to_other() -> None:

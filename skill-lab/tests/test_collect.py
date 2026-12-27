@@ -192,6 +192,8 @@ def test_delivery_is_scoped_to_the_request(
         ("changed-capture", "partial", "browser evidence is missing"),
         ("stale-build", "partial", "Build the complete current draft."),
         ("unrequested-sibling", "complete", None),
+        ("blocked-sibling", "partial", "browser evidence is missing"),
+        ("whole-workspace", "partial", "requested draft is missing"),
         ("formal-review", "partial", "no current verdict"),
     ],
 )
@@ -204,7 +206,10 @@ def test_exam_delivery_uses_applicable_readiness(
 ) -> None:
     item = "exam/mock/demo-forecast/demo-f1"
     directory = _calibration_run(
-        lab_state, monkeypatch, skills=["prepare-exams"], expected={"exam": [item]}
+        lab_state,
+        monkeypatch,
+        skills=["prepare-exams"],
+        expected={"exam": [] if case == "whole-workspace" else [item]},
     )
     project = directory / "workspace"
     _study_cli(project, "demo")
@@ -229,7 +234,11 @@ def test_exam_delivery_uses_applicable_readiness(
         },
         captures={"visual/desktop/exam": (picture,)},
     )
-    items = (item, "exam/mock/unrequested/missing") if case == "unrequested-sibling" else (item,)
+    items = (
+        (item, "exam/mock/unrequested/missing")
+        if case in ("unrequested-sibling", "blocked-sibling", "whole-workspace")
+        else (item,)
+    )
     batch = Batch(course_key=exam.course_key, request="Prepare one mock question.", items=items)
     batch_path = project / ".tum-mcp/batches/mock.json"
     batch_path.parent.mkdir()
@@ -237,7 +246,7 @@ def test_exam_delivery_uses_applicable_readiness(
     begin(project, "mock", review_rounds=int(case == "formal-review"), owner="test")
     if case == "stale-build":
         (project / "app/data.mjs").unlink()
-    if case == "changed-capture":
+    if case in ("changed-capture", "blocked-sibling"):
         Image.new("RGB", (12, 12)).save(project / picture)
     readiness = assess_batch(project, "mock")
     assert readiness.ready is (case in {"draft", "different-controller", "formal-review"}), (

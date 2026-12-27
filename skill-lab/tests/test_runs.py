@@ -391,6 +391,15 @@ def test_codex_tool_consent_gets_its_canned_reply_before_the_next_scenario_turn(
     ]
 
 
+def test_empty_or_invalid_stage_spends_no_run(lab):
+    for stop in (0, -1, 999):
+        with pytest.raises(LabError, match="stop turn"):
+            execute(lab, until=stop)
+    first = execute(lab, until=1)
+    with pytest.raises(LabError, match="precede"):
+        execute(lab, until=1, checkpoint=f"{first['id']}@1")
+
+
 def test_checkpoint_run_starts_after_the_named_turn(lab):
     first = execute(lab)
     record = execute(lab, checkpoint=f"{first['id']}@1")

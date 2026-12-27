@@ -86,6 +86,36 @@ def draft_problems(readiness: Readiness, workspace: str, keys: set[str]) -> list
     ]
 
 
+def subset_browser_problems(project: Path, workspace: str, keys: set[str]) -> list[str]:
+    from tum_mcp.course.app.visuals import _exam_visuals, lecture_routes
+    from tum_mcp.course.checks.preparation import _browser_problems
+
+    routes = []
+    visuals = set()
+    if workspace == "exam":
+        exam = read_exam(project)
+        if exam and _exam_visuals(exam):
+            visuals.add("exam")
+        if "exam/sheet" in keys or (
+            exam and exam.concepts and any(k.startswith("exam/pattern/") for k in keys)
+        ):
+            routes.append("#exam/sheet")
+        for key in sorted(keys):
+            if key.startswith("exam/pattern/"):
+                routes.append("#exam/patterns/" + key.split("/")[2])
+            elif key.startswith("exam/mock/"):
+                routes.append("#exam/mock/" + key.split("/")[2])
+    elif workspace == "lectures" and (content := read_lectures(project)):
+        routes.append("#lectures")
+        for lecture in content.lectures:
+            if f"lecture/{lecture.key}" in keys:
+                routes.extend(lecture_routes(lecture))
+                visuals.update(("lecture", f"lecture/{lecture.key}"))
+    else:
+        return ["Cannot confirm checks skipped by a blocked workspace."]
+    return [issue.message for issue in _browser_problems(project, routes, visuals)]
+
+
 def measure_delivery(project: Path, requested: dict[str, list[str]]) -> dict:
     rows = {}
     context = None
@@ -131,6 +161,14 @@ def measure_delivery(project: Path, requested: dict[str, list[str]]) -> dict:
             if not expected and (scoped := keys.intersection(draft.items)):
                 keys = scoped
             problems.extend(draft_problems(draft, workspace, keys))
+            owner = "lecture" if workspace == "lectures" else workspace
+            blockers = draft.workspace_problems.get(owner, ())
+            if not expected:
+                problems.extend(issue for issue in blockers if issue not in problems)
+            elif blockers and not problems and keys:
+                # A sibling prevented the batch from reaching the browser checks.
+                # Resolve independent routes against the same saved receipt.
+                problems.extend(subset_browser_problems(project, workspace, keys))
             if draft.scope is not None:
                 problems.extend(
                     f"{key}: outside the draft readiness scope"

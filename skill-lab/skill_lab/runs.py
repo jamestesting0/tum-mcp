@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -429,9 +430,20 @@ def restored_workspaces(history: Path, turn: int) -> frozenset[str]:
     return frozenset(found)
 
 
-def restore(history: Path, turn: int, workspace: Path) -> None:
+def checkpoint_id(history: Path, turn: int) -> str:
+    result = subprocess.run(
+        ["git", f"--git-dir={history}", "rev-parse", "--verify", f"turn-{turn}^{{commit}}"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise LabError("Missing exam checkpoint.")
+    return result.stdout.strip()
+
+
+def restore(history: Path, turn: int, workspace: Path, *, revision: str | None = None) -> None:
     archive = subprocess.run(
-        ["git", f"--git-dir={history}", "archive", "--format=tar", f"turn-{turn}"],
+        ["git", f"--git-dir={history}", "archive", "--format=tar", revision or f"turn-{turn}"],
         capture_output=True,
         check=True,
     ).stdout
@@ -643,6 +655,8 @@ def execute(
             if not minimum_budget <= config["budget"]["runs"] <= 3:
                 raise LabError("This slot is not covered by the recorded authoring run budget.")
     if until is not None:
+        if not 1 <= until <= len(scenario.turns):
+            raise LabError("Choose a stop turn within the scenario.")
         # One stage of a staged scenario: the run ends after this turn.
         scenario = dataclasses.replace(scenario, turns=scenario.turns[:until])
     variant_dir = paths.round_dir(round_id) / "variants" / variant_name
@@ -662,12 +676,15 @@ def execute(
             raise LabError("The installed variant or its recorded inputs have drifted.")
     start = 0
     source: tuple[Path, int] | None = None
+    draft = None
     drift: dict | None = None
     if accept_drift and not checkpoint:
         raise LabError("--accept-code-drift only applies to a run resumed with --from.")
     if checkpoint:
         source = parse_checkpoint(checkpoint, round_id)
         start = source[1]
+        if start >= len(scenario.turns):
+            raise LabError("The checkpoint must precede the last requested turn.")
         original = json.loads((source[0].parent / "run.json").read_text(encoding="utf-8"))
         previous = paths.round_dir(original["round"]) / "variants" / original["variant"]
         changed = variants.changed_inputs(previous, variant_dir)
@@ -682,7 +699,11 @@ def execute(
                 or original["installed_hash"] != verified_installed_hash
                 or prior.get("exam_inputs") != config["exam_inputs"]
                 or changed
-                or not original["turns"]
+                or original["status"] != "completed"
+                or len(original["turns"]) != 1
+                or original["turns"][0]["turn"] != 1
+                or not original["turns"][0]["parts"]
+                or not original.get("exam_evidence")
                 or original["turns"][0]["message"] != scenario.turns[0].say
                 or any(
                     part["error"] or part["model_reported"] != spec.model
@@ -690,6 +711,15 @@ def execute(
                 )
             ):
                 raise LabError("Exam review needs the same arm's unchanged first-turn draft.")
+            draft = original["exam_evidence"]
+            if draft["stage"] != "draft" or draft["revision"] != checkpoint_id(*source):
+                raise LabError("The exam checkpoint changed after draft validation.")
+            with tempfile.TemporaryDirectory(dir=paths.state()) as folder:
+                restored = Path(folder)
+                restore(*source, restored, revision=draft["revision"])
+                exam_fixture.verify_inputs(restored, config["exam_inputs"])
+                if exam_fixture.stage_scope(restored, review=False) != draft["scope"]:
+                    raise LabError("The checkpoint does not match the declared exam scope.")
         refusal = scenarios.checkpoint_refusal(scenario, start, changed)
         if refusal and accept_drift:
             refusal = scenarios.drift_refusal(
@@ -728,6 +758,8 @@ def execute(
                     claim = claim.with_name(claim.name + "-review")
                 if claim.exists():
                     raise LabError(f"The {variant_name}/{scenario.id} slot was already claimed.")
+                if draft and source and checkpoint_id(*source) != draft["revision"]:
+                    raise LabError("The exam checkpoint changed before admission.")
                 claim.touch(exist_ok=False)
             run_id = next_run_id(round_id, variant_name)
         return _run(
@@ -747,6 +779,7 @@ def execute(
             plant=plant,
             drift=drift,
             installed_hash=verified_installed_hash,
+            draft=draft,
             exam_inputs=config.get("exam_inputs") if exam_trial else None,
         )
     finally:
@@ -771,6 +804,7 @@ def _run(
     plant: bool = False,
     drift: dict | None = None,
     installed_hash: str | None = None,
+    draft: dict | None = None,
     exam_inputs: dict[str, str] | None = None,
 ) -> dict:
     run_dir = paths.round_dir(round_id) / "runs" / run_id
@@ -790,18 +824,18 @@ def _run(
 
             if source is None:
                 exam_fixture.seed(workspace, scenario.id, exam_inputs or {})
+                exam_fixture.verify_inputs(workspace, exam_inputs or {})
         else:
             from skill_lab import authoring_fixture
 
             authoring_fixture.seed(workspace, scenario.id)
         snapshot(history, workspace, 0)
     if source:
-        restore(*source, workspace)
-        if scenario.id in scenarios.EXAM_SCENARIOS:
+        restore(*source, workspace, revision=draft["revision"] if draft else None)
+        if draft:
             exam_fixture.verify_inputs(workspace, exam_inputs or {})
-            task = workspace / ".tum-mcp/task.json"
-            if not task.is_file() or json.loads(task.read_text())["phase"] != "complete":
-                raise LabError("Finish the declared exam draft before starting review.")
+            if exam_fixture.stage_scope(workspace, review=False) != draft["scope"]:
+                raise LabError("Exam draft scope changed during restore.")
     if source and drift is not None:
         drift["instructions_refreshed"] = refresh_instructions(python, workspace)
     if plant:
@@ -971,6 +1005,7 @@ def _run(
                 if any(marker in raw_text for marker in SESSION_EXPIRED_MARKERS):
                     result.is_error = True
                     result.error = EXPIRED_MESSAGE
+                    entry["parts"][-1]["error"] = result.error
                 if result.is_error:
                     break
                 reply = scenario.reply_to(question_text) if asked_student else None
@@ -983,7 +1018,30 @@ def _run(
             snapshot(history, workspace, number)
             write_record(run_dir, record)
             if scenario.id in scenarios.EXAM_SCENARIOS and not result.is_error:
+                from skill_lab.collect import measure_delivery
+
                 exam_fixture.verify_inputs(workspace, exam_inputs or {})
+                if broker_turn is None:
+                    raise LabError("Missing offline exam checker ledger.")
+                scope = exam_fixture.stage_scope(
+                    workspace,
+                    review=exam_review,
+                    reservations=sum(
+                        e["event"] == "reserved" and e.get("kind") == "review_packet"
+                        for e in broker_turn.ledger_events()
+                    ),
+                )
+                if draft and scope != draft["scope"]:
+                    raise LabError("Review must cover the original exam scope.")
+                delivery = measure_delivery(python, workspace, {"exam": []}, environment)["exam"]
+                if delivery["status"] != "complete":
+                    raise LabError("Exam readiness was incomplete or unavailable.")
+                record["exam_evidence"] = {
+                    "revision": checkpoint_id(history, number),
+                    "stage": "review" if exam_review else "draft",
+                    "scope": scope,
+                    "inputs": exam_inputs,
+                }
             if result.is_error:
                 expired = result.error == EXPIRED_MESSAGE
                 record["status"] = "campus-session-expired" if expired else "failed"

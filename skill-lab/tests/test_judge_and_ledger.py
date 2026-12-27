@@ -11,16 +11,12 @@ def test_blind_ids_are_stable_and_hide_variant_names():
 
 
 def test_verdict_parsing_and_unblinding():
-    text = (
-        "Reasoning...\n```json\n"
-        '{"scores": {"A": {"clarity": 3}, "B": {"clarity": 2}},'
-        ' "preference": {"clarity": "A"}, "overall": "A", "why": "clearer steps"}\n```'
-    )
+    text = verdict_text("A")
     verdict = judge.parse_verdict(text)
     named = judge.unblind(verdict, {"A": "right", "B": "left"}, {"left": "base", "right": "inv"})
     assert named["overall"] == "inv"
-    assert named["preference"] == {"clarity": "inv"}
-    assert named["scores"]["base"] == {"clarity": 2}
+    assert named["preference"] == dict.fromkeys(judge.DIMENSIONS, "inv")
+    assert named["scores"]["base"] == dict.fromkeys(judge.DIMENSIONS, 2)
     with pytest.raises(LabError):
         judge.parse_verdict("no block here")
     with pytest.raises(LabError):
@@ -331,3 +327,145 @@ def test_cmd_profile_check_runs_campus_once_concurrently_with_hosts(monkeypatch,
             "campus": {"Moodle": "Ready"},
         },
     ]
+
+
+def verdict_text(choice, **changes):
+    body = {
+        "scores": {
+            key: dict.fromkeys(judge.DIMENSIONS, score) for key, score in (("A", 3), ("B", 2))
+        },
+        "preference": dict.fromkeys(judge.DIMENSIONS, choice),
+        "overall": choice,
+        "why": "clearer steps",
+    }
+    return "```json\n" + json.dumps(body | changes) + "\n```"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"scores": []},
+        {"scores": {}},
+        {"preference": {"clarity": "X"}},
+        {"why": " "},
+        {"scores": {k: dict.fromkeys(judge.DIMENSIONS, True) for k in "AB"}},
+    ],
+)
+def test_bad_votes_do_not_count(changes):
+    with pytest.raises(LabError):
+        judge.parse_verdict(verdict_text("A", **changes))
+
+
+def test_equal_local_ids_stay_distinct_and_retries_keep_evidence(lab_state, monkeypatch):
+    spec = judge.ModelSpec.parse("codex:gpt-6.1-terra:high")
+    for name in ("before", "after"):
+        author = str(spec) + (":fast" if name == "after" else "")
+        run = fake_run(name, "base-1", author, "1", ["study"], ["a.pdf"])
+        guides = judge.rubric_references(run)
+        guides.mkdir(parents=True)
+        (guides / "rubric.md").write_text("test rubric")
+    rounds.save(
+        "after",
+        {
+            "budget": {"judge_sessions": 3, "turn_timeout_min": 1},
+            "roles": {"author": {"host": spec.host, "model": spec.model, "effort": spec.effort}},
+        },
+    )
+    monkeypatch.setattr(judge.models, "validate", lambda *a, **kw: None)
+    monkeypatch.setattr(judge.hosts, "clean_environment", lambda *a, **kw: {})
+    monkeypatch.setattr(judge, "assign_ids", lambda key: {"A": "left", "B": "right"})
+    replies = iter([("A", spec.model), ("B", spec.model), ("B", "unrequested")])
+
+    def respond(*args, raw, **kwargs):
+        choice, model = next(replies)
+        raw.write_text(choice)
+        return judge.hosts.TurnResult(
+            session_id="test", text=verdict_text(choice), model_reported=model
+        )
+
+    monkeypatch.setattr(judge.hosts, "run_turn", respond)
+    with pytest.raises(LabError, match="itself"):
+        judge.judge_pair("after", "base-1", "base-1", judges=[spec])
+    for right in (False, True, False):
+        outcome = judge.judge_pair("after", "before/base-1", "base-1", judges=[spec])
+        assert outcome["authors"] == {"left": str(spec), "right": str(spec) + ":fast"}
+        assert outcome["all_prefer_right"] is right
+        assert set(outcome["sessions"][0]["verdict"]["scores"]) == {"before/base-1", "base-1"}
+    assert len(rounds.judgements_of("after")) == 3
+    with pytest.raises(LabError, match="budget"):
+        rounds.check_budget("after", "judge_sessions")
+
+
+def test_budget_serializes_last_slot_across_operations(lab_state):
+    from concurrent.futures import ThreadPoolExecutor
+
+    spec = judge.ModelSpec.parse("codex:gpt-6.1-terra:high")
+    rounds.save("test", {"budget": {"judge_sessions": 1}})
+
+    def claim(kind):
+        attempt = rounds.attempt_directory("test", kind, "same")
+        try:
+            rounds.reserve_session("test", attempt, spec)
+            return True
+        except LabError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sum(pool.map(claim, ["forecast", "judge"])) == 1
+    assert rounds.session_count("test") == 1
+    assert not claim("judge")
+
+
+def test_empty_partial_and_mismatched_comparisons():
+    base = {"status": "completed", "scenario": "s", "turns": [{"turn": 1}]}
+    assert rounds.comparable(base, base)
+    for change in (
+        {"turns": []},
+        {"start_turn": 1},
+        {"scenario": "exam-transfer-fai"},
+        {"status": "failed"},
+    ):
+        assert not rounds.comparable(base, base | change)
+
+
+def test_packet_includes_only_current_sheets_for_shared_workspaces(lab_state, monkeypatch):
+    from tum_mcp.course.app import browser_evidence
+
+    author = "codex:gpt-6.1-terra:high"
+    left = fake_run("one", "base-1", author, "1", ["study", "exam"], ["a.pdf"])
+    right = fake_run("one", "candidate-1", author, "2", ["exam"], ["a.pdf"])
+    for run in (left, right):
+        project = paths.round_dir("one") / "runs" / run["id"] / "workspace"
+        visuals = project / ".tum-mcp/visuals"
+        visuals.mkdir()
+        for filename in ("exam", "study", "stale"):
+            (visuals / f"{filename}.png").write_bytes(b"fixture")
+        (project / "app/exam/exam.json").write_text('{"concepts":["sample"]}')
+        (project / "app/exam/sample.json").write_text(
+            '{"kind":"figure","image":"figures/sample.png"}'
+        )
+        figures = project / "app/figures"
+        figures.mkdir()
+        (figures / "sample.png").write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+        (figures / "unrelated.png").write_bytes(b"unrelated")
+    monkeypatch.setattr(
+        browser_evidence,
+        "current_sheets",
+        lambda _: {
+            "study/unit": {"phone": [".tum-mcp/visuals/study.png"]},
+            "exam": {"desktop": [".tum-mcp/visuals/exam.png"]},
+        },
+    )
+    guides = judge.rubric_references(left)
+    guides.mkdir(parents=True)
+    (guides / "rubric.md").write_text("guide")
+    packet = lab_state / "pair"
+    judge.build_packet("fixed", left, right, packet)
+    prompt, manifest = judge.instructions(packet, "judge.md")
+    assert manifest["dimensions"] == list(judge.SHEET_DIMENSIONS)
+    assert "content.json" not in prompt
+    for letter in ("A", "B"):
+        directory = packet / "candidates" / letter
+        assert sorted(p.name for p in directory.rglob("*.png")) == ["exam.png", "sample.png"]
+        for name in manifest["candidates"][letter]["workspaces"]["exam"]:
+            assert (directory / name).is_file()

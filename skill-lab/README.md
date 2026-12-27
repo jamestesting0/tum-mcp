@@ -238,6 +238,20 @@ backend; a stale guard from an older experiment cannot certify its task. Failure
 load or verify these guards stops installation before the model run. Other hook
 entries are preserved.
 
+## Judge attempts and eligibility
+
+Each pair, review or forecast uses a separate attempt directory. The round charges
+a session immediately before dispatch. Interrupted launches still count even when
+there is no result. Inspect the launch records and raw outputs before changing a budget.
+Earlier result files count once when they predate launch records.
+
+Quality comparisons require the same host, model, effort, scenario and stage. The
+speed tier can differ for quality, but time comparisons also require the same tier and
+source inventory. A paired decision needs both complete scorecards, evidence and
+a verified model for every judge. A missing or different source inventory prevents
+an automatic win. The legacy `delivered` field still describes Study or Exercises.
+Check the requested `delivery`, `stage`, `eligible` and `review_passed` separately.
+
 ## Offline exam comparison
 
 Use `exam-transfer-fai` for one scoped Search comparison. Prepare the approved local subset
@@ -245,7 +259,11 @@ under `.omo/skill-lab/exam-transfer/fixtures/fai/` before creating the round. Th
 contains a local course binding, generated project instructions, selected PDFs, any necessary
 figures, and only the relevant Lessons and Exercises. Inspect those records for held-out
 answers and stale citations. Keep keys, learner work, previous exam outputs and test material
-outside the fixture. The controller checks allowed paths and pins file hashes. It cannot
+outside the fixture. Complete the handbook and its review fields before freezing the
+fixture. Changes to AGENTS.md, the handbook, state or any supplied tree make an attempt
+ineligible. The draft must finish the sheet and patterns batch with positive readiness.
+Review uses that exact checkpoint and requires a fresh passed round for the same batch.
+The controller checks allowed paths and pins file hashes. It cannot
 decide whether a passage gives away an answer. The host receives the supplied course
 directories as read-only inputs. The lab checks their contents after successful turns
 and on checkpoint restore. Keep a changed-input attempt for diagnosis only.

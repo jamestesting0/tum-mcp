@@ -58,6 +58,17 @@ def test_exam_trial_only_seeds_the_frozen_local_inputs(lab_state, tmp_path):
     assert not (workspace / ".tum-mcp/task.json").exists()
     assert not (workspace / "app/exam").exists()
     assert current_data(workspace).startswith(b"export default")
+    exam_fixture.verify_inputs(workspace, hashes)
+    for name in ("AGENTS.md", ".tum-mcp/course.md", ".tum-mcp/state.json", "app/figures/new.png"):
+        target = workspace / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_bytes(b"changed")
+        with pytest.raises(LabError, match="Frozen exam inputs changed"):
+            exam_fixture.verify_inputs(workspace, hashes)
+        target.unlink()
+        if name in hashes:
+            target.write_bytes((frozen / name).read_bytes())
+    exam_fixture.verify_inputs(workspace, hashes)
     (frozen / "AGENTS.md").write_text("different")
     with pytest.raises(LabError, match="changed"):
         exam_fixture.seed(tmp_path / "drift", SCENARIO, hashes)
@@ -80,7 +91,9 @@ def test_exam_trial_refuses_symlinks(lab_state):
         exam_fixture.manifest(SCENARIO)
 
 
-@pytest.mark.parametrize("extra_edit", [None, "lesson", "new_file"])
+@pytest.mark.parametrize(
+    "extra_edit", [None, "lesson", "new_file", "expired", "pending", "noop", "unmeasured"]
+)
 def test_frozen_exam_runs_two_turns_with_fixed_settings_and_no_campus(
     lab_state, tmp_path, monkeypatch, extra_edit
 ):
@@ -139,19 +152,55 @@ def test_frozen_exam_runs_two_turns_with_fixed_settings_and_no_campus(
     def turn(spec, message, *, raw, workspace, timeout, session, permissions, **kwargs):
         assert str(spec) == "codex:gpt-6.3-astra:medium:fast"
         assert timeout == 1800 and session is None
-        (workspace / ".tum-mcp/task.json").write_text(json.dumps({"phase": "complete"}))
+        private = workspace / ".tum-mcp"
+        review = bool(turns)
+        if not review:
+            (private / "batches").mkdir()
+            (private / "batches/search.json").write_text(
+                json.dumps({"items": ["exam/sheet", "exam/pattern/frontier"]})
+            )
+        if not review or extra_edit != "noop":
+            (private / "task.json").write_text(
+                json.dumps(
+                    {
+                        "phase": "pending" if extra_edit == "pending" else "complete",
+                        "batch": "search",
+                        "review_rounds": int(review),
+                    }
+                )
+            )
+        if review and extra_edit != "noop":
+            (private / "loop.json").write_text(
+                json.dumps(
+                    {
+                        "batch": "search",
+                        "status": "passed",
+                        "rounds": [
+                            {"closed": "now", "gate": True, "packets": ["one"], "answered": ["one"]}
+                        ],
+                    }
+                )
+            )
+            (raw.parents[1] / "checker.jsonl").write_text(
+                '{"event":"reserved","kind":"review_packet"}\n'
+            )
         assert not any(frozen.is_relative_to(path) for path in permissions)
         assert (workspace / "AGENTS.md").exists()
         assert workspace / "app/study" in permissions
-        if extra_edit:
+        if extra_edit in ("lesson", "new_file"):
             target = "course.json" if extra_edit == "lesson" else "new.json"
             (workspace / "app/study" / target).write_text('{"cards": []}')
         raw.parent.mkdir(parents=True, exist_ok=True)
-        raw.write_text("")
+        raw.write_text("SESSION_EXPIRED" if extra_edit == "expired" else "")
         turns.append(message)
         return hosts.TurnResult(session_id="one", text="Done.", model_reported=spec.model)
 
     monkeypatch.setattr(hosts, "run_turn", turn)
+    monkeypatch.setattr(
+        collect,
+        "measure_delivery",
+        lambda *_: {"exam": {"status": "unmeasured" if extra_edit == "unmeasured" else "complete"}},
+    )
     args = dict(
         installer=lambda *_: None,
         python=Path(sys.executable),
@@ -166,7 +215,16 @@ def test_frozen_exam_runs_two_turns_with_fixed_settings_and_no_campus(
     with pytest.raises(LabError, match="until 1"):
         runs.execute("exam-test", "base", **args)
     record = runs.execute("exam-test", "base", until=1, **args)
-    if extra_edit:
+    if extra_edit in ("expired", "pending", "unmeasured"):
+        assert record["status"] == (
+            "campus-session-expired" if extra_edit == "expired" else "failed"
+        )
+        with pytest.raises(LabError, match="unchanged first-turn draft"):
+            runs.execute("exam-test", "base", checkpoint="base-1@1", **args)
+        assert len(turns) == 1
+        assert not list(paths.round_dir("exam-test").glob("claimed-*-review"))
+        return
+    if extra_edit in ("lesson", "new_file"):
         assert record["status"] == "failed"
         assert "Frozen exam inputs changed" in record["error"]
         assert (frozen / "app/study/course.json").read_text() == "{}"
@@ -177,8 +235,24 @@ def test_frozen_exam_runs_two_turns_with_fixed_settings_and_no_campus(
     assert record["checker_limit"] == 3
     with pytest.raises(LabError, match="unchanged first-turn draft"):
         runs.execute("exam-test", "base", checkpoint="base-1@0", **args)
+    original_restore = runs.restore
+
+    def stale_restore(history, number, workspace, **kwargs):
+        original_restore(history, number, workspace, **kwargs)
+        (workspace / ".tum-mcp/task.json").write_text('{"phase":"pending"}')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runs, "restore", stale_restore)
+        with pytest.raises(LabError, match="Finish the declared exam task"):
+            runs.execute("exam-test", "base", checkpoint="base-1@1", **args)
+    assert not list(paths.round_dir("exam-test").glob("claimed-*-review"))
+    assert not (paths.round_dir("exam-test") / "runs/base-2").exists()
     reviewed = runs.execute("exam-test", "base", checkpoint="base-1@1", **args)
+    if extra_edit == "noop":
+        assert reviewed["status"] == "failed" and "exam_evidence" not in reviewed
+        return
     assert reviewed["status"] == "completed" and reviewed["checker_limit"] == 24
+    assert reviewed["exam_evidence"]["stage"] == "review"
     assert turns == [item.say for item in scenarios.load(SCENARIO).turns]
 
     def offline_storage(downloads, *, offline):

@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
+from filelock import FileLock
 
 from skill_lab import LabError, models, paths, scenarios
 from skill_lab.models import ModelSpec
@@ -123,16 +124,45 @@ def new(
     return data
 
 
+def author_identity(author: str) -> tuple[str, ...]:
+    """The speed tier affects timing. Quality comparisons use host, model and effort."""
+    return tuple(author.split(":")[:3])
+
+
+def eligible(run: dict) -> bool:
+    if run["status"] != "completed" or ("turns" in run and not run["turns"]):
+        return False
+    if run.get("scenario") in scenarios.EXAM_SCENARIOS:
+        return bool(run.get("exam_evidence"))
+    return True
+
+
+def comparable(left: dict, right: dict) -> bool:
+    def stage(run: dict) -> tuple:
+        evidence = run.get("exam_evidence", {})
+        return (
+            run.get("scenario"),
+            run.get("start_turn", 0),
+            len(run.get("turns", [])),
+            run.get("delivery_request"),
+            evidence.get("stage"),
+            evidence.get("scope", {}).get("items"),
+            evidence.get("inputs"),
+        )
+
+    return eligible(left) and eligible(right) and stage(left) == stage(right)
+
+
 def inherited_baselines(previous: str | None) -> list[str]:
     """The previous round's result per author: its newest completed run of each author."""
     if not previous:
         return []
     newest: dict[tuple[str, ...], dict] = {}
     for run in runs_of(previous):
-        author = tuple(run["author"].split(":")[:3])
-        if run["status"] == "completed" and (
-            author not in newest or run["started"] > newest[author]["started"]
-        ):
+        author = author_identity(run["author"])
+        if run.get("exam_evidence"):
+            author += (run["exam_evidence"]["stage"],)
+        if eligible(run) and (author not in newest or run["started"] > newest[author]["started"]):
             newest[author] = run
     return [f"{previous}/{run['id']}" for run in newest.values()]
 
@@ -143,7 +173,7 @@ def checked_baselines(references: list[str]) -> list[str]:
             raise LabError(f"Name a baseline as ROUND/RUN, not {reference!r}.")
         source, run_id = reference.split("/", 1)
         run = next((item for item in runs_of(source) if item["id"] == run_id), None)
-        if run is None or run["status"] != "completed":
+        if run is None or not eligible(run):
             raise LabError(f"Baseline {reference} is not a completed run.")
     return list(references)
 
@@ -171,6 +201,46 @@ def judgements_of(round_id: str) -> list[dict]:
     ]
 
 
+def attempt_directory(round_id: str, kind: str, name: str) -> Path:
+    root = paths.round_dir(round_id) / kind
+    root.mkdir(exist_ok=True)
+    number = 1
+    while True:
+        directory = root / (name if number == 1 else f"{name}-attempt-{number}")
+        try:
+            directory.mkdir()
+            return directory
+        except FileExistsError:
+            number += 1
+
+
+def reserve_session(round_id: str, directory: Path, spec: ModelSpec) -> Path:
+    """Charge immediately before dispatch. Interrupted launches remain charged."""
+    with FileLock(str(paths.round_dir(round_id) / "judge.lock")):
+        check_budget(round_id, "judge_sessions")
+        number = len(list(directory.glob("launch-*.json"))) + 1
+        with (directory / f"launch-{number}.json").open("x", encoding="utf-8") as stream:
+            json.dump({"model": str(spec), "started": datetime.now(UTC).isoformat()}, stream)
+        return directory / f"raw-{number}-{spec.host}.jsonl"
+
+
+def session_count(round_id: str) -> int:
+    total = 0
+    for kind in ("judge", "forecast"):
+        for attempt in (paths.round_dir(round_id) / kind).glob("*"):
+            launches = len(list(attempt.glob("launch-*.json")))
+            result = attempt / "result.json"
+            if not launches and result.is_file():
+                # Legacy attempts predate launch records.
+                launches = (
+                    1
+                    if kind == "forecast"
+                    else len(json.loads(result.read_bytes()).get("sessions", []))
+                )
+            total += launches
+    return total
+
+
 def check_budget(round_id: str, kind: str, adding: int = 1) -> None:
     data = load(round_id)
     if kind == "runs":
@@ -179,7 +249,7 @@ def check_budget(round_id: str, kind: str, adding: int = 1) -> None:
         claimed = [path for path in root.iterdir() if path.is_dir()] if root.is_dir() else []
         used, limit = len(claimed), int(data["budget"]["runs"])
     else:
-        used = sum(len(j.get("sessions", [])) for j in judgements_of(round_id))
+        used = session_count(round_id)
         limit = int(data["budget"]["judge_sessions"])
     if used + adding > limit:
         raise LabError(
@@ -204,7 +274,9 @@ def status_rows(round_id: str) -> list[dict]:
             (
                 base
                 for base in baselines
-                if base["author"].split(":")[:3] == run["author"].split(":")[:3]
+                if author_identity(base["author"]) == author_identity(run["author"])
+                and comparable(base, run)
+                and base.get("inventory_hash") == run.get("inventory_hash")
             ),
             None,
         )
@@ -229,6 +301,10 @@ def status_rows(round_id: str) -> list[dict]:
                 "speed_tier": tier,
                 "baseline_timing": comparison,
                 "delivered": metrics.get("delivered"),
+                "delivery": metrics.get("delivery"),
+                "review_passed": metrics.get("review_passed"),
+                "stage": run.get("exam_evidence", {}).get("stage"),
+                "eligible": eligible(run),
                 **{
                     key: metrics[key]
                     for key in (

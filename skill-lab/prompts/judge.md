@@ -3,12 +3,15 @@ student can learn from more easily.
 
 # What you have
 
-- `candidates/A/` and `candidates/B/`: each holds `app/` (the built content as JSON:
-  `content.json` for lessons and practice, `exercises.json` for guided exercises, `exam.json`
-  for exam preparation and `lectures.json` for lecture notes, whichever both built) and, when
-  present, `visuals/` with contact sheets of every drawn visual at phone and desktop width.
-- `sources/`: the course material both were built from. Check facts against it.
-- `rubric/`: the review rubric. Read `rubric/rubric.md` first, then the pass guides.
+Read `packet.json` first. It lists each candidate's workspace indexes and item JSON
+files under `candidates/<letter>/`, referenced figures, verified contact sheets and the
+available guides relative to the packet root. Open the indexes and follow their item
+keys to the listed files. Use `sources/` to check the teaching against the material.
+Start with `rubric/rubric.md` and apply the relevant workspace profiles. Only use
+the listed dimensions for this comparison. It does not certify the full course.
+An empty capture list means no verified screenshot was supplied. Never claim a
+rendering check you could not perform. For a worked example, trace the inputs and
+picture through each decision to the answer and check the feedback against it.
 
 The ids are arbitrary and shuffled. They say nothing about how either candidate was made.
 Length and polish are not merits in themselves; a shorter, correct, easier candidate wins.
