@@ -693,6 +693,74 @@ def test_audio_workspace_reads_along_and_keeps_playing_elsewhere(chromium, serve
     context.close()
 
 
+@browser_only
+@pytest.mark.parametrize("width", [320, 390, 1440])
+def test_audio_transport_follows_the_listener(chromium, server: str, width: int) -> None:
+    from playwright.sync_api import expect
+
+    mobile = width < 800
+    with chromium.new_context(
+        viewport={"width": width, "height": 844}, has_touch=mobile
+    ) as context:
+        page = context.new_page()
+        page.set_default_timeout(5000)
+        page.goto(server + "/#audio")
+        session = context.new_cdp_session(page) if mobile else None
+
+        def scrub(container):
+            slider = container.get_by_role("slider", name="Seek")
+            expect(slider).to_be_visible()
+            box = slider.bounding_box()
+            assert box and box["height"] >= (44 if mobile else 32)
+            x, y = box["x"], box["y"] + box["height"] / 2
+            start, end = x + box["width"] * 0.1, x + box["width"] * 0.65
+            if session:
+                for kind, at in (("touchStart", start), ("touchMove", end), ("touchEnd", None)):
+                    session.send(
+                        "Input.dispatchTouchEvent",
+                        {"type": kind, "touchPoints": [] if at is None else [{"x": at, "y": y}]},
+                    )
+            else:
+                page.mouse.move(start, y)
+                page.mouse.down()
+                page.mouse.move(end, y, steps=5)
+                page.mouse.up()
+            expect(slider).not_to_have_attribute("aria-valuenow", "0")
+            assert 5 <= int(slider.get_attribute("aria-valuenow")) <= 8
+            expect(container.locator(".audio-segment.current")).to_have_count(1)
+            expect(container.get_by_role("button", name="Play", exact=True)).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            return slider
+
+        player = page.locator(".audio-player")
+        slider = scrub(player)
+        before = slider.get_attribute("aria-valuenow")
+        player.get_by_role("button", name="Read along", exact=True).click()
+        back = player.get_by_role("button", name="Back to playlist")
+        expect(back).to_be_visible()
+        expect(player.get_by_role("link")).to_have_count(0)
+        expect(page.locator(".audio-detail-nav .audio-download")).to_be_visible()
+        expect(slider).to_have_attribute("aria-valuenow", before)
+        back.click()
+        expect(page.locator(".audio-library")).to_be_visible()
+        expect(slider).to_have_attribute("aria-valuenow", before)
+
+        # The short recording clamps a skip at either end, even while paused.
+        player.get_by_role("button", name="Back 15 seconds").click()
+        expect(slider).to_have_attribute("aria-valuenow", "0")
+        page.goto(server + "/#home")
+        dock = page.locator(".audio-dock")
+        slider = scrub(dock)
+        dock.get_by_role("button", name="Forward 15 seconds").click()
+        expect(slider).to_have_attribute("aria-valuenow", "10")
+        dock.get_by_role("button", name="Back 15 seconds").click()
+        expect(slider).to_have_attribute("aria-valuenow", "0")
+        slider.press("ArrowRight")
+        expect(slider).to_have_attribute("aria-valuenow", "5")
+        dock.get_by_role("button", name="Close player").click()
+        expect(dock).to_be_hidden()
+
+
 def test_export_carries_the_installed_track_its_script_and_playlist(published: Path) -> None:
     from tum_mcp.course.app.publish_site import export_site
 
@@ -1731,10 +1799,22 @@ def test_dual_mode_series_browser_shelves_navigation_concepts_and_retired_exclus
         expect(p1_row).to_contain_text("Part 1/2")
         expect(page.locator(f'[data-audio-row="{p2_stem}"]')).to_contain_text("Part 2/2")
 
+        # Track navigation is available before the first press of Play.
+        player = page.locator(".audio-player")
+        player.get_by_role("button", name="Next track").click()
+        expect(player.get_by_role("button", name="Next track")).to_be_disabled()
+        player.get_by_role("button", name="Previous track").click()
+        # Keep the first lesson loaded while browsing another playlist.
+        page.locator(".audio-player [role=slider]").press("ArrowRight")
+        expect(page.locator(".audio-player [role=slider]")).to_have_attribute("aria-valuenow", "5")
         # Switching to Exam playlist via ?type=exam preserves audio workspace routing.
         pl_tabs.get_by_role("tab", name="Exam 1").click()
         expect(pl_tabs.get_by_role("tab", name="Exam 1")).to_have_attribute("aria-selected", "true")
         expect(page.locator(f'[data-audio-row="{rev_stem}"]')).to_be_visible()
+        page.locator(".audio-view-switch").click()
+        expect(page.locator(".audio-detail")).to_have_attribute("data-audio-track", p1_stem)
+        page.get_by_role("button", name="Back to playlist").click()
+        expect(pl_tabs.get_by_role("tab", name="Exam 1")).to_have_attribute("aria-selected", "true")
         # Icon-only download stays clean with accessible label and no visible text clutter.
         expect(page.locator(".audio-download")).to_have_text("")
         expect(page.locator(".audio-download")).to_have_attribute(
@@ -1750,7 +1830,10 @@ def test_dual_mode_series_browser_shelves_navigation_concepts_and_retired_exclus
         expect(page.locator(".audio-series .audio-series-part")).to_have_count(2)
         expect(page.locator(".audio-chapters")).to_be_visible()
         expect(page.locator(".audio-transcript")).to_be_visible()
-        expect(page.locator(".audio-view-switch")).to_have_count(0)
+        expect(page.locator(".audio-view-switch")).to_have_attribute(
+            "aria-label", "Back to playlist"
+        )
+        expect(page.locator(".audio-transport .audio-download")).to_have_count(0)
         expect(page.locator(".audio-download")).to_have_text("")
         expect(page.locator(".audio-download")).to_have_attribute("aria-label", "Download audio")
         expect(page.locator(".audio-detail-head > .eyebrow")).not_to_contain_text("Part 1 of 2")
@@ -1785,7 +1868,7 @@ def test_dual_mode_series_browser_shelves_navigation_concepts_and_retired_exclus
         assert header_box["y"] < player_box["y"] < tabs_box["y"]
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.goto(hosted + "/#audio")
-        expect(page.locator(".audio-mobile-mini")).to_be_visible()
+        expect(page.locator(".audio-library .audio-transport")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert errors == []
         context.close()

@@ -104,6 +104,32 @@ function neighbours(key, leaves, follow) {
   return links;
 }
 
+// A final branch doubles as a reading view. Keep the nodes for exploring links.
+function levelEntries(children) {
+  const section = node('section', 'exam-level');
+  const heading = append(node('div', 'exam-level-heading'),
+    node('h3', '', children.length + ' concepts'));
+  section.append(heading);
+  const disclosures = [];
+  for (const child of children) {
+    const { article, details } = entry(concepts.get(child.key), { id: false, cite: true });
+    section.append(article);
+    if (details) disclosures.push(details);
+  }
+  if (disclosures.length > 1) {
+    const allOpen = () => disclosures.every(detail => detail.open);
+    const toggle = button('Expand all', () => {
+      const expand = !allOpen();
+      for (const detail of disclosures) detail.open = expand;
+    }, 'quiet');
+    section.addEventListener('toggle', () => {
+      toggle.textContent = allOpen() ? 'Collapse all' : 'Expand all';
+    }, true);
+    heading.append(toggle);
+  }
+  return section;
+}
+
 export function semesterMap(openList, initialKey) {
   if (!exam.map?.nodes?.length) return renderMap();
   const { root, leaves } = hierarchy();
@@ -124,13 +150,14 @@ export function semesterMap(openList, initialKey) {
   const previous = [];
   // Keep the open entry and its workflow steps on the way back from another page.
   const opened = new Map();
+  const locationKey = item => item.key || JSON.stringify(pathTo(item).map(part => part.topic || part.title));
   function remember() {
-    if (!current.key) return;
-    opened.set(current.key, [...panel.querySelectorAll('details')].map(detail => detail.open));
+    const details = panel.querySelectorAll('details');
+    if (details.length) opened.set(locationKey(current), [...details].map(detail => detail.open));
   }
   function saveLocation(event) {
     const link = event.target.closest('a[href^="#"]');
-    if ((!current.key && !graph) || !link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     remember();
     const examMap = { key: current.key, graph: graph?.snapshot(),
       path: pathTo(current).slice(1).map(item => item.key || item.topic || item.title),
@@ -145,17 +172,17 @@ export function semesterMap(openList, initialKey) {
     const topic = pathTo(current).find(part => part.topic);
     graph = renderMap(topic?.topic, current.key, root, leaves, saved);
     graph.addEventListener('click', saveLocation);
-    const back = button('Browse topics', () => {
+    const back = button('', () => {
       graph.dispose(); graph = null;
       host.replaceChildren(section);
-      full.focus();
+      full.focus({ preventScroll: true });
     }, 'quiet exam-return-layers');
     back.setAttribute('aria-label', 'Browse topics');
-    back.replaceChildren(node('span', 'exam-return-verb', 'Browse '), 'topics');
+    const label = append(node('span'), node('span', 'exam-return-verb', 'Browse '), 'topics');
+    back.append(iconGlyph('left'), label);
     graph.querySelector('.exam-map-heading h2').after(back);
     host.replaceChildren(graph);
     back.focus({ preventScroll: true });
-    graph.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
 
   function search() {
@@ -281,9 +308,6 @@ export function semesterMap(openList, initialKey) {
       const card = append(node('div', 'exam-map-card'), made.article, more,
         neighbours(item.key, leaves, follow));
       panel.append(card);
-      if (opened.has(item.key)) {
-        card.querySelectorAll('details').forEach((detail, i) => { detail.open = !!opened.get(item.key)[i]; });
-      }
     } else {
       const mark = pathTo(departing).find(part => part.parent === item);
       const board = node('div', 'exam-canopy');
@@ -329,13 +353,18 @@ export function semesterMap(openList, initialKey) {
         board.append(arm);
       }
       panel.append(board);
+      if (item.children.length > 1 && item.children.every(child => child.key)) {
+        panel.append(levelEntries(item.children));
+      }
     }
+    const flags = opened.get(locationKey(item));
+    if (flags) panel.querySelectorAll('details').forEach((detail, i) => { detail.open = !!flags[i]; });
     if (focus) {
       const target = marker || panel.querySelector('[aria-current]') || title;
       if (!marker) target.tabIndex = -1;
       target.focus({ preventScroll: true });
       const box = section.getBoundingClientRect();
-      if (marker || box.top < 0 || box.bottom > innerHeight) {
+      if (marker || box.top < 0 || target.getBoundingClientRect().bottom > innerHeight) {
         (marker || section).scrollIntoView({ block: marker ? 'nearest' : 'start', behavior: 'instant' });
       }
     }
@@ -351,7 +380,7 @@ export function semesterMap(openList, initialKey) {
   });
   host.dispose = () => graph?.dispose();
   const saved = history.state?.examMap;
-  if (saved && (saved.graph || leaves.has(saved.key))) {
+  if (saved && (saved.graph || !saved.key || leaves.has(saved.key))) {
     previous.push(...saved.trail.map(key => leaves.get(key)).filter(Boolean));
     for (const [key, flags] of saved.opened) opened.set(key, flags);
     let origin = root;

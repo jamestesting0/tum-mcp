@@ -239,6 +239,13 @@ const toggle = track => {
   if (track === current && !player.paused) player.pause();
   else play(track);
 };
+const skipSeconds = 15;
+function skip(track, seconds) {
+  if (!track) return;
+  const target = position(track) + seconds;
+  load(track);
+  seek(target);
+}
 function seek(seconds) {
   if (!current) return;
   restoring = false;
@@ -248,8 +255,7 @@ function seek(seconds) {
   else seekOnMetadata(target);
   notifyAskMedia(true);
 }
-function switchTrack(delta, { followRoute = false } = {}) {
-  const base = current || pageTrack;
+function switchTrack(delta, { followRoute = false, base = current || pageTrack } = {}) {
   const target = adjacentTrack(base, delta);
   if (!target) return;
   const wasPlaying = Boolean(current && !player.paused);
@@ -272,7 +278,7 @@ function session() {
   navigator.mediaSession.metadata = new MediaMetadata({ title: chapter?.title || current.title, artist: data.course.title, album: `${playlistOf(current).label} · ${current.title}` });
   const actions = {
     play: () => player.play().catch(() => {}), pause: () => player.pause(),
-    seekbackward: () => seek(player.currentTime - 15), seekforward: () => seek(player.currentTime + 30),
+    seekbackward: () => skip(current, -skipSeconds), seekforward: () => skip(current, skipSeconds),
     previoustrack: () => { if (player.currentTime > 4) seek(0); else switchTrack(-1, { followRoute: Boolean(pageTrack) }); },
     nexttrack: () => switchTrack(1, { followRoute: Boolean(pageTrack) }),
     seekto: details => seek(details.seekTime),
@@ -322,15 +328,28 @@ function control(label, icon, handler, className = '') {
   element.setAttribute('aria-label', label); element.title = label; element.append(iconGlyph(icon));
   return element;
 }
-function skipControl(seconds, getTrack = () => current) {
+function skipControl(seconds, getTrack) {
   const element = control(
     seconds < 0 ? `Back ${-seconds} seconds` : `Forward ${seconds} seconds`,
     seconds < 0 ? 'back' : 'ahead',
-    () => { const t = getTrack(); if (!t) return; load(t); seek(player.currentTime + seconds); },
+    () => skip(getTrack(), seconds),
     'audio-skip',
   );
   element.append(node('span', 'audio-skip-label', String(Math.abs(seconds))));
   return element;
+}
+function playbackControls(getTrack, followRoute) {
+  const prev = control('Previous track', 'chapterBack', () => switchTrack(-1, { followRoute, base: getTrack() }), 'audio-track-nav');
+  const play = control('Play', 'play', () => toggle(getTrack()), 'audio-main');
+  const next = control('Next track', 'chapterNext', () => switchTrack(1, { followRoute, base: getTrack() }), 'audio-track-nav');
+  const row = append(node('div', 'audio-controls'),
+    prev, skipControl(-skipSeconds, getTrack), play, skipControl(skipSeconds, getTrack), next);
+  row.paint = (track, playing) => {
+    setPlayControl(play, playing);
+    prev.disabled = !prevTrack(track);
+    next.disabled = !nextTrack(track);
+  };
+  return row;
 }
 function setPlayControl(element, playing) {
   if (element.dataset.playing === String(playing)) return;
@@ -389,7 +408,14 @@ function speedMenu(signal) {
 }
 
 // Chapter-segmented scrub bar with hover chapter tooltip and keyboard slider support.
-function seekBar(getTrack, onSeek, signal) {
+function seekBar(getTrack) {
+  const elapsed = node('span', 'audio-time'), duration = node('span', 'audio-time');
+  const onSeek = seconds => {
+    const track = getTrack();
+    if (!track) return;
+    load(track);
+    seek(seconds);
+  };
   const bar = node('div', 'audio-seek'); bar.tabIndex = 0;
   bar.setAttribute('role', 'slider'); bar.setAttribute('aria-label', 'Seek'); bar.setAttribute('aria-valuemin', '0');
   const trackEl = node('span', 'audio-track');
@@ -440,17 +466,23 @@ function seekBar(getTrack, onSeek, signal) {
   }
   let scrubbing = false;
   bar.addEventListener('pointerdown', event => {
-    if (event.button || !getTrack()) return;
+    if (event.button || !event.isPrimary || !getTrack()) return;
     event.preventDefault(); bar.setPointerCapture(event.pointerId); scrubbing = true;
     hoverAt(event.clientX); onSeek(timeAt(event.clientX));
   });
   bar.addEventListener('pointermove', event => {
+    if (!event.isPrimary) return;
     if (scrubbing) { hoverAt(event.clientX); onSeek(timeAt(event.clientX)); }
     else if (event.pointerType === 'mouse' && getTrack()) hoverAt(event.clientX);
   });
-  const endScrub = event => { scrubbing = false; if (event.pointerType !== 'mouse') delete bar.dataset.hover; };
+  const endScrub = event => {
+    if (!event.isPrimary) return;
+    scrubbing = false;
+    if (event.pointerType !== 'mouse' || !bar.matches(':hover')) delete bar.dataset.hover;
+  };
   bar.addEventListener('pointerup', endScrub);
   bar.addEventListener('pointercancel', endScrub);
+  bar.addEventListener('lostpointercapture', endScrub);
   bar.addEventListener('pointerleave', () => { if (!scrubbing) delete bar.dataset.hover; });
   bar.addEventListener('keydown', event => {
     const track = getTrack();
@@ -466,20 +498,29 @@ function seekBar(getTrack, onSeek, signal) {
     event.preventDefault(); event.stopPropagation();
     onSeek(Math.max(0, Math.min(track.duration, target)));
   });
+  const timeline = append(node('div', 'audio-timeline'), elapsed, bar, duration);
   let lastWhole = -1, lastChapter = -1;
-  bar.paint = (track, now, index) => {
-    if (track !== builtFor) { rebuild(track); lastWhole = -1; lastChapter = -1; }
+  timeline.paint = (track, now, index) => {
+    if (track !== builtFor) {
+      rebuild(track); lastWhole = -1; lastChapter = -1;
+      duration.textContent = clock(track?.duration);
+    }
     if (!track) return;
     bar.style.setProperty('--played', now / track.duration);
     const whole = Math.floor(now), chapter = Math.max(0, index);
+    if (chapter !== lastChapter) {
+      segments[lastChapter]?.classList.remove('current');
+      segments[chapter]?.classList.add('current');
+    }
     if (whole !== lastWhole || chapter !== lastChapter) {
+      elapsed.textContent = clock(now);
       lastWhole = whole; lastChapter = chapter;
       bar.setAttribute('aria-valuenow', String(whole));
       const title = chapters[chapter]?.title;
       bar.setAttribute('aria-valuetext', `${clock(now)} of ${clock(track.duration)}${title ? `, ${title}` : ''}`);
     }
   };
-  return bar;
+  return timeline;
 }
 
 // Where a chapter's teaching lives: its cheatsheet entry, pattern or exercise, or the Lesson passage.
@@ -521,92 +562,60 @@ function equalizerGlyph() {
 
 // One unified player bar/deck used in both Playlist view (bottom transport) and Track Detail
 // (pinned bottom transport on desktop, thumb-zone Now Playing stage on mobile).
-function buildPlayerBar({ getTrack, isDetail, signal, mobileMini = false }) {
-  const bar = node('section', `audio-player ${mobileMini ? 'audio-mobile-mini' : isDetail ? 'audio-transport is-detail' : 'audio-transport is-library'}`);
+function buildPlayerBar({ getTrack, playlist, isDetail, signal }) {
+  const bar = node('section', 'audio-player audio-transport ' + (isDetail ? 'is-detail' : 'is-library'));
   bar.setAttribute('aria-label', 'Player');
-  const getActive = () => getTrack();
-  const seekEl = seekBar(getActive, seconds => {
-    const t = getActive(); if (!t) return;
-    load(t); seek(seconds);
-  }, signal);
-
-  let infoHref = '', viewHref = '', otherHref = '';
-  const goHash = hash => { if (hash) location.hash = hash; };
-
-  const infoLink = isDetail && !mobileMini
-    ? node('div', 'audio-now is-static')
-    : button('', () => goHash(infoHref), 'audio-now');
+  const seekEl = seekBar(getTrack);
+  // A student can be browsing a different playlist while the current track plays.
+  const openTrack = () => {
+    const track = getTrack();
+    const origin = playlist.key === playlistOf(track).key ? '' : '?type=' + encodeURIComponent(playlist.key);
+    location.hash = trackLink(track) + origin;
+  };
+  const infoLink = isDetail ? node('div', 'audio-now is-static') : button('', openTrack, 'audio-now');
   const nowText = node('span', 'audio-now-text');
   const nowTitle = node('span', 'audio-now-title');
   const nowSub = node('span', 'audio-now-sub small');
   nowText.append(nowTitle, nowSub);
   infoLink.append(nowText);
 
-  const prevBtn = control('Previous track', 'chapterBack', () => switchTrack(-1, { followRoute: isDetail }), 'audio-track-nav');
-  const backBtn = skipControl(-15, getActive);
-  const playBtn = control('Play', 'play', () => toggle(getActive()), 'audio-main');
-  const aheadBtn = skipControl(30, getActive);
-  const nextBtn = control('Next track', 'chapterNext', () => switchTrack(1, { followRoute: isDetail }), 'audio-track-nav');
-  const transport = append(node('div', 'audio-controls'), prevBtn, backBtn, playBtn, aheadBtn, nextBtn);
-
-  const readout = node('div', 'audio-readout');
-  const timeEl = node('span', 'audio-time'), chapterEl = node('span', 'audio-chapter-name');
-  readout.append(timeEl, chapterEl);
-
+  const transport = playbackControls(getTrack, isDetail);
   const speed = speedMenu(signal);
-  let downloadLink = null, viewAction = null;
-  if (isDetail && !mobileMini) {
-    downloadLink = node('a', 'audio-button audio-download');
-    downloadLink.download = '';
-    downloadLink.setAttribute('aria-label', 'Download audio');
-    downloadLink.title = 'Download audio';
-    downloadLink.append(iconGlyph('download'));
-  } else if (!mobileMini) {
-    viewAction = control('Read along', 'section', () => goHash(viewHref), 'audio-view-switch');
-  }
-  const right = append(node('div', 'audio-transport-right'), speed, ...(downloadLink ? [downloadLink] : []), ...(viewAction ? [viewAction] : []));
+  const viewAction = isDetail
+    ? control('Back to playlist', 'left', () => { location.hash = playlistLink(playlist.key); }, 'audio-view-switch')
+    : control('Read along', 'section', openTrack, 'audio-view-switch');
+  const right = append(node('div', 'audio-transport-right'), speed, viewAction);
 
   // Subtle ribbon shown on a Track Detail page only if a *different* track is actively playing.
   const otherRibbon = node('div', 'audio-other-playing');
   otherRibbon.hidden = true;
-  const otherLink = button('', () => goHash(otherHref), 'audio-other-link small');
+  const otherLink = button('', () => { if (current) location.hash = trackLink(current); }, 'audio-other-link small');
   const otherPause = control('Pause current track', 'pause', () => player.pause(), 'audio-other-pause');
   otherRibbon.append(otherLink, otherPause);
 
-  const mobileProgress = node('span', 'audio-mini-progress');
-  const mobileBtns = append(
-    node('div', 'audio-mini-controls'),
-    control('Play', 'play', () => toggle(getActive()), 'audio-mini-play'),
-    control('Next track', 'chapterNext', () => switchTrack(1, { followRoute: false }), 'audio-track-nav'),
-  );
-
-  if (mobileMini) {
-    bar.append(mobileProgress, infoLink, mobileBtns);
-  } else {
-    bar.append(otherRibbon, seekEl, readout, append(node('div', 'audio-transport-row'), infoLink, transport, right));
-  }
+  bar.append(otherRibbon, seekEl, append(node('div', 'audio-transport-row'), infoLink, transport, right));
 
   // Player keyboard shortcuts when focused inside the player: Space/k, j/l, Shift+P/N for tracks.
   bar.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.target.closest('button, a, summary') && (event.key === ' ' || event.key === 'Enter')) return;
-    const t = getActive();
+    const t = getTrack();
     if (!t) return;
-    if (event.shiftKey && event.key.toLowerCase() === 'n') { event.preventDefault(); switchTrack(1, { followRoute: isDetail }); return; }
-    if (event.shiftKey && event.key.toLowerCase() === 'p') { event.preventDefault(); switchTrack(-1, { followRoute: isDetail }); return; }
+    if (event.shiftKey && event.key.toLowerCase() === 'n') { event.preventDefault(); switchTrack(1, { followRoute: isDetail, base: t }); return; }
+    if (event.shiftKey && event.key.toLowerCase() === 'p') { event.preventDefault(); switchTrack(-1, { followRoute: isDetail, base: t }); return; }
     const action = {
       ' ': () => toggle(t),
       k: () => toggle(t),
-      j: () => { load(t); seek(player.currentTime - 15); },
-      l: () => { load(t); seek(player.currentTime + 30); },
+      j: () => skip(t, -skipSeconds),
+      l: () => skip(t, skipSeconds),
     }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
     if (!action) return;
     event.preventDefault(); action();
   });
 
-  let shownTrack = null, shownTime = '', shownSub = '', shownChapter = '';
+  let shownTrack = null, shownChapter = '';
   bar.paint = activeChapter => {
-    const track = getActive();
+    const track = getTrack();
     if (!track) { bar.hidden = true; return; }
     bar.hidden = false;
     const isCur = track === current;
@@ -618,39 +627,16 @@ function buildPlayerBar({ getTrack, isDetail, signal, mobileMini = false }) {
     if (track !== shownTrack) {
       shownTrack = track;
       nowTitle.textContent = track.title;
-      if (!isDetail || mobileMini) {
-        infoHref = trackLink(track);
-        infoLink.setAttribute('aria-label', `${track.title}, open chapters and read along`);
-      }
-      if (downloadLink) downloadLink.href = track.track;
-      if (viewAction) viewHref = trackLink(track);
+      if (!isDetail) infoLink.setAttribute('aria-label', `${track.title}, open chapters and read along`);
     }
 
-    const otherActive = Boolean(isDetail && !mobileMini && current && current !== track && !player.paused);
+    const otherActive = Boolean(isDetail && current && current !== track && !player.paused);
     otherRibbon.hidden = !otherActive;
-    if (otherActive) {
-      otherHref = trackLink(current);
-      otherLink.textContent = `Playing: ${current.title}`;
-    }
-
-    const timeText = `${clock(now)} / ${clock(track.duration)}`;
-    const subText = chTitle ? `${chTitle} · ${timeText}` : timeText;
-    if (subText !== shownSub) { shownSub = subText; nowSub.textContent = subText; }
-    if (timeText !== shownTime) { shownTime = timeText; timeEl.textContent = timeText; }
-    if (chTitle !== shownChapter) { shownChapter = chTitle; chapterEl.textContent = chTitle; }
-
-    if (mobileMini) {
-      mobileProgress.style.setProperty('--played', now / track.duration);
-      setPlayControl(mobileBtns.children[0], playing);
-      mobileBtns.children[1].disabled = !nextTrack(track);
-    } else {
-      seekEl.paint(track, now, chIdx);
-      setPlayControl(playBtn, playing);
-      prevBtn.disabled = !prevTrack(track);
-      nextBtn.disabled = !nextTrack(track);
-      const rate = isCur ? player.playbackRate : readSavedRate();
-      speed.paint(rate);
-    }
+    if (otherActive) otherLink.textContent = `Playing: ${current.title}`;
+    if (chTitle !== shownChapter) { shownChapter = chTitle; nowSub.textContent = chTitle; }
+    seekEl.paint(track, now, chIdx);
+    transport.paint(track, playing);
+    speed.paint(isCur ? player.playbackRate : readSavedRate());
   };
   return bar;
 }
@@ -792,9 +778,8 @@ function libraryPage(missing, requestedType) {
   scroll.append(inner);
 
   const activeBarTrack = () => current || firstUnfinished;
-  const desktopBar = buildPlayerBar({ getTrack: activeBarTrack, isDetail: false, signal: controller.signal });
-  const mobileBar = buildPlayerBar({ getTrack: activeBarTrack, isDetail: false, signal: controller.signal, mobileMini: true });
-  root.append(scroll, desktopBar, mobileBar);
+  const playerBar = buildPlayerBar({ getTrack: activeBarTrack, playlist: pl, isDetail: false, signal: controller.signal });
+  root.append(scroll, playerBar);
 
   function paintLibrary(activeChapter) {
     const activeInPlaylist = current && playlistOf(current).key === pl.key ? current : null;
@@ -839,8 +824,7 @@ function libraryPage(missing, requestedType) {
       if (sub.textContent !== rowSub) sub.textContent = rowSub;
       sub.hidden = !rowSub;
     }
-    desktopBar.paint(activeChapter);
-    mobileBar.paint(activeChapter);
+    playerBar.paint(activeChapter);
   }
 
   workspaceBarVisible = true;
@@ -861,10 +845,11 @@ function libraryPage(missing, requestedType) {
   };
 }
 
-function trackPage(track) {
+function trackPage(track, requestedType) {
   const controller = new AbortController();
   const pl = playlistOf(track);
-  state.playlist = pl.key; saveState();
+  const origin = populatedPlaylists().find(item => item.key === requestedType) || pl;
+  state.playlist = origin.key; saveState();
   const root = node('div', 'audio-workspace audio-detail');
   root.dataset.audioTrack = track.stem;
 
@@ -872,9 +857,15 @@ function trackPage(track) {
   const inner = node('div', 'audio-inner audio-detail-inner');
 
   const topRow = node('div', 'audio-detail-nav');
-  const back = button('', () => { location.hash = playlistLink(pl.key); }, 'audio-back small');
-  back.append(iconGlyph('left'), node('span', '', pl.label));
-  topRow.append(back);
+  const back = button('', () => { location.hash = playlistLink(origin.key); }, 'audio-back small');
+  back.append(iconGlyph('left'), node('span', '', origin.label));
+  const download = node('a', 'audio-button audio-download');
+  download.href = track.track;
+  download.download = '';
+  download.setAttribute('aria-label', 'Download audio');
+  download.title = 'Download audio';
+  download.append(iconGlyph('download'));
+  topRow.append(back, download);
 
   const heading = studyText('h1', '', track.title);
   const header = node('div', 'audio-detail-head');
@@ -899,6 +890,7 @@ function trackPage(track) {
   // One unified player bar: pinned bottom transport on desktop, right under the header on mobile.
   const playerBar = buildPlayerBar({
     getTrack: () => track,
+    playlist: origin,
     isDetail: true,
     signal: controller.signal,
   });
@@ -1146,7 +1138,7 @@ export function renderAudio(hash) {
   const key = decode(pathPart.split('/')[1]);
   const requestedType = new URLSearchParams(queryPart).get('type');
   const track = key ? tracks.find(item => item.stem === key) : null;
-  const page = track ? trackPage(track) : libraryPage(Boolean(key), requestedType);
+  const page = track ? trackPage(track, requestedType) : libraryPage(Boolean(key), requestedType);
   queueMicrotask(syncDock);
   return page;
 }
@@ -1192,22 +1184,20 @@ export function mountAudioDock() {
   if (dock || !tracks.length) return;
   dock = node('section', 'audio-dock'); dock.setAttribute('aria-label', 'Now playing'); dock.hidden = true;
   let dockHref = '';
-  const progress = node('span', 'audio-dock-progress'), title = button('', () => { if (dockHref) location.hash = dockHref; }, 'audio-dock-title');
+  const progress = seekBar(() => current);
+  const title = button('', () => { if (dockHref) location.hash = dockHref; }, 'audio-dock-title');
   const name = node('span', 'audio-dock-name'), chapter = node('span', 'audio-dock-chapter small');
   title.append(name, chapter);
-  const prevBtn = control('Previous track', 'chapterBack', () => switchTrack(-1), 'audio-dock-prev');
-  const playButton = control('Play', 'play', () => current && toggle(current), 'audio-main');
-  const nextBtn = control('Next track', 'chapterNext', () => switchTrack(1), 'audio-dock-next');
+  const transport = playbackControls(() => current, false);
   const close = control('Close player', 'close', () => { player.pause(); state.closed = true; saveState(); syncDock(); notifyAskMedia(false); }, 'audio-close');
-  dock.append(progress, title, append(node('div', 'audio-dock-controls'), prevBtn, skipControl(-15), playButton, nextBtn, close));
+  dock.append(title, transport, close, progress);
   let shown = '';
   dock.paint = activeChapter => {
     if (!current) return;
-    progress.style.setProperty('--played', player.currentTime / current.duration);
-    setPlayControl(playButton, !player.paused);
-    prevBtn.disabled = !prevTrack(current);
-    nextBtn.disabled = !nextTrack(current);
-    const index = activeChapter !== undefined ? activeChapter : chapterIndex(current, player.currentTime);
+    const now = position(current);
+    const index = activeChapter !== undefined ? activeChapter : chapterIndex(current, now);
+    progress.paint(current, now, index);
+    transport.paint(current, !player.paused);
     const parts = [current.title, current.chapters[index]?.title || ''];
     if (parts.join('\n') !== shown) {
       shown = parts.join('\n'); [name.textContent, chapter.textContent] = parts;

@@ -209,6 +209,65 @@ def test_phone_lists_both_halves_of_a_wide_tree_in_order(course_browser, map_sit
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+@pytest.mark.parametrize("width", [320, 390, 1280])
+def test_final_map_level_reads_as_a_group_without_moving_the_page(course_browser, map_site, width):
+    def one_topic(route):
+        response = route.fetch()
+        data = json.loads(response.text().removeprefix("export default ").strip().rstrip(";"))
+        exam = data["exam"]
+        topic = exam["topics"][0]
+        topic["title"] = "Propositional logic"
+        exam["topics"] = [topic]
+        for item in exam["concepts"]:
+            item.update(topic=topic["key"], path=[])
+        route.fulfill(response=response, body="export default " + json.dumps(data) + ";")
+
+    with course_browser.new_context(viewport={"width": width, "height": 844}) as context:
+        page = context.new_page()
+        page.route("**/data.mjs*", one_topic)
+        page.goto(map_site + "#exam/sheet")
+        layers = page.locator(".exam-layers")
+        expect(layers.locator(".exam-hub")).to_contain_text("Propositional logic")
+        page.evaluate("document.fonts.ready")
+        assert layers.locator(".exam-hub span").first.evaluate("""label => {
+            const range = new Range();
+            range.setStart(label.firstChild, 0);
+            range.setEnd(label.firstChild, 'Propositional'.length);
+            return range.getClientRects().length === 1;
+        }""")
+        if width > 1000:
+            assert layers.locator(".exam-branch").evaluate_all("""buttons => buttons.length >= 4
+                && buttons.every(button => {
+                    const line = getComputedStyle(button, '::before');
+                    return line.height === '1px' && line.clipPath === 'none'
+                        && parseFloat(line.width) > 0;
+                })""")
+        rows = layers.locator(".exam-level .exam-entry")
+        expect(rows).to_have_count(layers.locator(".exam-branch").count())
+        expect(rows.first.locator(".exam-entry-line")).to_be_visible()
+        details = layers.locator(".exam-level .exam-entry-details")
+        layers.get_by_role("button", name="Expand all").click()
+        expect(layers.locator(".exam-level .exam-entry-details[open]")).to_have_count(
+            details.count()
+        )
+        layers.get_by_role("button", name="Collapse all").click()
+        expect(layers.locator(".exam-level .exam-entry-details[open]")).to_have_count(0)
+        details.first.locator("summary").first.click()
+        expect(details.first).to_have_attribute("open", "")
+        full = layers.get_by_role("button", name="Full graph")
+        full.scroll_into_view_if_needed()
+        top = layers.bounding_box()["y"]
+        full.click()
+        graph = page.locator(".exam-map:not(.exam-layers)")
+        expect(graph).to_be_visible()
+        assert graph.bounding_box()["y"] == pytest.approx(top, abs=1)
+        assert not graph.locator(".exam-map-scroll").get_attribute("title")
+        graph.get_by_role("button", name="Browse topics").click()
+        expect(details.first).to_have_attribute("open", "")
+        assert layers.bounding_box()["y"] == pytest.approx(top, abs=1)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
 @pytest.mark.parametrize("width,height", [(320, 568), (390, 844), (1280, 900)])
 def test_whole_course_clusters_zoom_and_return(course_browser, map_site, width, height):
     def semester(route):
@@ -257,6 +316,13 @@ def test_whole_course_clusters_zoom_and_return(course_browser, map_site, width, 
         layers.get_by_role("button", name="Full graph").click()
         graph = page.locator(".exam-map-svg")
         expect(graph.locator(".exam-cluster")).to_have_count(8)
+        cluster = graph.locator(".exam-cluster").first
+        cluster.hover()
+        expect(cluster.locator(".cluster-hit")).to_have_css("stroke", "none")
+        assert cluster.locator(".cluster-halo").evaluate(
+            "el => getComputedStyle(el).stroke !== 'none'"
+        )
+        assert not page.locator(".exam-map-scroll").get_attribute("title")
         expect(graph.locator("[data-dot]")).to_have_count(11)
         expect(page.locator(".exam-map-scroll")).to_have_attribute("data-scale", re.compile("."))
         assert graph.evaluate("""svg => {

@@ -155,7 +155,6 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   // The collapsed frame takes the map's shape, so a wide, short map leaves no empty band.
   scroller.style.aspectRatio = `${map.width + 64} / ${map.height + 112}`;
   scroller.setAttribute('aria-label', 'Semester map canvas. Arrow keys move it, plus and minus zoom, 0 fits it.');
-  scroller.title = 'Drag to move · pinch or Ctrl/⌘ + scroll to zoom';
   const svg = svgNode('svg', { viewBox: `0 0 ${map.width} ${map.height}`, class: 'exam-map-svg', role: 'group', 'aria-label': 'Semester map of exam-relevant ideas' });
   const position = new Map(map.nodes.map(item => [item.key, item]));
   const draw = clustered ? clusterDiagram(svg, map, links, select, describe, zoomBranch) : null;
@@ -594,7 +593,8 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
       if (picker.value) select(picker.value); else deselect(false);
     });
     reset.hidden = true;
-    frame.append(append(node('div', 'cluster-picker'), reset, picker));
+    const field = append(node('div', 'exam-picker-field'), iconGlyph('search'), picker, iconGlyph('down'));
+    frame.append(append(node('div', 'cluster-picker'), reset, field));
   } else if (map.regions.length > 1) {
     const jump = node('select', 'exam-map-jump');
     jump.setAttribute('aria-label', 'Jump to topic');

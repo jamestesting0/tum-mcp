@@ -94,14 +94,13 @@ all parts.
   with a scrollable playlist or split Track Detail (**Chapters** + visible `Recall` links
   beside **Read along** and optional **Key ideas · N** `<dl>`, with a quiet `Read along`
   heading aligning both panes when Key ideas are absent) above a pinned bottom transport bar
-  (`⏮ Prev track`, `-15s`, `Play/Pause`, `+30s`, `⏭ Next track`, chapter-segmented scrub bar
-  with hover chapter tooltip, borderless `0.75×`–`2×` speed picker menu, and icon-only
-  `Read along` on Library or icon-only `Download` on Track Detail, where Now Playing is a
-  passive readout). On mobile (`< 800px`), the playlist uses document scroll with a fixed
-  bottom mini-player, and Track Detail places the thumb-zone player with borderless speed
-  and icon-only download directly beneath the track header above tabbed **Read along |
-  Chapters · N | Key ideas · N | Up next** panes. Outside Audio, a floating `.audio-dock`
-  mini-player keeps playback accessible with Prev/Next track controls.
+  with previous and next track controls, 15-second skips on either side of Play,
+  and a speed menu. **Read along** becomes **Back to playlist** in the same slot.
+  The track header holds the individual download, and the library offers the playlist ZIP.
+  On mobile, the library pins the same player at the bottom and Track Detail places it
+  beneath the track header. Outside Audio, the floating player retains all five playback
+  controls. Every player shows elapsed and total time beside a chapter-segmented slider
+  with a draggable playhead, touch support, keyboard navigation and a chapter preview.
 
 - Topic row: semantic list item with one full-width link, title and metadata, optional trailing
   progress. The link contains the entire row, including the
