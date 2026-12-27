@@ -96,7 +96,16 @@ function drillItem(item, pattern) {
   root.append(annotateExam(studyText('p', 'exam-drill-prompt', item.prompt), `pattern:${pattern.key}`, pattern.revision, `drill:${item.key}`));
   if (item.blocks?.length) root.append(blocksWithoutTitles(item.blocks));
   const buildWorked = () => (item.solution?.length ? [blocksWithoutTitles(item.solution)] : []);
-  const buildFullSolution = () => append(node('div'), ...(item.check ? [expectedAnswer(item.check)] : []), studyText('p', '', item.explanation), ...buildWorked());
+  const buildFullSolution = () => {
+    const body = node('div');
+    if (item.check) body.append(expectedAnswer(item.check));
+    // A self-check already prints the full model answer above the rubric.
+    const answer = item.check?.kind === 'self_check' && item.check.model_answer;
+    const repeated = Array.isArray(answer) && answer.some(block =>
+      block.kind === 'text' && block.paragraphs.includes(item.explanation));
+    if (!repeated) body.append(studyText('p', '', item.explanation));
+    return append(body, ...buildWorked());
+  };
   if (item.guide?.length) {
     if (item.check?.kind === 'choice') root.append(...answerControls(item.check, identity, () => studyText('p', '', item.explanation)));
     else root.append(renderResponse(item.check, '', () => {}, identity).root);

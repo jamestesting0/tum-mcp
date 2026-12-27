@@ -48,7 +48,27 @@ def exam_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     )
     strategy = document["patterns"][1]["workflow"][0]
     strategy["apply"] = {"text": strategy["do"]}
-    document["patterns"][0]["drill"][1]["guide"] = [
+    drills = document["patterns"][0]["drill"]
+    drills[1]["check"] = {
+        "kind": "self_check",
+        "rubric": ["Choose pull and explain why."],
+        "model_answer": [
+            {
+                "kind": "text",
+                "sources": ["slides"],
+                "paragraphs": ["Use pull.", drills[1]["explanation"]],
+            }
+        ],
+    }
+    drills.append(
+        {
+            **drills[1],
+            "key": "other-fields",
+            "prompt": "The compass needs heading and the display needs speed. Push or pull?",
+            "explanation": "Each view reads only its own field.",
+        }
+    )
+    drills[1]["guide"] = [
         {
             "step": 1,
             "prompt": "Which object owns the changing state?",
@@ -353,6 +373,13 @@ def test_patterns_drills_and_worked_practice(
     )
     full.locator(".segment", has_text="Solution").click()
     expect(full.locator(".disclosure-panel")).to_contain_text("update(Ship s)")
+    expect(full.get_by_text("Different fields: pass the subject.", exact=True)).to_have_count(1)
+    expect(full.locator(".model-answer")).to_contain_text("Different fields: pass the subject.")
+    other = page.locator(".exam-drill-item").nth(2)
+    other.locator(".segment", has_text="Solution").click()
+    expect(other.locator(".disclosure-panel")).to_contain_text(
+        "Each view reads only its own field."
+    )
     expect(full.locator(".exam-drill-guide")).to_have_count(0)
     # One example at a time; the which-case question uses the workflow's cases.
     practice = page.locator(".pattern-example:visible .exam-guided-step")
