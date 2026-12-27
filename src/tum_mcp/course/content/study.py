@@ -21,6 +21,7 @@ from tum_mcp.course.content.latex import (
     INLINE_SPANS,
     compile_latex,
     decorated_variants,
+    inline_math,
     normalize_symbol,
     symbol_occurs,
     validate_inline,
@@ -114,21 +115,38 @@ def resolve_meanings(context: object) -> None:
     if not declared:
         return
 
+    # An exam workflow can have alternate cases. Keep local definitions but
+    # never guess between conflicting cases or pull answers into inline hints.
+    shared: dict[str, dict[str, str]] = {}
+    ambiguous: set[str] = set()
+    if isinstance(context, dict) and "workflow" in context:
+        for item in declared_meanings(context["workflow"]):
+            key = normalize_symbol(item["symbol"])
+            if shared.setdefault(key, item)["meaning"] != item["meaning"]:
+                ambiguous.add(key)
+        for key in ambiguous:
+            del shared[key]
+
     def visit(value: object) -> None:
         if isinstance(value, dict):
             formulas: list[str] = []
+            inline: list[str] = []
             if value.get("kind") == "derivation":
                 formulas = [line["latex"] for group in value["groups"] for line in group["lines"]]
             elif isinstance(value.get("math"), list):
                 formulas = [line for line in value["math"] if isinstance(line, str)]
-            if formulas:
+                inline = inline_math(value.get("text") or "")
+            if formulas or inline:
                 own = list(value.get("symbols") or [])
                 keys = {normalize_symbol(item["symbol"]) for item in own}
-                own += [
-                    item
-                    for key, item in declared.items()
-                    if key not in keys and any(symbol_occurs(f, item["symbol"]) for f in formulas)
-                ]
+                for key, item in declared.items():
+                    if key in keys or ("math" in value and key in ambiguous):
+                        continue
+                    if "math" in value:
+                        item = shared.get(key, item)
+                    lines = formulas + inline if key in shared else formulas
+                    if any(symbol_occurs(line, item["symbol"]) for line in lines):
+                        own.append(item)
                 if own:
                     value["symbols"] = own
             for item in value.values():

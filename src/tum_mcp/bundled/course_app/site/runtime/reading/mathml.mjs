@@ -236,8 +236,8 @@ function typeset(katex, latex, display, symbols, seen) {
   return span;
 }
 
-export function inlineExpression(latex, mathml = null) {
-  const math = texElement(latex, { mathml });
+export function inlineExpression(latex, mathml = null, symbols = null) {
+  const math = texElement(latex, { mathml, symbols });
   if (!math) return null;
   const span = document.createElement('study-inline-math');
   span.className = 'inline-math';

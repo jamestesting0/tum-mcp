@@ -20,7 +20,7 @@ export function answerMark(right) {
   return badge;
 }
 const inlineMarkup = /`([^`\n]+)`|\\\((.*?)\\\)|\{\{([^{}\n]{1,80})\}\}/gs;
-export function studyText(tag, className = '', text = '') {
+export function studyText(tag, className = '', text = '', renderMath = inlineExpression) {
   const element = node(tag, className);
   let start = 0;
   // Inline math \( ... \), inline code `...` and defined {{terms}}; text inside backticks stays literal.
@@ -31,7 +31,7 @@ export function studyText(tag, className = '', text = '') {
     else {
       // Only expressions the build validated are typeset; anything else stays literal text.
       const markup = Object.hasOwn(data.inlineMath || {}, match[2]) && data.inlineMath[match[2]];
-      const math = markup && inlineExpression(match[2], markup);
+      const math = markup && renderMath(match[2], markup);
       element.append(math || match[0]);
     }
     start = match.index + match[0].length;

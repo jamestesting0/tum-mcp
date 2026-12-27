@@ -68,6 +68,24 @@ def test_a_meaning_reaches_every_formula_of_its_context_and_no_other() -> None:
     assert other["steps"][0]["symbols"] == []
 
 
+def test_inline_workflow_meanings_do_not_guess_between_cases_or_reveal_solutions() -> None:
+    local = meaning("x", "score")
+    other = meaning(r"\(x\)", "distance")
+    shared = meaning("n", "sample count")
+    inline = {"math": [], "text": r"Use \(n+x+y\) and skip `\(z\)`."}
+    display = {"math": ["n+x"]}
+    steps = [
+        {"apply": {"math": ["n+x+z"], "symbols": [shared, local, meaning("z")]}},
+        {"cases": [{"apply": {"math": ["x"], "symbols": [other]}}, {"apply": inline}]},
+        {"apply": display},
+    ]
+    pattern = {"workflow": steps, "answer": derivation("y", symbols=[meaning("y")])}
+    resolve_meanings(pattern)
+    assert inline["symbols"] == display["symbols"] == [shared]
+    assert steps[0]["apply"]["symbols"][1] == local
+    assert steps[1]["cases"][0]["apply"]["symbols"] == [other]
+
+
 def test_report_prompts_for_unexplained_renamed_and_echoed_meanings() -> None:
     unit = {
         "blocks": [

@@ -7,7 +7,7 @@ import { codeReferences, filesIn } from '../shell/files.mjs';
 import { exam, patterns, pastQuestions, seen, list } from './exam-state.mjs';
 import { examRecall } from '../study/recall.mjs';
 import { fitMath } from '../reading/math-fit.mjs';
-import { texElement } from '../reading/mathml.mjs';
+import { inlineExpression, texElement } from '../reading/mathml.mjs';
 import { renderCode } from '../reading/code.mjs';
 import { withMeanings } from '../reading/symbols.mjs';
 import { iconButton, arrowPaging, cycleIndex } from '../shell/navigation.mjs';
@@ -123,12 +123,19 @@ function drillItem(item, pattern) {
 // Closed, the workflow reads as a procedure to recall; open, it shows exactly what to write.
 const lineIdentity = text => (text || '').trim().replace(/\s+/g, ' ').replace(/[.;:!?]+$/u, '').toLowerCase();
 function applyPanel(apply, summary) {
+  const symbols = apply.symbols || [];
   const panel = node('div', 'disclosure-panel apply-panel');
-  if (apply.text && lineIdentity(apply.text) !== lineIdentity(summary)) panel.append(studyText('p', 'apply-text', apply.text));
+  const names = symbols.map(item => item.symbol);
+  if (apply.text && lineIdentity(apply.text) !== lineIdentity(summary)) {
+    panel.append(studyText('p', 'apply-text', apply.text, (latex, markup) => {
+      const math = inlineExpression(latex, markup, names);
+      return math && withMeanings(math, symbols, latex);
+    }));
+  }
   const seen = new Set();
   for (const latex of apply.math || []) {
-    const math = append(node('div', 'apply-math'), texElement(latex, { display: true, symbols: (apply.symbols || []).map(item => item.symbol), seen }) || node('code', '', latex));
-    fitMath(math); panel.append(withMeanings(math, apply.symbols || [], latex));
+    const math = append(node('div', 'apply-math'), texElement(latex, { display: true, symbols: names, seen }) || node('code', '', latex));
+    fitMath(math); panel.append(withMeanings(math, symbols, latex));
   }
   if (apply.code) panel.append(append(node('div', 'code-region apply-code'), renderCode(apply.code, apply.language)));
   return panel;

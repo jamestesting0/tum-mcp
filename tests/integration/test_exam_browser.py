@@ -35,6 +35,13 @@ def exam_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     cases = document["patterns"][0]["workflow"][1]["cases"]
     cases[0]["apply"]["text"] = cases[0]["then"]
     cases[1]["apply"] = {"text": cases[1]["then"]}
+    # These meanings belong to the workflow, even when only one step defines them.
+    workflow = document["patterns"][0]["workflow"]
+    workflow[0]["apply"]["text"] += r" Compare \(n_{\text{calls}} + x\)."
+    workflow[0]["apply"]["symbols"] = [{"symbol": "x", "meaning": "Local count"}]
+    cases[0]["apply"]["math"] = [r"n_{\text{calls}} + x"]
+    workflow[2]["apply"]["math"][0] += "+ x"
+    workflow[2]["apply"]["symbols"].append({"symbol": r"\(x\)", "meaning": "Different local count"})
     document["patterns"][0]["examples"][1]["steps"][1].update(
         prompt="The dashboard and log need different fields. How should they get them?",
         case_options="then",
@@ -280,6 +287,17 @@ def test_patterns_drills_and_worked_practice(
     applies.nth(2).locator(".apply-math [data-v]").first.click()
     expect(page.locator(".symbol-bubble")).to_contain_text("update calls one notify makes")
     page.keyboard.press("Escape")
+    for index, selector in [(0, ".apply-text .inline-math"), (1, ".apply-math")]:
+        expression = applies.nth(index).locator(selector)
+        expect(expression.locator("[data-v]").first).to_be_visible()
+        expression.press("Enter")
+        bubble = page.locator(".symbol-bubble")
+        expect(bubble).to_contain_text("update calls one notify makes")
+        if index == 0:
+            expect(bubble).to_contain_text("Local count")
+        else:
+            expect(bubble).not_to_contain_text("local count", ignore_case=True)
+        page.keyboard.press("Escape")
     pitfall = page.locator(".pitfall")
     # The moment the mistake happens comes first, with its step.
     expect(pitfall.locator(":scope > :first-child")).to_have_text(
