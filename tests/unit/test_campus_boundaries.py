@@ -78,7 +78,9 @@ def test_transport_rejects_cross_origin_redirect(account: Account) -> None:
     assert visited == ["https://zulip.cit.tum.de/api/v1/users/me"]
 
 
-def zulip_api(account: Account, *, private: bool = False, wrong_message: bool = False) -> API:
+def zulip_api(
+    account: Account, *, private: bool = False, wrong_message: bool = False, long_page: bool = False
+) -> API:
     routes = {
         "/api/v1/users/me": {"user_id": 7, "email": "student@example.invalid"},
         "/api/v1/streams": {
@@ -102,6 +104,12 @@ def zulip_api(account: Account, *, private: bool = False, wrong_message: bool = 
         },
     }
 
+    if long_page:
+        page = routes["/api/v1/messages"]
+        page["messages"] = [
+            dict(page["messages"][0], id=i + 1, content="x" * 5000) for i in range(50)
+        ]
+
     def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.method == "GET"
         if "narrow" in request.url.params:
@@ -111,6 +119,12 @@ def zulip_api(account: Account, *, private: bool = False, wrong_message: bool = 
         return httpx2.Response(200, json=routes[request.url.path])
 
     return API(account, credential(account), httpx2.MockTransport(handler))
+
+
+def test_zulip_long_page(account: Account):
+    page = Zulip(zulip_api(account, long_page=True)).messages(Query(channel_id=42, limit=50))
+    assert len(page.messages) == 50
+    assert all(len(m.text) == 240 and m.truncated and m.source_link for m in page.messages)
 
 
 def test_zulip_search_preserves_scope_and_returns_partial_coverage(account: Account) -> None:

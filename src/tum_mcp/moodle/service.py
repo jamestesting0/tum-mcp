@@ -1,5 +1,6 @@
 import hashlib
 import time
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from pydantic import JsonValue
@@ -20,6 +21,24 @@ from tum_mcp.moodle.parsing import (
     linked_pages_from_html,
     main_text,
 )
+
+
+def _next_page(soup: BeautifulSoup, url: str, page: int) -> bool:
+    current = urlsplit(url)
+    for link in soup.select("a[href]"):
+        target = urlsplit(urljoin(url, str(link["href"])))
+        if (target.scheme, target.netloc, target.path) != (
+            current.scheme,
+            current.netloc,
+            current.path,
+        ):
+            continue
+        query = parse_qs(target.query)
+        if query.get("id") != parse_qs(current.query).get("id"):
+            continue
+        if any(query.get(key) == [str(page + 1)] for key in ("p", "page")):
+            return True
+    return False
 
 
 class Service:
@@ -64,15 +83,29 @@ class Service:
     ) -> tuple[list[Material], bool, Download]:
         url = material.url + (f"&p={page}" if page else "")
         download = self.http.get(url)
-        html = download.text()
-        children = (
-            discussions_from_html(html, material)
-            if material.kind == "forum"
-            else files_from_html(html, material)
-        )
-        self.library.put_materials(children)
-        has_more = f"p={page + 1}" in html or f"page={page + 1}" in html
+        soup = BeautifulSoup(download.text(), "html.parser")
+        has_more = _next_page(soup, material.url, page)
+        if material.kind == "forum":
+            children = discussions_from_html(soup, material)
+            self.library.put_materials(children)
+        else:
+            children = self._files(soup, material, page == 0 and not has_more)
         return children, has_more, download
+
+    def _files(self, soup: BeautifulSoup, material: Material, first: bool) -> list[Material]:
+        children = files_from_html(soup, material)
+        tree = soup.select_one(".foldertree, .folder_tree, #folder_tree")
+        complete = (
+            material.kind == "folder"
+            and first
+            and tree is not None
+            and not soup.select_one(
+                ".pagination, .paging, .errorbox, .alert-danger, [aria-busy=true], [data-lazyload]"
+            )
+            and len(tree.select('a[href*="/pluginfile.php/"]')) == len(children)
+        )
+        self.library.put_materials(children, complete_folder=material if complete else None)
+        return children
 
     def expand(self, material: Material, page: int = 0) -> tuple[list[Material], bool]:
         children, has_more, _ = self._expand_download(material, page)
@@ -154,7 +187,7 @@ class Service:
             (b"%PDF-", b"PK\x03\x04")
         ):
             soup = BeautifulSoup(download.text(), "html.parser")
-            self.library.put_materials(files_from_html(soup, material))
+            self._files(soup, material, not _next_page(soup, material.url, 0))
             if material.kind in {"book", "wiki"}:
                 self.library.put_materials(linked_pages_from_html(soup, material))
             return (

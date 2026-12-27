@@ -100,3 +100,92 @@ def test_additive_migration_and_children_index_and_multilevel_bfs(tmp_path: Path
     # Replace root list: root -> child -> grandchild survive BFS, orphan is purged.
     library.put_materials([root], replace_course=7)
     assert {item.id for item in library.materials(7)} == {root.id, child.id, grandchild.id}
+
+
+def test_search_across_course_boundary_past_thousand(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from tum_mcp.moodle import material_search
+
+    lib = Library(Paths(tmp_path), "one")
+    for course, count in [(7, 1006), (8, 54)]:
+        item = material().model_copy(update={"id": str(course), "course_id": course})
+        lib.put_materials([item])
+        lib.put_content(
+            item, Extracted(pages=[TextPage(number=n + 1, text="target") for n in range(count)])
+        )
+    checked = []
+    moodle = SimpleNamespace(
+        require_course=checked.append,
+        courses=lambda **_: ("", [SimpleNamespace(id=n) for n in (7, 8)], []),
+    )
+    monkeypatch.setattr(
+        material_search, "Service", lambda: SimpleNamespace(library=lib, moodle=moodle)
+    )
+    cursor = None
+    seen = []
+    while True:
+        result = material_search.moodle_search_materials("target", limit=50, cursor=cursor)
+        seen.extend((r["material_id"], r["number"]) for r in result["hits"])
+        cursor = result["next_cursor"]
+        if not cursor:
+            break
+    assert len(set(seen)) == len(seen) == 1060
+    assert checked == [7, 8] * 22
+
+
+def test_folder_reconciliation_preserves_shared_links_and_partial_results(tmp_path):
+    from bs4 import BeautifulSoup
+
+    from tum_mcp.moodle.service import Service, _next_page
+
+    service = object.__new__(Service)
+    lib = service.library = Library(Paths(tmp_path), "one")
+    folder = material().model_copy(update={"kind": "folder"})
+    other = folder.model_copy(update={"id": "module:2"})
+    lib.put_materials([folder, other])
+
+    def listing(parent, names, partial=False):
+        html = "".join(f'<a href="/pluginfile.php/{n}">{n}</a>' for n in names)
+        return service._files(
+            BeautifulSoup(f'<div class="foldertree">{html}</div>', "html.parser"),
+            parent,
+            not partial,
+        )
+
+    a, b = listing(folder, "ab")
+    lib.put_content(a, Extracted(pages=[TextPage(number=1, text="obsolete")]), b"file")
+    listing(other, "b")
+    listing(folder, "b", True)
+    assert lib.search("obsolete", 7, 1)
+    listing(folder, "")
+    assert not lib.search("obsolete", 7, 1)
+    assert not lib.children(7, folder.id) and lib.children(7, other.id)[0].id == b.id
+    assert not list(lib.files.iterdir())
+    url = "https://www.moodle.tum.de/mod/forum/view.php?id=1"
+    for href, expected in [
+        ("?id=1&p=1", True),
+        ("?id=1&page=1", True),
+        ("?id=1&p=10", False),
+        ("/elsewhere?id=1&p=1", False),
+    ]:
+        assert (
+            _next_page(BeautifulSoup(f'<a href="{href}">p=1</a>', "html.parser"), url, 0)
+            == expected
+        )
+
+
+def test_changed_blob_retries_cleanup_on_reopen(tmp_path, monkeypatch):
+    lib = Library(Paths(tmp_path), "one")
+    item = material()
+    lib.put_materials([item])
+    lib.put_content(item, Extracted(pages=[]), b"%PDF-old")
+    old = lib.blob(item.id)
+    with monkeypatch.context() as m:
+        m.setattr(Library, "_collect", lambda self: None)
+        lib.put_content(item, Extracted(pages=[]), b"new")
+    assert old.read_bytes() == b"%PDF-old"
+    lib = Library(Paths(tmp_path), "one")
+    assert not old.exists() and lib.blob(item.id).read_bytes() == b"new"
+    lib.put_content(item, Extracted(pages=[]))
+    assert not list(lib.files.iterdir())

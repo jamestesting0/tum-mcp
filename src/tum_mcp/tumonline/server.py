@@ -94,6 +94,7 @@ class ProgressResult(Frozen):
 
 
 class ExamResult(Frozen):
+    coverage_status: Literal["complete", "partial"]
     exams: tuple[Exam, ...]
     fetched_at: float
     source_link: str = DESKTOP
@@ -229,8 +230,10 @@ def tumonline_study_progress(account_id: AccountId) -> ProgressResult:
 @server.tool(annotations=READ)
 def tumonline_list_registered_exams(account_id: AccountId) -> ExamResult:
     """List exams the student is registered for, with dates, rooms and deadlines (exams)."""
-    exams = read_personal(account_id, Scope.EXAMS, read_registered)
-    return ExamResult(exams=exams, fetched_at=time.time())
+    page = read_personal(account_id, Scope.EXAMS, read_registered)
+    return ExamResult(
+        exams=page.exams, coverage_status=page.coverage_status, fetched_at=time.time()
+    )
 
 
 @server.tool(annotations=READ)

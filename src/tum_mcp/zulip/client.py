@@ -176,7 +176,7 @@ class Zulip:
             raise CampusError(Code.CAPABILITY_UNSUPPORTED, "Server ignored a retrieval parameter.")
         cited: list[CitedMessage] = []
         remaining = query.max_chars
-        for item in batch.messages:
+        for index, item in enumerate(batch.messages):
             if item.type != "stream" or item.stream_id != query.channel_id:
                 raise CampusError(
                     Code.SCOPE_DENIED, "Server returned a message outside the channel."
@@ -184,7 +184,7 @@ class Zulip:
             if message_id and item.id != message_id:
                 raise CampusError(Code.SCOPE_DENIED, "Server returned a different message.")
             text = _html_to_text(item.content)
-            snippet = text[: min(4000, remaining)]
+            snippet = text[: min(4000, remaining // (len(batch.messages) - index))]
             remaining -= len(snippet)
             cited.append(
                 CitedMessage(

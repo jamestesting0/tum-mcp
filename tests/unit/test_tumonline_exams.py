@@ -51,3 +51,14 @@ def test_offer_page_rejects_more_offers_than_requested() -> None:
 
     with pytest.raises(CampusError, match="INVALID_RESPONSE"):
         read_offers(get, offset=0, limit=1, query=None)
+
+
+def test_exam_incomplete_and_stalled():
+    from tum_mcp.tumonline.exams import read_registered
+
+    def empty(path, params=None):
+        return b'{"examOffers":[],"totalCount":2}'
+
+    assert read_registered(empty).coverage_status == "partial"
+    with pytest.raises(CampusError):
+        read_offers(empty, offset=1, limit=1, query=None)

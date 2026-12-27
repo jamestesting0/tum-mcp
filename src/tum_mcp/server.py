@@ -274,9 +274,8 @@ def artemis_get_exercise(
 ) -> ExerciseView:
     """Read a released statement without personal submission history; never starts it.
 
-    `tasks` lists the graded `[task]` lines with their test ids. With save_images=true, each
-    image the statement embeds is saved locally and its path returned; an image that could
-    not be fetched names its problem.
+    `tasks` lists the graded task lines with their test ids. With save_images=true, up to 20
+    distinct supported images return a local path or problem. For omitted_images, see source_link.
     """
     provider = Artemis(API(find_account(account_id, Provider.ARTEMIS)))
     view = provider.exercise(course_id, exercise_id)

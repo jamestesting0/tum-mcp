@@ -96,9 +96,13 @@ def project_exams(body: bytes) -> tuple[tuple[Exam, ...], int]:
     return exams, wire.totalCount
 
 
-def read_registered(get: Get) -> tuple[Exam, ...]:
-    exams, _ = project_exams(get(REGISTERED))
-    return exams
+def read_registered(get: Get) -> ExamPage:
+    exams, total = project_exams(get(REGISTERED))
+    return ExamPage(
+        exams=exams,
+        coverage_status="complete" if total == len(exams) else "partial",
+        next_offset=None,
+    )
 
 
 def read_offers(get: Get, *, offset: int, limit: int, query: str | None) -> ExamPage:
@@ -107,7 +111,7 @@ def read_offers(get: Get, *, offset: int, limit: int, query: str | None) -> Exam
     if query is not None:
         params["$filter"] = "q-likeI=" + query
     exams, total = project_exams(get(OFFERS, params))
-    if len(exams) > limit or offset + len(exams) > total:
+    if len(exams) > limit or offset + len(exams) > total or (not exams and offset < total):
         raise CampusError(Code.INVALID_RESPONSE, "Exam page metadata is inconsistent.")
     end = offset + len(exams)
     complete = end >= total

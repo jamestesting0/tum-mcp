@@ -167,6 +167,7 @@ class ExerciseView(Frozen):
     source_link: str
     tasks: tuple[Task, ...] = ()
     images: tuple[StatementImage, ...] = ()
+    omitted_images: int = 0
     untrusted_content: bool = True
 
 

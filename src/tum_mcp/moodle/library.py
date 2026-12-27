@@ -1,5 +1,7 @@
 import hashlib
+import json
 import os
+import re
 import sqlite3
 import time
 from collections import deque
@@ -41,6 +43,7 @@ class Library:
         self.files.mkdir(mode=0o700, exist_ok=True)
         with closing(self.connect()) as db, db:
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS retired_blobs (name TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS account (generation TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS materials (
                     id TEXT PRIMARY KEY, course INTEGER, data TEXT NOT NULL,
@@ -60,27 +63,69 @@ class Library:
                 CREATE INDEX IF NOT EXISTS idx_materials_parent
                     ON materials(course, json_extract(data, '$.parent_id'));
             """)
+            if not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='membership'"
+            ).fetchone():
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS membership (parent TEXT, child TEXT, PRIMARY "
+                    "KEY(parent,child))"
+                )
+                db.execute(
+                    "INSERT OR IGNORE INTO membership SELECT "
+                    "json_extract(data,'$.parent_id'),id FROM materials WHERE "
+                    "json_extract(data,'$.parent_id') IS NOT NULL"
+                )
+            db.execute("CREATE INDEX IF NOT EXISTS membership_child ON membership(child)")
             account = db.execute("SELECT generation FROM account").fetchone()
             if account is None or account[0] != generation:
                 self._clear(db)
                 db.execute("DELETE FROM account")
                 db.execute("INSERT INTO account VALUES (?)", (generation,))
             self._expire(db)
+        self._collect()
         self.database.chmod(0o600)
 
     def connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database, timeout=30)
 
-    def _remove(self, db: sqlite3.Connection, identity: str) -> None:
-        row = db.execute("SELECT blob FROM materials WHERE id=?", (identity,)).fetchone()
-        if row and row[0]:
-            (self.files / Path(row[0]).name).unlink(missing_ok=True)
-        db.execute("DELETE FROM search WHERE material=?", (identity,))
-        db.execute("DELETE FROM materials WHERE id=?", (identity,))
+    def _collect(self) -> None:
+        # Keep the retirement record through commit. Retry a failed unlink on reopen.
+        with closing(self.connect()) as db, db:
+            if not db.execute("SELECT 1 FROM retired_blobs LIMIT 1").fetchone():
+                return
+            db.execute("BEGIN IMMEDIATE")
+            live = {row[0] for row in db.execute("SELECT blob FROM materials WHERE blob <> ''")}
+            for (name,) in db.execute("SELECT name FROM retired_blobs").fetchall():
+                if name not in live and re.fullmatch(r"[a-f0-9]{64}\.(?:bin|pdf)", name):
+                    try:
+                        (self.files / name).unlink(missing_ok=True)
+                    except OSError:
+                        continue
+                db.execute("DELETE FROM retired_blobs WHERE name=?", (name,))
+
+    def _remove_many(self, db: sqlite3.Connection, ids: list[str]) -> None:
+        if not ids:
+            return
+        args = (json.dumps(ids),)
+        db.execute(
+            """INSERT OR IGNORE INTO retired_blobs SELECT blob FROM materials
+            WHERE blob <> '' AND id IN (SELECT value FROM json_each(?))""",
+            args,
+        )
+        if len(ids) == 1:
+            db.execute("DELETE FROM search WHERE material=?", (ids[0],))
+        else:
+            db.execute(
+                "DELETE FROM search WHERE material IN (SELECT value FROM json_each(?))", args
+            )
+        db.execute("DELETE FROM membership WHERE child IN (SELECT value FROM json_each(?))", args)
+        db.execute("DELETE FROM membership WHERE parent IN (SELECT value FROM json_each(?))", args)
+        db.execute("DELETE FROM materials WHERE id IN (SELECT value FROM json_each(?))", args)
 
     def _clear(self, db: sqlite3.Connection) -> None:
-        for (identity,) in db.execute("SELECT id FROM materials").fetchall():
-            self._remove(db, identity)
+        db.execute("DELETE FROM search")
+        db.execute("DELETE FROM membership")
+        db.execute("DELETE FROM materials")
         for path in self.files.iterdir():
             if path.is_junction():
                 path.rmdir()
@@ -95,12 +140,14 @@ class Library:
 
     def _expire(self, db: sqlite3.Connection) -> None:
         cutoff = time.time() - CACHE_DAYS * 86400
-        removed = False
-        for (identity,) in db.execute(
-            "SELECT id FROM materials WHERE fetched IS NOT NULL AND fetched < ?", (cutoff,)
-        ).fetchall():
-            self._remove(db, identity)
-            removed = True
+        expired = [
+            row[0]
+            for row in db.execute(
+                "SELECT id FROM materials WHERE fetched IS NOT NULL AND fetched < ?", (cutoff,)
+            )
+        ]
+        self._remove_many(db, expired)
+        removed = bool(expired)
         tracked_bytes = db.execute("SELECT COALESCE(SUM(size), 0) FROM materials").fetchone()[0]
         if _db_bytes(db) + tracked_bytes > CACHE_BYTES:
             with os.scandir(self.files) as entries:
@@ -120,36 +167,74 @@ class Library:
                     except OSError:
                         blob_size = 0
                     file_bytes = max(0, file_bytes - blob_size)
-                self._remove(db, identity)
+                self._remove_many(db, [identity])
                 removed = True
         if removed:
             db.commit()
             db.execute("VACUUM")
 
     def put_materials(
-        self, materials: list[Material], *, replace_course: int | None = None
+        self,
+        materials: list[Material],
+        *,
+        replace_course: int | None = None,
+        complete_folder: Material | None = None,
     ) -> None:
         with closing(self.connect()) as db, db:
-            if replace_course is not None:
-                ids = {material.id for material in materials}
+            db.execute("BEGIN IMMEDIATE")
+            db.executemany(
+                "INSERT OR IGNORE INTO membership VALUES (?,?)",
+                [(m.parent_id, m.id) for m in materials if m.parent_id],
+            )
+            if complete_folder is not None:
+                db.execute(
+                    "DELETE FROM membership WHERE parent=? AND child NOT IN (SELECT value "
+                    "FROM json_each(?))",
+                    (complete_folder.id, json.dumps([m.id for m in materials])),
+                )
+            course = complete_folder.course_id if complete_folder else replace_course
+            if course is not None:
                 rows = db.execute(
-                    "SELECT id, json_extract(data, '$.parent_id') FROM materials WHERE course=?",
-                    (replace_course,),
+                    "SELECT id,json_extract(data,'$.parent_id') FROM materials WHERE course=?",
+                    (course,),
                 ).fetchall()
+                ids = {m.id for m in materials}
+                if complete_folder is not None:
+                    ids.update(key for key, parent in rows if not parent)
+                    ids.add(complete_folder.id)
                 children_by_parent: dict[str, list[str]] = {}
-                for identity, parent_id in rows:
-                    if parent_id:
-                        children_by_parent.setdefault(parent_id, []).append(identity)
+                for parent, child in db.execute(
+                    "SELECT parent,child FROM membership JOIN materials ON materials.id=child "
+                    "WHERE course=?",
+                    (course,),
+                ):
+                    children_by_parent.setdefault(parent, []).append(child)
                 queue = deque(ids)
                 while queue:
-                    current = queue.popleft()
-                    for child_id in children_by_parent.get(current, ()):
-                        if child_id not in ids:
-                            ids.add(child_id)
-                            queue.append(child_id)
-                for identity, _ in rows:
-                    if identity not in ids:
-                        self._remove(db, identity)
+                    for child in children_by_parent.get(queue.popleft(), ()):
+                        if child not in ids:
+                            ids.add(child)
+                            queue.append(child)
+                if complete_folder is not None:
+                    # Only this folder and its former descendants are in scope.
+                    prior = {key for key, parent in rows if parent == complete_folder.id}
+                    queue = deque(prior)
+                    while queue:
+                        for child in children_by_parent.get(queue.popleft(), ()):
+                            if child not in prior:
+                                prior.add(child)
+                                queue.append(child)
+                    rows = [row for row in rows if row[0] in prior]
+                self._remove_many(db, [key for key, _ in rows if key not in ids])
+                db.execute(
+                    """UPDATE materials SET data=json_set(data,'$.parent_id',
+                    (SELECT min(parent) FROM membership WHERE child=materials.id))
+                    WHERE course=? AND json_extract(data,'$.parent_id') IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM membership WHERE child=materials.id
+                        AND parent=json_extract(materials.data,'$.parent_id'))
+                    AND EXISTS (SELECT 1 FROM membership WHERE child=materials.id)""",
+                    (course,),
+                )
             db.executemany(
                 "INSERT INTO materials(id,course,data) VALUES (?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET data=excluded.data,course=excluded.course",
@@ -158,6 +243,8 @@ class Library:
                     for material in materials
                 ],
             )
+
+        self._collect()
 
     def material(self, identity: str) -> Material:
         with closing(self.connect()) as db:
@@ -176,8 +263,9 @@ class Library:
     def children(self, course_id: int, parent_id: str, limit: int = 50) -> list[Material]:
         with closing(self.connect()) as db:
             rows = db.execute(
-                "SELECT data FROM materials WHERE course=? AND json_extract(data, '$.parent_id')=? "
-                "ORDER BY rowid LIMIT ?",
+                "SELECT data FROM materials JOIN membership ON child=id WHERE course=? "
+                "AND parent=?"
+                "ORDER BY materials.rowid LIMIT ?",
                 (course_id, parent_id, limit),
             ).fetchall()
         return [Material.model_validate_json(row[0]) for row in rows]
@@ -193,12 +281,18 @@ class Library:
     ) -> None:
         blob = ""
         digest = ""
-        if body:
-            suffix = ".pdf" if body.startswith(b"%PDF-") else ".bin"
-            blob = hashlib.sha256(material.id.encode()).hexdigest() + suffix
-            digest = hashlib.sha256(body).hexdigest()
-            private_write(self.files / blob, body)
         with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("SELECT blob FROM materials WHERE id=?", (material.id,)).fetchone()
+            if old is None:
+                raise MoodleError(ErrorCode.RESOURCE_UNSUPPORTED, "Refresh the material listing.")
+            if body:
+                suffix = ".pdf" if body.startswith(b"%PDF-") else ".bin"
+                digest = hashlib.sha256(body).hexdigest()
+                blob = hashlib.sha256((material.id + ":" + digest).encode()).hexdigest() + suffix
+                private_write(self.files / blob, body)
+            if old[0] and old[0] != blob:
+                db.execute("INSERT OR IGNORE INTO retired_blobs VALUES (?)", (old[0],))
             db.execute("DELETE FROM search WHERE material=?", (material.id,))
             db.execute(
                 "UPDATE materials SET fetched=?,extracted=?,blob=?,size=?,"
@@ -219,6 +313,8 @@ class Library:
                 [(material.id, page.number, page.text) for page in extracted.pages],
             )
             self._expire(db)
+
+        self._collect()
 
     def content(self, identity: str) -> tuple[Extracted, float] | None:
         with closing(self.connect()) as db:
@@ -260,18 +356,37 @@ class Library:
             ).fetchone()
         return {"discovered": row[0], "indexed": row[1], "pending": row[0] - row[1]}
 
-    def search(self, query: str, course_id: int, limit: int) -> list[SearchHit]:
+    @staticmethod
+    def _expression(query: str) -> str:
         tokens = query.split()[:20]
         if not tokens:
+            return ""
+        return " AND ".join('"' + token.replace('"', '""') + '"' for token in tokens)
+
+    def match_count(self, query: str, course_id: int) -> int:
+        expression = self._expression(query)
+        if not expression:
+            return 0
+        with closing(self.connect()) as db:
+            return db.execute(
+                "SELECT count(*) FROM search s JOIN materials m ON m.id=s.material WHERE "
+                "search MATCH ? AND m.course=? AND json_extract(m.data,'$.kind') NOT LIKE "
+                "'private_%'",
+                (expression, course_id),
+            ).fetchone()[0]
+
+    def search(self, query: str, course_id: int, limit: int, offset: int = 0) -> list[SearchHit]:
+        expression = self._expression(query)
+        if not expression:
             return []
-        expression = " AND ".join('"' + token.replace('"', '""') + '"' for token in tokens)
         with closing(self.connect()) as db:
             rows = db.execute(
                 "SELECT m.data,s.page,snippet(search,2,'','', ' ... ',48) "
                 "FROM search s JOIN materials m ON m.id=s.material "
                 "WHERE search MATCH ? AND m.course=? "
-                "AND json_extract(m.data,'$.kind') NOT LIKE 'private_%' ORDER BY rank LIMIT ?",
-                (expression, course_id, limit),
+                "AND json_extract(m.data,'$.kind') NOT LIKE 'private_%' ORDER BY rank, "
+                "s.rowid LIMIT ? OFFSET ?",
+                (expression, course_id, limit, offset),
             ).fetchall()
         return [
             SearchHit(

@@ -254,3 +254,11 @@ def test_concurrent_save_images_preserves_order_and_errors(
     assert saved[0].saved_path and Path(saved[0].saved_path).read_bytes() == png
     assert saved[1].saved_path is None and saved[1].problem == "Not the image it names."
     assert saved[2].saved_path and Path(saved[2].saved_path).read_bytes() == jpg
+
+
+@pytest.mark.parametrize("count", [19, 20, 21])
+def test_distinct_omitted_images(count):
+    links = [f"![a](/api/core/files/markdown/{n}.png)" for n in range(count)]
+    view = provider(statement=" ".join(links + links[:2])).exercise(77, 11)
+    assert len(view.images) == min(count, 20)
+    assert view.omitted_images == max(count - 20, 0)

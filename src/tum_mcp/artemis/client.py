@@ -56,7 +56,7 @@ def images(statement: str) -> list[tuple[str, str]]:
     seen: dict[str, str] = {}
     for alt, path in re.findall(pattern, statement):
         seen.setdefault(path, alt)
-    return [(alt, path) for path, alt in list(seen.items())[:MAX_IMAGES]]
+    return [(alt, path) for path, alt in seen.items()]
 
 
 class Artemis:
@@ -124,6 +124,7 @@ class Artemis:
         ):
             raise CampusError(Code.SCOPE_DENIED, "Exercise identity, course, or release changed.")
         statement = exercise.problem_statement or ""
+        diagrams = images(statement)
         return ExerciseView(
             account_id=self.api.account.id,
             instance_id=self.api.account.origin,
@@ -132,7 +133,8 @@ class Artemis:
             fetched_at=time.time(),
             source_link=f"{self.api.account.origin}/courses/{course_id}/exercises/{exercise_id}",
             tasks=tasks(statement),
-            images=tuple(StatementImage(path=path, alt=alt) for alt, path in images(statement)),
+            images=tuple(StatementImage(path=path, alt=alt) for alt, path in diagrams[:MAX_IMAGES]),
+            omitted_images=max(0, len(diagrams) - MAX_IMAGES),
         )
 
     def save_images(self, view: ExerciseView) -> ExerciseView:
