@@ -282,8 +282,9 @@ completed draft, with the same model, installed variant and input inventory. Use
 draft run ID in the checkpoint. Each arm has one slot per stage. Drafting permits three
 plan checker launches. One review round can split into many packets, each needing a fresh
 checker, so the review slot permits up to 24 launches. Include verification when sizing
-the family. If the cumulative packet list alone exceeds the limit, the broker stops
-before spending more calls on that pass. Retries also consume launches. Both stages
+the family. Before a new group of checks, the broker counts launches already spent
+(including retries) plus unanswered packets. If the group cannot fit, it stops before
+spending more calls. Concurrent requests still share the same launch limit. Both stages
 retain the offline broker and 30-minute limit. A refusal or an unfinished task remains
 a failed stage. A completed host turn alone does not establish a passed review.
 Only after a demonstrated miss, install the candidate with `lab variant search-pair

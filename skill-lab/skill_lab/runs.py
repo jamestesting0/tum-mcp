@@ -231,15 +231,6 @@ def render_broker(
             arguments, cwd = _render_request(
                 job, folder.parent.resolve(), observed, offline=turn is not None
             )
-            if turn and turn.exam_review and "--packet" in arguments:
-                from skill_lab import exam_fixture
-
-                try:
-                    exam_fixture.check_packet_count(folder.parent, turn.limit)
-                except LabError as error:
-                    with turn.lock:
-                        turn.failure = str(error)
-                    raise
             command = _broker_command(python, arguments)
             if turn and arguments[:2] == ["study", "visuals"]:
                 if sys.platform != "darwin":
@@ -258,6 +249,19 @@ def render_broker(
             else:
                 with turn.lock:
                     remaining = turn.remaining(deadline)
+                    if turn.exam_review and "--packet" in arguments:
+                        from skill_lab import exam_fixture
+
+                        # In-flight launches can still answer pending packets.
+                        # Only charge the ledger here between groups of calls.
+                        spent = 0
+                        if not turn.active:
+                            spent = sum(e["event"] == "reserved" for e in turn.ledger_events())
+                        try:
+                            exam_fixture.check_packet_count(folder.parent, turn.limit, spent=spent)
+                        except LabError as error:
+                            turn.failure = str(error)
+                            raise
                     process = subprocess.Popen(  # noqa: S603 - workspace-bound vetted command only
                         command,
                         cwd=cwd,
@@ -855,7 +859,9 @@ def _run(
         encoding="utf-8",
     )
     shim.chmod(0o755)
-    home = paths.profile_home(spec.host)
+    # install_variant resolves HOME before trusting hooks. Codex keys that trust
+    # by path, so using a linked spelling here can silently skip the Stop hook.
+    home = paths.profile_home(spec.host).resolve()
     home.mkdir(parents=True, exist_ok=True)
     record = {
         "id": run_id,

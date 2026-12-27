@@ -23,6 +23,40 @@ def test_review_stops_before_spending_on_an_impossible_verification_pass(tmp_pat
         else:
             with pytest.raises(LabError, match="at least 41 checker launches, limit 24"):
                 exam_fixture.check_packet_count(tmp_path, 24)
+    review = {"packets": list(range(24)), "answered": list(range(10))}
+    record.write_text(json.dumps({"rounds": [review]}))
+    exam_fixture.check_packet_count(tmp_path, 24, spent=10)
+    with pytest.raises(LabError, match="at least 28 checker launches, limit 24"):
+        exam_fixture.check_packet_count(tmp_path, 24, spent=14)
+
+
+def test_review_broker_counts_retries_before_launching_verification(tmp_path, monkeypatch):
+    import json
+    import sys
+    import time
+    from pathlib import Path
+
+    from skill_lab import runs, shim
+
+    monkeypatch.chdir(tmp_path)
+    record = tmp_path / ".tum-mcp/loop.json"
+    record.parent.mkdir()
+    review = {"packets": ["first", "verify"], "answered": ["first"]}
+    record.write_text(json.dumps({"rounds": [review]}))
+    ledger = tmp_path / "ledger"
+    ledger.write_text('{"event":"reserved"}\n' * 2)
+    turn = runs.OfflineBrokerTurn(2, ledger, exam_review=True)
+    turn.deadline = time.monotonic() + 30
+    folder = tmp_path / "broker"
+    monkeypatch.setattr(runs, "_broker_command", lambda *_: [sys.executable, "-c", "pass"])
+    stop = runs.render_broker(folder, Path(sys.executable), ["checker"], turn=turn)
+    try:
+        assert shim.brokered(["review", "run-checker", ".", "--packet", "verify"], str(folder)) == 2
+        assert "at least 3 checker launches" in turn.failure
+        assert len(turn.ledger_events()) == 2
+    finally:
+        stop.set()
+        turn.finish()
 
 
 def test_exam_trial_only_seeds_the_frozen_local_inputs(lab_state, tmp_path):
@@ -110,6 +144,10 @@ def test_frozen_exam_runs_two_turns_with_fixed_settings_and_no_campus(
         (frozen / name).write_text("{}")
     (frozen / "app/study").mkdir(parents=True)
     (frozen / "app/study/course.json").write_text("{}")
+    # Separate campaigns can share the lab's isolated profiles via a directory link.
+    profiles_dir = tmp_path / "isolated-profiles"
+    profiles_dir.mkdir()
+    (lab_state / "profiles").symlink_to(profiles_dir, target_is_directory=True)
     monkeypatch.setattr(models, "validate", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(profiles, "require_offline_login", lambda: None)
     monkeypatch.setattr(rounds, "resolve_ref", lambda ref: "fixed")
@@ -150,6 +188,7 @@ def test_frozen_exam_runs_two_turns_with_fixed_settings_and_no_campus(
     turns = []
 
     def turn(spec, message, *, raw, workspace, timeout, session, permissions, **kwargs):
+        assert Path(kwargs["environment"]["HOME"]) == paths.profile_home("codex").resolve()
         assert str(spec) == "codex:gpt-6.3-astra:medium:fast"
         assert timeout == 1800 and session is None
         private = workspace / ".tum-mcp"

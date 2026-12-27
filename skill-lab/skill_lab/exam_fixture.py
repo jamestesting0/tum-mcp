@@ -149,18 +149,21 @@ def stage_scope(workspace: Path, *, review: bool, reservations: int = 0) -> dict
         raise LabError("Invalid exam task or review evidence.") from error
 
 
-def check_packet_count(workspace: Path, limit: int) -> None:
+def check_packet_count(workspace: Path, limit: int, *, spent: int = 0) -> None:
     """The single review round includes the original packets and all verification passes."""
     path = workspace / ".tum-mcp/loop.json"
     if not path.resolve().is_relative_to(workspace.resolve()) or not path.is_file():
         raise LabError("Start the local exam review before requesting a packet.")
     try:
-        packets = json.loads(path.read_bytes())["rounds"][-1]["packets"]
+        current = json.loads(path.read_bytes())["rounds"][-1]
+        packets = current["packets"]
+        pending = set(packets).difference(current.get("answered", []))
     except (ValueError, KeyError, TypeError, IndexError) as error:
         raise LabError("Cannot read the exam review packet list.") from error
-    # This is a lower bound. The existing broker still counts retries and enforces the cap.
-    if len(packets) > limit:
+    # Each retry has already consumed a launch, even if it produced no answer.
+    required = max(len(packets), spent + len(pending))
+    if required > limit:
         raise LabError(
-            f"Exam review requires at least {len(packets)} checker launches, limit {limit}. "
+            f"Exam review requires at least {required} checker launches, limit {limit}. "
             "Stop this stage and record incomplete review. Use a smaller family next round."
         )
