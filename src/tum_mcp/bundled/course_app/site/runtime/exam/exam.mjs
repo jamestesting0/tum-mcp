@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, append, topicRow } from '../shell/dom.mjs';
+import { setRoute, node, studyText, append, topicRow } from '../shell/dom.mjs';
 import { renderCommentedView } from '../comments/comments.mjs';
 import { annotateExam } from '../comments/anchors.mjs';
 import { exerciseState } from '../exercises/exercise-state.mjs';
@@ -26,7 +26,7 @@ function header(title, eyebrow, summary) {
   return { box, heading };
 }
 function card(href, title, detail) {
-  const link = node('a', 'exam-card'); link.href = href;
+  const link = node('a', 'exam-card'); setRoute(link, href);
   link.append(node('span', 'exam-card-title', title), node('span', 'small', detail));
   return append(node('li'), link);
 }
@@ -88,7 +88,7 @@ function home() {
   if (empty) { root.append(node('p', '', 'Exam has not been prepared for this course.')); return { root, heading, title: 'Exam', items: [], empty }; }
   const resume = rows.find(row => row.status === 'In progress') || rows.find(row => row.status === 'Not started');
   if (resume) {
-    const go = node('a', 'button primary resume'); go.href = resume.href;
+    const go = node('a', 'button primary resume'); setRoute(go, resume.href);
     go.append(iconGlyph('play'), node('span', 'visually-hidden', `${resume.status === 'In progress' ? 'Continue' : 'Start'}: `), studyText('span', '', resume.title));
     box.append(append(node('div', 'cluster home-actions'), go));
   }

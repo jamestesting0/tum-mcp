@@ -160,9 +160,9 @@ def test_completed_outline_title_keeps_its_row_and_scroll(
         page.goto(example_url + "#study/components/content")
         if width == 390:
             page.locator(".outline-toggle").click()
-        expect(page.locator('.unit-list a[href="#constraints/content"] .unit-label')).to_have_text(
-            "Week 2"
-        )
+        expect(
+            page.locator('.unit-list a[data-route="#constraints/content"] .unit-label')
+        ).to_have_text("Week 2")
         link = page.get_by_role("link", name=title, exact=True)
         expect(link).to_be_visible()
         before = link.bounding_box()

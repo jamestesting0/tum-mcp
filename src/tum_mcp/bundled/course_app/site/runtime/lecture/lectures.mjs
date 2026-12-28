@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, append, button, sourcesNote, topicRow } from '../shell/dom.mjs';
+import { setRoute, node, studyText, append, button, sourcesNote, topicRow } from '../shell/dom.mjs';
 import { openReference } from '../shell/reference-panel.mjs';
 import { renderCommentedView } from '../comments/comments.mjs';
 import { nextStep } from '../shell/navigation.mjs';
@@ -45,7 +45,7 @@ function previewImage(src) {
 export function lectureOutline(current = '') {
   const nav = node('nav', 'unit-list'); nav.setAttribute('aria-label', 'Lectures');
   for (const lecture of lectures) {
-    const link = node('a', 'unit-link'); link.href = lectureLink(lecture);
+    const link = node('a', 'unit-link'); setRoute(link, lectureLink(lecture));
     link.append(node('span', 'small', when(lecture)), studyText('span', 'unit-title', lecture.title));
     if (lecture.key === current) link.setAttribute('aria-current', 'page');
     nav.append(link);
@@ -164,7 +164,7 @@ function lectureChapters(lecture, chapters, active) {
       const link = node('a', 'lecture-chapter-preview');
       Object.assign(link, { href: chapter.url, target: '_blank', rel: 'noopener noreferrer', tabIndex: -1 });
       link.setAttribute('aria-hidden', 'true');
-      link.title = `Course material, page ${chapter.preview_page || chapter.pages.split('-')[0]}`;
+      link.setAttribute('aria-description', `Course material, page ${chapter.preview_page || chapter.pages.split('-')[0]}`);
       link.append(previewImage(chapter.slide_preview));
       header.append(link);
     }
@@ -215,7 +215,7 @@ export function renderLectures(hash) {
   const taught = data.units.filter(unit => (unit.lectures || []).includes(lecture.key));
   if (taught.length) {
     const line = append(node('p', 'small related-work'), node('span', 'related-label', 'Lessons: '));
-    taught.forEach((unit, index) => { if (index) line.append(', '); const link = studyText('a', '', unit.title); link.href = `#lessons/${unit.key}/content`; line.append(link); });
+    taught.forEach((unit, index) => { if (index) line.append(', '); const link = studyText('a', '', unit.title); setRoute(link, `#lessons/${unit.key}/content`); line.append(link); });
     header.append(line);
   }
   root.append(header);

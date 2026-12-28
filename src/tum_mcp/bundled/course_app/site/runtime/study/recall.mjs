@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, button, toggletip } from '../shell/dom.mjs';
+import { setRoute, node, studyText, button, toggletip } from '../shell/dom.mjs';
 import { openReference } from '../shell/reference-panel.mjs';
 
 // The ideas a task builds on, one chip each. The chip's name is the cue: the student can try
@@ -12,7 +12,7 @@ export function recallRow(items) {
   row.append(node('span', 'small recall-label', 'Recall'));
   for (const item of items) {
     if (item.href) {
-      const link = studyText('a', 'recall-chip', item.label); link.href = item.href;
+      const link = studyText('a', 'recall-chip', item.label); setRoute(link, item.href);
       row.append(link); continue;
     }
     if (!item.line) { row.append(studyText('span', 'small', item.label)); continue; }

@@ -156,14 +156,14 @@ export function semesterMap(openList, initialKey) {
     if (details.length) opened.set(locationKey(current), [...details].map(detail => detail.open));
   }
   function saveLocation(event) {
-    const link = event.target.closest('a[href^="#"]');
+    const link = event.target.closest('a[data-route]');
     if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     remember();
     const examMap = { key: current.key, graph: graph?.snapshot(),
       path: pathTo(current).slice(1).map(item => item.key || item.topic || item.title),
       trail: previous.map(item => item.key),
       opened: [...opened], index: [...(graph || panel).querySelectorAll('a')].indexOf(link),
-      href: link.hash, top: link.getBoundingClientRect().top };
+      href: link.dataset.route, top: link.getBoundingClientRect().top };
     history.replaceState({ ...history.state, examMap }, '');
   }
   section.addEventListener('click', saveLocation);
@@ -394,7 +394,7 @@ export function semesterMap(openList, initialKey) {
     history.replaceState({ ...history.state, examMap: null }, '');
     requestAnimationFrame(() => {
       const link = (graph || panel).querySelectorAll('a')[saved.index];
-      if (!link?.isConnected || link.hash !== saved.href) return;
+      if (!link?.isConnected || link.dataset.route !== saved.href) return;
       link.focus({ preventScroll: true });
       const scroller = matchMedia('(max-width: 799px)').matches ? window : link.closest('main');
       scroller?.scrollBy({ top: link.getBoundingClientRect().top - saved.top, behavior: 'instant' });

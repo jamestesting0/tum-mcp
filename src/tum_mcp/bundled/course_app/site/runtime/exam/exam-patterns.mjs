@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, button, append, sourcesNote, pageCitation, shareCitations, plainText, shuffled, pillPanel, scrollReadingTo } from '../shell/dom.mjs';
+import { setRoute, node, studyText, button, append, sourcesNote, pageCitation, shareCitations, plainText, shuffled, pillPanel, scrollReadingTo } from '../shell/dom.mjs';
 import { renderBlockBody, renderAnswers, pitfallItem } from '../reading/reading.mjs';
 import { renderResponse, optionExplanations, expectedAnswer } from '../exercises/exercise-response.mjs';
 import { annotateExam } from '../comments/anchors.mjs';
@@ -216,7 +216,7 @@ function guidedCard(pattern, step, field, position, total, shownFiles) {
     if (!target) return;
     scrollReadingTo(target); target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash');
   }, 'exam-guided-number');
-  label.title = `Workflow step ${step.step}`;
+  label.setAttribute('aria-description', `Workflow step ${step.step}`);
   card.append(append(node('p', 'exam-guided-label'), label));
   card.append(annotateExam(studyText('p', 'exam-guided-prompt', step.prompt), `pattern:${pattern.key}`, pattern.revision, `practice:${field}`));
   if (step.code?.length) card.append(codeReferences(step.code, shownFiles));
@@ -318,7 +318,7 @@ export function renderPattern(key) {
     for (const instance of stats.instances) {
       const row = node('tr'), number = node('td');
       // A stored question opens in its paper, so a past instance is practised where it was asked.
-      if (instance.stored) { const link = node('a', '', instance.number); link.href = `#exam/paper/${encodeURIComponent(instance.paper)}/${encodeURIComponent(instance.question)}`; number.append(link); }
+      if (instance.stored) { const link = node('a', '', instance.number); setRoute(link, `#exam/paper/${encodeURIComponent(instance.paper)}/${encodeURIComponent(instance.question)}`); number.append(link); }
       else number.textContent = instance.number;
       row.append(node('td', '', `${instance.label}${instance.variant && instance.variant !== instance.label ? ` · ${instance.variant}` : ''}`), number,
         node('td', '', instance.points == null ? '–' : String(instance.points)));

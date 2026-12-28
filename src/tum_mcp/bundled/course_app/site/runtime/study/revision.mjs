@@ -71,7 +71,7 @@ export function topicPicker(selected, change) {
           children.hidden = !expandedCategories.has(key);
           toggle.setAttribute('aria-expanded', String(!children.hidden));
           const title = `${children.hidden ? 'Expand' : 'Collapse'} ${path.join(' / ')}`;
-          toggle.setAttribute('aria-label', title); toggle.title = title;
+          toggle.setAttribute('aria-label', title);
         }
         update(); heading.append(toggle, label, counter);
         folder.append(heading, children); parent.append(folder);

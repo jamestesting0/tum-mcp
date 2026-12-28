@@ -64,6 +64,7 @@ body { margin: 0; color: var(--ink); background: var(--canvas); font-family: var
 :where(button, input) { font: inherit; }
 :where(button, a) { -webkit-tap-highlight-color: transparent; }
 :where(a) { color: var(--accent); text-underline-offset: var(--s1); }
+:where(a[data-route]) { cursor: pointer; text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 [tabindex="-1"]:focus { outline: none; }
 [hidden] { display: none !important; }

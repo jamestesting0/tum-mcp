@@ -114,7 +114,7 @@ def outline_position_checks(page: Page, content: dict) -> None:
     assert body.evaluate("el => el.scrollHeight > el.clientHeight")
     body.evaluate("el => { el.scrollTop = el.scrollHeight; }")
     before = body.evaluate("el => el.scrollTop")
-    page.locator(f'a.unit-link[href="#{last["key"]}/content"]').click()
+    page.locator(f'a.unit-link[data-route="#{last["key"]}/content"]').click()
     page.get_by_role("heading", name=last["title"], exact=True).wait_for()
     # Only the nudge that keeps the chosen entry fully visible may move it.
     assert body.evaluate("el => el.scrollTop") > before / 2
@@ -247,7 +247,7 @@ def learning_flow_checks(page: Page, content: dict) -> None:
     page.get_by_role("button", name="Expand course outline", exact=True).click()
     for folder in following.get("path", []):
         page.locator(".unit-group:not([open]) > summary", has_text=folder).first.click()
-    page.locator(f'a.unit-link[href="#{following["key"]}/content"]').click()
+    page.locator(f'a.unit-link[data-route="#{following["key"]}/content"]').click()
     page.get_by_role("heading", name=following["title"], exact=True).wait_for()
     assert page.locator("html").get_attribute("data-outline") == "collapsed"
     heading = page.locator("h1").bounding_box()

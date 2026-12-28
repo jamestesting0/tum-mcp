@@ -1,7 +1,7 @@
 import { openSearch } from './search.mjs';
 import data from '../../data.mjs';
 import { enableCompletion } from './completion.mjs';
-import { node, studyText, button, append, focusHeading, scrollReadingTo } from './dom.mjs';
+import { setRoute, node, studyText, button, append, focusHeading, scrollReadingTo } from './dom.mjs';
 
 const paths = {
   search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14m5 12 4.5 4.5',
@@ -58,7 +58,7 @@ export function iconGlyph(icon) {
 }
 export function iconButton(label, icon, handler) {
   const control = button('', handler, 'icon-button quiet');
-  control.setAttribute('aria-label', label); control.title = label; control.append(iconGlyph(icon));
+  control.setAttribute('aria-label', label); control.append(iconGlyph(icon));
   return control;
 }
 const contentsKey = 'study-space:contents', wide = matchMedia('(min-width: 1200px)'), phone = matchMedia('(max-width: 799px)');
@@ -88,7 +88,7 @@ export function contentsOutline(reading, enabled = true) {
     toggle.hidden = !available; layout.classList.toggle('has-contents', available);
     document.documentElement.dataset.contents = open ? 'open' : 'closed';
     toggle.setAttribute('aria-expanded', String(open));
-    const name = open ? 'Hide contents' : 'Show contents'; toggle.setAttribute('aria-label', name); toggle.title = name;
+    const name = open ? 'Hide contents' : 'Show contents'; toggle.setAttribute('aria-label', name);
   }
   let currentActive = null;
   function mark(active) {
@@ -115,7 +115,7 @@ export function contentsOutline(reading, enabled = true) {
     // expression twice; the entry reads as plainText does.
     const text = heading.cloneNode(true);
     for (const hidden of text.querySelectorAll('.katex-mathml')) hidden.remove();
-    const link = node('a', '', text.textContent.trim()); link.href = location.hash || '#';
+    const link = node('a', '', text.textContent.trim()); setRoute(link, location.hash || '#');
     link.addEventListener('click', event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); scrollReadingTo(heading);
@@ -262,7 +262,7 @@ function outline(currentIndex) {
       }
       parent = folders.get(key);
     });
-    const link = node('a', 'unit-link study-unit-link'); link.href = `#${unit.key}/content`;
+    const link = node('a', 'unit-link study-unit-link'); setRoute(link, `#${unit.key}/content`);
     if (index === currentIndex) link.setAttribute('aria-current', 'page');
     const groupLabel = parts(unit.path?.[0] || '')[0];
     const label = groupLabel && /^\d+$/.test(unit.label) ? groupLabel : unit.label || groupLabel;
@@ -277,7 +277,7 @@ export function renderSidebar(context) {
   const sidebar = node('aside', 'sidebar'); sidebar.id = 'course-outline';
   const top = node('div', 'sidebar-top');
   // The semester belongs to the course name, so it sits inside the title block, not the page list.
-  const title = node('a', 'course-title'); title.href = context.homeHref || '#home';
+  const title = node('a', 'course-title'); setRoute(title, context.homeHref || '#home');
   title.append(node('span', 'course-name', data.course.title));
   if (data.course.semester) title.append(node('span', 'course-semester', data.course.semester));
   if (context.location === 'home') title.setAttribute('aria-current', 'page');
@@ -290,7 +290,7 @@ export function renderSidebar(context) {
   // Search sits under the course name on every page; "/" opens it from anywhere.
   const find = node('button', 'sidebar-search'); find.type = 'button';
   find.append(iconGlyph('search'), node('span', '', 'Search'), node('kbd', '', '/'));
-  find.setAttribute('aria-keyshortcuts', '/'); find.setAttribute('aria-label', 'Search'); find.title = 'Search (/)';
+  find.setAttribute('aria-keyshortcuts', '/'); find.setAttribute('aria-label', 'Search');
   find.addEventListener('click', () => openSearch(find));
   top.append(title, toggle, where, find);
   const body = node('div', 'sidebar-body'); body.id = 'outline-body';
@@ -318,7 +318,7 @@ export function renderSidebar(context) {
   }
   let theme = themeControl(); footer.append(workspacePicker(context), theme);
   const sections = node('nav'); sections.setAttribute('aria-label', 'Lesson sections');
-  const revision = node('a', 'unit-link revision-link', 'Revision'); revision.href = '#revision?view=flashcards';
+  const revision = node('a', 'unit-link revision-link', 'Revision'); setRoute(revision, '#revision?view=flashcards');
   if (context.location === 'revision') revision.setAttribute('aria-current', 'page');
   sections.append(revision);
   sections.hidden = context.showRevision === false;
@@ -330,7 +330,7 @@ export function renderSidebar(context) {
     if (!narrow.matches || context.collapsed) return;
     if (event.key === 'Escape') { event.preventDefault(); context.collapsed = true; update(); toggle.focus({ preventScroll: true }); }
     if (event.key !== 'Tab') return;
-    const controls = [...sidebar.querySelectorAll('a[href],button:not(:disabled),summary')].filter(element => element.getClientRects().length);
+    const controls = [...sidebar.querySelectorAll('a[data-route],a[href],button:not(:disabled),summary')].filter(element => element.getClientRects().length);
     const first = controls[0], last = controls.at(-1);
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -345,7 +345,7 @@ export function renderSidebar(context) {
     if (context.collapsed) closePicker();
     toggle.setAttribute('aria-expanded', String(!context.collapsed));
     const label = context.collapsed ? 'Expand course outline' : 'Collapse course outline';
-    toggle.setAttribute('aria-label', label); toggle.title = label;
+    toggle.setAttribute('aria-label', label);
     const icon = narrow.matches ? (context.collapsed ? 'menu' : 'close') : (context.collapsed ? 'right' : 'left');
     toggle.querySelector('path').setAttribute('d', paths[icon]);
     if (modal && sidebar.isConnected && !sidebar.contains(document.activeElement)) toggle.focus({ preventScroll: true });
@@ -362,7 +362,7 @@ export function renderSidebar(context) {
 
 export function nextStep({ href, title, detail, activate }) {
   const nav = node('nav', 'next-step'); nav.setAttribute('aria-label', 'Up next');
-  const link = node('a'); link.href = href;
+  const link = node('a'); setRoute(link, href);
   const text = node('span', 'next-step-text');
   text.append(node('span', 'eyebrow', 'Next'), studyText('span', 'next-step-title', title));
   if (detail) text.append(node('span', 'small', detail));

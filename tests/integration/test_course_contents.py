@@ -56,3 +56,39 @@ def test_queued_contents_refresh_cannot_close_the_next_pages_outline(
         expect(outline).to_contain_text("Two orders, two behaviors")
     finally:
         context.close()
+
+
+def test_course_routes_hide_hover_urls_and_preserve_link_actions(
+    course_browser: Browser, exercise_url: str
+) -> None:
+    context = course_browser.new_context(viewport={"width": 1440, "height": 900})
+    try:
+        page = context.new_page()
+        page.goto(exercise_url + "#bfs/content")
+        page.get_by_role("button", name="Hide contents", exact=True).click()
+        toggle = page.get_by_role("button", name="Show contents", exact=True)
+        toggle.hover()
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        link = page.get_by_role("link", name="Go deep, then return", exact=True)
+        link.hover()
+        expect(page.locator("body [title], body svg title, a[href^='#']")).to_have_count(0)
+        expect(page.locator("a[data-route][href]")).to_have_count(0)
+        route = link.get_attribute("data-route")
+        assert route and route.startswith("#")
+        for gesture in ({"modifiers": ["ControlOrMeta"]}, {"button": "middle"}):
+            with context.expect_page(timeout=10000) as tab:
+                link.click(**gesture)
+            expect(tab.value).to_have_url(exercise_url + route)
+            tab.value.close()
+            expect(page).to_have_url(exercise_url + "#bfs/content")
+        link.press("Enter")
+        expect(page).to_have_url(exercise_url + route)
+        expect(page.get_by_role("heading", name="Go deep, then return", exact=True)).to_be_visible()
+        page.go_back()
+        expect(page).to_have_url(exercise_url + "#bfs/content")
+        page.goto(exercise_url + "#exercises/sheet-1/sample-relaxation")
+        page.locator(".sidebar .unit-link[aria-current=page]").hover()
+        expect(page.locator("body [title], body svg title, a[href^='#']")).to_have_count(0)
+        expect(page.locator("a[data-route][href]")).to_have_count(0)
+    finally:
+        context.close()

@@ -242,7 +242,6 @@ function contextCard(item, removable) {
   if (item.quote) {
     const quote = item.quote.replace(/\s+/g, ' ').trim();
     append(body, node('p', 'ask-context-quote', quote), node('p', 'ask-context-place', item.place || ''));
-    card.title = quote;
   } else {
     const line = node('p', 'ask-context-line');
     const primary = item.displayTitle ?? item.title ?? '';
@@ -252,7 +251,6 @@ function contextCard(item, removable) {
     if (!secondary) placeEl.hidden = true;
     append(line, titleEl, placeEl);
     body.append(line);
-    card.title = [primary, secondary].filter(Boolean).join(' · ');
   }
   append(card, icon, body);
   if (removable) card.append(iconButton('Remove context', 'close', () => { live.dropped = true; paintContext(); panel?.querySelector('.ask-input textarea')?.focus({ preventScroll: true }); }));
@@ -294,7 +292,6 @@ function paintContext() {
       titleEl.textContent = labels.title;
       placeEl.textContent = labels.place;
       placeEl.hidden = !labels.place;
-      existing.title = [labels.title, labels.place].filter(Boolean).join(' · ');
       return;
     }
   }
@@ -444,7 +441,7 @@ function picker(label, choices, value, onChange) {
   const box = node('details', 'ask-pick');
   const trigger = node('summary', 'ask-pick-trigger');
   const chosen = choices.find(([id]) => id === value) || choices[0];
-  trigger.setAttribute('aria-label', `${label}: ${chosen[1]}`); trigger.setAttribute('aria-haspopup', 'menu'); trigger.title = label;
+  trigger.setAttribute('aria-label', `${label}: ${chosen[1]}`); trigger.setAttribute('aria-haspopup', 'menu');
   append(trigger, node('span', '', chosen[1]), iconGlyph('down'));
   const menu = node('div', 'ask-pick-menu'); menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', label);
   const items = choices.map(([id, text, detail]) => {
@@ -498,7 +495,7 @@ function composer() {
   input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 200)}px`; });
   input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); } });
   const send = node('button', 'ask-send'); send.type = 'submit';
-  const setRunning = on => { send.replaceChildren(iconGlyph(on ? 'stop' : 'send')); send.setAttribute('aria-label', on ? 'Stop' : 'Send'); send.title = on ? 'Stop' : 'Send'; };
+  const setRunning = on => { send.replaceChildren(iconGlyph(on ? 'stop' : 'send')); send.setAttribute('aria-label', on ? 'Stop' : 'Send'); };
   setRunning(Boolean(running));
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -573,7 +570,7 @@ function accounts() {
   const box = node('details', 'ask-account');
   const active = status.profiles.find(item => item.id === status.profile) || status.profiles[0];
   const trigger = node('summary', 'ask-avatar'); trigger.append(markSvg(active.provider));
-  trigger.setAttribute('aria-label', `Account: ${PROVIDERS[active.provider]}, ${active.method}`); trigger.title = 'Account';
+  trigger.setAttribute('aria-label', `Account: ${PROVIDERS[active.provider]}, ${active.method}`);
   const menu = node('div', 'ask-account-menu'); menu.setAttribute('role', 'menu');
   for (const profile of status.profiles) {
     const row = node('div', 'ask-account-row');

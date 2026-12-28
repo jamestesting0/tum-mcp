@@ -177,7 +177,7 @@ def test_cheatsheet_scans_filters_flags_and_maps(
     steps = page.locator("#concept-observer .exam-entry-steps")
     expect(steps.locator(".exam-workflow > li").first).to_be_visible()
     expect(steps.get_by_role("link", name="Worked practice", exact=True)).to_have_attribute(
-        "href", re.compile(r"#exam/patterns/.+/worked")
+        "data-route", re.compile(r"#exam/patterns/.+/worked")
     )
     steps.get_by_role("link", name="Practise", exact=True).click()
     target = page.locator('[data-pattern-target="practise"]')
@@ -185,7 +185,7 @@ def test_cheatsheet_scans_filters_flags_and_maps(
     assert target.bounding_box()["y"] < 300
     if width < 800:
         page.get_by_role("button", name="Expand course outline", exact=True).click()
-    page.locator('a[href="#exam/sheet"]').first.click()
+    page.locator('a[data-route="#exam/sheet"]').first.click()
     if width < 720:
         page.get_by_role("button", name="All entries").click()
     page.locator("#concept-observer .exam-entry-row").click()
@@ -491,7 +491,7 @@ def test_mock_exams_and_untimed_practice_have_separate_lists(
     expect(page.locator(".exam-list .topic-group")).to_have_text(
         ["Exam patterns", "Past papers", "Mock exams", "Practice"]
     )
-    page.locator('.exam-list a[href="#exam/mock/core-practice"]').click()
+    page.locator('.exam-list a[data-route="#exam/mock/core-practice"]').click()
     expect(page.locator(".exam-mode .unit-header .eyebrow")).to_have_text("Practice")
     expect(page.locator(".exam-mode .unit-header")).not_to_contain_text("minutes")
     expect(page.locator(".exam-mode .notice")).to_have_count(0)

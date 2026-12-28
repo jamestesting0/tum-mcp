@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, append, button } from '../shell/dom.mjs';
+import { setRoute, node, studyText, append, button } from '../shell/dom.mjs';
 import { iconGlyph } from '../shell/navigation.mjs';
 
 // The local preview builds the index on request; a published site carries it as a file.
@@ -393,7 +393,7 @@ player.addEventListener('ended', () => {
 
 function control(label, icon, handler, className = '') {
   const element = button('', handler, `audio-button ${className}`.trim());
-  element.setAttribute('aria-label', label); element.title = label; element.append(iconGlyph(icon));
+  element.setAttribute('aria-label', label); element.append(iconGlyph(icon));
   return element;
 }
 function skipControl(seconds, getTrack) {
@@ -403,7 +403,6 @@ function skipControl(seconds, getTrack) {
     () => skip(getTrack(), seconds),
     'audio-skip',
   );
-  element.title += seconds < 0 ? ' (←)' : ' (→)';
   element.setAttribute('aria-keyshortcuts', seconds < 0 ? 'ArrowLeft' : 'ArrowRight');
   element.append(node('span', 'audio-skip-label', String(Math.abs(seconds))));
   return element;
@@ -412,8 +411,8 @@ function playbackControls(getTrack, followRoute) {
   const prev = control('Previous track', 'chapterBack', () => switchTrack(-1, { followRoute, base: getTrack() }), 'audio-track-nav');
   const play = control('Play', 'play', () => toggle(getTrack()), 'audio-main');
   const next = control('Next track', 'chapterNext', () => switchTrack(1, { followRoute, base: getTrack() }), 'audio-track-nav');
-  prev.title += ' (← twice)';
-  next.title += ' (→ twice)';
+  prev.setAttribute('aria-description', 'Press Left twice');
+  next.setAttribute('aria-description', 'Press Right twice');
   play.setAttribute('aria-keyshortcuts', 'Space');
   const row = append(node('div', 'audio-controls'),
     prev, skipControl(-skipSeconds, getTrack), play, skipControl(skipSeconds, getTrack), next);
@@ -428,7 +427,7 @@ function setPlayControl(element, playing) {
   if (element.dataset.playing === String(playing)) return;
   element.dataset.playing = String(playing);
   const label = playing ? 'Pause' : 'Play';
-  element.setAttribute('aria-label', label); element.title = `${label} (Space)`; element.replaceChildren(iconGlyph(playing ? 'pause' : 'play'));
+  element.setAttribute('aria-label', label); element.replaceChildren(iconGlyph(playing ? 'pause' : 'play'));
 }
 
 // Accessible speed selector menu (0.75× through 2×), matching the workspace picker's upward menu.
@@ -473,7 +472,6 @@ function speedMenu(signal) {
     if (label.textContent !== text) {
       label.textContent = text;
       trigger.setAttribute('aria-label', `Speed ${text}`);
-      trigger.title = `Playback speed (${text})`;
     }
     for (const opt of options) opt.setAttribute('aria-checked', String(Number(opt.dataset.rate) === rate));
   };
@@ -790,7 +788,6 @@ function libraryPage(missing, requestedType) {
   download.href = 'audio/playlist.zip';
   download.download = playlistName;
   download.setAttribute('aria-label', 'Download all audio (.zip)');
-  download.title = 'Download all audio (.zip)';
   download.append(iconGlyph('download'));
   const heroActions = node('div', 'audio-pl-actions');
   if (available.length > 1) heroActions.append(node('span', 'small audio-pl-meta', minutes(plDuration)));
@@ -938,7 +935,6 @@ function trackPage(track, requestedType) {
   download.href = track.track;
   download.download = '';
   download.setAttribute('aria-label', 'Download audio');
-  download.title = 'Download audio';
   download.append(iconGlyph('download'));
   topRow.append(back, download);
 
@@ -954,7 +950,7 @@ function trackPage(track, requestedType) {
     nav.setAttribute('aria-label', 'Series parts');
     for (const part of parts) {
       const link = button(`Part ${part.series.part}`, () => { location.hash = trackLink(part); }, 'audio-series-part small');
-      link.title = part.title;
+      link.setAttribute('aria-description', part.title);
       if (part.stem === track.stem) link.setAttribute('aria-current', 'page');
       nav.append(link);
     }
@@ -981,7 +977,7 @@ function trackPage(track, requestedType) {
       const link = button('', () => { location.hash = target.href; }, 'audio-recall');
       link.append(iconGlyph('external'));
       const label = `Open ${target.label}: ${target.title}`;
-      link.setAttribute('aria-label', label); link.title = label;
+      link.setAttribute('aria-label', label);
       item.append(link);
     }
     return item;
@@ -1251,7 +1247,7 @@ export function audioOutline(currentStem = '') {
   const activePlKey = activeTrack ? playlistOf(activeTrack).key : state.playlist || available[0]?.key;
 
   const makeLink = track => {
-    const link = node('a', 'unit-link'); link.href = trackLink(track);
+    const link = node('a', 'unit-link'); setRoute(link, trackLink(track));
     const meta = [partShort(track), minutes(track.duration)].filter(Boolean).join(' · ');
     link.append(node('span', 'small', meta), studyText('span', 'unit-title', track.title));
     if (track.stem === currentStem) link.setAttribute('aria-current', 'page');
@@ -1295,7 +1291,7 @@ export function mountAudioDock() {
     close.blur();
     player.pause(); state.closed = true; saveState(); syncDock(); notifyAskMedia(false);
   }, 'audio-close');
-  close.title = 'Close player and restore page shortcuts';
+  close.setAttribute('aria-description', 'Close player and restore page shortcuts');
   dock.append(title, transport, close, progress);
   // Pointer clicks can leave Space bound to a previous skip or sentence.
   // Keep normal Space activation for controls reached by keyboard.

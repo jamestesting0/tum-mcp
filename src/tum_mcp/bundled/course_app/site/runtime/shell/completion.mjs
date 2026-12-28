@@ -16,7 +16,7 @@ addEventListener('storage', event => {
   document.querySelectorAll('a.unit-link:not(.revision-link)').forEach(paint);
 });
 const save = () => { try { localStorage.setItem(storageKey, JSON.stringify(completed)); } catch { /* storage blocked: marks last for this visit */ } };
-const target = link => link.getAttribute('href');
+const target = link => link.dataset.route;
 const isDone = link => isCompleted(target(link));
 export function isCompleted(href) {
   if (completed[href] !== true) return false;

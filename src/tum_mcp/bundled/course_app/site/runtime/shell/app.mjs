@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, button, append, focusHeading, scrollReadingTo, confirmAction, shareCitations, SECTION_HEADING, preparationDisclosure, topicRow } from './dom.mjs';
+import { installRoutes, setRoute, node, studyText, button, append, focusHeading, scrollReadingTo, confirmAction, shareCitations, SECTION_HEADING, preparationDisclosure, topicRow } from './dom.mjs';
 import { renderCommentedView, stopComments } from '../comments/comments.mjs';
 import { renderReading } from '../reading/reading.mjs';
 import { renderExplore } from '../study/explore.mjs';
@@ -284,7 +284,7 @@ function relatedWork(unit) {
   groups.forEach(([name, links], index) => {
     if (index) line.append(' · ');
     line.append(node('span', 'related-label', `${name}: `));
-    links.forEach(([title, href], position) => { if (position) line.append(', '); const link = studyText('a', '', title); link.href = href; line.append(link); });
+    links.forEach(([title, href], position) => { if (position) line.append(', '); const link = studyText('a', '', title); setRoute(link, href); line.append(link); });
   });
   return line;
 }
@@ -351,11 +351,11 @@ function renderHome() {
   const resume = resumeTarget(), actions = node('div', 'cluster home-actions');
   // The play icon says resume or start; screen readers still hear the action word.
   const go = node('a', 'button primary resume');
-  go.append(iconGlyph('play'), node('span', 'visually-hidden', `${resume.action}: `), studyText('span', '', resume.label)); go.href = resume.href; actions.append(go);
+  go.append(iconGlyph('play'), node('span', 'visually-hidden', `${resume.action}: `), studyText('span', '', resume.label)); setRoute(go, resume.href); actions.append(go);
   const pool = selectedUnits(), due = reviewCount(pool);
   if (due) {
     const review = node('a', 'button', `Review ${plural(due, 'item')}`);
-    review.href = `#revision?view=${reviewItems(pool, 'flashcards') ? 'flashcards' : 'practice'}&mode=review`; actions.append(review);
+    setRoute(review, `#revision?view=${reviewItems(pool, 'flashcards') ? 'flashcards' : 'practice'}&mode=review`); actions.append(review);
   }
   header.append(actions);
   const topics = node('section', 'home-topics'); topics.setAttribute('aria-labelledby', 'home-topics-title');
@@ -429,7 +429,7 @@ function render() {
   } else if (unavailable) {
     unitHeading = node('h1', '', 'Lessons');
     const first = workspaces.find(item => item !== 'study');
-    const link = node('a', '', { lectures: 'Open Lectures', exam: 'Open Exam', audio: 'Open Audio' }[first] || 'Open Exercises'); link.href = `#${first}`;
+    const link = node('a', '', { lectures: 'Open Lectures', exam: 'Open Exam', audio: 'Open Audio' }[first] || 'Open Exercises'); setRoute(link, `#${first}`);
     reading.append(unitHeading, node('p', '', 'Lessons have not been prepared for this course.'));
     if (first) reading.append(link);
     reading.append(studyPreparation());
@@ -545,6 +545,7 @@ function route(initial = false) {
     if (target) { scrollReadingTo(target); focusHeading(target.querySelector(SECTION_HEADING) || target.querySelector('h2') || target); }
   }
 }
+installRoutes();
 document.querySelector('.skip').addEventListener('click', event => { event.preventDefault(); main.focus(); });
 addEventListener('hashchange', () => route());
 addEventListener('storage', event => {

@@ -127,8 +127,8 @@ export function clusterDiagram(svg, map, links, select, describe, zoomBranch) {
         const cx = dot.x * radius, cy = dot.y * radius;
         points.set(dot.key, { x: x + cx, y: y + cy, tone: group.tone });
         const circle = svgNode('circle', { cx, cy, r: group.key ? 7 : dot.r, 'data-dot': dot.key });
-        const hint = svgNode('title'); hint.textContent = plainText(concepts.get(dot.key).title);
-        circle.append(hint); g.append(circle);
+        circle.setAttribute('aria-label', plainText(concepts.get(dot.key).title));
+        g.append(circle);
       }
       caption(g, group.title, radius + 23, w - 12, font);
     }

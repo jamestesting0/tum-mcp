@@ -326,7 +326,7 @@ export function renderWalkthrough(block, renderBody) {
     const dots = node('div', 'walk-dots');
     for (const group of groupsOf(steps)) {
       const set = node('span', 'walk-group');
-      if (group.subgoal) set.title = plainText(group.subgoal);
+      if (group.subgoal) set.setAttribute('aria-description', plainText(group.subgoal));
       for (let place = group.start; place < group.start + group.length; place++) {
         const dot = node('button', 'walk-dot'); dot.type = 'button';
         dot.setAttribute('aria-label', `Step ${place + 1}: ${plainText(steps[place].action)}`);

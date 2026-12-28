@@ -244,7 +244,7 @@ export function renderCommentedView(unit, view, activity, activate) {
       const count = state.items.filter(item => item.status === 'open').length, total = state.items.length;
       state.marker.dataset.openCount = String(count); state.marker.dataset.count = String(total);
       const label = `${total} ${total === 1 ? 'comment' : 'comments'}${count && count < total ? ` (${count} open)` : count ? '' : ' (resolved)'} on ${isLecture ? 'this section' : isExam || view === 'explore' ? 'this passage' : isExercise ? 'this exercise' : view === 'content' ? state.items[0].anchor.block_title : view === 'flashcards' ? 'this card' : 'this question'}`;
-      state.marker.setAttribute('aria-label', label); state.marker.title = label;
+      state.marker.setAttribute('aria-label', label);
       const number = state.marker.querySelector('.comment-count'); if (number.textContent !== state.marker.dataset.count) number.textContent = state.marker.dataset.count;
     }
     for (const [host, state] of groups) if (!next.has(host)) { if (state.marker.contains(document.activeElement)) focusHeading(host); state.marker.remove(); }

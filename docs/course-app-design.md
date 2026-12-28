@@ -206,6 +206,19 @@ all parts.
 
 ## 6. Motion and interaction
 
+**Hard rule for hover.** Course controls must never produce native tooltip
+boxes or show a local navigation URL on hover. Use visible labels or accessible
+names for icon buttons. Keep state in the appropriate ARIA attribute. Do not
+set HTML `title` or SVG `<title>` for control hints. Show essential instructions
+where keyboard and touch users can reach them.
+
+Use `setRoute` in [the DOM helpers](../src/tum_mcp/bundled/course_app/site/runtime/shell/dom.mjs)
+for internal fragment links. Preserve link semantics, visible focus, Enter,
+Back and opening in another tab. The browser's native Copy Link command
+requires an href and is unavailable for these routes. Real documents, external
+destinations and downloads keep native links and their destination previews.
+Check the [hover and navigation regression](../tests/integration/test_course_contents.py).
+
 Follow the beui shared-layout-bg mechanism of a full-item tonal surface responding
 equally to pointer and keyboard focus (source: https://beui.dev/r/shared-layout-bg/raw).
 Use CSS and native disclosures; no moving hover pill, spring library or new runtime.
@@ -216,7 +229,7 @@ all information and controls, with immediate state changes.
 ## 7. Accessibility constraints
 
 All summary and link targets remain at least `--target` (44px). Preserve native
-Enter/Space disclosure control and link navigation; the entire visible row is the
+Enter/Space disclosure control and keyboard link navigation. The entire visible row is the
 same destination. Text wraps at narrow widths with no horizontal overflow. Pending
 content is announced as a real disclosure and list, not progress or a call to action.
   Screen-reader link names include title, metadata and progress; no fake selection.

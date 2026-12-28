@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, append, button } from '../shell/dom.mjs';
+import { setRoute, node, studyText, append, button } from '../shell/dom.mjs';
 import { cycleIndex, iconGlyph } from '../shell/navigation.mjs';
 
 // The local preview builds the index on request; a published site carries it as a file. It loads
@@ -246,7 +246,7 @@ function keyIdeas(entry, series) {
     row.append(term, meaning);
     if (idea.unit) {
       const link = node('a', 'video-idea-link');
-      link.href = `#lessons/${idea.unit}/content${idea.block ? `/${idea.block}` : ''}`;
+      setRoute(link, `#lessons/${idea.unit}/content${idea.block ? `/${idea.block}` : ''}`);
       link.append(node('span', '', 'Lesson'), iconGlyph('external'));
       link.setAttribute('aria-label', `${idea.kind === 'recall' ? 'Recall in Lessons' : 'Read in Lessons'}: ${idea.term}`);
       row.append(link);
@@ -261,10 +261,10 @@ function prefs() { try { return JSON.parse(localStorage.getItem(prefsKey)) || {}
 function remember(change) { try { localStorage.setItem(prefsKey, JSON.stringify({ ...prefs(), ...change })); } catch { /* lasts for this page */ } }
 function control(label, icon, handler, className) {
   const element = button('', handler, `player-button ${className}`);
-  element.setAttribute('aria-label', label); element.title = label; element.append(iconGlyph(icon));
+  element.setAttribute('aria-label', label); element.append(iconGlyph(icon));
   return element;
 }
-function setControl(element, label, icon) { element.setAttribute('aria-label', label); element.title = label; element.replaceChildren(iconGlyph(icon)); }
+function setControl(element, label, icon) { element.setAttribute('aria-label', label); element.replaceChildren(iconGlyph(icon)); }
 
 // A minimal player: the picture, a seek bar split at the chapters and one row of controls that fades
 // while the video plays. Captions are drawn by the app so they rise above the controls.
@@ -413,7 +413,7 @@ function controlled(video, source, track, entry, signal, partLabel = '') {
   }
   function setRate(rate, save) {
     video.defaultPlaybackRate = video.playbackRate = rate;
-    speed.textContent = `${rate}×`; speed.setAttribute('aria-label', `Speed ${rate}×`); speed.title = 'Playback speed';
+    speed.textContent = `${rate}×`; speed.setAttribute('aria-label', `Speed ${rate}×`);
     if (save) remember({ rate });
   }
   function showCues() { caption.replaceChildren(...[...(track.track.activeCues || [])].map(cue => append(node('span'), cue.getCueAsHTML()))); }

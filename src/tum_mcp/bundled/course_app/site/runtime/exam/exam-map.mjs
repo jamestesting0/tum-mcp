@@ -27,7 +27,7 @@ function tool(name, d, action, extra = '') {
   const control = button('', action, `quiet exam-map-tool ${extra}`.trim());
   const icon = svgNode('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' });
   icon.append(svgNode('path', { d })); control.append(icon);
-  control.setAttribute('aria-label', name); control.title = name;
+  control.setAttribute('aria-label', name);
   return control;
 }
 function legendItem(dashed, text) {
@@ -553,7 +553,7 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
     cancelPointers(); root.classList.toggle('expanded', on);
     scroller.style.height = '';
     const name = on ? 'Exit full screen' : 'Full screen';
-    full.setAttribute('aria-label', name); full.title = name; full.querySelector('path').setAttribute('d', on ? ICONS.exit : ICONS.enter);
+    full.setAttribute('aria-label', name); full.querySelector('path').setAttribute('d', on ? ICONS.exit : ICONS.enter);
     requestAnimationFrame(() => fit(!selected));
   }
   const onFullscreen = () => {

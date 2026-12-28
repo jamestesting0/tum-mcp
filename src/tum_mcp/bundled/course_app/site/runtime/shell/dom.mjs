@@ -7,6 +7,37 @@ export function node(tag, className = '', text = '') {
   if (text) element.textContent = text;
   return element;
 }
+// Same-document navigation has no native href to advertise a loopback URL on hover.
+// Real documents, downloads and external sites stay native links.
+export function setRoute(link, hash) {
+  if (!hash.startsWith('#')) throw new TypeError('Expected a course fragment');
+  link.dataset.route = hash;
+  link.setAttribute('role', 'link');
+  link.tabIndex = 0;
+}
+
+export function installRoutes() {
+  function navigate(event) {
+    const hash = event.target.closest?.('a[data-route]')?.dataset.route;
+    if (!hash?.startsWith('#') || event.defaultPrevented || event.altKey || event.button > 1) return;
+    event.preventDefault();
+    if (event.button === 1 || event.metaKey || event.ctrlKey || event.shiftKey) {
+      window.open(hash, '_blank', 'noopener');
+    } else location.hash = hash;
+  }
+  document.addEventListener('click', navigate);
+  document.addEventListener('auxclick', navigate);
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || event.altKey) return;
+    const link = event.target.closest?.('a[data-route]');
+    if (!link) return;
+    event.preventDefault();
+    // Let page-specific actions (contents, Up next) handle Enter like a click.
+    const { metaKey, ctrlKey, shiftKey } = event;
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey, ctrlKey, shiftKey }));
+  });
+}
+
 export function svgNode(tag, attributes = {}) {
   const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value));
@@ -143,7 +174,7 @@ function termTip(text) {
     otherForms(bubble, listed);
     bubble.append(studyText('span', 'term-statement', entry.statement));
     for (const condition of entry.conditions) bubble.append(studyText('span', 'term-condition', condition));
-    const more = node('a', 'term-more', 'Open in Lessons'); more.href = `#${entry.unit}/content${entry.block ? `/${entry.block}` : ''}`;
+    const more = node('a', 'term-more', 'Open in Lessons'); setRoute(more, `#${entry.unit}/content${entry.block ? `/${entry.block}` : ''}`);
     bubble.append(more);
   });
   if (!listed) return document.createTextNode(text);
@@ -155,7 +186,7 @@ function termTip(text) {
 // One row of a workspace home's list: the item, its detail lines and, where progress is kept,
 // its status. Study, Exercises and Lecture list their items the same way.
 export function topicRow(href, title, details = [], status = '') {
-  const link = node('a'); link.href = href;
+  const link = node('a'); setRoute(link, href);
   link.append(append(node('span', 'topic-copy'), studyText('span', 'topic-title', title),
     ...details.map(detail => typeof detail === 'string' ? studyText('span', 'small', detail) : detail)));
   if (status) link.append(node('span', 'small topic-status', status));
@@ -307,7 +338,7 @@ export function announce(message) {
 // carry the local file.
 export function sourcesNote(ids, sources, synthetic, title = '', locators = {}, pages = '') {
   const note = node('details', 'source-note citation');
-  const trigger = node('summary'); trigger.setAttribute('aria-label', title ? `Sources for ${plainText(title)}` : 'Sources'); trigger.title = 'Sources';
+  const trigger = node('summary'); trigger.setAttribute('aria-label', title ? `Sources for ${plainText(title)}` : 'Sources');
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS(svg.namespaceURI, 'path');

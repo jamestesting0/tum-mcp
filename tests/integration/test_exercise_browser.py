@@ -277,7 +277,7 @@ def test_choice_feedback_revision_recovery_and_workspace_reset(
         page.reload()
         # A changed exercise starts fresh, while the older record stays in storage.
         expect(
-            page.locator('.sidebar a[href="#exercises/sheet-1/sample-relaxation"] .done-mark')
+            page.locator('.sidebar a[data-route="#exercises/sheet-1/sample-relaxation"] .done-mark')
         ).to_have_count(0)
         expect(page.get_by_label("Keep 8", exact=True)).not_to_be_checked()
         expect(page.get_by_text("Exercise updated · previous responses", exact=True)).to_have_count(
@@ -860,7 +860,7 @@ def test_study_passages_terms_and_answers_open_in_place_without_losing_work(
         page.evaluate("() => document.fonts.ready")
         page.screenshot(path=str(evidence / f"reference-{width}-{theme}.png"))
         expect(panel.get_by_role("link", name="Open in Lessons")).to_have_attribute(
-            "href", "#weighted/content/relaxation"
+            "data-route", "#weighted/content/relaxation"
         )
         panel.get_by_role("button", name="Close", exact=True).click()
         # Then the same step, focus point and scroll position remain, and nothing navigated.
@@ -1274,7 +1274,7 @@ def test_study_overview_row_opens_from_the_status_area(
         page.goto(readonly_exercise_url + "#home")
         row = page.locator(".topic-row").first
         link = row.get_by_role("link")
-        destination = link.get_attribute("href")
+        destination = link.get_attribute("data-route")
         assert destination is not None
         row.scroll_into_view_if_needed()
         box = row.bounding_box()

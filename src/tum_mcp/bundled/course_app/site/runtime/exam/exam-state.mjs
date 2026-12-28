@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, svgNode, studyText } from '../shell/dom.mjs';
+import { setRoute, node, svgNode, studyText } from '../shell/dom.mjs';
 import { parseMath } from '../reading/mathml.mjs';
 
 export const exam = data.exam || { topics: [], sittings: [], concepts: [], links: [], patterns: [], mocks: [], statistics: { patterns: {}, concepts: {}, pattern_order: [] }, map: { nodes: [] } };
@@ -41,7 +41,7 @@ export function statusMarker(concept) {
   const icon = svgNode('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' });
   icon.append(svgNode('path', { d: statusIcons[status.tone], 'fill-rule': 'evenodd' }));
   pill.append(icon, node('span', '', status.label));
-  if (status.detail) { pill.title = status.detail; pill.append(node('span', 'visually-hidden', ` (${status.detail})`)); }
+  if (status.detail) { pill.append(node('span', 'visually-hidden', ` (${status.detail})`)); }
   return pill;
 }
 export function formula(item) {
@@ -56,4 +56,4 @@ export function list(className, items) {
   for (const text of items) element.append(studyText('li', '', text));
   return element;
 }
-export function quietLink(label, href, className = '') { const link = node('a', className, label); link.href = href; return link; }
+export function quietLink(label, href, className = '') { const link = node('a', className, label); setRoute(link, href); return link; }

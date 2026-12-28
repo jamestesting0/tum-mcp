@@ -73,7 +73,7 @@ function commentRow(initial, actions) {
   const controls = node('div', 'comment-controls');
   const done = iconButton('Resolve', 'check', () => actions.status(item));
   const more = node('details', 'comment-more'), summary = node('summary', 'icon-button quiet');
-  summary.setAttribute('aria-label', 'More actions'); summary.title = 'More'; summary.append(iconGlyph('more'));
+  summary.setAttribute('aria-label', 'More actions'); summary.append(iconGlyph('more'));
   const menu = node('div', 'comment-menu');
   menu.append(button('Edit', () => { more.open = false; actions.edit(item, summary); }, 'quiet'), button('Delete', () => { more.open = false; actions.remove(item, summary); }, 'quiet'));
   more.append(summary, menu); controls.append(done, more); article.append(main, controls);
@@ -89,14 +89,14 @@ function commentRow(initial, actions) {
     const label = actions.label(item), excerpt = `${label ? label + ' · ' : ''}“${item.anchor.quote}”`;
     if (quote.textContent !== excerpt) quote.textContent = excerpt;
     const location = actions.locate(item);
-    quote.hidden = Boolean(location); jump.title = location ? '' : item.anchor.quote;
+    quote.hidden = Boolean(location);
     jump.setAttribute('aria-describedby', location ? text.id : `${text.id} ${quote.id}`);
     jump.disabled = !location;
     status.textContent = !location ? 'Passage unavailable.' : (item.anchor.semantic_revision || item.anchor.exercise_revision || item.anchor.unit_revision) !== actions.revision(item) ? 'Content changed.' : '';
     status.hidden = !status.textContent;
     resolution.textContent = item.status === 'resolved' ? item.resolution ? `Resolved · ${item.resolution}` : 'Resolved' : '';
     resolution.hidden = !resolution.textContent;
-    const name = item.status === 'open' ? 'Resolve' : 'Reopen'; done.setAttribute('aria-label', name); done.title = name;
+    const name = item.status === 'open' ? 'Resolve' : 'Reopen'; done.setAttribute('aria-label', name);
     if (done.dataset.status !== item.status) { done.replaceChildren(iconGlyph(item.status === 'open' ? 'check' : 'undo')); done.dataset.status = item.status; }
   }
   update(initial); return { element: article, update };

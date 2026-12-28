@@ -28,8 +28,7 @@ function cardShortcuts(root) {
     ['flip', 'Flip card', 'Space', 'Space'],
   ]) {
     const control = root.querySelector(`[data-card-action="${action}"]`);
-    control.title = audio ? label : `${label} (${hint})`;
-    if (action !== 'flip') control.setAttribute('aria-label', control.title);
+    if (action !== 'flip') control.setAttribute('aria-label', audio ? label : `${label} (${hint})`);
     if (audio) control.removeAttribute('aria-keyshortcuts');
     else control.setAttribute('aria-keyshortcuts', key);
   }
@@ -70,7 +69,7 @@ export function renderFlashcards(unit, ui, progress, persist) {
   const again = button('Again', () => rate(false)); again.dataset.cardAction = 'again';
   const got = button('Got it', () => rate(true)); got.dataset.cardAction = 'got';
   for (const [control, keyLabel] of [[again, '1'], [got, '2']]) {
-    control.setAttribute('aria-label', control.textContent); control.title = `${control.textContent} (${keyLabel})`;
+    control.setAttribute('aria-label', control.textContent);
     control.append(node('kbd', '', keyLabel)); control.setAttribute('aria-keyshortcuts', keyLabel);
   }
   const ratings = append(node('div', 'cluster card-ratings'), again, got);

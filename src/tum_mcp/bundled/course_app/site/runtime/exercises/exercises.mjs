@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, button, append, announce, sourcesNote, shareCitations, pageCitation, focusHeading, scrollReadingTo, preparationDisclosure, topicRow, shuffled, pillPanel } from '../shell/dom.mjs';
+import { setRoute, node, studyText, button, append, announce, sourcesNote, shareCitations, pageCitation, focusHeading, scrollReadingTo, preparationDisclosure, topicRow, shuffled, pillPanel } from '../shell/dom.mjs';
 import { renderReading, renderBlockBody, renderAnswers } from '../reading/reading.mjs';
 import { arrowPaging, usePager, iconButton, iconGlyph, nextStep, cycleIndex } from '../shell/navigation.mjs';
 import { renderResponse, optionExplanations, expectedAnswer } from './exercise-response.mjs';
@@ -95,7 +95,7 @@ export function exerciseOutline(current = '') {
     sheet.append(append(node('summary'), studyText('span', '', group.title)));
     const list = node('div', 'group-children');
     for (const exercise of group.exercises) {
-      const link = node('a', 'unit-link'); link.href = exerciseLink(group, exercise);
+      const link = node('a', 'unit-link'); setRoute(link, exerciseLink(group, exercise));
       if (exercise.key === current) link.setAttribute('aria-current', 'page');
       link.append(studyText('span', 'unit-title', `${exercise.label} · ${exercise.title}`));
       list.append(link);
@@ -117,7 +117,7 @@ function resumeLink(state) {
   const rows = sets.flatMap(group => group.exercises.map(exercise => ({ group, exercise, status: exerciseStatus(group, exercise, state) })));
   const row = rows.find(item => item.status === 'In progress') || rows.find(item => item.status === 'Not started');
   if (!row) return null;
-  const go = node('a', 'button primary resume'); go.href = exerciseLink(row.group, row.exercise);
+  const go = node('a', 'button primary resume'); setRoute(go, exerciseLink(row.group, row.exercise));
   go.append(iconGlyph('play'), node('span', 'visually-hidden', `${row.status === 'In progress' ? 'Continue' : 'Start'}: `),
     studyText('span', '', `${row.exercise.label} · ${row.exercise.title}`));
   return go;
@@ -163,7 +163,7 @@ function disclosure(label, content, opened, onToggle) {
   details.append(summary, content);
   details.addEventListener('toggle', () => onToggle(details.open)); return details;
 }
-function quietLink(label, href) { const link = node('a', '', label); link.href = href; return link; }
+function quietLink(label, href) { const link = node('a', '', label); setRoute(link, href); return link; }
 
 export function renderExercises(hash, state) {
   const root = node('div', 'exercise-workspace'), [, setKey, exerciseKey, stepKey] = hash.split('/');

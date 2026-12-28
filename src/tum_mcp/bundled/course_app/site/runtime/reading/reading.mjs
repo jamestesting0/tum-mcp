@@ -167,7 +167,7 @@ export function renderReading(unit, { depth = 1, withVideo = true, inherited = [
 // Optional depth beside a section title: a light bulb that opens a short note under the heading.
 function insightTip(block) {
   const trigger = node('button', 'icon-button quiet insight-trigger');
-  trigger.setAttribute('aria-label', `Insight: ${plainText(block.title)}`); trigger.title = 'Insight';
+  trigger.setAttribute('aria-label', `Insight: ${plainText(block.title)}`);
   trigger.append(iconGlyph('bulb'));
   return toggletip(trigger, bubble => bubble.append(studyText('span', 'term-statement', block.insight)), 'insight-tip');
 }

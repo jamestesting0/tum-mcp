@@ -120,7 +120,7 @@ def test_explore_does_not_replace_core_resume_or_enter_the_core_next_step(
         page.goto(readonly_explore_url + "#bfs/flashcards")
         page.get_by_role("tab", name="Explore", exact=True).click()
         page.goto(readonly_explore_url + "#home")
-        expect(page.locator(".resume")).to_have_attribute("href", "#bfs/flashcards")
+        expect(page.locator(".resume")).to_have_attribute("data-route", "#bfs/flashcards")
         page.goto(readonly_explore_url + "#bfs/practice")
         expect(page.locator(".next-step")).not_to_contain_text("Explore")
         page.get_by_role("tab", name="Explore", exact=True).click()

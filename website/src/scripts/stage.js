@@ -28,8 +28,8 @@ export function stepGuide(step) {
       return {
         ...beat,
         target: [
-          { css: 'main details[open] a[href^="#exam/patterns/trace-dijkstra"]' },
-          { css: 'main .next-step a[href^="#exam/patterns/"]' },
+          { css: 'main details[open] a[data-route^="#exam/patterns/trace-dijkstra"]' },
+          { css: 'main .next-step a[data-route^="#exam/patterns/"]' },
         ],
         click: true,
         route: '#exam/patterns/trace-dijkstra',

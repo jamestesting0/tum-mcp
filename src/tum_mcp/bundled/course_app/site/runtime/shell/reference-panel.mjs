@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, studyText, append, sourcesNote } from './dom.mjs';
+import { setRoute, node, studyText, append, sourcesNote } from './dom.mjs';
 import { renderReading, renderBlockBody } from '../reading/reading.mjs';
 import { iconButton } from './navigation.mjs';
 
@@ -17,12 +17,12 @@ export function openPanel({ eyebrow, title, sources, body, more }, trigger) {
   const label = append(node('div', 'page-eyebrow'), node('p', 'small', eyebrow));
   if (sources) label.append(sources);
   const header = append(node('div', 'reference-panel-header'), append(node('div', ''), label, heading), close);
-  const link = node('a', '', more.label); link.href = more.href;
+  const link = node('a', '', more.label); setRoute(link, more.href);
   const divider = node('div', 'reference-divider');
   divider.setAttribute('role', 'separator'); divider.setAttribute('aria-orientation', 'vertical');
   divider.setAttribute('aria-label', 'Resize reference'); divider.tabIndex = 0;
   divider.setAttribute('aria-valuemin', String(REFERENCE.min));
-  divider.title = 'Drag to resize. Double-click to reset.';
+  divider.setAttribute('aria-description', 'Drag to resize. Double-click to reset.');
   panel.append(divider, header, body, append(node('p', 'small reference-panel-more'), link));
 
   const root = document.documentElement, main = document.querySelector('.main');

@@ -75,7 +75,7 @@ def test_layered_semester_map(course_browser, map_site, width):
         expect(layers.locator(".exam-entry")).to_contain_text("A subject notifies")
         expect(layers.locator(".exam-relations")).to_contain_text("Loose coupling")
         quick = layers.get_by_role("link", name="Try a question", exact=True)
-        expect(quick).to_have_attribute("href", "#exam/patterns/observer-design/practise")
+        expect(quick).to_have_attribute("data-route", "#exam/patterns/observer-design/practise")
         quick.click()
         expect(layers).to_have_count(0)
         expect(page.locator(".exam-drill-prompt").first).to_be_visible()
@@ -95,7 +95,7 @@ def test_layered_semester_map(course_browser, map_site, width):
         related = layers.get_by_role("button", name="Loose coupling", exact=True)
         related.click()
         # A rule without an embedded workflow can have a single linked drill.
-        expect(quick).to_have_attribute("href", "#exam/patterns/observer-design/practise")
+        expect(quick).to_have_attribute("data-route", "#exam/patterns/observer-design/practise")
         layers.get_by_role("button", name="Decorator", exact=False).click()
         expect(quick).to_have_count(0)
         page.keyboard.press("Escape")

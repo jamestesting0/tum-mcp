@@ -176,7 +176,7 @@ export function renderFiles(block, ide = null) {
       // A chain of single folders reads as one row, as in src/de/tum/in/ase.
       while (child.folders.size === 1 && !child.files.length) { const [[next, inner]] = child.folders; name = `${name}/${next}`; child = inner; }
       const folder = node('details', 'project-folder'); folder.open = true;
-      const summary = append(node('summary'), icon(ICON.folder), node('span', 'project-file-name', name)); summary.style.setProperty('--depth', depth); summary.title = name;
+      const summary = append(node('summary'), icon(ICON.folder), node('span', 'project-file-name', name)); summary.style.setProperty('--depth', depth);
       folder.append(summary, branch(child, depth + 1));
       list.append(append(node('li'), folder));
     }
@@ -186,7 +186,7 @@ export function renderFiles(block, ide = null) {
       control.style.setProperty('--depth', depth);
       control.append(icon(ICON.file), node('span', 'project-file-name', name));
       if (file.editable) { const mark = icon(ICON.edit); mark.classList.add('project-editable'); control.append(mark); }
-      control.title = file.editable ? `${file.path} (editable)` : file.path;
+      control.setAttribute('aria-description', file.editable ? `${file.path} (editable)` : file.path);
       fileButtons.set(file.path, control);
       list.append(append(node('li'), control));
     }
@@ -237,7 +237,7 @@ export function renderFiles(block, ide = null) {
   function setTree(open) {
     treePanel.hidden = !open; body.classList.toggle('tree-hidden', !open);
     treeToggle.setAttribute('aria-expanded', String(open));
-    treeToggle.setAttribute('aria-label', open ? 'Hide files' : 'Show files'); treeToggle.title = open ? 'Hide files' : 'Show files';
+    treeToggle.setAttribute('aria-label', open ? 'Hide files' : 'Show files');
   }
   const syncNarrow = () => setTree(!narrow.matches);
   if (!ide) {
@@ -253,7 +253,7 @@ export function renderFiles(block, ide = null) {
     for (const path of open) {
       const name = path.split('/').pop(), selected = path === active;
       const tab = button(name, () => show(path), `project-tab${selected ? ' active' : ''}`);
-      tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(selected)); tab.title = path;
+      tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(selected)); tab.setAttribute('aria-description', path);
       if (typeof drafts[path] === 'string' && drafts[path] !== files.get(path).code) tab.classList.add('changed');
       const item = append(node('span', `project-tab-item${selected ? ' active' : ''}`), tab);
       if (open.length > 1) {
@@ -275,7 +275,6 @@ export function renderFiles(block, ide = null) {
       // The folder path shortens from the left, so the file name always stays visible.
       const folders = file.path.split('/').slice(0, -1).join('/');
       const crumbs = append(node('span', 'project-crumbs'), append(node('span', 'project-crumbs-inner'), folders ? node('span', 'project-folders', `${folders}/`) : '', node('span', 'project-current', file.path.split('/').pop())));
-      crumbs.title = file.path;
       const side = node('span', 'project-meta', [languageName(file.language, file.path), file.editable && !solved.has(file.path) ? 'editable' : 'read only'].filter(Boolean).join(' · '));
       pathBar.replaceChildren(crumbs, side, controls);
     }
@@ -284,7 +283,7 @@ export function renderFiles(block, ide = null) {
       const recover = button('Load old draft', () => {
         drafts[file.path] = older[file.path]; save(); paint();
       }, 'quiet project-view');
-      recover.title = 'This older draft may belong to another exercise with the same file name.';
+      recover.setAttribute('aria-description', 'This older draft may belong to another exercise with the same file name.');
       controls.append(recover);
     }
     if (typeof file.solution === 'string') {

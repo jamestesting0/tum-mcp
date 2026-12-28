@@ -350,7 +350,7 @@ def test_recordings_of_one_day_are_labelled_by_part(
         page.goto(lecture_url + "#lectures/bfs-lecture")
         expect(
             page.get_by_role("navigation", name="Up next").get_by_role("link")
-        ).to_have_attribute("href", "#lectures/a-continued")
+        ).to_have_attribute("data-route", "#lectures/a-continued")
 
 
 def test_a_wrapped_step_title_keeps_the_body_line_height(
