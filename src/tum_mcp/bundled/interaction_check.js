@@ -53,16 +53,20 @@ async ({ query, study, exercise, lectureRoute, firstLecture, previewOnly }) => {
         await checkImage(entry(highlight.key)?.querySelector('.lecture-thumb img'), highlight.thumbnail.asset, highlight.key);
       }
     } else if (!key) {
+      // Older and locally customised templates still use native fragment links.
+      const index = new Map([...document.querySelectorAll('.topic-row a')].map(link =>
+        [link.dataset.route ?? link.getAttribute('href'), link]));
       for (const item of lectures) {
-        const row = document.querySelector(`.topic-row a[href="#lectures/${CSS.escape(item.key)}"]`);
+        const row = index.get(`#lectures/${item.key}`);
         if (!row) say(item.key, 'Lecture missing from index');
         const cover = item.highlights[0]?.thumbnail.asset || item.chapters?.find(chapter => chapter.slide_preview)?.slide_preview;
         if (cover) await checkImage(row?.querySelector('img'), cover, item.key);
       }
-      const link = document.querySelector(`.topic-row a[href="#lectures/${CSS.escape(firstLecture)}"]`);
+      const destination = `#lectures/${firstLecture}`;
+      const link = index.get(destination);
       if (firstLecture && link) {
         link.click(); await frame(); await frame(); used++;
-        if (location.hash !== link.hash || !document.querySelector('.lecture-workspace h1')) say(firstLecture, 'Index row did not open the lecture');
+        if (location.hash !== destination || !document.querySelector('.lecture-workspace h1')) say(firstLecture, 'Index row did not open the lecture');
       }
     }
     if (previewOnly) return { problems, used };
