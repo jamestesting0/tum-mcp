@@ -13,7 +13,7 @@ import { renderExercises, exerciseOutline } from '../exercises/exercises.mjs';
 import { renderLectures, lectureOutline } from '../lecture/lectures.mjs';
 import { renderExam, examOutline } from '../exam/exam.mjs';
 import { examPrefix } from '../exam/exam-state.mjs';
-import { loadAudio, hasAudio, renderAudio, audioOutline, mountAudioDock, syncDock } from '../audio/audio.mjs';
+import { loadAudio, hasAudio, renderAudio, audioOutline, mountAudioDock, syncDock, audioShortcut } from '../audio/audio.mjs';
 
 const storageKey = `study-space:${data.course.identity}:progress:v1`;
 let memoryOnly = false;
@@ -559,7 +559,10 @@ addEventListener('storage', event => {
 });
 // An Ask agent edit replaced the course data: redraw this view where the reader is.
 addEventListener('course-data', () => { unitByKey = new Map(data.units.map(unit => [unit.key, unit])); route(true); });
-addEventListener('keydown', event => { if (workspace === 'study' && currentView === 'flashcards') flashcardShortcut(event); });
+addEventListener('keydown', event => {
+  audioShortcut(event);
+  if (workspace === 'study' && currentView === 'flashcards') flashcardShortcut(event);
+});
 addEventListener('pagehide', rememberPosition);
 route(true);
 // Published audio adds a workspace and the mini player once the local preview lists it.

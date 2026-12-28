@@ -10,7 +10,10 @@ export async function loadAudio() {
     if (!data.hosted) options.cache = 'no-store';
     const response = await fetch('audio/index.json', options);
     const value = response.ok ? await response.json() : null;
-    if (Array.isArray(value?.tracks)) tracks = value.tracks;
+    if (Array.isArray(value?.tracks)) {
+      tracks = value.tracks;
+      recoverCompletions();
+    }
     // The preview names the download in its header; a static host needs the name here.
     playlistName = typeof value?.download === 'string' ? value.download : '';
     volumes = value?.download === false ? 0
@@ -83,6 +86,23 @@ state.tracks = state.tracks && typeof state.tracks === 'object' ? state.tracks :
 function saveState() { try { localStorage.setItem(stateKey, JSON.stringify(state)); } catch { /* lasts for this page */ } }
 function heard(track) { const entry = track ? state.tracks[track.stem] : null; return entry && entry.revision === track.revision ? entry : null; }
 function updated(track) { const entry = track ? state.tracks[track.stem] : null; return Boolean(entry && entry.revision !== track.revision); }
+
+// Older players overwrote completion on auto-advance with the final whole second.
+function recoverCompletions() {
+  // A new pause in that second is intentional. Only infer completion for legacy saves.
+  if (state.completionVersion === 2) return;
+  state.completionVersion = 2;
+  let changed = false;
+  for (const track of tracks) {
+    const entry = heard(track);
+    if (entry && !entry.done && entry.time > 0 && entry.time === Math.floor(track.duration)) {
+      entry.time = 0;
+      entry.done = true;
+      changed = true;
+    }
+  }
+  if (changed) saveState();
+}
 
 // Ascending playback rates including slower 0.75× listening for dense material.
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -171,10 +191,12 @@ function position(track) {
   if (track === current && player.readyState > 0) return player.currentTime;
   return heard(track)?.time || 0;
 }
-function remember(done = false) {
+function remember() {
   // Until a newly chosen track has loaded, its position is not yet the student's.
   if (!current || !player.readyState) return;
-  state.tracks[current.stem] = { time: done ? 0 : Math.floor(player.currentTime), revision: current.revision, done: done || Boolean(heard(current)?.done && !player.currentTime) };
+  // Pause, ended and loading the next track can all save the same position.
+  const done = player.ended || (player.currentTime === 0 && Boolean(heard(current)?.done));
+  state.tracks[current.stem] = { time: done ? 0 : Math.floor(player.currentTime), revision: current.revision, done };
   state.last = current.stem; saveState(); savedAt = Date.now();
 }
 let pendingSeek = null;
@@ -211,6 +233,7 @@ function load(track, at, { restore = false } = {}) {
     return;
   }
   cancelPendingSeek();
+  cancelArrow();
   if (current) remember();
   restoring = restore;
   current = track; state.last = track.stem; state.closed = false; saveState();
@@ -265,6 +288,50 @@ function switchTrack(delta, { followRoute = false, base = current || pageTrack }
     location.hash = trackLink(target);
   }
 }
+// Wait for the second tap before seeking. A speculative seek near the end could
+// finish this lesson and advance the playlist before the next key arrives.
+let pendingArrow = null;
+function cancelArrow() {
+  clearTimeout(pendingArrow?.timer);
+  pendingArrow = null;
+}
+function arrowShortcut(track, direction, followRoute) {
+  const prior = pendingArrow;
+  cancelArrow();
+  if (prior?.track === track && prior.direction === direction) {
+    switchTrack(direction, { base: track, followRoute });
+    return;
+  }
+  if (prior?.track === track) skip(track, prior.direction * skipSeconds);
+  const timer = setTimeout(() => {
+    pendingArrow = null;
+    skip(track, direction * skipSeconds);
+  }, 260);
+  pendingArrow = { track, direction, timer };
+}
+
+export function audioShortcut(event) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (![' ', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  const target = event.target;
+  if (!(target instanceof Element) || target.closest(
+    'input, textarea, select, [contenteditable], [data-comment-ui], dialog, [role="dialog"], [role="menu"], summary, video, audio, [role="separator"]'
+  )) return;
+  if (target.closest('[role="slider"]') && !target.closest('.audio-seek')) return;
+  // Leave native activation with focused controls. The card face can still be
+  // opened with Enter or a click while the dock owns the deck's shortcuts.
+  if (event.key === ' ' && target.closest('button, a, [role="button"]') &&
+      !target.closest('.audio-main, .flashcard, #tab-flashcards[aria-selected="true"]')) return;
+
+  const inAudio = view?.root.isConnected && workspaceBarVisible;
+  const track = inAudio ? view.getTrack(target) : dock && !dock.hidden ? current : null;
+  if (!track) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  if (event.key === ' ') toggle(track);
+  else arrowShortcut(track, event.key === 'ArrowLeft' ? -1 : 1, inAudio && track === pageTrack);
+}
+
 function setRate(rate) {
   savedRate = rate;
   player.defaultPlaybackRate = player.playbackRate = rate;
@@ -315,7 +382,8 @@ for (const name of ['seeked', 'durationchange', 'loadedmetadata', 'ratechange'])
   });
 }
 player.addEventListener('ended', () => {
-  const finished = current; remember(true);
+  cancelArrow();
+  const finished = current; remember();
   const next = nextTrack(finished);
   if (next) {
     play(next, heard(next) && !heard(next).done ? undefined : 0);
@@ -335,6 +403,8 @@ function skipControl(seconds, getTrack) {
     () => skip(getTrack(), seconds),
     'audio-skip',
   );
+  element.title += seconds < 0 ? ' (←)' : ' (→)';
+  element.setAttribute('aria-keyshortcuts', seconds < 0 ? 'ArrowLeft' : 'ArrowRight');
   element.append(node('span', 'audio-skip-label', String(Math.abs(seconds))));
   return element;
 }
@@ -342,6 +412,9 @@ function playbackControls(getTrack, followRoute) {
   const prev = control('Previous track', 'chapterBack', () => switchTrack(-1, { followRoute, base: getTrack() }), 'audio-track-nav');
   const play = control('Play', 'play', () => toggle(getTrack()), 'audio-main');
   const next = control('Next track', 'chapterNext', () => switchTrack(1, { followRoute, base: getTrack() }), 'audio-track-nav');
+  prev.title += ' (← twice)';
+  next.title += ' (→ twice)';
+  play.setAttribute('aria-keyshortcuts', 'Space');
   const row = append(node('div', 'audio-controls'),
     prev, skipControl(-skipSeconds, getTrack), play, skipControl(skipSeconds, getTrack), next);
   row.paint = (track, playing) => {
@@ -355,7 +428,7 @@ function setPlayControl(element, playing) {
   if (element.dataset.playing === String(playing)) return;
   element.dataset.playing = String(playing);
   const label = playing ? 'Pause' : 'Play';
-  element.setAttribute('aria-label', label); element.title = label; element.replaceChildren(iconGlyph(playing ? 'pause' : 'play'));
+  element.setAttribute('aria-label', label); element.title = `${label} (Space)`; element.replaceChildren(iconGlyph(playing ? 'pause' : 'play'));
 }
 
 // Accessible speed selector menu (0.75× through 2×), matching the workspace picker's upward menu.
@@ -595,7 +668,7 @@ function buildPlayerBar({ getTrack, playlist, isDetail, signal }) {
 
   bar.append(otherRibbon, seekEl, append(node('div', 'audio-transport-row'), infoLink, transport, right));
 
-  // Player keyboard shortcuts when focused inside the player: Space/k, j/l, Shift+P/N for tracks.
+  // Additional shortcuts scoped to the focused player.
   bar.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.target.closest('button, a, summary') && (event.key === ' ' || event.key === 'Enter')) return;
@@ -604,7 +677,6 @@ function buildPlayerBar({ getTrack, playlist, isDetail, signal }) {
     if (event.shiftKey && event.key.toLowerCase() === 'n') { event.preventDefault(); switchTrack(1, { followRoute: isDetail, base: t }); return; }
     if (event.shiftKey && event.key.toLowerCase() === 'p') { event.preventDefault(); switchTrack(-1, { followRoute: isDetail, base: t }); return; }
     const action = {
-      ' ': () => toggle(t),
       k: () => toggle(t),
       j: () => skip(t, -skipSeconds),
       l: () => skip(t, skipSeconds),
@@ -808,7 +880,10 @@ function libraryPage(missing, requestedType) {
       if (isUpd) { statusText = 'Updated'; status.classList.add('is-updated'); }
       else if (isPlaying) { status.classList.add('is-playing'); }
       else if (isDone) { statusText = `✓ ${clock(track.duration)}`; status.classList.add('is-done'); }
-      else if (now > 5) { statusText = `${minutes(track.duration - now)} left`; }
+      else if (now > 5 && now < track.duration) {
+        const left = Math.ceil(track.duration - now);
+        statusText = left < 60 ? `${left} sec left` : `${minutes(left)} left`;
+      }
       if (status.textContent !== statusText) status.textContent = statusText;
 
       const showProg = !isDone && now > 5 && pct > 0 && pct < 99;
@@ -828,7 +903,7 @@ function libraryPage(missing, requestedType) {
   }
 
   workspaceBarVisible = true;
-  view = { root, paint: paintLibrary };
+  view = { root, paint: paintLibrary, getTrack: activeBarTrack };
   pageTrack = null;
   paintLibrary();
   notifyAskMedia(false);
@@ -1111,7 +1186,14 @@ function trackPage(track, requestedType) {
   }
 
   workspaceBarVisible = true;
-  view = { root, paint: paintTrack };
+  view = {
+    root, paint: paintTrack,
+    getTrack(target) {
+      // Reading a different lesson should not switch what Space pauses or resumes.
+      if (current && !playerBar.contains(target) && (!player.paused || lastInteractedAt > pageMountedAt)) return current;
+      return track;
+    },
+  };
   pageTrack = track;
   pageMountedAt = performance.now();
   paintTrack();
@@ -1189,8 +1271,23 @@ export function mountAudioDock() {
   const name = node('span', 'audio-dock-name'), chapter = node('span', 'audio-dock-chapter small');
   title.append(name, chapter);
   const transport = playbackControls(() => current, false);
-  const close = control('Close player', 'close', () => { player.pause(); state.closed = true; saveState(); syncDock(); notifyAskMedia(false); }, 'audio-close');
+  const close = control('Close player', 'close', () => {
+    // Relinquish focus immediately, before the next key can reactivate the hidden button.
+    close.blur();
+    player.pause(); state.closed = true; saveState(); syncDock(); notifyAskMedia(false);
+  }, 'audio-close');
+  close.title = 'Close player and restore page shortcuts';
   dock.append(title, transport, close, progress);
+  // Pointer clicks can leave Space bound to a previous skip or sentence.
+  // Keep normal Space activation for controls reached by keyboard.
+  document.addEventListener('click', event => {
+    if (!event.detail) return;
+    const control = event.target.closest('.audio-skip, .audio-track-nav, .audio-row-lead, .audio-chapter-go, .audio-sentence');
+    if (control && control === document.activeElement) control.blur();
+  }, true);
+  for (const name of ['pointerdown', 'focusin', 'blur', 'hashchange', 'pagehide']) {
+    window.addEventListener(name, cancelArrow);
+  }
   let shown = '';
   dock.paint = activeChapter => {
     if (!current) return;
@@ -1214,6 +1311,9 @@ export function syncDock() {
   if (!dock) return;
   const inAudioWorkspace = Boolean(document.querySelector('.audio-workspace'));
   const visible = Boolean(current) && !state.closed && !inAudioWorkspace;
-  if (dock.hidden === visible) dock.hidden = !visible;
+  if (dock.hidden !== visible) return;
+  cancelArrow();
+  dock.hidden = !visible;
   document.documentElement.toggleAttribute('data-audio-dock', visible);
+  document.dispatchEvent(new Event('audio-dock-change'));
 }

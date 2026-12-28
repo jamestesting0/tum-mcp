@@ -761,6 +761,175 @@ def test_audio_transport_follows_the_listener(chromium, server: str, width: int)
         expect(dock).to_be_hidden()
 
 
+@pytest.fixture
+def audio_page(chromium, server: str) -> Iterator["Page"]:
+    """Two long enough lessons for real 15-second seeks and automatic advance."""
+    import wave
+
+    with chromium.new_context(viewport={"width": 1440, "height": 900}) as context:
+        page = context.new_page()
+        page.set_default_timeout(5000)
+        sound = io.BytesIO()
+        with wave.open(sound, "wb") as stream:
+            stream.setparams((1, 1, 8000, 0, "NONE", ""))
+            stream.writeframes(b"\x80" * (8000 * 45 + 4000))
+        tracks = [
+            dict(
+                title=title,
+                stem=title.lower(),
+                kind="study",
+                revision="v1",
+                duration=45.5,
+                track=f"audio/{title}.wav",
+                chapters=[],
+                sentences=[],
+            )
+            for title in ("First", "Second")
+        ]
+        page.route("**/audio/index.json", lambda route: route.fulfill(json={"tracks": tracks}))
+        page.route(
+            "**/audio/*.wav",
+            lambda route: route.fulfill(
+                status=206,
+                headers={"Content-Range": f"bytes 0-{sound.tell() - 1}/{sound.tell()}"},
+                body=sound.getvalue(),
+                content_type="audio/wav",
+            ),
+        )
+        page.goto(server + "/#audio")
+        page.locator(".audio-player").wait_for()
+        yield page
+
+
+@browser_only
+def test_audio_shortcuts_follow_the_player_and_release_the_deck(audio_page: "Page") -> None:
+    from playwright.sync_api import expect
+
+    page = audio_page
+    player = page.locator(".audio-player")
+    slider = player.get_by_role("slider")
+    press = page.keyboard.press
+    press("Space")
+    expect(player.locator(".audio-main")).to_have_attribute("aria-label", "Pause")
+    press("Space")
+    expect(player.locator(".audio-main")).to_have_attribute("aria-label", "Play")
+    press("ArrowRight")
+    expect(slider).to_have_attribute("aria-valuenow", "15")
+    press("ArrowLeft")
+    expect(slider).to_have_attribute("aria-valuenow", "0")
+
+    player.locator(".audio-view-switch").click()
+    detail = page.locator(".audio-detail")
+    expect(detail).to_have_attribute("data-audio-track", "first")
+    press("ArrowRight")
+    press("ArrowRight")
+    expect(detail).to_have_attribute("data-audio-track", "second")
+    expect(player.locator(".audio-main")).to_have_attribute("aria-label", "Play")
+    expect(slider).to_have_attribute("aria-valuenow", "0")
+
+    # Give the synthetic deck a second card so an accidental turn is observable.
+    page.evaluate("""async () => {
+        const {default: data} = await import('./data.mjs');
+        const cards = data.units[0].flashcards;
+        cards.push({...cards[0], key: 'another-card'});
+        location.hash = 'revision?view=flashcards';
+    }""")
+    dock = page.locator(".audio-dock")
+    card = page.locator(".flashcard")
+    expect(card).to_be_visible()
+    expect(card.locator("kbd")).to_be_hidden()
+    press("Space")
+    expect(dock.locator(".audio-main")).to_have_attribute("aria-label", "Pause")
+    expect(card).to_have_attribute("data-revealed", "false")
+    press("ArrowLeft")
+    press("ArrowLeft")
+    expect(dock.locator(".audio-dock-name")).to_have_text("First")
+    expect(dock.locator(".audio-main")).to_have_attribute("aria-label", "Pause")
+    expect(page.locator(".recall-meta")).to_contain_text("Card 1 of")
+    press("Space")
+    press("ArrowRight")
+    expect(dock.get_by_role("slider")).to_have_attribute("aria-valuenow", "15")
+    expect(page.locator(".recall-meta")).to_contain_text("Card 1 of")
+    dock.locator(".audio-close").click()
+    expect(card.locator("kbd")).to_be_visible()
+    press("Space")
+    expect(card).to_have_attribute("data-revealed", "true")
+    press("ArrowRight")
+    expect(page.locator(".recall-meta")).to_contain_text("Card 2 of")
+
+
+@browser_only
+def test_audio_keys_respect_focus_and_the_playing_lesson(audio_page: "Page") -> None:
+    from playwright.sync_api import expect
+
+    page = audio_page
+    press = page.keyboard.press
+    player = page.locator(".audio-player")
+    # Holding an arrow is one seek, never a double tap.
+    page.keyboard.down("ArrowRight")
+    page.keyboard.down("ArrowRight")
+    page.keyboard.up("ArrowRight")
+    expect(player.get_by_role("slider")).to_have_attribute("aria-valuenow", "15")
+    player.get_by_role("button", name="Back 15 seconds").click()
+    press("Space")
+    expect(player.locator(".audio-main")).to_have_attribute("aria-label", "Pause")
+    page.locator(".audio-row-main").last.click()
+    other = page.locator(".audio-other-playing")
+    expect(other).to_contain_text("Playing: First")
+    press("Space")
+    expect(other).to_be_hidden()
+    expect(player.locator(".audio-main")).to_have_attribute("aria-label", "Play")
+    press("Space")
+    expect(other).to_be_visible()
+
+    press("/")
+    search = page.get_by_role("combobox", name="Search the course")
+    search.fill("ab")
+    press("ArrowLeft")
+    press("Space")
+    expect(search).to_have_value("a b")
+    expect(other).to_be_visible()
+
+
+@browser_only
+def test_completed_audio_survives_auto_advance_and_reload(audio_page: "Page") -> None:
+    from playwright.sync_api import expect
+
+    page = audio_page
+    rows = page.locator(".audio-row-status")
+    slider = page.locator(".audio-player [role=slider]")
+    page.locator(".audio-player .audio-main").click()
+    for row in (rows.first, rows.last):
+        width = slider.bounding_box()["width"]
+        slider.click(position={"x": width - 8, "y": 12})
+        expect(row).to_have_text("✓ 0:45")
+    page.reload()
+    expect(rows).to_have_text(["✓ 0:45", "✓ 0:45"])
+
+    # The old auto-advance path saved the whole final second as unfinished.
+    page.evaluate("""() => {
+        const key = Object.keys(localStorage).find(k => k.endsWith(':audio:v1'));
+        const saved = JSON.parse(localStorage.getItem(key));
+        delete saved.completionVersion;
+        Object.assign(saved.tracks.first, {time: 45, done: false});
+        Object.assign(saved.tracks.second, {time: 32, done: false});
+        saved.closed = true;
+        localStorage.setItem(key, JSON.stringify(saved));
+    }""")
+    page.reload()
+    expect(rows).to_have_text(["✓ 0:45", "14 sec left"])
+
+    # An intentional pause in the same whole second under the fixed player is unfinished.
+    page.evaluate("""() => {
+        const key = Object.keys(localStorage).find(k => k.endsWith(':audio:v1'));
+        const saved = JSON.parse(localStorage.getItem(key));
+        saved.tracks.second.time = 45;
+        localStorage.setItem(key, JSON.stringify(saved));
+    }""")
+    page.reload()
+    expect(rows).to_have_text(["✓ 0:45", "1 sec left"])
+
+
 def test_export_carries_the_installed_track_its_script_and_playlist(published: Path) -> None:
     from tum_mcp.course.app.publish_site import export_site
 

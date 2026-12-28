@@ -20,6 +20,28 @@ export function flashcardShortcut(event) {
   event.preventDefault(); if (!event.repeat) target.click();
 }
 
+function cardShortcuts(root) {
+  const audio = document.documentElement.hasAttribute('data-audio-dock');
+  for (const [action, label, key, hint] of [
+    ['previous', 'Previous card', 'ArrowLeft', 'Left arrow'],
+    ['next', 'Next card', 'ArrowRight', 'Right arrow'],
+    ['flip', 'Flip card', 'Space', 'Space'],
+  ]) {
+    const control = root.querySelector(`[data-card-action="${action}"]`);
+    control.title = audio ? label : `${label} (${hint})`;
+    if (action !== 'flip') control.setAttribute('aria-label', control.title);
+    if (audio) control.removeAttribute('aria-keyshortcuts');
+    else control.setAttribute('aria-keyshortcuts', key);
+  }
+  const cue = root.querySelector('.card-cue');
+  cue.replaceChildren('Show answer', audio
+    ? node('span', 'card-audio-hint', ' · Space and ← → control audio')
+    : node('kbd', '', 'Space'));
+}
+document.addEventListener('audio-dock-change', () => {
+  for (const root of document.querySelectorAll('[data-flashcards]')) cardShortcuts(root);
+});
+
 export function renderFlashcards(unit, ui, progress, persist) {
   const root = node('div', 'flashcard-activity'); root.dataset.flashcards = '';
   const card = unit.flashcards[ui.card], key = itemKey(unit, card);
@@ -30,18 +52,16 @@ export function renderFlashcards(unit, ui, progress, persist) {
   if (card.origin) position.append(node('p', 'small', card.origin.title));
   meta.append(position);
   const arrows = node('div', 'item-actions');
-  const prev = iconButton('Previous card (Left arrow)', 'left', () => go(ui.card - 1));
-  const next = iconButton('Next card (Right arrow)', 'right', () => go(ui.card + 1));
+  const prev = iconButton('Previous card', 'left', () => go(ui.card - 1));
+  const next = iconButton('Next card', 'right', () => go(ui.card + 1));
   prev.disabled = ui.card === 0; next.disabled = last;
   prev.dataset.cardAction = 'previous'; next.dataset.cardAction = 'next';
-  prev.setAttribute('aria-keyshortcuts', 'ArrowLeft'); next.setAttribute('aria-keyshortcuts', 'ArrowRight');
   const note = sourcesNote(card.sources, data.sources, data.course.synthetic);
   arrows.append(note, prev, next); meta.append(arrows);
   const surface = button('', flip, 'flashcard'); surface.dataset.cardAction = 'flip';
-  surface.title = 'Flip card (Space)'; surface.setAttribute('aria-keyshortcuts', 'Space');
   const turn = node('span', 'card-turn');
   const front = node('span', 'card-face card-front'); front.id = 'card-front';
-  const cue = node('span', 'small card-cue', 'Show answer'); cue.setAttribute('aria-hidden', 'true'); cue.append(node('kbd', '', 'Space'));
+  const cue = node('span', 'small card-cue'); cue.setAttribute('aria-hidden', 'true');
   front.append(node('span', 'small', 'Question'), annotate(studyText('span', 'recall-prompt', card.front), unit, card, 'flashcards', 'front'), cue);
   const back = node('span', 'card-face card-back'); back.id = 'card-back';
   back.append(node('span', 'small', 'Answer'), annotate(studyText('span', 'recall-prompt', card.back), unit, card, 'flashcards', 'back'));
@@ -93,6 +113,6 @@ export function renderFlashcards(unit, ui, progress, persist) {
     if (same && !same.disabled) same.focus({ preventScroll: true });
     else { replacement.tabIndex = -1; replacement.focus({ preventScroll: true }); }
   }
-  update(); root.append(meta, surface, ratings, end);
+  update(); root.append(meta, surface, ratings, end); cardShortcuts(root);
   return root;
 }

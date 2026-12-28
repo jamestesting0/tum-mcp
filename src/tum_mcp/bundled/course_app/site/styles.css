@@ -1526,7 +1526,7 @@ button.lecture-recall { margin-top: var(--s2); }
 }
 @media (hover: none), (pointer: coarse) {
   .outline-toggle { opacity: 1; }
-  .outline-boundary, .card-ratings kbd, .card-cue kbd { display: none; }
+  .outline-boundary, .card-ratings kbd, .card-cue kbd, .card-audio-hint { display: none; }
   .comment-controls { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
