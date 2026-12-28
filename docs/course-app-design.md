@@ -183,6 +183,9 @@ all parts.
   the existing heading scale, plus an untitled continuation. Lecture blocks nest
   beneath their section heading. The optional Lecture demo uses the same
   shared styles and real workspace navigation as prepared notes.
+- Show Contents only when the current view has at least two visible destinations.
+  Apply this on the first render and each tab change. Close a temporary overlay
+  when the outline disappears and keep the desktop docking preference.
 - Contents hierarchy follows the Notion reading pattern: indent each deeper
   heading by `--s3` (12px), preserving semantic nesting through h6. Returning to
   a shallower heading resets indentation. Every entry scrolls to and focuses its

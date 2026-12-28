@@ -92,3 +92,41 @@ def test_course_routes_hide_hover_urls_and_preserve_link_actions(
         expect(page.locator("a[data-route][href]")).to_have_count(0)
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_contents_only_appears_with_two_visible_destinations(
+    course_browser: Browser, exercise_url: str, width: int
+) -> None:
+    with course_browser.new_context(viewport={"width": width, "height": 900}) as context:
+        page = context.new_page()
+        page.goto(exercise_url + "#bfs/flashcards")
+        toggle = page.locator(".contents-toggle")
+        outline = page.locator(".page-outline")
+        expect(page.locator("#panel-flashcards")).to_be_visible()
+        expect(outline.locator("a")).to_have_count(0)
+        expect(toggle).to_be_hidden(timeout=1000)
+        expect(page.locator("html")).to_have_attribute("data-contents", "closed")
+
+        page.locator("#tab-content").click()
+        expect(toggle).to_be_visible()
+        if width < 1200:
+            toggle.click()
+        expect(outline).to_be_visible()
+        assert outline.get_by_role("link").count() >= 2
+
+        page.locator("#tab-flashcards").press("Enter")
+        expect(toggle).to_be_hidden()
+        expect(outline).to_be_hidden()
+        page.locator("#panel-flashcards").evaluate(
+            """panel => {
+                const heading = document.createElement('h2');
+                heading.textContent = 'Only section';
+                panel.append(heading);
+            }"""
+        )
+        expect(outline.locator("a")).to_have_count(1)
+        expect(toggle).to_be_hidden()
+        page.locator("#tab-content").press("Enter")
+        expect(toggle).to_be_visible()
+        expect(toggle).to_have_attribute("aria-expanded", "true" if width >= 1200 else "false")

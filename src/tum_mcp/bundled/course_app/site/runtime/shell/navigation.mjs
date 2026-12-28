@@ -80,11 +80,14 @@ export function contentsOutline(reading, enabled = true) {
     apply();
   });
   toggle.classList.add('contents-toggle'); toggle.setAttribute('aria-controls', nav.id);
-  let docked = true, overlay = false, headings = [], links = [], frame = 0, pinned = null, pinnedTop = 0;
+  // The first scan must apply visibility even when it finds zero headings.
+  let docked = true, overlay = false, headings = null, links = [], frame = 0, pinned = null, pinnedTop = 0;
   try { docked = JSON.parse(localStorage.getItem(contentsKey)) !== 'closed'; } catch { /* default to docked */ }
   const scroller = () => phone.matches ? document.scrollingElement : layout.closest('main');
   function apply() {
-    const available = links.length > 1, open = available && (wide.matches ? docked : overlay);
+    const available = links.length > 1;
+    if (!available) overlay = false;
+    const open = available && (wide.matches ? docked : overlay);
     toggle.hidden = !available; layout.classList.toggle('has-contents', available);
     document.documentElement.dataset.contents = open ? 'open' : 'closed';
     toggle.setAttribute('aria-expanded', String(open));
@@ -134,7 +137,7 @@ export function contentsOutline(reading, enabled = true) {
     // Headings, plus sections a renderer marks with data-contents-entry (such as exercise disclosures).
     const found = [...reading.querySelectorAll(`${headingSelector}, [data-contents-entry]`)].filter(heading =>
       !heading.closest(excludedOutline) && heading.textContent.trim() && heading.getClientRects().length);
-    if (found.length === headings.length && found.every((heading, index) => heading === headings[index])) return;
+    if (headings && found.length === headings.length && found.every((heading, index) => heading === headings[index])) return;
     headings = found; links = []; pinned = null; currentActive = null;
     const list = node('ol'), parents = [];
     for (const heading of found) {
