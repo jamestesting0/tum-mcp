@@ -880,11 +880,17 @@ def test_space_controls_playback_after_clicking_fullscreen(
         player = page.locator(".video-note .player")
         video = player.locator("video")
         video.evaluate("v => { v.muted = true; }")
-        player.locator(".player-big").click()
-        expect(player).to_have_attribute("data-playing", "")
+        # Enter paused, with the controls visible. A short playing clip can end
+        # while a slow runner waits for the auto-hidden control bar to return.
         full = player.locator(".player-full")
         full.click()
         expect(full).to_have_accessible_name("Exit full screen")
+        expect(player).to_be_focused()
+        expect(video).to_have_js_property("paused", True)
+        page.keyboard.press("Space")
+        expect(player).to_have_attribute("data-playing", "")
+        expect(video).to_have_js_property("paused", False)
+        assert player.evaluate("el => document.fullscreenElement === el")
         page.keyboard.down("Space")
         page.keyboard.down("Space")  # Holding Space must not immediately resume.
         page.keyboard.up("Space")
@@ -902,3 +908,14 @@ def test_space_controls_playback_after_clicking_fullscreen(
         captions.press("Space")
         expect(captions).to_have_attribute("aria-pressed", "false")
         expect(video).to_have_js_property("paused", False)
+
+        # Also enter during playback, as a viewer moving from the picture to
+        # the toolbar would. Move the pointer to wake the controls first.
+        player.hover()
+        full.click()
+        expect(full).to_have_accessible_name("Exit full screen")
+        expect(player).to_be_focused()
+        expect(video).to_have_js_property("paused", False)
+        page.keyboard.press("Space")
+        expect(video).to_have_js_property("paused", True)
+        assert player.evaluate("el => document.fullscreenElement === el")
