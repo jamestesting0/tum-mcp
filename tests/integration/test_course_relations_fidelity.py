@@ -25,6 +25,7 @@ PRACTICE = "exercises/set/sheet-1/exercise/observer-practice"
 
 # (family, item that authors the link, item it names)
 LINKS = (
+    ("question.recall", "study/unit/strategy/question/q1", BLOCK),
     ("unit.lectures", "study/unit/observer", "lectures/lecture/observer-lecture"),
     ("exercise.prerequisites", PRACTICE, BLOCK),
     ("exercise.distilled_from", "exercises/set/sheet-1/exercise/observer-drill", PRACTICE),
@@ -55,6 +56,9 @@ LINKS = (
 CITATION = "citation"
 INTERNAL = "internal"
 FIELDS = {
+    "Question.recall": "question.recall",
+    "PracticeReference.unit": INTERNAL,
+    "PracticeReference.block": INTERNAL,
     "Unit.lectures": "unit.lectures",
     "Exercise.prerequisites": "exercise.prerequisites",
     "Exercise.distilled_from": "exercise.distilled_from",
@@ -281,6 +285,7 @@ def test_every_reference_field_is_classified():
                 or any(
                     m.__name__
                     in {
+                        "PracticeReference",
                         "StudyPassage",
                         "ExerciseLink",
                         "Prerequisite",

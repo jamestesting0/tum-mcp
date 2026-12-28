@@ -295,6 +295,16 @@ def _links(graph: Graph) -> None:
                 if block.get("kind") == "definition" and isinstance(block.get("term"), str):
                     ref = f"{owner}/block/{block.get('key')}"
                     definitions[normalized(block["term"])] = ref if ref in graph.nodes else owner
+            for question in unit.questions:
+                for passage in question.recall:
+                    graph.connect(
+                        Edge(
+                            _passage(passage.unit or unit.key, passage.block),
+                            f"{owner}/question/{question.key}",
+                            "prerequisite_of",
+                            note=passage.cue,
+                        )
+                    )
             for lecture in unit.lectures:
                 graph.connect(Edge(owner, f"lectures/lecture/{lecture}", "linked_lecture"))
         for unit in study.units:

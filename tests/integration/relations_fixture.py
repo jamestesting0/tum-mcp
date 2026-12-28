@@ -252,6 +252,9 @@ def fidelity_project(tmp_path: Path) -> Path:
 
     def study(value: dict) -> None:
         unit = value["units"][0]
+        value["units"][1]["questions"][0]["recall"] = [
+            {**PASSAGE, "label": "Observer", "cue": "Which object notifies subscribers?"}
+        ]
         unit["sources"].append(version("exam-ws23"))
         unit["blocks"].append(
             text("Exam use", "exam-ws23", "The weather station task applies Observer.")
