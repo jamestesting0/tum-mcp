@@ -1,5 +1,8 @@
 # Development
 
+Use the [maintainer guides](https://github.com/jamestesting0/tum-mcp/tree/main/docs/maintainers)
+to trace a change from the authoring skills to an installed course and choose a focused check.
+
 The npm package is the distribution. Its wheel contains one Python package,
 `src/tum_mcp/`, with peer `moodle/`, `artemis/` and `zulip/` provider packages.
 Client adapters still generate the configuration each host needs.

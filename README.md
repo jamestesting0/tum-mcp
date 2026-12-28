@@ -183,4 +183,5 @@ The next launch or build of each course picks up the bundled interface.
 Local customizations are preserved. [Course app details](docs/study.md#the-course-app).
 
 [Command guide](docs/tum-mcp.md) · [Development](docs/development.md) ·
+[Maintainer guides](https://github.com/jamestesting0/tum-mcp/tree/main/docs/maintainers) ·
 [MIT](LICENSE) · [NOTICE](NOTICE) · [Report a problem](https://github.com/jamestesting0/tum-mcp/issues)
