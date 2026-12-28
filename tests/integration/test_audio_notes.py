@@ -781,8 +781,16 @@ def audio_page(chromium, server: str) -> Iterator["Page"]:
                 revision="v1",
                 duration=45.5,
                 track=f"audio/{title}.wav",
-                chapters=[],
-                sentences=[],
+                chapters=[dict(key="intro", title="Introduction", start=0, end=45.5)],
+                sentences=[
+                    dict(
+                        chapter="intro",
+                        start=i,
+                        end=i + 1,
+                        text=f"Sentence {i} explains the next step in this worked example. " * 3,
+                    )
+                    for i in range(45)
+                ],
             )
             for title in ("First", "Second")
         ]
@@ -799,6 +807,38 @@ def audio_page(chromium, server: str) -> Iterator["Page"]:
         page.goto(server + "/#audio")
         page.locator(".audio-player").wait_for()
         yield page
+
+
+@browser_only
+@pytest.mark.parametrize("width", [390, 1440])
+def test_read_along_opens_at_the_listening_position(audio_page: "Page", width: int) -> None:
+    from playwright.sync_api import expect
+
+    page = audio_page
+    page.set_viewport_size({"width": width, "height": 800})
+    player = page.locator(".audio-player")
+    forward = player.get_by_role("button", name="Forward 15 seconds")
+    for now in ("15", "30"):
+        forward.click()
+        expect(player.get_by_role("slider")).to_have_attribute("aria-valuenow", now)
+    if width == 1440:
+        player.locator(".audio-main").click()
+    player.get_by_role("button", name="Read along", exact=True).click()
+    active = page.locator(".audio-sentence[aria-current]")
+    expect(active).to_contain_text("Sentence 30")
+    expect(active).to_be_in_viewport(ratio=0.95)
+    if width == 390:
+        page.get_by_role("tab", name="Chapters", exact=False).click()
+        page.get_by_role("tab", name="Read along").click()
+        expect(active).to_be_in_viewport(ratio=0.95)
+        expect(player.locator(".audio-main")).to_have_attribute("aria-label", "Play")
+    else:
+        expect(player.locator(".audio-main")).to_have_attribute("aria-label", "Pause")
+        # Reading an earlier passage should suspend automatic following.
+        page.locator(".audio-scroll").evaluate("el => el.scrollTop = 0")
+        expect(active).not_to_contain_text("Sentence 30")
+        expect(active).not_to_be_in_viewport()
+        expect(page.locator(".audio-detail-head")).to_be_in_viewport()
 
 
 @browser_only

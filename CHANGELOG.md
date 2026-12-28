@@ -2,6 +2,8 @@
 
 ## 0.37.1 — 2026-12-28
 
+- Read Along opens at the highlighted sentence, even when paused. Scroll away
+  to read at your own pace without being pulled back on each sentence.
 - Press Space to pause or resume audio. Press Left or Right to skip 15 seconds,
   or tap twice to move to the previous or next track.
 - While the floating player is open, it takes priority over flashcard shortcuts.

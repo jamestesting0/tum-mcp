@@ -1128,6 +1128,16 @@ function trackPage(track, requestedType) {
     body.dataset.tab = key;
     for (const [k, btn] of tabBtns) btn.setAttribute('aria-selected', String(k === key));
     chaptersSection.dataset.mobileActive = String(key === 'chapters');
+    // On entry the shell still has to mount the page and restore its scroll position.
+    // Align once after that, without moving focus or changing the playback position.
+    if (key === 'read') queueMicrotask(() => requestAnimationFrame(() => {
+      if (controller.signal.aborted || !shownSentence || !shownSentence.getClientRects().length) return;
+      const { top, bottom } = readingBounds();
+      const rect = shownSentence.getBoundingClientRect();
+      if (rect.top < top || rect.bottom > bottom) {
+        shownSentence.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
+    }));
   }
   selectTab(activeTab);
 
@@ -1150,6 +1160,10 @@ function trackPage(track, requestedType) {
   addEventListener('resize', placePlayer, { signal: controller.signal });
 
   let shownChapter = -1, shownSentence = null, activeSentenceIndex = -1;
+  function readingBounds() {
+    if (!mobileMq.matches) return scroll.getBoundingClientRect();
+    return { top: document.querySelector('.sidebar')?.getBoundingClientRect().bottom || 0, bottom: innerHeight };
+  }
   function findSentence(now) {
     const len = sentenceButtons.length;
     if (!len) return -1;
@@ -1173,11 +1187,12 @@ function trackPage(track, requestedType) {
       shownChapter = index;
       chapterItems.forEach((item, pos) => (pos === index ? item.setAttribute('aria-current', 'true') : item.removeAttribute('aria-current')));
     }
-    activeSentenceIndex = track === current && player.currentTime > 0 ? findSentence(now) : -1;
+    activeSentenceIndex = now > 0 ? findSentence(now) : -1;
     const active = activeSentenceIndex >= 0 ? sentenceButtons[activeSentenceIndex] : null;
     if (active?.[1] !== shownSentence) {
       const previous = shownSentence, rect = previous?.getBoundingClientRect();
-      const watching = rect && rect.bottom > 0 && rect.top < innerHeight;
+      const bounds = rect && readingBounds();
+      const watching = rect && rect.bottom > bounds.top && rect.top < bounds.bottom;
       previous?.removeAttribute('aria-current');
       shownSentence = active?.[1] || null;
       shownSentence?.setAttribute('aria-current', 'true');
