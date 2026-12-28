@@ -1160,6 +1160,7 @@ function trackPage(track, requestedType) {
   addEventListener('resize', placePlayer, { signal: controller.signal });
 
   let shownChapter = -1, shownSentence = null, activeSentenceIndex = -1;
+  let followsPlayer = false;
   function readingBounds() {
     if (!mobileMq.matches) return scroll.getBoundingClientRect();
     return { top: document.querySelector('.sidebar')?.getBoundingClientRect().bottom || 0, bottom: innerHeight };
@@ -1180,6 +1181,9 @@ function trackPage(track, requestedType) {
     return matches(found) ? found : -1;
   }
   function paintTrack(activeChapter) {
+    // Keep targeting what was playing across a pause, even before its event fires.
+    // Opening a lesson with no playback still starts that lesson.
+    if (!player.paused) followsPlayer = true;
     playerBar.paint(activeChapter);
     const now = position(track);
     const index = track.chapters.length ? (track === current && activeChapter !== undefined ? activeChapter : chapterIndex(track, now)) : -1;
@@ -1205,7 +1209,7 @@ function trackPage(track, requestedType) {
     root, paint: paintTrack,
     getTrack(target) {
       // Reading a different lesson should not switch what Space pauses or resumes.
-      if (current && !playerBar.contains(target) && (!player.paused || lastInteractedAt > pageMountedAt)) return current;
+      if (current && followsPlayer && !playerBar.contains(target)) return current;
       return track;
     },
   };

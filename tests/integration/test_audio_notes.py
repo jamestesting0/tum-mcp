@@ -916,6 +916,13 @@ def test_audio_keys_respect_focus_and_the_playing_lesson(audio_page: "Page") -> 
     page.locator(".audio-row-main").last.click()
     other = page.locator(".audio-other-playing")
     expect(other).to_contain_text("Playing: First")
+    # A rapid pause/resume can finish before the browser delivers the pause event.
+    page.evaluate("""() => {
+        for (let i = 0; i < 2; i++) document.body.dispatchEvent(
+            new KeyboardEvent('keydown', {key: ' ', bubbles: true, cancelable: true}));
+    }""")
+    expect(other).to_be_visible()
+
     press("Space")
     expect(other).to_be_hidden()
     expect(player.locator(".audio-main")).to_have_attribute("aria-label", "Play")
