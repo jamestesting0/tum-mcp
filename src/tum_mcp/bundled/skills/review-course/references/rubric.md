@@ -213,6 +213,11 @@ Representation never scores higher than the item's weakest visual; the scorecard
 
 Cards, questions and exercise steps make the student use the outcomes.
 
+- `practice.standalone` applies to Study. Solve each question from its prompt and
+  visible blocks alone in shuffled order. Check that the rules, alternatives,
+  initial state and goal support one answer. Then follow Recall in order. Verify
+  each necessary method is covered, the cues teach the student where to look and
+  no cue supplies the answer. Request missing passages for new questions.
 - `practice.new_case`: authored application questions require an unworked input or
   decision. Replaying an unchanged worked input and answer is recall. Routine application
   with new values is useful; require substantive transfer when the objective calls for

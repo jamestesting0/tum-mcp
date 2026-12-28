@@ -258,6 +258,7 @@ INVARIANT_FLAGS: dict[str, Dimension] = {
     "forward_term": "organization",
     # Each item links every existing workspace or records why none fits (Recall everywhere).
     "undecided_link": "cohesion",
+    "practice_context": "practice",
     "plain_math": "cognitive_load",
     "dense_paragraph": "cognitive_load",
     # A rendered section with more than two authored paragraphs in a row (user decision).

@@ -6,6 +6,8 @@ import { cycleIndex, iconGlyph } from '../shell/navigation.mjs';
 // beside the app rather than holding it back, so a busy server only delays the video panel.
 let videos = null;
 let index = null;
+// Ask edits and Undo replace data without reloading the document.
+addEventListener('course-data', () => { videos = null; index = null; }, { capture: true });
 const askableVideo = !data.hosted && !matchMedia('(pointer: coarse)').matches;
 let askModule = null;
 const loadAsk = () => (askModule ||= import('../ask/ask.mjs'));
@@ -13,13 +15,15 @@ function loadIndex() {
   if (!index) {
     const options = { signal: AbortSignal.timeout(30000) };
     if (!data.hosted) options.cache = 'no-store';
-    index = fetch('videos/index.json', options)
+    const request = fetch('videos/index.json', options)
       .then(response => (response.ok ? response.json() : {}))
       .catch(() => ({}))
       .then(value => {
-        videos = { videos: value?.videos || {}, exercises: value?.exercises || {}, patterns: value?.patterns || {} };
-        return videos;
+        const result = { videos: value?.videos || {}, exercises: value?.exercises || {}, patterns: value?.patterns || {} };
+        if (index === request) videos = result;
+        return result;
       });
+    index = request;
   }
   return index;
 }
@@ -197,7 +201,7 @@ function player(entry, item, title, { series = false, partCount = 0, signal } = 
     section.setAttribute('aria-labelledby', heading.id);
     section.append(append(node('div', 'section-heading'), heading, node('span', 'small video-length', clock(entry.duration))));
   }
-  if (entry.sourceStale || entry.madeForRevision !== item.revision) {
+  if (entry.sourceStale || (entry.madeForRevision !== item.revision && entry.compatibleRevision !== item.revision)) {
     section.append(node('p', 'notice', 'This video was made for an earlier version; the text is current.'));
   }
   const ideas = keyIdeas(entry, series);

@@ -153,7 +153,11 @@ objective, prompt, level, up to three context `blocks` (a figure, code, diagram,
 table, tree, UML or plot block), options with individual feedback and one correct key, or
 a numeric `answer` (`kind: "numeric"`, `answer` as a whole number or a decimal string,
 optional `unit`, `feedback`), an
-explanation, an optional `hint` and sources. Every question shows its situation in a
+explanation, an optional `hint` and sources. Give each question a `recall` list of
+`{block, label, cue}` passages in solving order. An optional `unit` points into another
+lesson. See [the practice guide](practice.md#give-a-stuck-student-a-route-back). Check the prompt and visible case in isolation
+before writing options. Resolve `practice_context` by supplying the missing choices,
+rules or goal in the question itself. Every question shows its situation in a
 block, a concept question too: a contrasting case, a small diagram or a formula. A
 text-only question holds readiness (`text_only_question`).
 A question that needs data shows it in its picture and keeps the prompt to the question;

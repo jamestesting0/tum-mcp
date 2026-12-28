@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { setRoute, node, studyText, append, sourcesNote } from './dom.mjs';
+import { setRoute, node, studyText, append, sourcesNote, button } from './dom.mjs';
 import { renderReading, renderBlockBody } from '../reading/reading.mjs';
 import { iconButton } from './navigation.mjs';
 
@@ -9,7 +9,7 @@ const wide = matchMedia('(min-width: 1200px)');
 const REFERENCE = { min: 320, start: 440, reading: 480 };
 let preferredWidth = REFERENCE.start;
 
-export function openPanel({ eyebrow, title, sources, body, more }, trigger) {
+export function openPanel({ eyebrow, title, sources, body, more, guide }, trigger) {
   document.querySelector('dialog.reference-panel[open]')?.close();
   const panel = node('dialog', 'reference-panel'), heading = studyText('h2', '', title);
   heading.id = 'reference-panel-title'; panel.setAttribute('aria-labelledby', heading.id);
@@ -23,7 +23,37 @@ export function openPanel({ eyebrow, title, sources, body, more }, trigger) {
   divider.setAttribute('aria-label', 'Resize reference'); divider.tabIndex = 0;
   divider.setAttribute('aria-valuemin', String(REFERENCE.min));
   divider.setAttribute('aria-description', 'Drag to resize. Double-click to reset.');
-  panel.append(divider, header, body, append(node('p', 'small reference-panel-more'), link));
+  panel.append(divider, header);
+  if (guide) {
+    const group = node('div', 'recall-row passage-options');
+    group.setAttribute('role', 'group'); group.setAttribute('aria-label', guide.name);
+    const menu = guide.compact ? node('details', 'passage-menu') : null;
+    if (menu && guide.browse) menu.open = true;
+    const items = guide.labels.map((text, index) => {
+      const item = button('', () => {
+        const next = guide.read(index);
+        for (const other of items) other.setAttribute('aria-pressed', String(other === item));
+        label.replaceChildren(node('p', 'small', next.eyebrow));
+        if (next.sources) label.append(next.sources);
+        heading.replaceChildren(...studyText('span', '', next.title).childNodes);
+        body.replaceWith(next.body); body = next.body;
+        setRoute(link, next.more.href);
+        if (menu) { menu.open = false; menu.firstChild.focus({ preventScroll: true }); }
+        panel.scrollTop = 0;
+      }, 'recall-chip');
+      item.append(studyText('span', '', text));
+      item.setAttribute('aria-pressed', String(index === 0 && !guide.browse));
+      return item;
+    });
+    group.append(...items);
+    heading.setAttribute('aria-live', 'polite');
+    if (menu) panel.append(append(menu, node('summary', 'small', guide.name), group));
+    else {
+      header.classList.add('passage-header');
+      header.append(group);
+    }
+  }
+  panel.append(body, append(node('p', 'small reference-panel-more'), link));
 
   const root = document.documentElement, main = document.querySelector('.main');
   let width, dragOffset;
@@ -58,6 +88,13 @@ export function openPanel({ eyebrow, title, sources, body, more }, trigger) {
     if (panel.open && wide.matches) setWidth(preferredWidth);
   };
   const outline = new MutationObserver(refreshWidth);
+  // A desktop student can page to a new question while Recall is still open.
+  // Never leave the previous question's guide beside it.
+  const owner = trigger.closest('.practice-question, .feedback-actions');
+  const removed = owner && new MutationObserver(() => {
+    if (!trigger.isConnected || trigger.closest('[hidden]')) panel.close();
+  });
+  removed?.observe(main, { childList: true, subtree: true });
   // Returning focus can scroll the page; the student comes back to exactly where they were.
   const scroller = main.scrollHeight > main.clientHeight ? main : document.scrollingElement;
   const top = scroller.scrollTop;
@@ -76,10 +113,13 @@ export function openPanel({ eyebrow, title, sources, body, more }, trigger) {
     if (panel.open) return;
     lifecycle.abort();
     outline.disconnect();
+    removed?.disconnect();
     panel.remove();
     if (document.querySelector('dialog.reference-panel[open]')) return;
-    if (trigger.isConnected) trigger.focus({ preventScroll: true });
-    scroller.scrollTo({ top, behavior: 'instant' });
+    if (trigger.isConnected && !trigger.closest('[hidden]')) {
+      trigger.focus({ preventScroll: true });
+      scroller.scrollTo({ top, behavior: 'instant' });
+    }
   }, { signal: lifecycle.signal });
   panel.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); panel.close(); } });
   addEventListener('hashchange', () => panel.close(), { signal: lifecycle.signal });
@@ -110,20 +150,48 @@ function withoutOpeningCitation(body) {
 }
 
 // One Study section under the panel's own title; a whole unit keeps its section titles.
-export function openReference(unit, block, trigger) {
-  const title = block ? block.title || block.term : unit.title;
+function passage({ unit, block, label, cue }, position = '') {
+  const title = label || block?.title || block?.term || unit.title;
   const section = block && sectionBlocks(unit, block);
   // The title cites the section's opening (the block and its untitled continuations) once;
   // its subsections keep their own citations.
   const cut = section ? section.findIndex((item, i) => i > 0 && item.title) : -1;
   const head = section ? section.slice(0, cut < 0 ? section.length : cut) : [];
   const cited = [...new Set(head.flatMap(item => item.sources || []))];
-  openPanel({
-    eyebrow: unit.title, title,
+  const address = block?.key || section?.find(item => item.key)?.key;
+  const content = {
+    eyebrow: position + (title === unit.title ? 'Lesson' : unit.title), title,
     sources: block && sourcesNote(cited, data.sources, data.course.synthetic, title, {}, block.pages),
-    body: !block ? renderReading({ blocks: unit.blocks })
+    body: !block ? renderReading({ blocks: unit.blocks }, { withVideo: false })
       : section.length > 1 ? withoutOpeningCitation(renderReading({ blocks: [{ ...block, title: undefined }, ...section.slice(1)] }, { withVideo: false }))
       : append(node('div', 'reading-material'), renderBlockBody(block, { term: false })),
-    more: { label: 'Open in Lessons', href: `#${unit.key}/content${block?.key ? `/${block.key}` : ''}` },
-  }, trigger);
+    more: { label: 'Open in Lessons', href: `#${unit.key}/content${address ? `/${address}` : ''}` },
+  };
+  if (cue) content.body = append(node('div'), studyText('p', 'passage-cue', cue), content.body);
+  return content;
+}
+
+export function openReference(unit, block, trigger, passages = []) {
+  if (!passages.length) return openPanel(passage({ unit, block }), trigger);
+  const related = passages[0].suggested !== false;
+  const compact = !related || passages.length > 3 || passages.some(item => item.label.length > 42);
+  const read = index => {
+    const current = passages[index];
+    const position = `${index + 1} of ${passages.length}`;
+    const content = passage(current, related && passages.length > 1 ? position + ' · ' : '');
+    if (!compact && passages.length > 1) {
+      content.eyebrow = `Recall · ${position}`;
+      content.title = current.unit.title;
+    }
+    return content;
+  };
+  const guide = passages.length > 1 && {
+    name: related ? 'Related passages' : 'Lesson sections',
+    compact, browse: !related,
+    labels: passages.map(item => item.label), read,
+  };
+  // With no reliable match, present the lesson index as an index, not as a
+  // sequence of required readings. Do not select an arbitrary first section.
+  const initial = guide?.browse ? passage({ unit }) : read(0);
+  openPanel({ ...initial, guide }, trigger);
 }

@@ -70,7 +70,13 @@ Page edits
   teaching accurate and in the course's language.
 - Do not lint or build. After your turn the app checks the edit, builds it and reloads the
   page; when a check fails, you get its message to fix.
-- Finish with one line that starts "Updated" and says what changed.
+- Finish with one short sentence starting "Updated". Describe the change to the student
+  without file names, links, paths, line numbers, internal keys or Markdown.
+- A practice question must stand alone with its visible inputs, rules, goal and any methods
+  being compared. Solve it without the options. Give it a recall list in solving order.
+  Each entry has a block key, a short label and a cue asking what to look for without giving
+  the answer. Include both methods in comparisons. Add unit for a different lesson.
+  Use inline LaTeX for variables and expressions in explanations, including formula prose.
 - Edit only this working copy. The original course at ../../.. is read-only.
 - Never edit materials, AGENTS.md, .tum-mcp files or anything outside the app's content.
 

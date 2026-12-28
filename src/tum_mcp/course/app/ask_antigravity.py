@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 from collections.abc import Iterator
@@ -21,6 +22,9 @@ type Changes = dict[str, tuple[bytes | None, bytes | None]]
 
 def _connected() -> Path:
     return ask_runtime.agent_dir() / "antigravity" / "connected"
+
+
+_FILE_STORAGE_FLAG = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
 
 
 def _environment(home: Path) -> dict[str, str]:
@@ -50,6 +54,22 @@ def _environment(home: Path) -> dict[str, str]:
             "NO_PROXY",
         }
     }
+    # agy retries macOS Keychain on every ACP launch, even when it already
+    # fell back to its own private file. Only reuse that existing mode.
+    if sys.platform == "darwin":
+        saved = home / ".gemini" / "antigravity-acp" / "antigravity-oauth-token"
+        with suppress(OSError):
+            if (
+                saved.is_file()
+                and not any(
+                    p.is_symlink() for p in (saved, saved.parent, saved.parent.parent, home)
+                )
+                and home.stat().st_uid == os.getuid()
+                and saved.stat().st_uid == os.getuid()
+                and not (saved.stat().st_mode & 0o077)
+                and not (home.stat().st_mode & 0o077)
+            ):
+                env[_FILE_STORAGE_FLAG] = "true"
     return {
         **env,
         "HOME": str(home),

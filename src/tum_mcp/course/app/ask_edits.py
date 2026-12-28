@@ -5,6 +5,7 @@ files can be applied, conditional on the original bytes at the time of commit.
 """
 
 import json
+import re
 import shutil
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -259,10 +260,53 @@ def _titles(body: bytes | None) -> dict[str, str]:
     return {"": value.get("title", "")} if isinstance(value, dict) else {}
 
 
+def practice_summary(changes: dict[str, tuple[bytes | None, bytes | None]]) -> str:
+    """Describe a practice-only edit by the question the student can find."""
+    if len(changes) != 1:
+        return ""
+    name, (before, after) = next(iter(changes.items()))
+    if not name.startswith(f"{APP}/study/units/") or not before or not after:
+        return ""
+    old, new = json.loads(before), json.loads(after)
+    previous, current = old.pop("questions", []), new.pop("questions", [])
+    if old != new or len(previous) != len(current):
+        return ""
+    numbers = [
+        str(i)
+        for i, pair in enumerate(zip(previous, current, strict=True), 1)
+        if pair[0] != pair[1]
+    ]
+    if not numbers:
+        return ""
+    label = (
+        f"practice question {numbers[0]}"
+        if len(numbers) == 1
+        else f"{len(numbers)} practice questions"
+    )
+    title = new.get("title", "")
+    return f"Updated {label} in {title}." if 0 < len(title) <= 100 else f"Updated {label}."
+
+
+def change_summary(changes: dict[str, tuple[bytes | None, bytes | None]], text: str) -> str:
+    if summary := practice_summary(changes):
+        return summary
+    for line in text.splitlines():
+        if (
+            line.startswith("Updated")
+            and len(line) <= 160
+            and not re.search(r"file:|\.json|://|\]\(|(?:^|\s)[/`]|[a-z]:\\", line, re.I)
+        ):
+            return line
+    return ""
+
+
 def sections(changes: dict[str, tuple[bytes | None, bytes | None]]) -> list[str]:
     names: list[str] = []
     for before, after in changes.values():
         old, new = _titles(before), _titles(after)
+        if new == old and new and after and "" not in new:
+            # Practice-only edits have no changed teaching section.
+            new = {"": json.loads(after).get("title", "")}
         for title in [title for key, title in new.items() if key not in old] or list(new.values()):
             if title and title not in names:
                 names.append(title)

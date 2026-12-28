@@ -2370,3 +2370,54 @@ def test_drawn_walkthrough_values_are_no_teaching_words() -> None:
     assert report._words({"steps": ["Go."], "steps_marker": "lower-alpha"}) == 1
     # Nor is the file a project opens with.
     assert report._words({"kind": "files", "description": "A counter.", "open": "main.py"}) == 2
+
+
+def test_practice_comparison_is_solvable_without_answers_or_grid_alt_text() -> None:
+    value = study()
+    unit = value["units"][0]
+    q = unit["questions"][0]
+    q["prompt"] = "Which search should you use for this puzzle, and why?"
+    q["blocks"] = [
+        {
+            "kind": "grid",
+            "sources": [unit["sources"][0]["key"]],
+            "description": "Compare tree search or graph search. Slide the tiles to the goal.",
+            "grids": [{"key": "start", "cells": [["3", "1"], ["", "2"]]}],
+        }
+    ]
+    q["options"][0]["text"] = "Either: both generate the same nodes."
+    q["options"][1]["text"] = "Neither applies to sliding puzzles."
+
+    def flagged() -> bool:
+        return any(
+            f["flag"] == "practice_context"
+            for f in quality_flags(StudyContent.model_validate(value), None)
+        )
+
+    assert flagged()
+    q["prompt"] = "Which search suits this puzzle, tree search or graph search?"
+    assert flagged()
+    q["prompt"] = (
+        "Slide an adjacent tile into the blank to reach 1, 2 above 3, blank. "
+        "Memory fits all boards. Which avoids expanding a board twice, "
+        "tree search or graph search?"
+    )
+    assert not flagged()
+    solved = q["prompt"]
+    q["prompt"] = "Using the previous question, which method avoids repetition?"
+    assert flagged()
+    q["prompt"] = solved
+    q["recall"] = [{"block": "missing-section", "label": "Search", "cue": "What is remembered?"}]
+    with pytest.raises(ValidationError, match="recall must name"):
+        StudyContent.model_validate(value)
+    other = value["units"][1]
+    other["blocks"][0]["key"] = "earlier-method"
+    ref = q["recall"][0]
+    ref["unit"] = other["key"]
+    with pytest.raises(ValidationError, match="unknown Recall passage"):
+        StudyContent.model_validate(value)
+    ref["block"] = "earlier-method"
+    StudyContent.model_validate(value)
+    q["recall"].append(dict(ref))
+    with pytest.raises(ValidationError, match="distinct target"):
+        StudyContent.model_validate(value)

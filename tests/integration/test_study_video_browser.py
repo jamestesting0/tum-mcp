@@ -695,7 +695,16 @@ def walkthrough_server(
             key: value
             for key, value in base.items()
             # Lesson-only receipt fields; an exercise video has none of them.
-            if key not in {"unit", "unit_hash", "objectives", "part", "concepts"}
+            if key
+            not in {
+                "unit",
+                "unit_hash",
+                "objectives",
+                "part",
+                "concepts",
+                "lesson_revision",
+                "question_keys",
+            }
         }
         fields.update(
             stem=stem,
@@ -919,3 +928,18 @@ def test_space_controls_playback_after_clicking_fullscreen(
         page.keyboard.press("Space")
         expect(video).to_have_js_property("paused", True)
         assert player.evaluate("el => document.fullscreenElement === el")
+
+
+def test_lesson_video_ignores_only_unreferenced_practice_edits(demo: Path) -> None:
+    from tum_mcp.course.media.video_project import preview_index
+
+    path = content_file(demo, "study")
+    data = json.loads(path.read_bytes())
+    lesson = data["units"][0]
+    question = lesson["questions"][0]
+    question["prompt"] += " Explain your choice."
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert preview_index(demo)["videos"]["components"]["compatibleRevision"]
+    lesson["summary"] += " A different lesson."
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert "compatibleRevision" not in preview_index(demo)["videos"]["components"]

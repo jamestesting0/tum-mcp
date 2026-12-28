@@ -401,6 +401,13 @@ def test_content_edits_are_classified_and_acknowledged(
         course, STEM, final["run"], teaching_review=review(tmp_path), visual_review="not_performed"
     )
     data = content_json(course)
+    question = data["units"][1]["questions"][0]
+    original = question["prompt"]
+    question["prompt"] += " A changed case."
+    write_content(course, data)
+    # This storyboard explicitly teaches the question.
+    assert project.inspect(course, stem=STEM)["units"][0]["published"] == "teaching_changed"
+    question["prompt"] = original
     data["units"][1]["minutes"] += 1
     write_content(course, data)
     row = project.inspect(course, stem=STEM)["units"][0]
@@ -1367,3 +1374,36 @@ def test_plan_registers_only_selected_series(course, tmp_path, monkeypatch, caps
             and "--owner OWNER" in report["next_action"]
         )
     assert len(Task(owner="test", media=tuple(f"audio/{i}" for i in range(41))).media) == 41
+
+
+def test_legacy_recording_requires_proof_for_a_practice_only_edit(
+    course: Path, runtime: FakeRuntime, tmp_path: Path
+) -> None:
+    from tum_mcp.course.app import ask_edits
+
+    prepare(course, tmp_path)
+    narrate(course)
+    final = project.render(course, STEM, quality="final", jobs=1, max_minutes=None, run=None)
+    project.publish(
+        course, STEM, final["run"], teaching_review=review(tmp_path), visual_review="not_performed"
+    )
+    manifest = course / "videos/manifest.json"
+    value = json.loads(manifest.read_bytes())
+    recording = value["videos"][STEM]
+    del recording["lesson_revision"], recording["question_keys"]
+    manifest.write_text(json.dumps(value), encoding="utf-8")
+    data = content_json(course)
+    unit = data["units"][1]
+    before = json.dumps(unit).encode()
+    unit["questions"].append({**unit["questions"][0], "key": "extra-practice"})
+    write_content(course, data)
+
+    def compatible() -> bool:
+        return "compatibleRevision" in project.preview_index(course)["videos"]["bfs"]
+
+    assert not compatible()
+    ask_edits.record(course, {"app/study/units/bfs.json": (before, json.dumps(unit).encode())})
+    assert compatible()
+    unit["questions"][0]["prompt"] += " Different case."
+    write_content(course, data)
+    assert not compatible()

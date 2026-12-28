@@ -36,6 +36,8 @@ from tum_mcp.course.content.study import (
     DerivationBlock,
     DiagramBlock,
     GraphStage,
+    GridBlock,
+    Question,
     Sourced,
     StudyContent,
     TableBlock,
@@ -163,6 +165,7 @@ STATEMENT_SOURCE_POINTER = re.compile(
 # applied to a condition or several arguments (P(A|B), Q(S, a)) or a one-letter equation (V = 3).
 PLAIN_MATH = re.compile(
     r"[\u0391-\u03a9\u03b1-\u03c9≤≥≠≈∑∏∫√∞∀∃¬∧∨⇒⇐⇔→←↔↦∈∉⊂⊆∪∩∅⊥⊤×÷²³⁰-⁹₀-₉ᵈⁿ]"
+    r"|\b[A-Za-z]\s+[-+]\s+[A-Za-z]\s+[-+]\s+\d+\b"
     # A set, a predicate applied to variables, a product with a middle dot: X={1,2}, P(x), 0.6·200.
     r"|(?<![\w\\])[A-Za-z]\d{0,2}\s*=\s*\{"
     r"|(?<![\w\\])[A-Z]\([a-z](?:,\s*[a-z])*\)"
@@ -2057,6 +2060,56 @@ def _exercise_prose(exercise: Exercise) -> Iterator[tuple[str, Iterator[str]]]:
     yield "solution", _text_block_prose(exercise.solution.blocks)
 
 
+def _practice_context(question: Question) -> str | None:
+    """Catch dangling choices and missing setups visible without reading the answers."""
+    if re.search(
+        r"\b(?:as in|from|using|refer to|see|recall|given in) (?:the )?"
+        r"(?:previous|preceding|last) (?:question|exercise|problem|item)\b",
+        question.prompt,
+        re.I,
+    ):
+        return "Repeat the needed givens here. Revision can present this question first."
+    # A diagram, caption or passage may carry the comparison. A grid's accessibility
+    # description is not printed, so only its visible labels and cells count here.
+    if any(not isinstance(block, GridBlock) for block in question.blocks):
+        return None
+    grids = [
+        grid for block in question.blocks if isinstance(block, GridBlock) for grid in block.grids
+    ]
+    visible = " ".join(
+        [
+            question.prompt,
+            *(grid.label or "" for grid in grids),
+            *(cell for grid in grids for row in grid.cells for cell in row),
+            *(label for grid in grids for label in (*grid.row_labels, *grid.col_labels)),
+        ]
+    )
+    alternatives = {
+        opt.text.split()[0].rstrip(":,.").casefold() for opt in question.options if opt.text.strip()
+    }
+    if (
+        {"either", "neither"} <= alternatives
+        and not re.search(
+            r"\b(?:or|versus|vs|between|compare)\b|\band\b(?!\s+why\b)", visible, re.I
+        )
+        and len(grids) < 2
+    ):
+        return "Name both alternatives before offering either or neither."
+    if (
+        re.search(
+            r"\bwhich (?:search|algorithm|strategy|method|approach)\b.*\bthis puzzle\b",
+            question.prompt,
+            re.I,
+        )
+        and len(grids) == 1
+        and not re.search(
+            r"\b(?:goal|target|reach|solve|slide|move|moves|allowed|must)\b", visible, re.I
+        )
+    ):
+        return "State the start, legal moves, goal and criterion for choosing a method."
+    return None
+
+
 def quality_flags(
     content: StudyContent | None,
     exercises: ExerciseContent | None,
@@ -2269,6 +2322,8 @@ def quality_flags(
         if not has_visual(unit.blocks):
             flag(unit.key, "no_visual", "No diagram, table, formula, code or plot in the lesson.")
         for question in unit.questions:
+            if missing := _practice_context(question):
+                flag(f"{unit.key}/{question.key}", "practice_context", missing)
             carried = tuple(block for block in question.blocks if not _sentence_table(block))
             if not has_visual(carried):
                 wrapped = (

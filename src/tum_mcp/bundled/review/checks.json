@@ -433,6 +433,18 @@
       "version": 1
     },
     {
+      "id": "practice.standalone",
+      "dimension": "practice",
+      "rule": "Solve each Study question from its prompt and visible blocks in shuffled order. Hide options, hints, Recall, alt text and previous questions. Require the needed givens, a clear target, constraints and any alternatives that either or neither refers to. Verify the starting case permits the intended work and that one answer follows under the stated criterion. Follow the Recall guide in order. Require a teaching passage for each necessary method, including both sides of comparisons. Each cue directs attention without giving away the answer. Missing givens cannot be supplied by Recall.",
+      "pass": "Two labelled boards give the start and goal. The prompt specifies legal moves, the two candidate searches and the need to avoid expanding a board twice.",
+      "fail": "A solved board accompanies 'Which search should you use for this puzzle?' The moves, goal and choices are left for the student to guess.",
+      "profiles": [
+        "study-unit"
+      ],
+      "scope": "item",
+      "version": 1
+    },
+    {
       "id": "practice.new_case",
       "dimension": "practice",
       "rule": "authored application questions require solving an unworked input or making an unworked decision. Replaying an unchanged worked input and answer tests recall. Routine application with new values is valid; require substantive transfer when the objective calls for it. Teaching a general rule does not work every later instance of it. Shared numbers or graph structure alone do not establish replay: compare the actual inputs, requested result and reasoning. Retrieval cards and released exercise statements are not subject to this check. In Study, questions check understanding of the lecture; never ask Study for a proof, derivation or program to write. A dispute about whether a changed case differs enough becomes advice after one repair, unless the question can still be answered by copying a worked result.",

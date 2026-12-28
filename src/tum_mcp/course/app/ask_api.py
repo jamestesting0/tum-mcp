@@ -643,9 +643,7 @@ class Service:
             change = ask_threads.Change(
                 id=edit,
                 sections=tuple(ask_edits.sections(changes)),
-                summary=next(
-                    (line for line in text.splitlines() if line.startswith("Updated")), ""
-                )[:400],
+                summary=ask_edits.change_summary(changes, text),
             )
         if reverted:
             yield log.take(

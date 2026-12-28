@@ -79,6 +79,18 @@ for line in sys.stdin.buffer:
         if "The app build failed" in prompt:
             assert target.read_bytes() == b"{}"
             answer = "Repair saw the broken file."
+        if "LONGEDIT" in prompt:
+            update(
+                "agent_message_chunk",
+                content={"type": "text", "text": "**Checking** the rule. " * 70},
+            )
+            update("tool_call", title="Reviewing the question")
+            unit = json.loads(target.read_bytes())
+            unit["questions"][0]["prompt"] += " Explain your choice."
+            target.write_text(json.dumps(unit), encoding="utf-8")
+            answer = (
+                "Updated [graphs.json](file:///private/working-copy/graphs.json) " + "extra " * 100
+            )
         if "IMPROVE" in prompt or "FAIL" in prompt:
             assert "file: app/study/units/graphs.json" in prompt
             update("tool_call", title="Editing graphs.json")

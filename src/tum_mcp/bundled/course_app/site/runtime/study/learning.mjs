@@ -1,11 +1,62 @@
 import data from '../../data.mjs';
 import { node, studyText, button, append, sourcesNote, focusHeading, shuffled, announce, answerRadio } from '../shell/dom.mjs';
+import { openReference } from '../shell/reference-panel.mjs';
 import { renderBlockBody } from '../reading/reading.mjs';
 import { arrowPaging, iconButton, iconGlyph } from '../shell/navigation.mjs';
 import { itemKey } from './revision.mjs';
 import { annotate } from '../comments/anchors.mjs';
 import { reviewQuestion, valueRight, valueText, valueTyped } from './question-review.mjs';
 import { optionExplanations } from '../exercises/exercise-response.mjs';
+
+// Legacy units have no reading guide. Match whole method names in the
+// question, never in the answer options. A key such as ids-overhead also
+// identifies "Iterative deepening search" when the stem uses its short name.
+function practicePassages(lesson, question) {
+  if (question.recall?.length) {
+    return question.recall.map(ref => {
+      const unit = ref.unit ? data.units.find(item => item.key === ref.unit) : lesson;
+      const block = unit?.blocks.find(item => item.key === ref.block);
+      return { unit, block, label: ref.label, cue: ref.cue };
+    }).filter(item => item.block);
+  }
+  const words = text => text.toLowerCase().replace(/(\p{L})\*/gu, '$1star')
+    .replace(/(\p{L})-(\d)/gu, '$1$2').match(/[\p{L}\p{N}]+/gu) || [];
+  const prompt = ' ' + words(question.prompt).join(' ') + ' ';
+  const keys = words(question.key);
+  const topic = words(lesson.title || '');
+  const headings = lesson.blocks.filter(block => block.title && block.kind !== 'definition');
+  const matches = new Set();
+  // Prefer a complete method name or acronym. Don't infer from the broad
+  // learning objective, which can include several unrelated methods.
+  const names = headings.map(block => words(block.title));
+  for (const [index, terms] of names.entries()) {
+    const acronym = terms.map(word => word[0]).join('');
+    if ((terms.length > 1 && prompt.includes(' ' + terms.join(' ') + ' ')) ||
+        (acronym.length >= 2 && keys.includes(acronym) &&
+          (acronym.length >= 3 || keys.includes('vs') || prompt.includes(' ' + acronym + ' ')))) matches.add(headings[index]);
+  }
+  // For a short method name, look for a top-level heading introducing it.
+  // Keep the whole section, including its traces, under one destination.
+  for (const key of keys) {
+    if (key.length < 3 || (!keys.includes('vs') && !prompt.includes(' ' + key + ' '))) continue;
+    if (topic.includes(key) || topic.includes(key + 's')) continue;
+    const candidates = headings.filter((block, i) => (block.level || 1) === 1 && names[i].includes(key));
+    if (!candidates.length || candidates.length > 3) continue;
+    const first = candidates[0];
+    const title = words(first.title);
+    if ((title[0] === key && key.length >= 5) || (candidates.length === 1 && /\d/.test(key))) matches.add(first);
+  }
+  if (!matches.size) {
+    let heading;
+    for (const block of lesson.blocks) {
+      if (block.title && block.kind !== 'definition') heading = block;
+      if (heading && block.term && words(block.term).length > 1 &&
+          prompt.includes(' ' + words(block.term).join(' ') + ' ')) matches.add(heading);
+    }
+  }
+  const targets = matches.size ? headings.filter(item => matches.has(item)) : headings;
+  return targets.map(block => ({ unit: lesson, block, label: block.title, suggested: !!matches.size }));
+}
 
 export function renderPractice(unit, ui, progress, persist) {
   const root = node('div');
@@ -69,6 +120,16 @@ export function renderPractice(unit, ui, progress, persist) {
       state.hint = true; hint.hidden = false; reveal.remove(); announce(hint.textContent);
     }, 'secondary');
     reveal.type = 'button'; actions.append(reveal);
+  }
+  const lesson = question.origin ? data.units.find(item => item.key === question.origin.key) : unit;
+  let recall;
+  if (lesson?.blocks?.length) {
+    recall = button('Recall', () => {
+      const passages = practicePassages(lesson, question);
+      openReference(lesson, null, recall, passages);
+    }, 'secondary practice-recall');
+    recall.setAttribute('aria-haspopup', 'dialog');
+    actions.append(recall);
   }
   form.append(group, hint, actions);
   const feedback = node('div'); feedback.setAttribute('aria-live', 'polite');
@@ -140,6 +201,7 @@ export function renderPractice(unit, ui, progress, persist) {
       state.selected = null; state.checked = false; state.retry = true;
       replaceQuestion();
     }, 'secondary'));
+    if (!correct && recall) next.append(recall);
     if (!last) next.append(button('Next question', () => go(ui.question + 1), 'primary'));
     panel.append(next);
     feedback.replaceChildren(panel);

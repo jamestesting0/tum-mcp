@@ -80,6 +80,8 @@ Zulip channel.
   while an exercise waits for clarification. The readiness report shows what
   still needs attention in each workspace.
 - Lessons go from the source's reasoning to worked steps, then to practice.
+  Use **Recall** beside Check to review the relevant lesson passages without
+  losing your draft. Questions that combine methods can link several passages.
 - In the Exam cheatsheet, open a topic to explore its concepts or choose
   **Full graph** to see the whole course. Select a group to zoom in.
   At the last level, scan all the summaries or choose **Expand all** for details.

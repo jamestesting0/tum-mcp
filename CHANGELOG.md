@@ -1,5 +1,17 @@
 # Changes
 
+## 0.38.0 — 2026-12-28
+
+- Open Recall beside Check in Practice and Revision. Switch between guided
+  passages without losing your answer. Older questions can use the lesson index.
+- Study authors and reviewers check that questions stand alone and name the
+  methods, givens and goals needed to solve them.
+- Show a check mark for perfect practice scores and typeset variables in formula
+  explanations. Editing unrelated practice questions keeps lesson videos current
+  when the recording's inputs can be verified.
+- Keep Ask activity logs compact and edit summaries readable. On macOS,
+  Antigravity can reuse its existing private sign-in file without retrying Keychain.
+
 ## 0.37.1 — 2026-12-28
 
 - Space pauses or resumes video after you click Full screen or Captions.

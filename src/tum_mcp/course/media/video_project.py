@@ -80,7 +80,7 @@ from tum_mcp.course.media.video_sources import (
 )
 from tum_mcp.course.media.video_style import staged_bytes
 from tum_mcp.course.media.video_trace import teaching_issues
-from tum_mcp.course.project.store import confined
+from tum_mcp.course.project.store import confined, private_path
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
 
@@ -1595,6 +1595,7 @@ def publish(
                     unit=storyboard.unit,
                     part=storyboard.part,
                     unit_hash=source_.teaching_hash,
+                    **_lesson_inputs(_unit(sources_.study, storyboard.unit), storyboard),
                     chapters=bounds,
                     objectives=storyboard.objectives,
                 )
@@ -1671,7 +1672,7 @@ def acknowledge(
                 if any(o not in {x.key for x in unit.objectives} for o in storyboard.objectives):
                     changed.append("objectives changed")
                 identity_update = {"unit_hash": source.teaching_hash}
-                receipt_update = identity_update
+                receipt_update = {**identity_update, **_lesson_inputs(unit, storyboard)}
             case ExerciseStoryboard():
                 changed = list(check_exercise(storyboard, source).errors)
                 identity_update = {"exercise_hash": source.teaching_hash}
@@ -1821,6 +1822,70 @@ def inspect(root: Path, *, stem: str | None = None, verify: bool = False) -> dic
     }
 
 
+def _lesson_revision(unit: Unit, keys: tuple[str, ...]) -> str:
+    questions = tuple(q for q in unit.questions if q.key in keys)
+    return unit_revision(unit.model_copy(update={"questions": questions}))
+
+
+def _lesson_inputs(unit: Unit, story: Storyboard) -> dict:
+    keys = {beat.question for beat in story.beats() if beat.question}
+    keys.update(
+        loc.ref for beat in story.beats() for loc in beat.locators if loc.kind == "question"
+    )
+    ordered = tuple(sorted(keys))
+    return {"lesson_revision": _lesson_revision(unit, ordered), "question_keys": ordered}
+
+
+def _practice_only(root: Path, receipt: Receipt, source: VideoSource) -> bool:
+    """Require positive evidence before suppressing a revision warning."""
+    unit = source.data
+    if not isinstance(unit, Unit) or source.stale or receipt.made_for_revision == source.revision:
+        return False
+    if receipt.unit_hash == source.teaching_hash:
+        return False  # A non-teaching revision (e.g. minutes) still needs acknowledgement.
+    if receipt.lesson_revision:
+        return receipt.lesson_revision == _lesson_revision(unit, receipt.question_keys)
+    # Legacy videos lack a separate lesson digest. An unchanged storyboard and
+    # the exact pre-edit unit in Ask's local undo history can establish it.
+    try:
+        path = videos(root, f"storyboards/{receipt.stem}.json")
+        if not path.is_file() or path.is_symlink() or path.stat().st_size > 8 * 1024**2:
+            return False
+        body = path.read_bytes()
+        if sha256(body) != receipt.inputs["storyboard"]:
+            return False
+        story = Storyboard.model_validate_json(body)
+        if story.unit != unit.key or story.unit_hash != receipt.unit_hash:
+            return False
+        snapshots = private_path(root, "agent/snapshots")
+        for manifest in snapshots.glob("*/manifest.json"):
+            if manifest.parent.is_symlink() or manifest.is_symlink():
+                continue
+            try:
+                entry = json.loads(manifest.read_bytes())[f"app/study/units/{unit.key}.json"]
+                name = entry["file"]
+                if not isinstance(name, str) or not re.fullmatch(r"[0-9]+[.]bin", name):
+                    continue
+                backup = manifest.parent / name
+                if (
+                    backup.is_symlink()
+                    or not backup.is_file()
+                    or backup.stat().st_size > 8 * 1024**2
+                ):
+                    continue
+                old = Unit.model_validate_json(backup.read_bytes())
+                if (
+                    unit_revision(old) == receipt.made_for_revision
+                    and semantic_hash(old) == receipt.unit_hash
+                ):
+                    return _lesson_inputs(old, story) == _lesson_inputs(unit, story)
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+    except (OSError, ValueError, KeyError, CampusError):
+        return False
+    return False
+
+
 def _video_state(
     root: Path,
     stem: str,
@@ -1897,9 +1962,10 @@ def _video_state(
     scene = videos(root, f"scenes/{stem}/chapters.py")
     if scene.is_file() and sha256(scene.read_bytes()) != receipt.inputs["scene"]:
         edited = True
+    practice_only = isinstance(receipt, Receipt) and _practice_only(root, receipt, source)
     match receipt:
         case Receipt():
-            teaching_changed = receipt.unit_hash != source.teaching_hash
+            teaching_changed = not practice_only and receipt.unit_hash != source.teaching_hash
             provenance_changed = False
         case ExerciseReceipt():
             teaching_changed = receipt.exercise_hash != source.teaching_hash or any(
@@ -1923,7 +1989,7 @@ def _video_state(
         current_style if current_style is not None else sha256(staged_bytes(load_style(root)))
     ):
         state["published"] = "style_changed"
-    elif receipt.made_for_revision != source.revision:
+    elif not practice_only and receipt.made_for_revision != source.revision:
         state["published"] = "revision_changed_acknowledge_or_render"
     else:
         state["published"] = "current"
@@ -2156,6 +2222,9 @@ def preview_index(root: Path) -> dict:
         }
         match receipt:
             case Receipt():
+                source = inventory.lookup(source_key(receipt))
+                if source and _practice_only(root, receipt, source):
+                    entry["compatibleRevision"] = source.revision
                 entries.setdefault(receipt.unit, {})[receipt.part] = entry
             case ExerciseReceipt():
                 source = inventory.lookup(source_key(receipt))
@@ -2221,6 +2290,7 @@ def install_demo(root: Path, example: Path) -> Receipt:
             language="en",
             made_for_revision=unit_revision(unit),
             unit_hash=semantic_hash(unit),
+            lesson_revision=_lesson_revision(unit, ()),
             inputs={key: "0" * 64 for key in ("storyboard", "scene", "style", "timing", "voice")},
             render_profile="synthetic-demo",
             narrated=False,

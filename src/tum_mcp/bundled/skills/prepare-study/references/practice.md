@@ -8,6 +8,49 @@ can let a student compute the action of an exponential without diagonalizing a m
 Add an item for a distinct objective, misconception or transfer demand. Remove
 paraphrases that test the same decision. No fixed bank size or difficulty quota.
 
+## Test the question on its own
+
+Revision shuffles questions across lessons. Before drafting choices, solve from
+the prompt and visible blocks alone. Hide previous questions, alt text, hints and
+Recall. Name the alternatives behind “either” and “neither”. Give the inputs,
+allowed actions, target and criterion that make one answer defensible. Label the
+start and goal distinctly. Check that the start really needs work and the goal
+can be reached. A picture of a solved puzzle cannot supply the rules.
+
+For example, show a start grid with rows (3, 1) and (blank, 2) and a goal grid
+with rows (1, 2) and (3, blank). Ask “Slide a tile sharing an edge with the
+blank into it. Memory fits every board. To avoid expanding a board twice, would
+you use tree-like search or graph search? Why?” Check the case by sliding 3,
+then 1, then 2. A move can immediately be undone, so graph search with a reached
+set prevents repeated work. Check that distractors express plausible mistakes.
+
+## Give a stuck student a route back
+
+For each question, identify the rules needed to solve it. Set `recall` to a
+list of teaching passages in reasoning order. One is enough for one idea.
+For a comparison, link both methods. For a calculation that uses two rules,
+cover the step connecting them. Select only passages a student actually needs.
+Each entry names a `block` key, a short distinct `label` and a neutral `cue`
+asking what to find there. Add `unit` only for a prerequisite in another lesson.
+Prefer a keyed section opening with its supporting material, or point directly
+at a definition or formula. Use a different worked input from the practice case.
+
+```json
+"recall": [
+  {"block": "tree-search", "label": "Tree search", "cue": "What happens if two paths reach the same board?"},
+  {"block": "graph-search", "label": "Graph search", "cue": "Which information does the algorithm keep between expansions?"}
+]
+```
+
+Open each target in isolation. After reading them together, can a student infer
+the answer without guessing a missing rule? Keep the givens in the question.
+Leave the choice and calculation for the student. Never name the correct option
+in a cue. If a target is missing, give the teaching block a stable key.
+
+Write variables
+and expressions in prose as inline math, even inside a formula's `plain`
+reading, e.g. “Level \(i\) appears \(d-i+1\) times.”
+
 Choose the demand that fits the goal:
 
 | Demand | Evidence it can provide |

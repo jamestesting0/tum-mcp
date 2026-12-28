@@ -1393,6 +1393,9 @@ class Receipt(VideoReceipt):
     unit: Key
     part: SeriesPart = 1
     unit_hash: Digest
+    # Unlike progress, a recording only depends on the questions its beats use.
+    lesson_revision: Digest | None = Field(default=None, exclude_if=lambda value: value is None)
+    question_keys: tuple[Key, ...] = Field(default=(), exclude_if=lambda value: not value)
     chapters: tuple[ChapterBound, ...] = Field(min_length=1, max_length=12)
     objectives: tuple[Key, ...]
 

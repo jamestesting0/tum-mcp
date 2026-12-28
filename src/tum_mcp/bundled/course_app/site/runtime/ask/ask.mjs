@@ -2,7 +2,7 @@
 // local preview. It shares the Recall panel's slot, keeps past chats, and reloads the page in
 // place after the agent edits it. Absent on hosted sites, like comments.
 import data from '../../data.mjs';
-import { node, button, append, confirmAction } from '../shell/dom.mjs';
+import { node, button, append, confirmAction, studyText } from '../shell/dom.mjs';
 import { iconButton, iconGlyph } from '../shell/navigation.mjs';
 import { texElement } from '../reading/mathml.mjs';
 import { renderCode, codeHead, languageName } from '../reading/code.mjs';
@@ -70,7 +70,15 @@ const loadMarked = () => lexer ? Promise.resolve() : import('../../assets/marked
 const MATH = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$\w])\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?![\w$])/g;
 const MARK = /([\uE000\uE002])(\d+)\uE001/g;
 
+// A provider's working-copy links are unusable outside that turn, including
+// while an incomplete link is still arriving. Keep the readable label.
+function readableText(text) {
+  return text.replace(/\[([^\]\n]+)\]\(file:\/\/[^)\n]*(?:\)|$)/gi, '$1')
+    .replace(/file:\/\/[^\s)]+/gi, 'the course file');
+}
+
 function markdown(text) {
+  text = readableText(text);
   const root = node('div', 'ask-answer');
   if (!lexer) {
     for (const part of text.split(/\n{2,}/)) if (part.trim()) root.append(node('p', '', part));
@@ -400,6 +408,16 @@ export function notifyMedia(interacted = false) {
   }
 }
 
+// Older saved edits may contain a provider's Markdown link to a temporary file.
+function changeLabel(change) {
+  const section = change.sections[0] || 'course material';
+  const rest = change.sections.length > 1 ? ` and ${change.sections.length - 1} more` : '';
+  const summary = change.summary || '';
+  if (change.undone) return `Undone · ${section}${rest}`;
+  if (!summary || summary.length > 160 || /file:|\.json|:\/\/|\]\(|\/(?:private|tmp|Users)\//i.test(summary)) return `Updated ${section}${rest}`;
+  return summary.replace(/\x60([^\x60]+)\x60|\*\*([^*]+)\*\*/g, (_, code, bold) => code || bold);
+}
+
 function messageNode(message) {
   if (message.role === 'student') return node('div', 'ask-user', message.text);
   const change = message.change;
@@ -410,7 +428,7 @@ function messageNode(message) {
   if (text.trim()) wrap.append(markdown(text));
   if (change) {
     const line = node('div', 'ask-change');
-    line.append(node('p', '', change.undone ? `Undone: ${change.sections.join(', ')}` : change.summary || `Updated ${change.sections.join(', ')}`));
+    line.append(studyText('p', '', changeLabel(change)));
     if (!change.undone && change.undoable !== false) line.append(button('Undo', () => undo(change), 'quiet'));
     if (change.undone && change.redoable) line.append(button('Redo', () => undo(change, true), 'quiet'));
     wrap.append(line);
@@ -792,22 +810,26 @@ function workTrail(onFlush = change => change()) {
   append(summary, now, count, iconGlyph('down')); append(element, summary, list);
   element.dataset.running = ''; element.open = true;
   let entry = null, last = '', frame = 0, ticker = 0;
-  const pending = new Map();
+  const logLimit = 600; // Mirrors the saved step limit in WorkLog.
   const counted = () => { const n = list.children.length; count.textContent = n > 1 ? `${n} steps` : ''; };
   const flush = () => {
     frame = 0;
-    if (!pending.size) return;
+    const current = entry;
+    if (!current) return;
     onFlush(() => {
       const near = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
-      for (const [text, more] of pending) text.appendData(more);
-      pending.clear();
+      current.body.replaceChildren(...noteContent(current.text));
       if (near) list.scrollTop = list.scrollHeight;
     });
   };
-  const stream = (text, more) => { pending.set(text, (pending.get(text) || '') + more); frame ||= requestAnimationFrame(flush); };
+  const stream = (current, more) => {
+    const remaining = logLimit - current.text.length;
+    if (remaining <= 0) return;
+    current.text += more.length > remaining ? more.slice(0, remaining - 1) + '…' : more;
+    frame ||= requestAnimationFrame(flush);
+  };
   function close() {
-    // A finished note shows its math typeset; while it streams it stays plain text.
-    if (entry?.kind === 'note') { flush(); entry.item.replaceChildren(...noteContent(entry.body.data)); }
+    if (frame) { cancelAnimationFrame(frame); flush(); }
     if (entry?.kind === 'thinking') {
       clearInterval(ticker);
       entry.label.textContent = `Thought for ${Math.max(1, Math.round((Date.now() - entry.since) / 1000))} s`;
@@ -817,30 +839,31 @@ function workTrail(onFlush = change => change()) {
   function open(kind) {
     if (entry?.kind === kind) return entry;
     close();
-    const item = node('li', `ask-work-${kind}`), body = document.createTextNode('');
-    entry = { kind, item, body, since: Date.now() };
+    const item = node('li', `ask-work-${kind}`);
+    const body = kind === 'thinking' ? node('div', 'ask-work-text') : item;
+    entry = { kind, body, text: '', since: Date.now() };
     if (kind === 'thinking') {
       entry.label = node('span', 'ask-work-label', 'Thinking');
       const since = entry.since;
       const tick = () => { const s = Math.round((Date.now() - since) / 1000); now.textContent = s ? `Thinking · ${s} s` : 'Thinking …'; };
       tick(); ticker = setInterval(tick, 1000);
-      append(item, entry.label, append(node('div', 'ask-work-text'), body));
-    } else item.append(body);
+      append(item, entry.label, body);
+    }
     onFlush(() => { list.append(item); counted(); });
     return entry;
   }
   return {
     element,
-    thinking(text) { const current = open('thinking'); if (text) stream(current.body, text); },
-    note(text) { if (entry?.kind !== 'note') now.textContent = 'Writing …'; stream(open('note').body, text); },
+    thinking(text) { const current = open('thinking'); if (text) stream(current, text); },
+    note(text) { if (entry?.kind !== 'note') now.textContent = 'Writing …'; stream(open('note'), text); },
     // "Working" names no step of its own, so it shows only as the current line.
     step(text) {
       close();
+      text = readableText(text);
       if (text !== last && text !== 'Working') { list.append(node('li', 'ask-work-step', text)); counted(); }
       last = text; now.textContent = `${text} …`;
     },
     finish() {
-      if (frame) { cancelAnimationFrame(frame); flush(); }
       close(); clearInterval(ticker);
       delete element.dataset.running; element.open = false;
       now.textContent = `Worked for ${Math.max(1, Math.round((Date.now() - started) / 1000))} s`; counted();
@@ -850,8 +873,7 @@ function workTrail(onFlush = change => change()) {
 }
 
 function noteContent(text) {
-  const line = /\\\(|\$/.test(text) ? markdown(text).querySelector('p') : null;
-  return line ? [...line.childNodes] : [text];
+  return [...markdown(text).childNodes];
 }
 
 // A saved answer's log, folded, as the live one ends.
@@ -862,9 +884,9 @@ function savedTrail(message) {
   append(summary, node('span', 'ask-work-now', `Worked for ${Math.max(1, message.worked || 0)} s`), node('span', 'ask-work-count', steps > 1 ? `${steps} steps` : ''), iconGlyph('down'));
   for (const item of message.log) {
     if (item.kind === 'note') { list.append(append(node('li', 'ask-work-note'), ...noteContent(item.text))); continue; }
-    if (item.kind !== 'thinking') { list.append(node('li', `ask-work-${item.kind}`, item.text)); continue; }
+    if (item.kind !== 'thinking') { list.append(node('li', `ask-work-${item.kind}`, readableText(item.text))); continue; }
     const line = append(node('li', 'ask-work-thinking'), node('span', 'ask-work-label', `Thought for ${Math.max(1, item.seconds)} s`));
-    if (item.text) line.append(node('div', 'ask-work-text', item.text));
+    if (item.text) line.append(append(node('div', 'ask-work-text'), ...noteContent(item.text)));
     list.append(line);
   }
   return append(element, summary, list);

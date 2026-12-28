@@ -599,6 +599,19 @@ def test_antigravity_account_in_the_panel(preview: str, course_browser: Browser)
         message.fill("Why?")
         message.press("Enter")
         expect(page.locator(".ask-answer")).to_contain_text("Started flash low")
+        message.fill("LONGEDIT")
+        message.press("Enter")
+        change = page.locator(".ask-change")
+        expect(change).to_contain_text("Updated practice question 1")
+        expect(change).not_to_contain_text("file:")
+        log = page.locator(".ask-work").last
+        log.locator("summary").click()
+        expect(log.locator("strong").first).to_have_text("Checking")
+        assert log.locator(":scope > ol").evaluate(
+            "(list) => list.scrollHeight > list.clientHeight && list.clientHeight <= 160"
+        )
+        change.get_by_role("button", name="Undo").click()
+        expect(change.get_by_role("button", name="Redo")).to_be_visible()
         page.locator(".ask-avatar").first.click()
         page.get_by_role("button", name="Disconnect Antigravity (Google)").click()
         page.get_by_role("button", name="Disconnect", exact=True).click()
@@ -1411,3 +1424,45 @@ def test_tab_storage_does_not_interrupt_ask(preview, course_browser, failure):
         box.press("Enter")
         expect(page.locator(".ask-answer")).to_contain_text("orders the frontier", timeout=4500)
         assert not errors
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_antigravity_only_reuses_private_existing_fallback_on_mac(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.app.ask_antigravity import _environment
+
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    path = home / ".gemini" / "antigravity-acp" / "antigravity-oauth-token"
+    path.parent.mkdir(parents=True)
+    flag = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert flag not in _environment(home)
+    path.touch(mode=0o600)
+    assert _environment(home)[flag] == "true"
+    path.chmod(0o644)
+    assert flag not in _environment(home)
+    path.chmod(0o600)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert flag not in _environment(home)
+
+
+def test_practice_edit_summary_uses_question_position_instead_of_local_path() -> None:
+    from tum_mcp.course.app import ask_edits
+
+    def unit(prompt: str) -> bytes:
+        return json.dumps(
+            {
+                "title": "Search methods",
+                "blocks": [{"title": "Another section"}],
+                "questions": [{"prompt": "First"}, {"prompt": prompt}],
+            }
+        ).encode()
+
+    changes = {"app/study/units/search.json": (unit("Why?"), unit("Which method?"))}
+    assert ask_edits.sections(changes) == ["Search methods"]
+    assert (
+        ask_edits.change_summary(changes, "Updated [file](file:///course/search.json)")
+        == "Updated practice question 2 in Search methods."
+    )

@@ -32,7 +32,7 @@ fails while a flag has no row or a row names a check that no longer exists.
 
 | ID | Requirement | Enforced by |
 | --- | --- | --- |
-| P1 | The stem is one clear question, answerable before reading the options | `clarity.one_reading` |
+| P1 | The prompt and visible case stand alone in shuffled Revision. Name compared methods, givens, rules and goal. Solve before revealing options, hints or Recall | `practice_context`, `practice.standalone`, `clarity.one_reading` |
 | P2 | Context appears only when it carries data the question needs, with real headers | `generic_table`, `text_only_question` |
 | P3 | A visual idea gets a visual context, never a description of it | `representation.picture_carries_data` |
 | P4 | Usually three or four options with one defensible key and parallel length and grammar | `key_longest` |

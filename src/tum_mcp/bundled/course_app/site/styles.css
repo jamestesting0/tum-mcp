@@ -164,6 +164,9 @@ a.course-title:hover, a.course-title[aria-current="page"] { color: var(--accent)
 .unit-list { display: flex; flex-direction: column; gap: var(--s2); margin-top: var(--s3); }
 /* Pages read in the ink color; labels, dates and progress inside them stay muted. */
 .unit-link { display: block; min-height: var(--target); padding: var(--s3) var(--s2); border-radius: var(--r1); color: var(--ink); font-size: var(--text-ui); line-height: 1.45; text-decoration: none; overflow-wrap: anywhere; transition: var(--t-control); }
+.study-unit-link:has(.practice-complete) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.study-unit-link > span.practice-complete { display: flex; color: var(--accent); }
+.practice-complete svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .unit-link span { display: block; margin-bottom: var(--s1); font-size: var(--text-small); }
 .unit-link > span:not(.unit-title) { color: var(--muted); }
 .unit-link .unit-title { margin: 0; font-size: var(--text-ui); }
@@ -900,6 +903,18 @@ button.term-more:hover { background: none; opacity: .82; }
 .reference-panel-header h2 { margin: 0; font-size: var(--text-section); line-height: 1.3; }
 .reference-panel-header p { margin: 0; }
 .reference-panel-more { margin-top: var(--s6); }
+.passage-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; background: var(--canvas); }
+.passage-header .passage-options { grid-column: 1 / -1; margin: 0; }
+@media (min-height: 640px) {
+  .passage-header { position: sticky; top: calc(-1 * var(--s6)); z-index: 3; padding-block: var(--s3); }
+}
+.passage-menu { margin: 0 0 var(--s4); }
+.passage-menu .passage-options { display: grid; gap: var(--s1); margin: var(--s1) 0; }
+.passage-menu .recall-chip { border-radius: var(--r1); background: transparent; border-color: transparent; }
+.passage-menu summary { color: var(--accent); cursor: pointer; padding-block: var(--s2); }
+.passage-options .recall-chip { min-height: var(--target); max-width: 100%; text-align: start; overflow-wrap: anywhere; transition: none; }
+.passage-options [aria-pressed="true"] { border-color: var(--accent); background: var(--wash); color: var(--accent); }
+.passage-cue { font-weight: 600; margin: 0 0 var(--s4); }
 .reference-panel-header .page-eyebrow { display: flex; align-items: center; gap: var(--s2); }
 .related-work { margin: var(--s3) 0 0; color: var(--muted); }
 .exercise-list .pending { margin: var(--s1) 0 var(--s2); color: var(--muted); }
@@ -1213,24 +1228,28 @@ button.ask-launch[hidden] { display: none; }
 .ask-work > summary::-webkit-details-marker { display: none; }
 .ask-work > summary:hover { color: var(--ink); }
 .ask-work-now { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ask-work-count { flex: none; white-space: nowrap; }
 .ask-work-count:not(:empty)::before { content: '·'; margin-inline-end: var(--s2); }
 .ask-work > summary svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
 .ask-work[open] > summary svg { transform: rotate(180deg); }
 .ask-work[data-running] .ask-work-now { background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: ask-work-shine 2s linear infinite; }
 @keyframes ask-work-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) { .ask-work[data-running] .ask-work-now { animation: none; color: var(--muted); background: none; } }
-.ask-work ol { display: grid; gap: var(--s1); margin: var(--s2) 0 var(--s1); padding: 0 0 0 var(--s3); border-inline-start: 1px solid var(--line); list-style: none; }
-.ask-work li { margin: 0; line-height: 1.45; }
+.ask-work > ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); margin: var(--s2) 0 var(--s1); padding: 0 var(--s2) 0 var(--s3); border-inline-start: 1px solid var(--line); list-style: none; }
+.ask-work li { margin: 0; line-height: 1.45; overflow-wrap: anywhere; min-width: 0; }
 /* The log: notes the agent wrote before tool calls, and thinking with its length. While the agent
    works the list is bounded and follows its end; entries off screen skip layout. */
 .ask-work li { content-visibility: auto; contain-intrinsic-size: auto 1.45em; }
-.ask-work[data-running] ol { max-height: 15rem; overflow-y: auto; overscroll-behavior: contain; }
+.ask-work > ol { max-height: min(9rem, 24dvh); overflow: auto; overscroll-behavior: contain; }
+:is(.ask-work-note, .ask-work-text) :is(p, ul, ol) { margin: 0; font-size: inherit; line-height: inherit; }
+:is(.ask-work-note, .ask-work-text) p + p { margin-top: var(--s1); }
 .ask-work-note { color: var(--muted); overflow-wrap: anywhere; }
 .ask-work-label { display: block; color: var(--muted); }
 .ask-work-text { margin-top: 2px; color: var(--muted); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask-work-text:empty { display: none; }
 .ask-change { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); margin-top: var(--s3); padding-block: var(--s2); border-block: 1px solid var(--line); }
-.ask-change p { margin: 0; line-height: 1.5; }
+.ask-change p { min-width: 0; margin: 0; font-size: var(--text-small); line-height: 1.5; overflow-wrap: anywhere; }
+.ask-change button { flex: none; }
 .ask-composer { display: grid; gap: var(--s2); padding: var(--s2) var(--s6) var(--s5); }
 .ask-context-slot:empty { display: none; }
 /* The context card: what the next message is about. A selection clamps to two lines over its

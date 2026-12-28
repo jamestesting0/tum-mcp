@@ -103,3 +103,27 @@ def test_formula_scanner_matches_the_app(case: dict[str, object]) -> None:
     # hide the relation after it, as it did in derivation alignment.
     assert formula_parts(case["latex"]) == case["parts"]
     assert list(split_relation(case["latex"])) == case["split"]
+
+
+def test_build_typesets_declared_variables_and_the_summation_index_in_formula_prose() -> None:
+    from tum_mcp.course.app.build import _inline_math
+    from tum_mcp.course.content.study import compile_formulas
+
+    raw = {
+        "kind": "formula",
+        "latex": r"N_{IDS}=\sum_{i=1}^{d}(d-i+1)b^i",
+        "symbols": [{"symbol": "b"}, {"symbol": "d"}],
+        "plain": "Level i is generated when the limit is at least i, that is d - i + 1 times.",
+        "conditions": r"Use `b`, {{level d}} and \(d\). A tree of depth d.",
+    }
+    built = compile_formulas(raw)
+    assert (
+        built["plain"] == r"Level \(i\) is generated when the limit is at least \(i\), "
+        r"that is \(d - i + 1\) times."
+    )
+    assert built["conditions"] == r"Use `b`, {{level d}} and \(d\). A tree of depth \(d\)."
+    assert raw["plain"].startswith("Level i ")
+    assert compile_formulas(built) == built
+    found = {}
+    _inline_math(built, found=found)
+    assert {"d", "i", "d - i + 1"} <= found.keys()

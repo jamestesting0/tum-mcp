@@ -1609,6 +1609,15 @@ class PracticeNumber(Frozen):
         return value
 
 
+class PracticeReference(Frozen):
+    """Where to look and what to work out there, in reading order."""
+
+    unit: Key | None = None  # Defaults to this question's unit.
+    block: Key
+    label: Label
+    cue: Annotated[str, Field(min_length=1, max_length=180), AfterValidator(validate_inline)]
+
+
 class Question(Frozen):
     """One stand-alone question on what the lesson taught: its blocks show the situation (graph,
     table, code, formula) and the prompt only asks. It needs a new input or decision, never
@@ -1620,6 +1629,8 @@ class Question(Frozen):
     objective: Key
     prompt: Text
     level: Literal["recall", "apply", "reason"]
+    # Leave absent on older courses so their content revisions stay stable.
+    recall: tuple[PracticeReference, ...] = Field(default=(), exclude_if=lambda value: not value)
     # The situation the question is about, shown beside it in Practice and Revision.
     # Every question needs one that carries information; a text-only question holds readiness.
     blocks: tuple[Block, ...] = Field(default=(), max_length=3)
@@ -1706,6 +1717,16 @@ class Unit(Frozen):
         keys = [block.key for block in self.blocks if block.key]
         if len(set(keys)) != len(keys):
             raise ValueError("Block keys must be unique within a unit.")
+        for question in self.questions:
+            targets = {(ref.unit or self.key, ref.block) for ref in question.recall}
+            if len(targets) != len(question.recall) or len(
+                {ref.label.strip().casefold() for ref in question.recall}
+            ) != len(targets):
+                raise ValueError(
+                    f"{question.key}: give each Recall passage a distinct target and label."
+                )
+            if any(owner == self.key and block not in keys for owner, block in targets):
+                raise ValueError(f"{question.key}: recall must name a block key in this lesson.")
         check_heading_levels(self.blocks)
         if any(item.objective not in objectives for item in (*self.flashcards, *self.questions)):
             raise ValueError("Assessment references an unknown learning objective.")
@@ -1725,8 +1746,16 @@ class StudyContent(Frozen):
     def unit_keys(self, info: ValidationInfo) -> "StudyContent":
         if len({unit.key for unit in self.units}) != len(self.units):
             raise ValueError("Study units must have unique keys.")
+        addresses = {(u.key, b.key) for u in self.units for b in u.blocks if b.key}
         terms = {}
         for unit in self.units:
+            for question in unit.questions:
+                for ref in question.recall:
+                    if ref.unit and (ref.unit, ref.block) not in addresses:
+                        raise ValueError(
+                            f"{unit.key}/{question.key}: unknown Recall passage "
+                            f"{ref.unit}/{ref.block}."
+                        )
             for index, block in enumerate(unit.blocks, 1):
                 if isinstance(block, DefinitionBlock):
                     term = block.term.casefold()
@@ -1817,6 +1846,46 @@ TERM_PROSE = frozenset(
 )
 
 
+# Legacy formula explanations sometimes spell out the very expression on display.
+# Only infer variables the author defined or bound to a sum/product. Leave code,
+# terms, ambiguous words and existing math alone. This is a build-only repair.
+_FORMULA_PROSE = re.compile(
+    INLINE_SPANS.pattern + r"|\{\{[^{}]+\}\}|(?P<expr>(?<![\w\\])(?:[A-Za-z]|\d+)"
+    r"(?:[ \t]*[+−-][ \t]*(?:[A-Za-z]|\d+))*(?!\w))",
+    re.DOTALL,
+)
+
+
+def _typeset_reading(block: dict[str, JsonValue], latex: str) -> None:
+    symbols = block.get("symbols")
+    names = (
+        {
+            row["symbol"]
+            for row in symbols
+            if isinstance(row, dict)
+            and isinstance(row.get("symbol"), str)
+            and re.fullmatch("[a-zA-Z]", row["symbol"])
+        }
+        if isinstance(symbols, list)
+        else set()
+    )
+    names.update(re.findall(r"\\(?:sum|prod)\s*_\s*\{\s*([A-Za-z])\s*=", latex))
+    if not names:
+        return
+
+    def replace(match: re.Match[str]) -> str:
+        expr = match["expr"]
+        if expr and expr not in {"a", "A", "I"}:
+            variables = set(re.findall("[A-Za-z]", expr))
+            if variables and variables <= names:
+                return r"\(" + expr.replace("−", "-") + r"\)"
+        return match[0]
+
+    for field in ("plain", "conditions"):
+        if isinstance(text := block.get(field), str):
+            block[field] = _FORMULA_PROSE.sub(replace, text)
+
+
 def compile_formulas(value: JsonValue) -> JsonValue:
     """Compile every formula's LaTeX and sample every plot function once at build, wherever
     the block sits (units, questions, exercise checks)."""
@@ -1825,6 +1894,8 @@ def compile_formulas(value: JsonValue) -> JsonValue:
             result = {key: compile_formulas(item) for key, item in value.items()}
             if isinstance(result.get("latex"), str) and "mathml" not in result:
                 result["mathml"] = compile_latex(result["latex"])
+                if result.get("kind") == "formula":
+                    _typeset_reading(result, result["latex"])
             if result.get("kind") == "plot" and isinstance(series := result.get("series"), list):
                 x_min, x_max = result.get("x_min"), result.get("x_max")
                 y_min, y_max = result.get("y_min"), result.get("y_max")

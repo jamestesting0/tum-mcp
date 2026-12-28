@@ -118,22 +118,31 @@ function saveRating(kind, key, rating) {
   const sep = key.indexOf(':');
   updateProgress(sep > 0 ? key.slice(0, sep) : null);
 }
+function showPracticeProgress(label, result) {
+  label.hidden = !result.answered;
+  if (result.answered === result.total && result.correct === result.total) {
+    const score = node('span', 'visually-hidden', practiceLabel(result));
+    label.replaceChildren(iconGlyph('check'), score);
+    label.classList.add('practice-complete');
+  } else {
+    label.classList.remove('practice-complete');
+    label.textContent = practiceLabel(result);
+  }
+}
 function updateProgress(changedKey = null) {
   showPersistence();
   const changed = changedKey && unitByKey.get(changedKey);
   if (changed) {
     const result = unitProgress(changed);
     for (const label of document.querySelectorAll(`[data-study-progress="${CSS.escape(changedKey)}"]`)) {
-      label.hidden = !result.answered;
-      label.textContent = practiceLabel(result);
+      showPracticeProgress(label, result);
     }
   } else {
     for (const label of document.querySelectorAll('[data-study-progress]')) {
       const target = unitByKey.get(label.dataset.studyProgress);
       if (!target) continue;
       const result = unitProgress(target);
-      label.hidden = !result.answered;
-      label.textContent = practiceLabel(result);
+      showPracticeProgress(label, result);
     }
   }
   syncMode();
