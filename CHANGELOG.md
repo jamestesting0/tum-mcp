@@ -1,5 +1,15 @@
 # Changes
 
+## 0.37.1 — 2026-12-28
+
+- Press Space to pause or resume audio. Press Left or Right to skip 15 seconds,
+  or tap twice to move to the previous or next track.
+- While the floating player is open, it takes priority over flashcard shortcuts.
+  Close it to give Space and the arrow keys back to the deck.
+- Finished tracks stay complete when the next track starts. The player repairs
+  older entries saved at the final whole second of the same recording and
+  shows the remaining time in seconds during the last minute.
+
 ## 0.37.0 — 2026-12-27
 
 - Drag the audio timeline or skip 15 seconds in either direction, including

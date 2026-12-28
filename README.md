@@ -88,7 +88,9 @@ Zulip channel.
 - Audio Notes organize tracks into Lessons, Exam and Exercises playlists
   with a persistent player, previous/next track controls, `0.75×`–`2×` playback
   speed and synchronized Read Along. Drag the timeline or skip 15 seconds
-  in either direction, even while reading in another workspace.
+  in either direction, even while reading in another workspace. Press Space to
+  pause or resume. Press Left or Right once to skip 15 seconds or twice to
+  change tracks. Close the floating player to restore flashcard shortcuts.
 - Exercise guides follow the solution step by step. Compare shows the full working;
   Solution shows only the answer.
 
