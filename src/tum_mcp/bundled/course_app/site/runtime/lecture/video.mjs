@@ -458,7 +458,14 @@ function controlled(video, source, track, entry, signal, partLabel = '') {
   root.addEventListener('fullscreenchange', () => {
     const on = document.fullscreenElement === root;
     setControl(full, on ? 'Exit full screen' : 'Full screen', on ? 'shrink' : 'expand');
+    if (on) root.focus({ preventScroll: true });
   });
+
+  // Space should play after a pointer click, not press the last control again.
+  // Keep native button activation when the viewer navigates with Tab.
+  root.addEventListener('click', event => {
+    if (event.detail && (event.target === video || event.target.closest('button'))) root.focus({ preventScroll: true });
+  }, true);
 
   // A mouse click plays or pauses; a tap first shows the controls, as on a phone's own player.
   let pointer = 'mouse';
@@ -508,13 +515,18 @@ function controlled(video, source, track, entry, signal, partLabel = '') {
   });
   // YouTube's keys, while the player has focus: k or Space, j and l, the arrows, f, m and c.
   root.addEventListener('keydown', event => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Escape' && document.fullscreenElement === root) {
+      event.preventDefault(); document.exitFullscreen(); return;
+    }
     if (event.target.closest('button') && (event.key === ' ' || event.key === 'Enter')) return;
     const action = { ' ': toggle, k: toggle, j: () => seekTo(video.currentTime - 10), l: () => seekTo(video.currentTime + 10),
       ArrowLeft: () => seekTo(video.currentTime - 5), ArrowRight: () => seekTo(video.currentTime + 5),
       f: fullscreen, m: () => { video.muted = !video.muted; }, c: () => setCaptions(!captions, true) }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
     if (!action) return;
-    event.preventDefault(); action(); wake();
+    event.preventDefault();
+    if (event.repeat && (action === toggle || action === fullscreen)) return;
+    action(); wake();
   });
 
   signal?.addEventListener('abort', () => {

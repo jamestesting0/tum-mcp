@@ -2,6 +2,8 @@
 
 ## 0.37.1 — 2026-12-28
 
+- Space pauses or resumes video after you click Full screen or Captions.
+  Escape leaves full screen.
 - Show the contents button only when there are at least two sections to jump to.
 - Hover over course controls and internal navigation without tooltip boxes or
   local route previews. Source links and downloads keep their browser previews.

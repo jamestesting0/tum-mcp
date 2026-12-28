@@ -866,3 +866,39 @@ def test_exam_guided_solution_never_requests_video_index(
             context.close()
         finally:
             running.shutdown()
+
+
+@browser_only
+def test_space_controls_playback_after_clicking_fullscreen(
+    browsers: dict, demo_server: str
+) -> None:
+    from playwright.sync_api import expect
+
+    with browsers["chromium"].new_context() as context:
+        page = context.new_page()
+        page.goto(demo_server + "/#components")
+        player = page.locator(".video-note .player")
+        video = player.locator("video")
+        video.evaluate("v => { v.muted = true; }")
+        player.locator(".player-big").click()
+        expect(player).to_have_attribute("data-playing", "")
+        full = player.locator(".player-full")
+        full.click()
+        expect(full).to_have_accessible_name("Exit full screen")
+        page.keyboard.down("Space")
+        page.keyboard.down("Space")  # Holding Space must not immediately resume.
+        page.keyboard.up("Space")
+        expect(video).to_have_js_property("paused", True)
+        assert player.evaluate("el => document.fullscreenElement === el")
+        player.locator(".player-captions").click()
+        page.keyboard.press("Space")
+        expect(video).to_have_js_property("paused", False)
+        assert player.evaluate("el => document.fullscreenElement === el")
+        expect(player.locator(".player-captions")).to_have_attribute("aria-pressed", "true")
+        page.keyboard.press("Escape")
+        expect(full).to_have_accessible_name("Full screen")
+        expect(video).to_have_js_property("paused", False)
+        captions = player.locator(".player-captions")
+        captions.press("Space")
+        expect(captions).to_have_attribute("aria-pressed", "false")
+        expect(video).to_have_js_property("paused", False)
