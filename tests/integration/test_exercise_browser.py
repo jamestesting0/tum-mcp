@@ -877,6 +877,47 @@ def test_study_passages_terms_and_answers_open_in_place_without_losing_work(
         context.close()
 
 
+@pytest.mark.parametrize("width", [390, 1440])
+def test_statement_sources_share_one_header_without_losing_page_links(
+    course_browser: Browser, readonly_exercise_url: str, width: int
+) -> None:
+    with course_browser.new_context(viewport={"width": width, "height": 900}) as context:
+        page = context.new_page()
+        page.set_default_timeout(3000)
+        page.goto(readonly_exercise_url + "#exercises")
+        page.locator(".exercise-workspace").wait_for()
+        page.evaluate("""async () => {
+            const {default: data} = await import('./data.mjs');
+            const item = data.exercises.sets[0].exercises.find(e => e.key === 'sample-relaxation');
+            // Exercise local PDF links using synthetic filenames, without opening them.
+            data.course.synthetic = false;
+            data.sources.sheet = {title: 'Exercise sheet', file: 'sheet.pdf'};
+            data.sources.answers = {title: 'Solutions', file: 'answers.pdf'};
+            const block = (source, text, title, pages) => ({
+                kind: 'text', points: [], sources: [source], paragraphs: [text], title, pages,
+            });
+            item.label = '1.1';
+            item.statement = [
+                block('answers', 'Answer both questions.'),
+                block('sheet', 'First question.', '1.1.1', '2'),
+                block('sheet', 'Second question.', '1.1.2', '3'),
+                block('answers', 'Context.', 'Background'),
+            ];
+            location.hash = 'exercises/sheet-1/sample-relaxation';
+        }""")
+        header = page.locator(".exercise-workspace .unit-header .page-citation")
+        header.locator("summary").click()
+        expect(header.locator("li")).to_have_text(
+            ["Solutions", "Exercise sheetp. 2", "Exercise sheetp. 3"]
+        )
+        expect(header.locator("a").nth(1)).to_have_attribute("href", "/sheet.pdf#page=2")
+        expect(header.locator("a").nth(2)).to_have_attribute("href", "/sheet.pdf#page=3")
+        question = page.locator("#exercise-question")
+        expect(question.locator(".section-heading.untitled")).to_have_count(0)
+        expect(question.locator(".section-heading:has(h2) .source-note")).to_have_count(1)
+        expect(question.locator(".question-label")).to_have_text(["1.", "2."])
+
+
 @pytest.mark.parametrize(
     "layout",
     ["nested", "flat_numbered_parts", "repeated_prefixes", "numbered_questions", "numbered_parts"],

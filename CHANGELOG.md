@@ -2,6 +2,8 @@
 
 ## 0.37.1 — 2026-12-28
 
+- Open the book icon beside the exercise title to see the sources for the
+  prompt and numbered questions together, including links to individual pages.
 - Read Along opens at the highlighted sentence, even when paused. Scroll away
   to read at your own pace without being pulled back on each sentence.
 - Press Space to pause or resume audio. Press Left or Right to skip 15 seconds,

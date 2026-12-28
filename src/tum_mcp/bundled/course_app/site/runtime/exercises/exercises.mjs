@@ -292,6 +292,10 @@ export function exercisePage(exercise, options) {
       section.querySelector(':scope > .reading-material > .section-heading > :is(h2, h3, h4, h5, h6)')?.remove();
     }
   }
+  // Collect only rows left with a book icon, before guides add their own headings.
+  const sourceRows = options.untitledStatement ? [] : [...statement.querySelectorAll(
+    '.read-section > .reading-material > .section-heading:has(> .source-note:only-child)'
+  )];
   let workspace = null;
   const openStepFile = step => {
     const file = step.check?.kind === 'self_check' && step.check.file;
@@ -522,12 +526,23 @@ export function exercisePage(exercise, options) {
   }
   if (onward) root.append(onward);
   shareCitations(root, eyebrow);
-  // A citation left alone in the statement's first heading row moves up to the label row, as a
-  // shared one does, so no empty row opens under the title.
-  const top = !root.dataset.citations && !options.untitledStatement && statement.querySelector('.section-heading');
-  const topNote = top && top.querySelector(':scope > .source-note');
-  if (topNote && top.closest('.read-section') === statement.querySelector('.read-section') && top.children.length === 1) {
-    pageCitation(topNote, eyebrow, 'Sources'); top.remove();
+  // The prompt and numbered questions can cite different documents or pages.
+  // Keep the original links and locators together in one header menu.
+  let sourceList = null;
+  for (const row of sourceRows) {
+    const note = row.firstElementChild;
+    if (note && !note.hidden) {
+      const list = note.querySelector('.citation-panel ul');
+      if (!sourceList) {
+        pageCitation(note, eyebrow, 'Sources');
+        sourceList = list;
+      } else {
+        for (const item of [...list.children]) {
+          if (![...sourceList.children].some(other => other.isEqualNode(item))) sourceList.append(item);
+        }
+      }
+    }
+    row.remove();
   }
   const task = options.comment(root);
   if (projectBlock) {
