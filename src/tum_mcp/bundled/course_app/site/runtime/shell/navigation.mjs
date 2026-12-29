@@ -241,17 +241,45 @@ const entry = (eyebrow, title) => append(node('span', 'unit-entry'),
   ...(eyebrow ? [node('span', 'unit-label', eyebrow)] : []), studyText('span', 'unit-title', title));
 const parts = label => { const at = label.indexOf(' · '); return at < 0 ? ['', label] : [label.slice(0, at), label.slice(at + 3)]; };
 
+// Fold only after resolving the source number. Labels participate in saved revisions.
+const normalized = text => text.trim().replace(/\s+/g, ' ').toLowerCase();
+const numbered = /^(?:[\p{L}.]+\s+)?\d+(?:\.\d+)*[a-z]?(?:\s*[-–]\s*\d+(?:\.\d+)*[a-z]?)?$/iu;
+export function lessonNames() {
+  const sizes = new Map(), titles = new Map();
+  for (const unit of data.units) {
+    const top = unit.path?.[0], title = normalized(unit.title);
+    if (top) sizes.set(top, (sizes.get(top) || 0) + 1);
+    titles.set(title, (titles.get(title) || 0) + 1);
+  }
+  return unit => {
+    const path = unit.path || [], top = path[0] || '';
+    const [prefix] = parts(top);
+    const group = prefix || (numbered.test(top) && data.organization !== 'topics' ? top : '');
+    const ancestry = path.length === 1 && sizes.get(top) === 1 ? [] : path;
+    const label = unit.label.trim();
+    const parentNumber = group.match(/\d+(?:\.\d+)*$/)?.[0];
+    const childNumber = label.match(/\d+(?:\.\d+)*[a-z]?$/i)?.[0];
+    const moreSpecific = parentNumber && childNumber?.startsWith(parentNumber)
+      && /^(?:[a-z]|\.\d+)$/i.test(childNumber.slice(parentNumber.length));
+    const child = numbered.test(label) && (!group || moreSpecific || data.organization === 'topics' && !parentNumber);
+    let locator = child ? label : group;
+    if (!locator && titles.get(normalized(unit.title)) > 1) locator = top || label;
+    if (normalized(locator) === normalized(unit.title)) locator = '';
+    const own = ancestry.length && normalized(locator) === normalized(group || top) ? '' : locator;
+    const trail = [...ancestry, own].filter(Boolean).map(part => {
+      const [id, topic] = parts(part);
+      return normalized(topic) === normalized(unit.title) ? id : part;
+    }).filter(Boolean);
+    return { ancestry, own, trail };
+  };
+}
+
 function outline(currentIndex) {
   const nav = node('nav', 'unit-list'); nav.setAttribute('aria-label', 'Course units');
-  const folders = new Map(), sizes = new Map();
-  for (const unit of data.units) {
-    const top = unit.path?.[0];
-    if (top) sizes.set(top, (sizes.get(top) || 0) + 1);
-  }
+  const folders = new Map(), names = lessonNames();
   data.units.forEach((unit, index) => {
     let parent = nav;
-    // A lecture with one unit is that unit's own entry, so no folder holds a single row.
-    const ancestry = unit.path?.length === 1 && sizes.get(unit.path[0]) === 1 ? [] : unit.path || [];
+    const { ancestry, own } = names(unit);
     ancestry.forEach((label, depth) => {
       const key = JSON.stringify(ancestry.slice(0, depth + 1));
       if (!folders.has(key)) {
@@ -267,9 +295,11 @@ function outline(currentIndex) {
     });
     const link = node('a', 'unit-link study-unit-link'); setRoute(link, `#${unit.key}/content`);
     if (index === currentIndex) link.setAttribute('aria-current', 'page');
-    const groupLabel = parts(unit.path?.[0] || '')[0];
-    const label = groupLabel && /^\d+$/.test(unit.label) ? groupLabel : unit.label || groupLabel;
-    link.append(entry(ancestry.length ? '' : label, unit.title));
+    link.append(entry(own, unit.title));
+    if (own && ancestry.length) {
+      link.querySelector('.unit-label').setAttribute('aria-hidden', 'true');
+      link.setAttribute('aria-description', own);
+    }
     const status = node('span', 'small'); status.dataset.studyProgress = unit.key;
     link.append(status); parent.append(link);
   });
@@ -381,12 +411,12 @@ export function nextStep({ href, title, detail, activate }) {
 // pages; with focus on the page itself or a tab, the practice or guide the student last
 // opened or used does, so no click is needed first. Fields keep their arrows; on a radio
 // button Up and Down still choose the option while Left and Right page.
-const pagers = new Map();
+const pagers = new WeakMap();
 let activePager = null;
 function pagerFor(target) {
-  for (const region of pagers.keys()) if (!region.isConnected) pagers.delete(region);
-  const holding = [...pagers.keys()].find(region => region.contains(target));
-  if (holding) return holding;
+  const holding = target.closest('[data-pager]');
+  if (target.closest('dialog, [role="dialog"]') && !holding) return null;
+  if (holding && pagers.has(holding) && (holding.localName !== 'details' || holding.open)) return holding;
   const shown = activePager?.isConnected && activePager.getClientRects().length && (activePager.localName !== 'details' || activePager.open);
   // Focus on the page, a tab, or a heading or region the app focused (tabindex -1) is no
   // control of its own, so the arrows go to the pager last used.
@@ -395,10 +425,22 @@ function pagerFor(target) {
 }
 document.addEventListener('keydown', event => {
   const target = event.target;
-  if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  if (target.closest('textarea, select, [contenteditable], [role="slider"]') || (target.matches('input') && target.type !== 'radio')) return;
+  if (!['ArrowLeft', 'ArrowRight', 'Enter'].includes(event.key) || event.defaultPrevented || event.isComposing ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(target instanceof Element)) return;
+  if (target.closest('textarea, select, [contenteditable], [role="slider"], [role="separator"], [role="menu"], [data-comment-ui], video, audio')) return;
   const region = pagerFor(target);
-  if (!region) return;
+  if (!region || !region.getClientRects().length || region.closest('[hidden], [inert]')) return;
+  if (window.getSelection()?.type === 'Range') return;
+  const { form } = pagers.get(region);
+  if (event.key === 'Enter') {
+    if (!form || target.closest('a, button, summary, [role="button"], [role="tab"]')) return;
+    if (target.matches('input:not([type="radio"])')) return; // Native form submission.
+    event.preventDefault();
+    if (!event.repeat && !form.dataset.checked && !form.querySelector('[type="submit"]').disabled) form.requestSubmit();
+    return;
+  }
+  if (target.matches('input:not([type="radio"])')) return;
+  if (form && event.repeat) { event.preventDefault(); return; }
   const { previous, next } = pagers.get(region), move = event.key === 'ArrowLeft' ? previous : next;
   event.preventDefault();
   const before = document.activeElement;
@@ -412,9 +454,10 @@ document.addEventListener('keydown', event => {
 // The pager the arrows go to when focus rests on the page, such as a guide just opened.
 export function usePager(region) { activePager = region; }
 export const cycleIndex = (index, length) => (index + length) % length;
-export function arrowPaging(region, previous, next, { active = false } = {}) {
-  pagers.set(region, { previous, next });
-  const use = () => { activePager = region; };
+export function arrowPaging(region, previous, next, { active = false, form = null } = {}) {
+  region.dataset.pager = '';
+  pagers.set(region, { previous, next, form });
+  const use = event => { if (!event || event.target.closest('[data-pager]') === region) activePager = region; };
   if (active) use();
   region.addEventListener('focusin', use); region.addEventListener('pointerdown', use);
   if (region.localName === 'details') region.addEventListener('toggle', () => { if (region.open) use(); });

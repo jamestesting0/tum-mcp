@@ -312,7 +312,7 @@ function arrowShortcut(track, direction, followRoute) {
 
 export function audioShortcut(event) {
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  if (![' ', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  if (![' ', 'ArrowLeft', 'ArrowRight'].includes(event.key) || window.getSelection()?.type === 'Range') return;
   const target = event.target;
   if (!(target instanceof Element) || target.closest(
     'input, textarea, select, [contenteditable], [data-comment-ui], dialog, [role="dialog"], [role="menu"], summary, video, audio, [role="separator"]'
@@ -1300,7 +1300,7 @@ export function mountAudioDock() {
     const control = event.target.closest('.audio-skip, .audio-track-nav, .audio-row-lead, .audio-chapter-go, .audio-sentence');
     if (control && control === document.activeElement) control.blur();
   }, true);
-  for (const name of ['pointerdown', 'focusin', 'blur', 'hashchange', 'pagehide']) {
+  for (const name of ['pointerdown', 'focusin', 'blur', 'hashchange', 'pagehide', 'study-activity-change']) {
     window.addEventListener(name, cancelArrow);
   }
   let shown = '';

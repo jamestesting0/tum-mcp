@@ -1,6 +1,6 @@
 import data from '../../data.mjs';
 import { setRoute, node, studyText, append, button, sourcesNote, topicRow } from '../shell/dom.mjs';
-import { openReference } from '../shell/reference-panel.mjs';
+import { destinations, openPanel, openReference } from '../shell/reference-panel.mjs';
 import { renderCommentedView } from '../comments/comments.mjs';
 import { nextStep } from '../shell/navigation.mjs';
 import { renderBlockBody } from '../reading/reading.mjs';
@@ -187,6 +187,35 @@ function lectureChapters(lecture, chapters, active) {
   while (next < entries.length) parts.push(view(entries[next++]));
   return parts;
 }
+export function lectureTarget(lecture) {
+  return { title: lecture.title, label: when(lecture), open(trigger) {
+    const body = append(node('div', 'lecture-workspace'), studyText('p', 'unit-summary', lecture.summary));
+    appendLecture(body, lecture);
+    openPanel({ title: lecture.title, eyebrow: when(lecture), body,
+      more: { label: 'Open in Lectures', href: lectureLink(lecture) } }, trigger);
+  } };
+}
+
+function appendLecture(root, lecture, active = '') {
+  const chapters = lecture.chapters || [];
+  if (active && ![...lecture.notes, ...lecture.highlights, ...chapters].some(item => item.key === active)) root.append(node('p', 'notice', 'That lecture passage is no longer here.'));
+  if (chapters.length) {
+    root.append(...lectureChapters(lecture, chapters, active));
+  } else {
+    root.append(...gaps(lecture).map(gap => gap.row));
+  }
+  if (!chapters.length && lecture.notes.length) {
+    const notes = append(node('section', 'lecture-notes read-section'), node('h2', '', 'Notes'));
+    notes.append(append(node('ul', 'lecture-note-list'), ...lecture.notes.map(note => noteView(note, note.key === active))));
+    root.append(notes);
+  }
+  if (!chapters.length && lecture.highlights.length) {
+    const highlights = append(node('section', 'lecture-highlights read-section'), node('h2', '', 'Highlights'));
+    for (const highlight of lecture.highlights) highlights.append(highlightView(highlight, highlight.key === active));
+    root.append(highlights);
+  }
+  if (!chapters.length && !lecture.notes.length && !lecture.highlights.length) root.append(node('p', 'small', 'No notes or highlights for this lecture.'));
+}
 export function renderLectures(hash) {
   const [, key, highlightKey] = hash.split('/'), lecture = lectures.find(item => item.key === decode(key));
   const root = node('div', 'lecture-workspace');
@@ -214,29 +243,11 @@ export function renderLectures(hash) {
   // The Study topics that teach this lecture, so highlights and lessons lead to each other.
   const taught = data.units.filter(unit => (unit.lectures || []).includes(lecture.key));
   if (taught.length) {
-    const line = append(node('p', 'small related-work'), node('span', 'related-label', 'Lessons: '));
-    taught.forEach((unit, index) => { if (index) line.append(', '); const link = studyText('a', '', unit.title); setRoute(link, `#lessons/${unit.key}/content`); line.append(link); });
-    header.append(line);
+    const items = taught.map(unit => ({ title: unit.title, open: trigger => openReference(unit, null, trigger) }));
+    header.append(append(node('div', 'recall-row related-work'), destinations('Lesson', items, 'Lessons')));
   }
   root.append(header);
-  const active = decode(highlightKey), chapters = lecture.chapters || [];
-  if (highlightKey && ![...lecture.notes, ...lecture.highlights, ...chapters].some(item => item.key === active)) root.append(node('p', 'notice', 'That lecture passage is no longer here.'));
-  if (chapters.length) {
-    root.append(...lectureChapters(lecture, chapters, active));
-  } else {
-    root.append(...gaps(lecture).map(gap => gap.row));
-  }
-  if (!chapters.length && lecture.notes.length) {
-    const notes = append(node('section', 'lecture-notes read-section'), node('h2', '', 'Notes'));
-    notes.append(append(node('ul', 'lecture-note-list'), ...lecture.notes.map(note => noteView(note, note.key === active))));
-    root.append(notes);
-  }
-  if (!chapters.length && lecture.highlights.length) {
-    const highlights = append(node('section', 'lecture-highlights read-section'), node('h2', '', 'Highlights'));
-    for (const highlight of lecture.highlights) highlights.append(highlightView(highlight, highlight.key === active));
-    root.append(highlights);
-  }
-  if (!chapters.length && !lecture.notes.length && !lecture.highlights.length) root.append(node('p', 'small', 'No notes or highlights for this lecture.'));
+  appendLecture(root, lecture, decode(highlightKey));
   // The list shows the newest first; Next follows the course, from one lecture to the one after it.
   const following = lectures[lectures.indexOf(lecture) - 1];
   if (following) root.append(nextStep({ href: lectureLink(following), title: following.title, detail: when(following) }));

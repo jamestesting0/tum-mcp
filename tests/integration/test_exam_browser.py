@@ -176,10 +176,14 @@ def test_cheatsheet_scans_filters_flags_and_maps(
     # An entry a pattern lists opens to that pattern's steps and leads on to practising them.
     steps = page.locator("#concept-observer .exam-entry-steps")
     expect(steps.locator(".exam-workflow > li").first).to_be_visible()
-    expect(steps.get_by_role("link", name="Worked practice", exact=True)).to_have_attribute(
-        "data-route", re.compile(r"#exam/patterns/.+/worked")
-    )
-    steps.get_by_role("link", name="Practise", exact=True).click()
+    panel = page.locator("dialog.reference-panel")
+    steps.get_by_role("button", name=re.compile("^Worked practice")).click()
+    expect(panel.locator(".pattern-example").first).to_be_visible()
+    page.keyboard.press("Escape")
+    steps.get_by_role("button", name=re.compile("^Practise")).click()
+    expect(panel.locator(".exam-drill-item").first).to_be_visible()
+    expect(page).to_have_url(re.compile("#exam/sheet"))
+    panel.get_by_role("link", name="Open in Exam patterns").click()
     target = page.locator('[data-pattern-target="practise"]')
     expect(target.get_by_role("heading", name="Practise", exact=True)).to_be_visible()
     assert target.bounding_box()["y"] < 300
@@ -473,6 +477,31 @@ def test_practice_exam_shows_each_solution_on_demand(
     expect(page.get_by_role("heading", name="Question 1 \u00b7 10 points")).to_have_count(1)
     first = page.locator('.exam-question[data-question="f1-1"]')
     solution = first.locator(".pill-panel")
+    expect(solution.locator(".pill-content")).to_be_hidden()
+    recall = first.locator(".exam-question-actions > .recall-row")
+    assert recall.evaluate("""row => {
+        const stem = row.closest('.exam-question').querySelector('.exam-stem');
+        const solution = row.parentElement.querySelector('.pill-panel .segmented > .segment');
+        const bounds = row.getBoundingClientRect(), toggle = solution.getBoundingClientRect();
+        return bounds.top >= stem.getBoundingClientRect().bottom &&
+            (toggle.left >= bounds.right + 20 || toggle.top >= bounds.bottom);
+    }""")
+    expect(solution.locator(".recall-row, .recall-chip")).to_have_count(0)
+    sheet = recall.get_by_role("button", name="Cheatsheet · Observer")
+    sheet.click()
+    panel = page.locator("dialog.reference-panel")
+    expect(panel.locator(".exam-entry-panel")).to_be_visible()
+    expect(panel.locator(".exam-detail")).to_contain_text("Subject keeps a list of observers.")
+    expect(panel.locator(".exam-detail")).to_be_visible()
+    expect(panel.locator(".exam-workflow")).to_be_visible()
+    expect(panel.get_by_role("button", name="Back", exact=True)).to_have_count(0)
+    expect(panel.locator(".pattern-example, .exam-marking")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(sheet).to_be_focused()
+    recall.get_by_role("button", name="Exam pattern · Design an Observer").click()
+    expect(panel.locator(".exam-workflow")).to_be_visible()
+    expect(panel.locator(".pattern-example, .exam-marking")).to_have_count(0)
+    page.keyboard.press("Escape")
     expect(solution.locator(".pill-content")).to_be_hidden()
     solution.get_by_role("button", name="Solution", exact=True).click()
     expect(solution).to_contain_text("Loop over members.")

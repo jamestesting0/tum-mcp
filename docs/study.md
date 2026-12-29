@@ -174,10 +174,15 @@ have a Wrap lines toggle. Every unit has:
   step through one operation at a time and show the algorithm's state (a queue, the
   domains) beside the drawing, marking what changed.
 - Flashcards for recall. On a keyboard, arrows move, Space flips and 1/2 rate a card.
+- When related material is available, the lesson groups lectures, exercises and exam
+  patterns below its objectives. Select a group to choose from the full titles.
+  A single destination opens directly beside the lesson or full screen on a phone.
 - Practice questions with options in a stable shuffled order, an optional hint and
   feedback for every option, or a computed value the student types and checks. A
   question about a situation shows it (a graph, a drawing, a table, a formula) beside
-  the question and states each fact once.
+  the question and states each fact once. In Practice and Revision, Left and Right
+  change question and Enter checks your answer. Up and Down select an option.
+  Text fields keep their editing keys. Focus the audio player to seek while practising.
 
 The agent uses stored material first, so local content edits work offline. Ask for
 an upstream refresh when you want new course content; an existing check is reused
@@ -608,7 +613,8 @@ that is never run; a notebook's saved outputs are marked as unverified.
   `exercises: [{"set": "sheet-key", "exercise": "question-key"}]`; builds reject missing
   targets. A method can reuse a pattern's workflow. A complete one-line fact has nothing
   to open. Click a map node to read the same entry under the map and expand it; a long
-  entry ends with Collapse. The map can be dragged, zoomed and opened full screen, where
+  entry ends with Collapse. Lesson, Exercise and Practise open beside the sheet or
+  full screen on a phone. Back retraces references and Close returns to the entry. The map can be dragged, zoomed and opened full screen, where
   the entry sits beside it.
 - **Exam patterns**: recurring question types with recognition cues, a solving workflow
   whose steps open to the exact formula, rule or code they apply (click a variable for
@@ -616,6 +622,8 @@ that is never run; a notebook's saved outputs are marked as unverified.
   and drills with help initially hidden. Open Guide for staged prompts, optional hints
   and explained answers, or Solution for the complete answer. Previously prepared
   drills without guides remain readable; fresh preparation requires a guide.
+- The **Recall** row under a past or mock question opens linked cheatsheet entries,
+  exam methods and lesson passages. Solution stays separate and closed.
 - **Practice exams**: work through real past papers question by question with
   guidance, or read a whole paper and open each question's solution to check yourself;
   forecast practice exams follow the real exam's length and weighting with new

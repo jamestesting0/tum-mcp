@@ -31,6 +31,12 @@ second level only for a large group. Do not add a course-name folder inside its 
 site. Keep existing unit labels and keys so progress survives; moving folders never
 changes progress.
 
+For new units take the identifier from the syllabus, slides or schedule. Preserve
+its language, numbering gaps and suffixes. Use the same `identifier · topic` path
+across a group, a short locator such as `7a` or `5.1–5.2` in `label` when supplied,
+and the subject in `title`. Keep a plain topic when no number exists. Never invent
+a position from a filename or order. Distinguish sibling titles by what each teaches.
+
 ## Explore
 
 Optional `explore` items use their own versioned sources and keyed reading blocks.

@@ -86,13 +86,16 @@ export function optionExplanations(options, correct, chosen, mark = element => e
 // `shown` lists the files whose lines the step already shows; those open from the excerpt.
 export function renderResponse(check, draft, edit, identity, shown = []) {
   const root = node('div', 'exercise-response');
+  // A second copy can be open in Recall. Keep the same shuffle seed but separate controls.
+  const instance = document.getElementsByName(identity).length || document.getElementById(`code-${identity}`)
+    ? `reference-${identity}` : identity;
   const result = { root, validate: () => ({ valid: true, correct: false, repairs: [] }), showResult: () => {} };
   if (!check) return result;
   if (check.kind === 'choice') {
     let value = draft;
     const choices = node('fieldset', 'exercise-choices'); choices.append(node('legend', 'visually-hidden', 'Your answer'));
     for (const option of shuffled(check.options, identity)) {
-      const label = node('label', 'option'), input = answerRadio(identity, option);
+      const label = node('label', 'option'), input = answerRadio(instance, option);
       input.checked = value === option.key;
       input.addEventListener('change', () => { value = option.key; edit(option.key); }); label.append(input, studyText('span', 'option-body', option.text)); choices.append(label);
     }
@@ -111,7 +114,7 @@ export function renderResponse(check, draft, edit, identity, shown = []) {
   if (check.kind === 'self_check' && check.format === 'code') {
     // A linked label, not a wrapping one, so the editor's highlighted copy stays out of its name.
     const input = node('textarea'), label = node('label', '', `Your code${check.language ? ` (${languageName(check.language)})` : ''}`);
-    input.id = `code-${identity}`; label.htmlFor = input.id;
+    input.id = `code-${instance}`; label.htmlFor = input.id;
     // Reset sits beside the label, like Undo and Clear beside a graph answer.
     const head = append(node('div', 'response-head'), label);
     if (check.starter_code) head.append(iconButton('Reset to starter code', 'reset', () => { input.value = check.starter_code; input.dispatchEvent(new Event('input')); input.focus(); }));

@@ -263,3 +263,15 @@ def test_course_map_and_revision_follow_the_outline_not_the_wording() -> None:
         StudyContent.model_validate(content), ExerciseContent.model_validate(sheets), None, None
     )
     assert reworded == revision and reordered != revision
+
+
+def test_lecture_numbers_distinguish_identifiers_from_lesson_titles() -> None:
+    content = study() | {"organization": "lectures"}
+    first, second, third = content["units"][:3]
+    first.update(path=["Vorlesung 7 · Graphen"], label="7a")
+    second.update(path=["Vorlesung 7 · Suche"], label="7b")
+    third.update(path=["Vorlesung 9 · Wege"], label="Vorlesung 8")
+    found = flags(content)
+    assert ("inconsistent_group", "study/" + second["key"]) in found
+    assert ("conflicting_number", "study/" + third["key"]) in found
+    assert ("conflicting_number", "study/" + first["key"]) not in found

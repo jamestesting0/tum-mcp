@@ -9,6 +9,11 @@ and their revision. The app decides layout, typography, colors, components,
 keyboard behavior and responsive design. Keep teaching text focused on the
 course material and leave markup and styling to the app.
 
+Check the outline, Home, lesson header and Revision together. A single lesson
+keeps its lecture or week number when its group folds. Multiple lessons share one
+group heading. The short line identifies the place in the course, while the title
+names the lesson. Fix conflicting group paths at their source.
+
 To see every component with synthetic data, run `tum-mcp study demo PROJECT` in a
 separate directory and open it with `tum-mcp study serve PROJECT`. The demo shows
 formats; it is not a model of good teaching or question design.

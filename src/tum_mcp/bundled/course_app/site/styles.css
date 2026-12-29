@@ -916,9 +916,8 @@ button.term-more:hover { background: none; opacity: .82; }
 .passage-options [aria-pressed="true"] { border-color: var(--accent); background: var(--wash); color: var(--accent); }
 .passage-cue { font-weight: 600; margin: 0 0 var(--s4); }
 .reference-panel-header .page-eyebrow { display: flex; align-items: center; gap: var(--s2); }
-.related-work { margin: var(--s3) 0 0; color: var(--muted); }
+.unit-header > .related-work { margin: 0; }
 .exercise-list .pending { margin: var(--s1) 0 var(--s2); color: var(--muted); }
-.related-label { font-weight: 500; }
 .diagram-controls { display: flex; align-items: center; justify-content: center; gap: var(--s3); border-top: 1px solid var(--line); padding-top: var(--s4); }
 .plot svg { display: block; max-width: 100%; height: auto; overflow: visible; }
 .plot-drawing { width: 100%; }
@@ -997,8 +996,8 @@ legend { padding: 0; margin-bottom: var(--space-related); font-size: var(--text-
 /* Choice rows, shared by practice questions, exercise checks and the review dialog. */
 .option { --panel: var(--surface); display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s4); margin-block: var(--s2); border: 1px solid var(--line); border-radius: var(--r1); background: var(--surface); cursor: pointer; font-size: var(--text-body); line-height: 1.5; transition: var(--t-control); }
 .option span { min-width: 0; overflow-wrap: anywhere; }
-/* A block, not a flex column: text, inline code and inline math must stay on one line;
-   only the state badge takes its own row. */
+/* Reserve the mark's space so checking an answer never rewraps the choices. */
+.practice-question .option:not(:has(.option-state))::after { content: ''; flex: 0 0 20px; }
 .option-body { display: block; flex: 1; min-width: 0; }
 .option:hover { border-color: var(--hover-line); background: var(--hover-surface); }
 .option:has(input:checked), .option:has(input:checked):hover { --panel: var(--wash); background: var(--wash); border-color: var(--accent); }
@@ -1012,10 +1011,10 @@ legend { padding: 0; margin-bottom: var(--space-related); font-size: var(--text-
 .practice-question[data-checked] .option[data-state="other"] { color: var(--muted); background: var(--canvas); }
 .practice-question[data-checked] .option[data-state="correct"], .question-review .option[data-state="correct"] { background: var(--wash); }
 .practice-question[data-checked] .option[data-state="incorrect"] { background: var(--surface); }
-.option-state { display: flex; width: fit-content; align-items: center; gap: var(--s1); margin-top: var(--s1); font-size: var(--text-small); font-weight: 600; }
+.option-state { display: flex; flex: 0 0 20px; align-self: center; }
 .option[data-state="correct"] .option-state { color: var(--accent); }
 .option[data-state="incorrect"] .option-state { color: var(--error); }
-.option-state svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.option-state svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Feedback panel, shared by practice and exercise checks. */
 /* A verdict is a compact note: a badge and a word, then any explanation beneath. */
@@ -1889,7 +1888,27 @@ button.exam-map-item:active { transform: none; }
 .exam-topic > h2, .exam-topic > .section-heading > h2 { font-size: var(--text-section); }
 .exam-entry { position: relative; border-bottom: 1px solid var(--line); }
 .exam-entry-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-top: var(--s3); }
-.exam-entry-footer > .exam-entry-links { margin: 0; }
+.exam-entry-footer > .exam-entry-links { margin: 0; min-width: 0; }
+:is(.related-work, .exam-entry-links, .exam-entry-steps, .exam-question-actions) .recall-chip:not(:hover, :focus-visible) { background: transparent; color: var(--muted); }
+.reference-panel-header.reference-index { align-items: center; margin-bottom: var(--s2); }
+.reference-choices { display: grid; gap: 0; }
+.reference-choices .recall-chip { flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--s1); padding: var(--s3) var(--s2); margin-inline: calc(-1 * var(--s2)); max-width: none; border-color: transparent; border-radius: var(--r1); background: transparent; font-size: var(--text-ui); }
+.reference-choices .recall-chip + .recall-chip { border-top-color: var(--line); border-radius: 0; }
+.reference-choices .recall-chip .small { color: var(--muted); font-weight: 400; }
+.reference-choices .recall-chip:is(:hover, :focus-visible) { color: var(--accent); background: var(--wash); }
+.reference-panel .reference-back { min-height: var(--target); padding-inline: var(--s2); margin-inline-start: calc(-1 * var(--s2)); }
+.reference-panel :is(.exercise-workspace, .exam-pattern) { overflow-wrap: anywhere; min-width: 0; }
+.reference-panel-header > div:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.reference-panel-header .page-eyebrow > .small { flex: 1; min-width: 0; }
+.reference-panel:modal .reference-back + .small { display: none; }
+.reference-panel:modal .reference-back { margin-inline-end: auto; }
+.reference-panel-header .reference-back { display: inline-flex; align-items: center; flex-shrink: 0; gap: var(--s1); color: var(--accent); }
+.reference-back svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* The question comes first. Keep its references together, away from the reveal. */
+.exam-question-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3) var(--s8); margin-top: var(--s4); }
+.exam-question-actions > .recall-row { margin: 0; min-width: 0; }
+.exam-question-actions > .pill-panel { display: contents; }
+.exam-question-actions > .pill-panel > .pill-content { flex: 1 0 100%; }
 .exam-detail .section-heading { margin-top: var(--s4); }
 .exam-detail :is(h3, h4, h5, h6) { margin: var(--s3) 0 var(--s1); font-size: var(--text-ui); font-weight: 600; }
 .exam-detail [data-level="2"], .exam-detail [data-level="3"] { color: var(--muted); }
@@ -2017,7 +2036,7 @@ button.exam-entry-collapse:hover { color: var(--ink); }
 .exam-stem > .block-body:first-child > :first-child { margin-top: 0; }
 .exam-stem > .block-body + .block-body { margin-top: var(--s4); }
 .exam-drill-item { margin-block: var(--space-between); }
-.exam-question { padding-bottom: var(--s6); border-bottom: 1px solid var(--line); }
+.exam-question { padding-bottom: var(--s4); border-bottom: 1px solid var(--line); }
 /* The Next link draws its own rule; a second one above it would double the divider. */
 .exam-question:has(+ .next-step) { border-bottom: 0; }
 .exam-marking { margin: var(--s2) 0 0; }

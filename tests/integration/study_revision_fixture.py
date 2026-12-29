@@ -68,10 +68,19 @@ def practice_navigation_checks(page: Page, question_count: int) -> None:
     assert before and after and prompt
     assert max(before["y"] + before["height"], after["y"] + after["height"]) <= prompt["y"]
     assert 0 <= after["x"] - before["x"] - before["width"] <= 12
+    page.keyboard.press("ArrowLeft")
+    assert previous.is_disabled()
     for _ in range(question_count - 1):
         following.click()
         assert page.evaluate("document.activeElement.matches('.practice-question legend')")
     assert following.is_disabled()
+    page.keyboard.press("ArrowRight")
+    assert following.is_disabled()
+    if question_count > 1:
+        page.keyboard.press("ArrowLeft")
+        assert not following.is_disabled()
+        page.keyboard.press("ArrowRight")
+        assert following.is_disabled()
     for _ in range(question_count - 1):
         previous.click()
     assert previous.is_disabled()

@@ -5,7 +5,7 @@ import { renderBlockBody } from '../reading/reading.mjs';
 import { arrowPaging, iconButton, iconGlyph } from '../shell/navigation.mjs';
 import { itemKey } from './revision.mjs';
 import { annotate } from '../comments/anchors.mjs';
-import { reviewQuestion, valueRight, valueText, valueTyped } from './question-review.mjs';
+import { markOption, reviewQuestion, valueRight, valueText, valueTyped } from './question-review.mjs';
 import { optionExplanations } from '../exercises/exercise-response.mjs';
 
 // Legacy units have no reading guide. Match whole method names in the
@@ -138,14 +138,7 @@ export function renderPractice(unit, ui, progress, persist) {
   function mark() {
     form.dataset.checked = 'true';
     for (const [optionKey, label] of labels) {
-      const correct = optionKey === question.correct, chosen = optionKey === state.selected;
-      label.dataset.state = correct ? 'correct' : chosen ? 'incorrect' : 'other';
-      if (!correct && !chosen) continue;
-      const tag = node('span', 'option-state');
-      tag.append(iconGlyph(correct ? 'check' : 'close'), chosen ? 'Your answer' : 'Correct answer');
-      label.querySelector('.option-body').append(tag);
-      const radio = label.querySelector('input');
-      if (radio.ariaLabel) radio.ariaLabel += ' ' + tag.textContent;
+      markOption(label, optionKey === question.correct, optionKey === state.selected);
     }
   }
   function summary() {
@@ -237,6 +230,9 @@ export function renderPractice(unit, ui, progress, persist) {
   }
   navigation.append(prev, next); meta.append(position, append(node('div', 'item-actions'), sources, navigation));
   root.append(meta, form, feedback, ending);
-  arrowPaging(root, prev, next, { active: true });
+  prev.setAttribute('aria-keyshortcuts', 'ArrowLeft');
+  next.setAttribute('aria-keyshortcuts', 'ArrowRight');
+  check.setAttribute('aria-keyshortcuts', 'Enter');
+  arrowPaging(root, prev, next, { active: true, form });
   return root;
 }

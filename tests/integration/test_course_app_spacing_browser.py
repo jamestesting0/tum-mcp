@@ -139,7 +139,7 @@ def test_completed_outline_title_keeps_its_row_and_scroll(
             unit
             | {
                 "key": "constraints",
-                "label": "2",
+                "label": "Constraints" if theme == "dark" else "2",
                 "path": ["Week 2 · Constraints"],
                 "title": "Solving constraints",
             }
@@ -204,6 +204,52 @@ def test_completed_outline_title_keeps_its_row_and_scroll(
         expect(page.get_by_role("link", name=title, exact=True)).to_be_focused()
     finally:
         page.close()
+
+
+@pytest.mark.parametrize("width", [320, 390, 1350])
+def test_lesson_groups_related_work_without_leaving_the_page(
+    course_browser: Browser, example_url: str, width: int
+) -> None:
+    def linked(route: Route) -> None:
+        response = route.fetch()
+        data = json.loads(response.text().removeprefix("export default ").removesuffix(";\n"))
+        tasks = data["exercises"]["sets"][0]["exercises"]
+        original = tasks[0]
+        tasks[:] = [
+            dict(original, key=f"part-{number}", label=f"2.{number}", title=f"Search {number}")
+            for number in range(5, 10)
+        ]
+        route.fulfill(response=response, body=f"export default {json.dumps(data)};\n")
+
+    with course_browser.new_page(viewport={"width": width, "height": 820}) as page:
+        page.route("**/data.mjs", linked)
+        url = example_url + "#components/content"
+        page.goto(url)
+        row = page.locator(".unit-header .related-work")
+        exercises = row.get_by_role("button", name="Exercises (5)")
+        expect(exercises).to_be_visible()
+        expect(row.locator("a")).to_have_count(0)
+        exercises.click()
+        panel = page.locator("dialog.reference-panel")
+        expect(panel.locator(".reference-choices button")).to_have_count(5)
+        choice = panel.get_by_role("button", name="Exercise 2.9 Search 9")
+        choice.click()
+        expect(panel.get_by_role("heading", name="Search 9")).to_be_visible()
+        expect(panel.get_by_role("link", name="Open in Exercises")).to_have_attribute(
+            "data-route", "#exercises/preview/part-9"
+        )
+        if width < 1200:
+            expect(panel.locator(".reference-back + .small")).to_be_hidden()
+        panel.get_by_role("button", name="Back", exact=True).click()
+        expect(choice).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(exercises).to_be_focused()
+        row.get_by_role("button", name=re.compile("^Exam pattern")).click()
+        expect(panel.locator(".exam-workflow")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page).to_have_url(url)
+        page.get_by_role("tab", name=re.compile("Practice")).click()
+        expect(row).to_be_hidden()
 
 
 def test_an_exercise_recalls_its_lesson_cheatsheet_entry_and_pattern(
