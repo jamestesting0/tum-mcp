@@ -563,6 +563,7 @@ addEventListener('storage', event => {
   else updateProgress();
 });
 // An Ask agent edit replaced the course data: redraw this view where the reader is.
+addEventListener('audio-refresh', () => { if (workspace === 'audio') route(true); });
 addEventListener('course-data', () => { unitByKey = new Map(data.units.map(unit => [unit.key, unit])); route(true); });
 addEventListener('keydown', event => {
   audioShortcut(event);

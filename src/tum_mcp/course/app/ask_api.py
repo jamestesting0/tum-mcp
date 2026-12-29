@@ -21,7 +21,7 @@ from uuid import UUID
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from tum_mcp.course.app import ask_antigravity, ask_edits, ask_runtime, ask_threads
+from tum_mcp.course.app import ask_antigravity, ask_edits, ask_media, ask_runtime, ask_threads
 from tum_mcp.course.app.ask_context import (
     ANCHOR,
     MediaContext,
@@ -31,6 +31,7 @@ from tum_mcp.course.app.ask_context import (
     previous_media_state,
     resolve_media,
 )
+from tum_mcp.course.app.ask_dictation import MAX_BYTES, Dictation
 from tum_mcp.course.app.comment_api import reply, same_origin
 from tum_mcp.course.project.store import private_path
 from tum_mcp.errors import CampusError, Code
@@ -42,10 +43,21 @@ CHECKED = 60  # seconds the sign-in checks are reused
 LIVE = 3  # live Claude processes kept at most, the most recently used
 
 
+_DICTATED_TURN = (
+    "This message includes dictation. Use the attached material and conversation to resolve "
+    "sound-alikes, course terms, false starts and repetitions. Respect explicit corrections. "
+    "Answer the intended question directly when clear. If a correction matters, state "
+    "your assumption briefly. Never silently change numbers, units, signs, negations or edit "
+    "targets. If plausible readings would change the answer or action, ask one focused question "
+    "before solving or editing. Apply this guidance to this message only."
+)
+
+
 class Send(BaseModel):
     model_config = ConfigDict(extra="forbid")
     chat: UUID | None = None
     text: str = Field(min_length=1, max_length=8000)
+    dictated: bool = Field(default=False, strict=True)
     anchor: dict | None = None
     media: MediaContext | None = None
     view: View = View()
@@ -77,6 +89,7 @@ class Service:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.token = secrets.token_urlsafe(32)
+        self.dictation = Dictation()
         self.codex: dict[str, ask_runtime.Codex] = {}
         self.antigravity = ask_antigravity.Account()
         self.turns: dict[
@@ -100,9 +113,11 @@ class Service:
     def _reap(self) -> None:
         while not self._stop.wait(60):
             self._trim()
+            self.dictation.reap()
 
     def close(self) -> None:
         self._stop.set()
+        self.dictation.close()
         with self.lock:
             turns = list(self.turns.values())
             claudes = list(self.claude.values())
@@ -467,10 +482,16 @@ class Service:
         # A follow-up repeats no context it already sent: a new selection, section in view, or
         # updated Audio/Video moment gets a brief packet, and the exact same moment gets none.
         section = request.scope == "section"
+        if request.media:
+            ask_media.check_revision(self.root, request.media)
         resolved_media = resolve_media(self.root, request.media) if request.media else None
         if resolved_media is not None:
             where = resolved_media.signature
             prev = previous_media_state(chat.context)
+            if request.media and request.media.revision:
+                where = json.dumps({**json.loads(where), "revision": request.media.revision})
+                if prev and prev.get("revision") != request.media.revision:
+                    prev = None
             prev_window = (
                 (
                     str(prev["media"]),
@@ -535,9 +556,23 @@ class Service:
                 context = ""
             if anchor:
                 chat = chat.model_copy(update={"context": where})
-        prompt = f"{context}\n\n{request.text}" if context else request.text
+        # A per-turn hint goes to every provider, including follow-ups without a new packet.
+        # Only the student's own wording belongs in the message, title and saved history.
+        hint = _DICTATED_TURN if request.dictated else ""
+        prompt = "\n\n".join(part for part in (context, hint, request.text) if part)
         if first and chat.messages:
             prompt = f"{_history(chat)}\n\n{prompt}"
+        target = {}
+        if request.media and request.media.revision:
+            try:
+                target = ask_media.targets(self.root, request.media)
+                if request.quote and request.media.kind == "audio":
+                    line = target.get("options", {}).get("sentence", {}).get("old", "")
+                    if " ".join(request.quote.split()) not in " ".join(line.split()):
+                        target = {}
+            except (CampusError, OSError, ValueError, KeyError, TypeError, IndexError):
+                target = {}
+            prompt += ask_media.instruction(target)
         now = datetime.now(UTC)
         saved_kind: Literal["", "selection", "section", "audio", "video"] = ""
         saved_quote = ""
@@ -565,7 +600,7 @@ class Service:
         yield {"type": "chat", "id": str(chat.id)}
         before = ask_edits.snapshot(self.root)
         with ask_edits.working_copy(self.root, before) as work:
-            yield from self._run(chat, provider, prompt, work, before)
+            yield from self._run(chat, provider, prompt, work, before, target)
 
     def _run(
         self,
@@ -574,10 +609,12 @@ class Service:
         prompt: str,
         work: Path,
         before: ask_edits.Snapshot,
+        target: dict,
     ):
         log = WorkLog()
         text, error = "", None
         changes: dict[str, tuple[bytes | None, bytes | None]] = {}
+        media_edit = ""
         reverted: list[str] = []
         for attempt in range(2):
             turn = self._turn(provider, chat, prompt, work, before, changes)
@@ -612,6 +649,34 @@ class Service:
             else:
                 reverted.extend(ask_edits.revert_protected(work, before))
                 changes = ask_edits.changed(work, before)
+            if (
+                not error
+                and target
+                and text.strip().startswith(("{", "```json"))
+                and '"replacement"' in text
+                and '"target"' in text
+            ):
+                if changes:
+                    error = (
+                        "A page and a recording cannot be changed together. Neither was changed."
+                    )
+                else:
+                    try:
+                        proposal = text.strip().removeprefix("```json").removesuffix("```").strip()
+                        media_edit = ask_media.propose(
+                            self.root,
+                            chat.id,
+                            provider,
+                            target,
+                            proposal,
+                            profile=chat.profile,
+                            settings=self.options(provider, chat.profile),
+                        )
+                        text = "Proposed recording change"
+                    except (CampusError, ValueError, OSError, KeyError, IndexError, TypeError):
+                        error = "Select the exact sentence or label again. Nothing changed."
+                changes = {}
+                break
             if error or not changes:
                 if error and changes:
                     error += ask_edits.recover_failed_turn(self.root, changes)
@@ -654,6 +719,7 @@ class Service:
             text=error or text or "No answer.",
             at=datetime.now(UTC),
             change=change,
+            media_edit=media_edit,
             log=log.finish(text),
             worked=log.worked,
         )
@@ -852,6 +918,30 @@ def handle(handler: BaseHTTPRequestHandler, directory: str, *, write: bool) -> N
         match (write, path.split("/")):
             case (False, ["status"]):
                 reply(handler, 200, service.status(fresh="fresh=1" in handler.path))
+            case (False, ["dictation"]):
+                reply(handler, 200, service.dictation.status())
+            case (True, ["dictation", action]) if action in ("setup", "warm"):
+                if json.loads(_body(handler)) != {}:
+                    raise ValueError("unexpected options")
+                result = (
+                    service.dictation.setup()
+                    if action == "setup"
+                    else service.dictation.recognize(None)
+                )
+                reply(handler, 200, result)
+            case (True, ["dictation"]):
+                size = int(handler.headers.get("Content-Length", "0"))
+                if (
+                    handler.headers.get_content_type() != "application/octet-stream"
+                    or "Transfer-Encoding" in handler.headers
+                    or not 0 < size <= MAX_BYTES
+                    or size % 2
+                ):
+                    raise ValueError("expected bounded mono PCM16")
+                audio = handler.rfile.read(size)
+                if len(audio) != size:
+                    raise ValueError("incomplete audio")
+                reply(handler, 200, service.dictation.recognize(audio))
             case (False, ["chats"]):
                 reply(handler, 200, {"chats": ask_threads.listing(service.root)})
             case (False, ["chats", chat]):
@@ -875,6 +965,20 @@ def handle(handler: BaseHTTPRequestHandler, directory: str, *, write: bool) -> N
                 )
             case (True, ["send"]):
                 _stream(handler, service.send(Send.model_validate_json(_body(handler))))
+            case (
+                True,
+                [
+                    "chats",
+                    chat,
+                    "media",
+                    edit,
+                    ("status" | "apply" | "cancel" | "undo" | "redo") as action,
+                ],
+            ):
+                found = ask_threads.read(service.root, UUID(chat))
+                if not any(item.media_edit == edit for item in found.messages):
+                    raise CampusError(Code.WORKSPACE_CONFLICT, "Unknown media edit.")
+                reply(handler, 200, ask_media.action(service.root, found.id, edit, action))
             case (True, ["chats", chat, "interrupt"]):
                 service.interrupt(UUID(chat))
                 reply(handler, 200, {"ok": True})

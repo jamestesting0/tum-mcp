@@ -41,6 +41,7 @@ const paths = {
   chapterNext: 'M18 5v14M6 6l8 6-8 6z',
   history: 'M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4M12 8v4l3 2',
   plus: 'M12 5v14M5 12h14',
+  mic: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3',
   send: 'M12 19V5m-6 6 6-6 6 6',
   stop: 'M7 7h10v10H7z',
   selection: 'M4 8V5h3m10 0h3v3m0 8v3h-3M7 19H4v-3M8 10h8m-8 4h5',

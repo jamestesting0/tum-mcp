@@ -9,7 +9,7 @@ import secrets
 import shlex
 import shutil
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -1359,7 +1359,13 @@ FRESH_PROMPT = (
 
 
 def fresh_review(
-    root: Path, stem: str, run: str, host: str = "claude", command: str | None = None
+    root: Path,
+    stem: str,
+    run: str,
+    host: str = "claude",
+    command: str | None = None,
+    *,
+    reviewer: Callable[[Path, str], dict] | None = None,
 ) -> dict:
     """Have a fresh session check a rendered run sentence by sentence and as a newcomer, and
     record its findings with the run; publish requires them under the current rules."""
@@ -1370,7 +1376,7 @@ def fresh_review(
     # Read, Grep and Glob read nothing, and four empty lab reviews were recorded as passes.
     runs = Path(shlex.split(command)[0]).name if command else host
     prompt = FRESH_PROMPT.format(packet=packet["packet"], tools=TOOLS.get(runs, ""))
-    answers = _ask(root, prompt, host, command)
+    answers = reviewer(root, prompt) if reviewer else _ask(root, prompt, host, command)
     # One verdict per working sentence proves the session read the packet; empty lists from a
     # session that could not open it are no pass.
     pause = [

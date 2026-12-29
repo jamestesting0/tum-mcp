@@ -1466,3 +1466,374 @@ def test_practice_edit_summary_uses_question_position_instead_of_local_path() ->
         ask_edits.change_summary(changes, "Updated [file](file:///course/search.json)")
         == "Updated practice question 2 in Search methods."
     )
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_recording_proposal_in_preview(
+    project: Path, preview: str, course_browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_audio_notes import editable_audio
+
+    from tum_mcp.course.app.ask_media import _receipts, revision
+
+    (project / "audio").mkdir()
+    (project / "audio/voice.json").write_text(
+        json.dumps(
+            {
+                "profiles": {
+                    "narrator": {
+                        "provider": "kokoro",
+                        "route": "local",
+                        "voice": "af_heart",
+                        "language": "en-us",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    stem, _ = editable_audio(project, monkeypatch)
+    before = _receipts(project, "audio")[stem]
+    with course_browser.new_context(viewport={"width": 1350, "height": 850}) as context:
+        page = context.new_page()
+        page.goto(f"{preview}/#audio/{stem}")
+        page.locator(".audio-sentence").first.click()
+        page.locator(".audio-player .audio-main").click()
+        page.get_by_role("button", name="Ask agent", exact=True).click()
+        box = page.locator(".ask-input textarea")
+        box.fill("Change this pause to 1.4 seconds")
+        box.press("Enter")
+        proposal = page.locator(".ask-recording")
+        expect(proposal).to_contain_text("from the default to 1.4 seconds?", timeout=10000)
+        assert _receipts(project, "audio")[stem] == before
+        proposal.get_by_text("Apply edit").click()
+        expect(proposal).to_contain_text("is now 1.4 seconds", timeout=15000)
+        proposal.get_by_text("Replay change").click()
+        expect(page.locator(".audio-player .audio-main")).to_have_attribute("aria-label", "Pause")
+        page.locator(".audio-player .audio-main").click()
+        saved_revision = """stem => {
+            const key = Object.keys(localStorage).find(k => k.endsWith(':audio:v1'));
+            return JSON.parse(localStorage.getItem(key)).tracks[stem].mediaRevision;
+        }"""
+        assert page.evaluate(saved_revision, stem) == revision(_receipts(project, "audio")[stem])
+        proposal.get_by_text("Undo").click()
+        expect(proposal).to_contain_text("Restored the pause")
+        assert _receipts(project, "audio")[stem] == before
+        # A fresh tab after Undo can save the restored revision. A late pause in the
+        # older tab must not overwrite that progress.
+        with page.context.new_page() as restored:
+            restored.goto(f"{preview}/#audio/{stem}")
+            restored.locator(".audio-sentence").first.click()
+            restored.locator(".audio-player .audio-main").click()
+            assert restored.evaluate(saved_revision, stem) == revision(before)
+            page.locator(".audio-player .audio-main").click()
+            page.locator(".audio-player .audio-main").click()
+            assert page.evaluate(saved_revision, stem) == revision(before)
+        page.reload()
+        page.get_by_role("button", name="Ask agent", exact=True).click()
+        proposal.get_by_text("Redo").click()
+        expect(proposal).to_contain_text("is now 1.4 seconds")
+
+
+def test_dictation_preview_validates_the_request_before_recognition(
+    preview: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.app.ask_dictation import MAX_BYTES, Dictation
+
+    token = call(preview, "status")["token"]
+    assert request(preview, "dictation")[0] == 403
+    assert request(preview, "dictation/setup", {})[0] == 403
+    assert call(preview, "dictation", token=token) == {"state": "new"}
+    assert request(preview, "dictation/setup", {"url": "bad"}, {"X-Ask-Token": token})[0] == 400
+    assert request(preview, "dictation", {}, {"X-Ask-Token": token})[0] == 400
+    seen = []
+
+    def recognize(self, audio):
+        seen.append(len(audio))
+        return {"text": "Question?"}
+
+    monkeypatch.setattr(Dictation, "recognize", recognize)
+
+    def upload(size: int, origin: str = preview) -> int:
+        connection = HTTPConnection(preview.removeprefix("http://"), timeout=5)
+        try:
+            headers = {
+                "Origin": origin,
+                "X-Ask-Token": token,
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(size),
+            }
+            connection.request(
+                "POST",
+                "/_study/agent/dictation",
+                bytes(size) if size <= MAX_BYTES else b"",
+                headers,
+            )
+            return connection.getresponse().status
+        finally:
+            connection.close()
+
+    assert upload(4, "https://example.org") == 403
+    for size in (0, 3, MAX_BYTES + 2):
+        assert upload(size) == 400
+    assert upload(MAX_BYTES) == 200
+    assert seen == [MAX_BYTES]
+
+
+# Send a generated waveform through the actual browser audio graph and worklet. No device prompt.
+_MICROPHONE = """
+  window.calls = 0;
+  window.mic = () => {
+    const ctx = new AudioContext({ sampleRate: 16000 });
+    const output = ctx.createMediaStreamDestination();
+    const tone = ctx.createOscillator();
+    if (!window.silent) tone.connect(output);
+    tone.start();
+    ctx.resume();
+    window.track = output.stream.getAudioTracks()[0];
+    return output.stream;
+  };
+  window.testCapture = async () => {
+    window.calls++;
+    if (window.deny === true) throw new DOMException('Denied', 'NotAllowedError');
+    if (window.delay) return new Promise(resolve => { window.grant = () => resolve(mic()); });
+    return mic();
+  };
+  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: window.testCapture } });
+"""
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_dictation_setup_edit_cancel_and_permission_recovery(
+    preview: str, course_browser: Browser, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tum_mcp.course.app.ask_dictation import Dictation
+
+    state = {"state": "new"}
+    seen = []
+
+    def setup(self):
+        state.update(state="ready")
+        return {"state": "installing", "message": "Downloading dictation", "percent": 62}
+
+    def recognize(self, audio):
+        if audio is not None:
+            seen.append(audio)
+        return {"text": "What is a path?"}
+
+    monkeypatch.setattr(Dictation, "status", lambda self: state)
+    monkeypatch.setattr(Dictation, "setup", setup)
+    monkeypatch.setattr(Dictation, "recognize", recognize)
+    with course_browser.new_page(viewport={"width": 1060, "height": 704}) as page:
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.add_init_script(_MICROPHONE)
+        page.goto(preview + "/#graphs/content")
+        assert page.evaluate("navigator.mediaDevices.getUserMedia === window.testCapture")
+
+        def control(name):
+            return page.get_by_role("button", name=name, exact=True)
+
+        control("Ask agent").click()
+        box = page.get_by_role("textbox", name="Message")
+
+        def button_size(name):
+            return control(name).evaluate("""button => {
+              const style = getComputedStyle(button);
+              const inset = parseFloat(style.borderLeftWidth);
+              return [button.offsetWidth, button.offsetHeight, button.offsetWidth - 2*inset,
+                      parseFloat(style.borderRadius) - inset];
+            }""")
+
+        control("Dictate").hover()
+        assert button_size("Dictate") == button_size("Send") == [44, 44, 32, 6]
+        box.fill("Before old after")
+        box.evaluate("(el) => el.setSelectionRange(7, 10)")
+        control("Dictate").click()
+        expect(control("Set up dictation")).to_be_visible()
+        assert state["state"] == "new" and page.evaluate("calls") == 0
+        control("Set up dictation").click()
+        expect(page.locator(".dictation-info")).to_contain_text("62%")
+        finish = control("Finish dictation")
+        expect(finish).to_be_visible()
+        assert button_size("Cancel dictation") == button_size("Finish dictation") == [44, 44, 32, 6]
+        box.press("Enter")
+        expect(page.locator(".dictation-time")).to_have_text("0:01")
+        finish.click()
+        expect(box).to_have_value("Before What is a path? after")
+        expect(box).to_be_focused()
+        assert page.evaluate("track.readyState") == "ended"
+        assert len(seen) == 1 and len(seen[0]) >= 32000 and any(seen[0])
+        box.press("ControlOrMeta+z")
+        expect(box).to_have_value("Before old after")
+        box.press("ControlOrMeta+Shift+z")
+        expect(box).to_have_value("Before What is a path? after")
+
+        control("Dictate").click()
+        expect(finish).to_be_visible()
+        box.fill("I changed this")
+        expect(page.locator(".dictation-time")).to_have_text("0:01")
+        finish.click()
+        expect(control("Insert at cursor")).to_be_visible()
+        expect(box).to_have_value("I changed this")
+        control("Insert at cursor").click()
+        expect(box).to_have_value("I changed this What is a path?")
+
+        page.evaluate("window.deny = true")
+        control("Dictate").click()
+        expect(page.locator(".dictation-info")).to_contain_text("Allow microphone access")
+        page.evaluate("window.deny = false; window.delay = true")
+        control("Dictate").click()
+        page.wait_for_function("() => !!window.grant")
+        control("Cancel dictation").click()
+        page.evaluate("grant()")
+        page.wait_for_function("() => track.readyState === 'ended'")
+        page.evaluate("window.delay = false")
+        control("Dictate").click()
+        expect(finish).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(box).to_have_value("I changed this What is a path?")
+        assert page.evaluate("track.readyState") == "ended"
+        control("Dictate").click()
+        expect(finish).to_be_visible()
+        control("New chat").click()
+        page.wait_for_function("() => track.readyState === 'ended'")
+        assert len(seen) == 2
+        assert not (tmp_path / "prompt.txt").exists()
+        assert not errors
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_dictation_holds_playback_context_and_obeys_manual_seek(
+    project: Path, preview: str, course_browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.app.ask_dictation import Dictation
+
+    stem, _ = _install_sample_media(project)
+    monkeypatch.setattr(Dictation, "status", lambda self: {"state": "ready"})
+    monkeypatch.setattr(Dictation, "recognize", lambda self, audio: {"text": "Why?"})
+    with course_browser.new_page(viewport={"width": 1350, "height": 800}) as page:
+        page.add_init_script(_MICROPHONE)
+        page.goto(f"{preview}/#audio/{stem}")
+        assert page.evaluate("navigator.mediaDevices.getUserMedia === window.testCapture")
+        play = page.locator(".audio-player .audio-main")
+        play.click()
+        expect(play).to_have_attribute("aria-label", "Pause")
+        page.get_by_role("button", name="Ask agent", exact=True).click()
+        mic = page.get_by_role("button", name="Dictate", exact=True)
+        finish = page.get_by_role("button", name="Finish dictation")
+        mic.click()
+        expect(finish).to_be_visible()
+        expect(play).to_have_attribute("aria-label", "Play")
+        chip = page.locator(".ask-context-slot .ask-context")
+        moment = chip.inner_text()
+        assert "Selected" in moment
+        expect(page.locator(".dictation-time")).to_have_text("0:01")
+        finish.click()
+        expect(play).to_have_attribute("aria-label", "Pause")
+        box = page.get_by_role("textbox", name="Message")
+        expect(box).to_have_value("Why?")
+        assert chip.inner_text() == moment
+
+        mic.click()
+        expect(finish).to_be_visible()
+        seek = page.locator(".audio-player .audio-seek")
+        seek.click()
+        page.get_by_role("button", name="Cancel dictation").click()
+        expect(play).to_have_attribute("aria-label", "Play")
+        expect(box).to_have_value("Why?")
+        page.get_by_role("button", name="Remove context").click()
+        page.evaluate("window.silent = true")
+        mic.click()
+        expect(finish).to_be_visible()
+        finish.click()
+        expect(page.locator(".dictation-info")).to_contain_text("No speech detected")
+        expect(chip).to_have_count(0)
+        expect(box).to_have_value("Why?")
+        mic.click()
+        expect(finish).to_be_visible()
+        page.evaluate("track.dispatchEvent(new Event('ended'))")
+        expect(page.locator(".dictation-info")).to_contain_text("Microphone disconnected")
+        assert page.evaluate("track.readyState") == "ended"
+
+        # Continuous speech shares one second. Repeats around a real pause survive.
+        assert page.evaluate("""async () => {
+          const { phrases } = await import('/runtime/ask/dictation.mjs');
+          const lengths = [], words = ['Is A star', 'a star very', 'very useful?'];
+          const recognize = async (path, data) => {
+            if (path === 'dictation/warm') return;
+            lengths.push(data.length / 16000);
+            return { text: words.shift() };
+          };
+          const audio = phrases(recognize, new AbortController().signal, e => { throw e; });
+          for (const [seconds, level] of [[38, 800], [16, 0], [1, 800]]) {
+            for (let n = 0; n < seconds * 20; n++) audio.add(new Int16Array(800).fill(level));
+          }
+          return [await audio.finish(), lengths];
+        }""") == ["Is A star very very useful?", [24, 15.35, 1.65]]
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_dictation_hint_only_follows_retained_speech_to_the_provider(
+    preview: str, course_browser: Browser, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tum_mcp.course.app.ask_dictation import Dictation
+
+    question = "A fair die has sick faces. A fair die has sick faces."
+    monkeypatch.setattr(Dictation, "status", lambda self: {"state": "ready"})
+    monkeypatch.setattr(Dictation, "recognize", lambda self, audio: {"text": question})
+    log = tmp_path / "prompt.txt"
+    with course_browser.new_page() as page:
+        page.add_init_script(_MICROPHONE)
+        page.goto(preview + "/#graphs/content")
+        page.get_by_role("button", name="Ask agent", exact=True).click()
+        box = page.get_by_role("textbox", name="Message")
+        mic = page.get_by_role("button", name="Dictate", exact=True)
+
+        def dictate():
+            mic.click()
+            expect(page.locator(".dictation-time")).to_have_text("0:01")
+            page.get_by_role("button", name="Finish dictation").click()
+            expect(box).to_have_value(question)
+
+        dictate()
+        box.press("ControlOrMeta+z")
+        expect(box).to_have_value("")
+        box.press("ControlOrMeta+Shift+z")
+        expect(box).to_have_value(question)
+        page.keyboard.insert_text(" What is P(4)?")
+        raw = question + " What is P(4)?"
+        expect(box).to_have_value(raw)
+        assert not log.exists()
+        box.press("Enter")
+        expect(page.locator(".ask-answer")).to_have_count(1)
+        expect(mic).to_be_visible()
+        prompt = log.read_text(encoding="utf-8")
+        assert "This message includes dictation" in prompt
+        assert "ask one focused question" in prompt
+        assert "negations" in prompt
+        assert prompt.rstrip().endswith(raw)
+        expect(page.locator(".ask-user")).to_have_text(raw)
+        token = call(preview, "status")["token"]
+        chat_id = call(preview, "chats", token=token)["chats"][0]["id"]
+        history = call(preview, f"chats/{chat_id}", token=token)
+        assert history["messages"][0]["text"] == raw
+        assert "This message includes dictation" not in json.dumps(history)
+
+        dictate()
+        box.select_text()
+        page.keyboard.insert_text("A fair die has seven faces in this example.")
+        box.press("Enter")
+        expect(page.locator(".ask-answer")).to_have_count(2)
+        expect(mic).to_be_visible()
+        prompt = log.read_text(encoding="utf-8")
+        assert "seven faces" in prompt
+        assert "This message includes dictation" not in prompt

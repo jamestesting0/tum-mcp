@@ -6,6 +6,7 @@ import { node, button, append, confirmAction, studyText } from '../shell/dom.mjs
 import { iconButton, iconGlyph } from '../shell/navigation.mjs';
 import { texElement } from '../reading/mathml.mjs';
 import { renderCode, codeHead, languageName } from '../reading/code.mjs';
+import { dictation, updateDraft } from './dictation.mjs';
 import { MARKS } from './marks.mjs';
 
 const API = '/_study/agent/';
@@ -36,6 +37,7 @@ const live = {
   section: null,
   mediaSources: new Set(),
   dropped: false,
+  dictation: null,
   pageInteractedAt: 0,
   navigatedAt: 0,
 };
@@ -49,15 +51,16 @@ async function readJson(response) {
   return response.json();
 }
 
-async function call(path, body) {
+async function call(path, body, signal) {
   if (!token && path.startsWith('status')) {
     // The status reply carries the token, so the first status request is the only one.
     const value = await readJson(await fetch(API + path, { cache: 'no-store' }));
     token = value.token; return value;
   }
   if (!token) token = (await readJson(await fetch(API + 'status', { cache: 'no-store' }))).token;
-  const options = { cache: 'no-store', headers: { 'X-Ask-Token': token } };
-  if (body !== undefined) Object.assign(options, { method: 'POST', body: JSON.stringify(body), headers: { ...options.headers, 'Content-Type': 'application/json' } });
+  const options = { signal, cache: 'no-store', headers: { 'X-Ask-Token': token } };
+  if (body instanceof Int16Array) Object.assign(options, { method: 'POST', body, headers: { ...options.headers, 'Content-Type': 'application/octet-stream' } });
+  else if (body !== undefined) Object.assign(options, { method: 'POST', body: JSON.stringify(body), headers: { ...options.headers, 'Content-Type': 'application/json' } });
   const response = await fetch(API + path, options);
   if (path === 'send') return response;
   return readJson(response);
@@ -199,8 +202,11 @@ function activeMedia() {
   return best;
 }
 
+const pinned = new Map();
 function current() {
+  if (live.dictation) return live.dictation.item;
   if (live.dropped) return null;
+  if (pinned.has(chat?.id || '')) return pinned.get(chat?.id || '');
   if (live.selection) return { kind: live.selection.kind || 'selection', ...live.selection };
   const media = activeMedia();
   if (media?.dedicated) return media;
@@ -228,7 +234,7 @@ const placeOf = item => {
 };
 function mediaLiveLabels(item) {
   const stamp = formatClock(item.time);
-  const verb = item.paused ? 'Paused' : 'Playing';
+  const verb = item.pinned ? 'Selected' : item.paused ? 'Paused' : 'Playing';
   if (item.quote) {
     const place = [stamp, item.chapter, item.title !== item.chapter ? item.title : ''].filter(Boolean).join(' · ');
     return { quote: item.quote.replace(/\s+/g, ' ').trim(), place };
@@ -249,7 +255,10 @@ function contextCard(item, removable) {
   const body = node('div', 'ask-context-body');
   if (item.quote) {
     const quote = item.quote.replace(/\s+/g, ' ').trim();
-    append(body, node('p', 'ask-context-quote', quote), node('p', 'ask-context-place', item.place || ''));
+    const place = item.place || '';
+    const source = place.startsWith(quote + ' · ') ? place.slice(quote.length + 3) : place;
+    body.append(node('p', 'ask-context-quote', quote));
+    if (source && source !== quote) body.append(node('p', 'ask-context-place', source));
   } else {
     const line = node('p', 'ask-context-line');
     const primary = item.displayTitle ?? item.title ?? '';
@@ -261,14 +270,20 @@ function contextCard(item, removable) {
     body.append(line);
   }
   append(card, icon, body);
-  if (removable) card.append(iconButton('Remove context', 'close', () => { live.dropped = true; paintContext(); panel?.querySelector('.ask-input textarea')?.focus({ preventScroll: true }); }));
+  if (removable) card.append(iconButton('Remove context', 'close', () => {
+    pinned.delete(chat?.id || '');
+    if (live.dictation) live.dictation.item = null;
+    live.dropped = true;
+    paintContext();
+    panel?.querySelector('.ask-input textarea')?.focus({ preventScroll: true });
+  }));
   return card;
 }
 
 function contextKey(item) {
   if (!item) return '';
   if (isMediaKind(item.kind)) {
-    return `${item.kind}:${item.stem}:${item.quote || ''}:${Math.floor(item.time || 0)}:${item.paused ? 'p' : 'r'}:${item.chapter || ''}`;
+    return `${item.kind}:${item.stem}:${item.pinned || ''}:${item.quote || ''}:${Math.floor(item.time || 0)}:${item.paused ? 'p' : 'r'}:${item.chapter || ''}`;
   }
   return `${item.kind}:${item.quote || ''}:${JSON.stringify(item.anchor)}`;
 }
@@ -383,10 +398,13 @@ export function trackAsk(source, signal) {
 }
 
 // Audio and Video players register a snapshot getter and notify on playback/seek/pause changes.
-export function trackMedia(getter, signal) {
+const players = new Set();
+export function trackMedia(getter, signal, player) {
+  if (player) players.add(player);
   live.mediaSources.add(getter);
   signal?.addEventListener('abort', () => {
     live.mediaSources.delete(getter);
+    players.delete(player);
     if (panel) paintContext();
   }, { once: true });
   if (panel) paintContext();
@@ -395,7 +413,7 @@ export function trackMedia(getter, signal) {
 // `interacted` is true for explicit user actions (play/pause/seek/track switch) and false for
 // passive playback ticks, so ticking time never re-opens a context card the user dismissed.
 export function notifyMedia(interacted = false) {
-  if (interacted) live.dropped = false;
+  if (interacted && !live.dictation) live.dropped = false;
   if (!panel) return;
   if (interacted) {
     clearTimeout(mediaPaintTimer);
@@ -418,6 +436,94 @@ function changeLabel(change) {
   return summary.replace(/\x60([^\x60]+)\x60|\*\*([^*]+)\*\*/g, (_, code, bold) => code || bold);
 }
 
+function recordingSummary({ field, before, after, phase, at }) {
+  const time = formatClock(at), applied = phase === 'Ready', undone = phase === 'Undone';
+  const pause = field === 'seconds' || field === 'pause_s';
+  const label = field.startsWith('screen/') && typeof after === 'string';
+  const name = field === 'pause_s' ? 'Scene pause' : pause ? 'Pause' : field === 'pace' ? 'Pace'
+    : field === 'sentence' ? 'Narration' : label ? 'Label' : 'Number';
+  const value = v => v == null ? 'the default' : pause ? `${v} ${v === 1 ? 'second' : 'seconds'}`
+    : label ? `“${v}”` : String(v);
+  const subject = `${name} at ${time}`, line = node('p');
+  if (phase === 'Cancelled' || phase === 'Failed') {
+    line.append(`${subject} left unchanged.`);
+  } else if (field === 'sentence' || (label && before.length + after.length > 55)) {
+    line.append(subject);
+    if (applied || undone) line.append(undone ? ' restored' : ' updated');
+    else line.append(append(node('span', 'ask-original'), node('span', 'visually-hidden', 'Original. '), before));
+    line.append(append(node('span', 'ask-replacement'), node('span', 'visually-hidden', undone ? 'Original. ' : 'New. '), undone ? before : after));
+  } else if (applied) {
+    line.append(subject, ' is now ', node('strong', '', value(after)), '.');
+  } else if (undone) {
+    line.append('Restored the ', subject.toLowerCase(), ' to ', node('strong', '', value(before)), '.');
+  } else {
+    line.append(phase === 'Proposed' ? 'Change the ' : 'Changing the ', subject.toLowerCase(),
+      ' from ', value(before), ' to ', node('strong', '', value(after)), phase === 'Proposed' ? '?' : '.');
+  }
+  return line;
+}
+
+function recordingChange(chatId, id) {
+  const box = node('div', 'ask-recording');
+  const status = node('p', 'small');
+  status.setAttribute('role', 'status');
+  const actions = node('div', 'ask-actions');
+  const details = node('div');
+  details.setAttribute('aria-live', 'polite');
+  box.append(details, status, actions);
+  let timer, request = 0;
+  async function update(action) {
+    const turn = ++request;
+    clearTimeout(timer);
+    if (action !== 'status') for (const item of actions.children) item.disabled = true;
+    try {
+      const change = await call(`chats/${chatId}/media/${id}/${action}`, {});
+      if (!box.isConnected || turn !== request) return;
+      const { phase } = change;
+      const finished = phase === 'Ready' || phase === 'Undone';
+      const stopped = phase === 'Failed' || phase === 'Cancelled';
+      const pending = !finished && !stopped && phase !== 'Proposed';
+      if (pending) timer = setTimeout(() => { if (box.isConnected) update('status'); }, 1500);
+      if (phase === box.dataset.phase && action === 'status') return;
+      box.dataset.phase = phase;
+      if (pending && box.classList.contains('is-pending') && action === 'status') {
+        status.textContent = `${phase}…`;
+        return;
+      }
+      box.classList.toggle('is-pending', pending);
+      details.replaceChildren(recordingSummary(change));
+      actions.replaceChildren();
+      status.textContent = phase === 'Cancelled' ? '' : change.error || (pending ? `${phase}…` : '');
+      const add = (label, verb, style = 'quiet') => actions.append(button(label, () => update(verb), style));
+      if (phase === 'Proposed') {
+        if (change.kind === 'video') status.textContent = 'Includes a fresh frame review with your Ask account.';
+        add('Apply edit', 'apply', 'primary');
+      }
+      if (finished) {
+        const replay = button(phase === 'Ready' ? 'Replay change' : 'Replay original', async () => {
+          try {
+            if (change.kind === 'audio') await (await import('../audio/audio.mjs')).replayAudio(change);
+            else await (await import('../lecture/video.mjs')).replayVideo(change);
+            status.textContent = '';
+          } catch (error) { status.textContent = `Playback failed. ${error.message}`; }
+        }, 'ask-replay');
+        replay.prepend(iconGlyph('play'));
+        actions.append(replay);
+        if (phase === 'Ready') add('Undo', 'undo');
+        else add('Redo', 'redo');
+      } else if (!stopped) add('Cancel', 'cancel');
+    } catch (error) {
+      if (turn !== request) return;
+      delete box.dataset.phase;
+      box.classList.remove('is-pending');
+      status.textContent = error.message;
+      actions.replaceChildren(button('Refresh', () => update('status'), 'quiet'));
+    }
+  }
+  update('status');
+  return box;
+}
+
 function messageNode(message) {
   if (message.role === 'student') return node('div', 'ask-user', message.text);
   const change = message.change;
@@ -425,7 +531,8 @@ function messageNode(message) {
   const text = change ? message.text.split('\n').filter(line => !line.startsWith('Updated')).join('\n') : message.text;
   const wrap = node('div', 'ask-reply');
   const trail = savedTrail(message); if (trail) wrap.append(trail);
-  if (text.trim()) wrap.append(markdown(text));
+  if (message.media_edit) wrap.append(recordingChange(chat.id, message.media_edit));
+  else if (text.trim()) wrap.append(markdown(text));
   if (change) {
     const line = node('div', 'ask-change');
     line.append(studyText('p', '', changeLabel(change)));
@@ -449,7 +556,12 @@ function header(title, back) {
   return head;
 }
 
+function endDictation() {
+  panel?.querySelector('.ask-composer')?.dispatchEvent(new Event('dictation-end'));
+}
+
 function mount(...children) {
+  endDictation();
   panel.replaceChildren(...children);
 }
 
@@ -505,23 +617,77 @@ async function choose(model, effort) {
   panel?.querySelector('.ask-menus')?.replaceWith(menus());
 }
 
+const drafts = new Map();
 function composer() {
   const form = node('form', 'ask-composer');
   const slot = node('div', 'ask-context-slot');
   const box = node('div', 'ask-input');
   const input = node('textarea'); input.rows = 1; input.placeholder = 'Ask, or say what to improve'; input.setAttribute('aria-label', 'Message');
-  input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 200)}px`; });
-  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); } });
+  input.value = drafts.get(chat?.id || '')?.text || '';
+  let selection, insertingSpeech = false, history;
+  // WebKit can group preceding typing with dictation under one shortcut. Keep the
+  // native history, but restore exactly the draft on either side of the insertion.
+  input.addEventListener('keydown', event => {
+    history = null;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+      const draft = drafts.get(chat?.id || '');
+      history = event.shiftKey ? draft?.redo : draft?.undo;
+    }
+  });
+  input.addEventListener('keyup', () => { history = null; });
+  input.addEventListener('beforeinput', () => { selection = [input.selectionStart, input.selectionEnd]; });
+  input.addEventListener('input', event => {
+    const draftKey = chat?.id || '';
+    const draft = drafts.get(draftKey);
+    if (history && event.inputType?.startsWith('history') && history.text !== input.value) {
+      input.setRangeText(history.text, 0, input.value.length, 'end');
+    }
+    if (!history || draft?.text !== input.value) {
+      drafts.set(draftKey, updateDraft(draft, input.value, selection, insertingSpeech, event.inputType));
+    }
+    selection = null;
+    const item = current();
+    if (!input.value.trim()) pinned.delete(draftKey);
+    else if (!live.dictation && item?.revision && isMediaKind(item.kind)) pinned.set(draftKey, { ...item, pinned: true });
+    paintContext();
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 200)}px`;
+  });
+  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!event.repeat) form.requestSubmit(); } });
   const send = node('button', 'ask-send'); send.type = 'submit';
-  const setRunning = on => { send.replaceChildren(iconGlyph(on ? 'stop' : 'send')); send.setAttribute('aria-label', on ? 'Stop' : 'Send'); };
+  append(box, slot, input, append(node('div', 'ask-tools'), menus(), send));
+  const capture = signal => {
+    const key = chat?.id || '', item = current();
+    const target = {
+      item: item ? { ...item, pinned: true } : null,
+      valid: () => input.isConnected && key === (chat?.id || ''),
+      insert(from, to, write) {
+        selection = [from, to];
+        pinned.set(key, target.item);
+        insertingSpeech = true;
+        try { write(); } finally { insertingSpeech = false; }
+      },
+    };
+    live.dictation = target;
+    paintContext();
+    signal.addEventListener('abort', () => {
+      live.dictation = null;
+      paintContext();
+    }, { once: true });
+    return target;
+  };
+  const setDictationBusy = dictation({ form, input, send, call, players, capture, clock: formatClock });
+  const setRunning = on => { setDictationBusy(on); send.replaceChildren(iconGlyph(on ? 'stop' : 'send')); send.setAttribute('aria-label', on ? 'Stop' : 'Send'); };
   setRunning(Boolean(running));
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (running) { if (chat) call(`chats/${chat.id}/interrupt`, {}); return; }
     const text = input.value.trim(); if (!text) return;
-    input.value = ''; input.style.height = 'auto'; ask(text, setRunning);
+    const key = chat?.id || '';
+    const dictated = Boolean(drafts.get(key)?.speech);
+    drafts.delete(key);
+    input.value = ''; input.style.height = 'auto'; ask(text, setRunning, dictated);
   });
-  append(box, slot, input, append(node('div', 'ask-tools'), menus(), send));
   form.append(box);
   box.addEventListener('click', event => { if (event.target === box) input.focus(); });
   queueMicrotask(() => { paintContext(); input.focus({ preventScroll: true }); });
@@ -892,15 +1058,16 @@ function savedTrail(message) {
   return append(element, summary, list);
 }
 
-async function ask(text, setRunning) {
+async function ask(text, setRunning, dictated) {
   const thread = panel.querySelector('.ask-thread');
   thread.querySelector('.ask-mark')?.remove();
   const item = current();
+  pinned.delete(chat?.id || '');
   const isMedia = Boolean(item && isMediaKind(item.kind));
   const mediaPayload = isMedia
     ? {
         kind: item.kind,
-        stem: item.stem,
+        stem: item.stem, revision: item.revision,
         time_s: Math.max(0, Number(item.time) || 0),
         paused: Boolean(item.paused),
         ...(Number.isInteger(item.sentenceIndex) ? { sentence_index: item.sentenceIndex } : {}),
@@ -928,6 +1095,7 @@ async function ask(text, setRunning) {
   const body = {
     chat: chat?.id || null,
     text,
+    ...(dictated ? { dictated: true } : {}),
     anchor: isMedia ? null : (item?.anchor || null),
     media: mediaPayload,
     scope: item?.kind || 'selection',
@@ -1100,6 +1268,7 @@ async function undo(change, redo = false) {
 function close() {
   stopWaiting();
   if (!panel) return;
+  endDictation();
   const dialog = panel; panel = null;
   if (launcher) launcher.hidden = false;
   watch?.abort(); watch = null;
@@ -1155,7 +1324,11 @@ function ensurePanel() {
 export async function openAsk(item = null) {
   const opened = Boolean(panel);
   if (!opened) { live.dropped = false; if (!item) live.selection = null; }
-  if (item) { Object.assign(live, { selection: item, dropped: false }); pending = item; }
+  if (item) {
+    endDictation();
+    pinned.delete(chat?.id || '');
+    Object.assign(live, { selection: item, dropped: false }); pending = item;
+  }
   ensurePanel(); watchPage();
   if (launcher) launcher.hidden = true;
   live.section = live.source?.section() || null;

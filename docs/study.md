@@ -486,6 +486,20 @@ section in view, is what you ask about. It runs on your own account, in a deskto
   and a temporary copy of the course's authored JSON files. It can revise existing
   items, but cannot run terminal commands to fetch source pages.
 
+To dictate a question in English, click the microphone beside Send. The first time,
+choose **Set up dictation** for a one-time download of about 540 MB and allow microphone
+access when your browser asks. The same setup works across your local courses.
+Recording starts when the timer appears. Click the square to put the words in your
+draft, or press Escape to discard them. Recording stops after five minutes. Review
+the text before you send it, especially names and numbers.
+
+Speech recognition runs on your computer. Study keeps the audio in memory and sends
+only the message you choose to send, with the context shown in Ask. Dictation pauses
+course playback and keeps your original place attached to the question.
+If your message still includes dictated words, Ask tells the agent to check likely
+mishearings against the course context and ask when the difference matters.
+This guidance applies to that message only. Your chat keeps the wording you sent.
+
 You can connect several accounts at once. The round account button at the top of the
 panel lists them. Choose one to switch, or remove one with the button beside it.
 **Add account** connects another; once its sign-in finishes, the panel returns to the
@@ -519,6 +533,21 @@ explained badly" or "add an example". The agent edits a working copy. The previe
 checks the changed items, verifies the original files still match, then applies the
 changes and builds the app. If another editor changed the same file, the preview
 keeps that version and reports the location of the agent's recovery copy.
+
+For a local recording, select a Read along sentence or pause on a video cue before
+typing. Ask can propose changing one spoken line, a sentence's pace or pause, a video
+beat's pause, or a keyed label or number on screen. Check the time and both values,
+then choose **Apply edit**. Rendering runs locally and can take several minutes.
+The original stays playable. Reopen the chat to see progress or cancel before
+installation. **Replay change** switches to the verified version. Undo and Redo
+restore the matching source and recording together.
+
+This requires current structured sources, the original voice, local media tools
+and a clean listening check. Video also requires a fresh frame review under the
+selected ChatGPT, OpenAI key or Claude subscription profile. Other video profiles,
+imported recordings, new drawings and changes across multiple items need separate
+authoring. A stale lesson or failed check stops the edit. The preview keeps private
+revision copies under `.tum-mcp/agent/media/` and never updates a hosted site.
 
 **Undo** restores the previous version and **Redo** puts the edit back while the
 affected files still match. If a rebuild is interrupted, reopen the chat and retry

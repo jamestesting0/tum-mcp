@@ -264,7 +264,15 @@ def _record(root: Path, answers: dict, *, partial: bool = False) -> dict[str, Js
     raise AssertionError("unreachable")
 
 
-def _ask(root: Path, prompt: str, host: str, command: str | None) -> dict:
+def _ask(
+    root: Path,
+    prompt: str,
+    host: str,
+    command: str | None,
+    *,
+    env: dict[str, str] | None = None,
+    options: list[str] | None = None,
+) -> dict:
     template = shlex.split(command) if command else HOSTS[host]
     argv = [part.replace("{prompt}", prompt) for part in template]
     if not argv:
@@ -272,7 +280,8 @@ def _ask(root: Path, prompt: str, host: str, command: str | None) -> dict:
     executable = shutil.which(argv[0]) or argv[0]
     try:
         done = subprocess.run(  # noqa: S603 - argv is a fixed host CLI or the caller's template
-            [executable, *argv[1:]],
+            [executable, *argv[1:], *(options or [])],
+            env=env,
             cwd=root,
             capture_output=True,
             text=True,

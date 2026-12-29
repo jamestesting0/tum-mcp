@@ -16,7 +16,7 @@ from typing import BinaryIO, final, override
 from urllib.parse import unquote, urlsplit
 
 from tum_mcp.course.project.store import confined
-from tum_mcp.errors import CampusError, Code
+from tum_mcp.errors import CampusError
 
 _GZIP_CACHE_ENTRIES = 128
 _GZIP_CACHE_BYTES = 16 * 1024 * 1024
@@ -367,10 +367,12 @@ def _video_reply(handler: "Handler") -> BinaryIO | Slice | None:
     path = unquote(urlsplit(handler.path).path)
     project = Path(handler.directory).resolve().parent
     if path == "/videos/index.json":
+        from tum_mcp.course.app.ask_media import index
         from tum_mcp.course.media.video_project import preview_index
 
-        return _json_reply(handler, preview_index(project))
+        return _json_reply(handler, index(project, "videos", preview_index))
     parts = path.split("/")[2:]
+    version = parts.pop(0) if len(parts) == 3 and re.fullmatch(r"[a-f0-9]{64}", parts[0]) else ""
     if (
         len(parts) != 2
         or parts[0] not in VIDEO_FOLDERS
@@ -379,7 +381,7 @@ def _video_reply(handler: "Handler") -> BinaryIO | Slice | None:
     ):
         handler.send_error(404)
         return None
-    return _file_reply(handler, project, f"videos/{parts[0]}/{parts[1]}", VIDEO_TYPES)
+    return _file_reply(handler, project, f"videos/{parts[0]}/{parts[1]}", VIDEO_TYPES, version)
 
 
 def _audio_reply(handler: "Handler") -> BinaryIO | Slice | None:
@@ -388,7 +390,9 @@ def _audio_reply(handler: "Handler") -> BinaryIO | Slice | None:
     path = unquote(urlsplit(handler.path).path)
     project = Path(handler.directory).resolve().parent
     if path == "/audio/index.json":
-        return _json_reply(handler, preview_index(project))
+        from tum_mcp.course.app.ask_media import index
+
+        return _json_reply(handler, index(project, "audio", preview_index))
     if path == "/audio/playlist.zip":
         try:
             name, body = playlist_zip(project)
@@ -402,6 +406,7 @@ def _audio_reply(handler: "Handler") -> BinaryIO | Slice | None:
         handler.end_headers()
         return io.BytesIO(body)
     parts = path.split("/")[2:]
+    version = parts.pop(0) if len(parts) == 3 and re.fullmatch(r"[a-f0-9]{64}", parts[0]) else ""
     if (
         len(parts) != 2
         or Path(parts[1]).suffix != AUDIO_FOLDERS.get(parts[0])
@@ -409,17 +414,20 @@ def _audio_reply(handler: "Handler") -> BinaryIO | Slice | None:
     ):
         handler.send_error(404)
         return None
-    return _file_reply(handler, project, f"audio/{parts[0]}/{parts[1]}", AUDIO_TYPES)
+    return _file_reply(handler, project, f"audio/{parts[0]}/{parts[1]}", AUDIO_TYPES, version)
 
 
 def _file_reply(
-    handler: "Handler", project: Path, relative: str, types: dict[str, str]
+    handler: "Handler", project: Path, relative: str, types: dict[str, str], version: str = ""
 ) -> BinaryIO | Slice | None:
     try:
         target = confined(project, relative)
-        if not target.is_file():
-            raise CampusError(Code.WORKSPACE_CONFLICT, "missing")
-        stream = target.open("rb")
+        if version:
+            from tum_mcp.course.app.ask_media import open_version
+
+            stream = open_version(project, relative, version)
+        else:
+            stream = target.open("rb")
     except (CampusError, OSError):
         handler.send_error(404)
         return None
