@@ -867,21 +867,18 @@ then make the BFS one first.
 ```
 
 The agent proposes which topics get a video and records a reason for each topic it
-leaves text-first. A concept video teaches one mechanism fully rather than surveying a
-whole lesson; a long lesson becomes a short series (`"parts": N` in the selection), and
-the Study page lists the playable parts in order. Every concept the narration relies on is taught
-or briefly recalled with a picture before it is said, including what earlier lectures
-taught, and each video asks the viewer at least once to work out a step before it is shown, with
-a short "Pause and try it" hold so a viewer can pause the video and try. **Key ideas** directly beneath the player lists those concepts with their
-meanings and links to the lessons that define them. Concept videos develop that
-mechanism with sustained visual reasoning, without a duration target. They adapt the prepared lesson: the problem first, the
-course's own example before the general rule, and consistent objects and symbols.
-They open with the learning question and section map, develop named knowledge
-points within those sections, and finish by connecting the results. Storyboard
+leaves text-first. A concept video develops one central question. For example,
+it might trace a changing value or show which phrase supports an interpretation.
+A long lesson becomes a short series (`"parts": N` in the selection). The Study
+page lists the playable parts in order. The video teaches or recalls unfamiliar
+ideas before relying on them. **Key ideas** beneath the player lists their
+meanings and links to the lessons that define them.
+
+Each video gives the viewer at least one chance to work out a step. The givens
+stay visible during a short "Pause and try it" hold. The next beat shows how
+to decide. Additional practice questions are optional. Storyboard
 checks require `overview`, substantive beats with a `point`, and a final `recap`.
-Questions may reuse practice when useful; there is no question quota. Nothing
-outside the prepared content is added; a missing example is reported back to
-`prepare-study`.
+Videos use the prepared content. Report a missing example to `prepare-study`.
 
 For an explicitly requested Exercise walkthrough, prepare and check the problem
 with `prepare-exercises`, then use `video-notes exercise PROJECT SET/KEY` to bind
@@ -910,16 +907,21 @@ section that holds a derivation, with that section's other parts already located
 page into a beat, names the part of the unit's series that teaches it, or keeps it on the
 page with a reason that fits the part (`repeat:` or `proof:` for a derivation, `table:` for a
 table, `reference:` for code or a formula to look up, `list:` for a text list). It
-also seeds a `symbols` table from the source's symbol meanings and a `concepts` table:
-the unit's own definitions as new, and earlier definitions and common mathematical terms
-the source uses as recalled. The checks refuse text still marked `Write:`, survey pacing
+also seeds a `symbols` table from the source's symbol meanings and suggests
+`concepts` from definitions, vocabulary and notation. Check the cited earlier
+lesson before treating a term as recalled. Teach it as new if the earlier
+lesson only mentions it. Drop unused suggestions.
+The checks refuse text still marked `Write:`, survey pacing
 (a new formula faster than one per 10 s in a chapter, a derivation under 7 s per worked
 line, an exercise part that spends less than half its time on working, the same intent
 sentence in more than two beats), formulas without declared symbols, one spelling with
 two meanings in a chapter, a course or mathematical term said but not declared, a concept
 said before the beat that teaches or recalls it, a new concept given one sentence or
 sharing its beat with another, more than three concepts made known in one beat, and a part left to the page that no part of the series
-teaches. Videos published or timed before these rules have no `rules` field; they keep the
+teaches. When a single step selects a word or phrase from a passage, testing
+an alternative in the same step can count toward working time, up to the time
+spent explaining it. Calculations need their own working time.
+Videos published or timed before these rules have no `rules` field; they keep the
 earlier checks, pace and 40 pt formulas so they rebuild unchanged. A new storyboard without
 the field is refused. `schema --example` prints each
 beat kind with its rule. The tool rejects storyboards whose sources changed. It
@@ -936,17 +938,20 @@ storyboards reject arithmetic typed as plain labels; tables use the `self.grid`
 helper. The renderer colours every declared symbol; `self.name` writes a symbol's
 meaning beside it, `self.legend` keeps a list on screen and `self.board` keeps worked
 lines while the next one is added. The render traces the screen after every animation
-and times it against the sentences. It fails when a sentence of a working beat is spoken
-over a screen where nothing changes or is pointed at, a symbol is on screen and not named by
+and times it against the sentences. Mathematical work needs a cue per spoken step.
+The final prediction question may hold still, and a comparison with math confined
+to a grid can share one cue. Checks also flag a symbol on screen and not named by
 the end of the sentence that shows it, an item is not on screen by the end of the sentence
 that says it, a worked line is not a board step, a new formula is not pointed at, a line
 is replaced instead of carried, content fills under 30 % of the frame, a new formula is
 below 56 pt, or formula narration runs outside 125 to 165 words a minute (about 145 is the
 chosen pace). A layout waiver excuses layout only. The render result's `teaching` block
-summarises these. Before publishing, `video-notes pause-packet` writes a frame as each
-sentence of a working beat ends, for a fresh reviewer to check that every operation the
-narration names is on screen; the teaching review records that pause test and a first-time
-viewer pass, and publish refuses a video without them. After publishing, `video-notes listen` transcribes the narration, checks each
+summarises these. Before publishing, `video-notes fresh-review` checks the narrated
+steps against the frames and reports where a newcomer might lose the thread.
+Record the latest matching run in the teaching review. Fix gaps and review again.
+For a verified false alarm, record the finding ID, beat and specific evidence.
+Publication requires a matching review with each finding addressed. The saved
+teaching review retains the original flags. After publishing, `video-notes listen` transcribes the narration, checks each
 sentence and its timing against the cues and takes a frame while each sentence is
 spoken. Unchanged chapters are
 reused, interrupted runs resume, and a failed publication restores the previous
@@ -958,7 +963,16 @@ app's theme switch.
 
 Narration follows the Audio Notes policy: the free ElevenLabs website when it really
 generates and downloads the text, otherwise local Kokoro, with no accounts or
-payments. Kokoro has no German voice, so a German topic without a working voice
+payments. For current English videos with local Kokoro, an explicit
+`settings.adaptive_pacing` of `true` and a numeric `settings.speed` from 0.80
+through 1.00 enable sentence-level speeds and gaps. Synthesize at the speed
+returned by `video-notes narration`. Timing supplies the pauses. Unchanged
+effective voice settings and sentence text can reuse the existing recording.
+When moving sentences between beats or splitting a timed lesson, add
+`--reuse-from OLD_STEM` to `video-notes narration` before replacing the
+old timing. This copies unique local Kokoro WAVs for the same source and
+matching voice and speed. Check the joins and regenerate timing for each part.
+Other profiles keep their original pace. Kokoro has no German voice, so a German topic without a working voice
 keeps its narration pending; a silent draft can be rendered for review but is never
 published.
 

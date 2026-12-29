@@ -65,6 +65,24 @@ def test_real_render_mixes_checks_and_publishes(installed: Path, tmp_path: Path)
     assert packet["sheets"] == len(list(folder.glob("*.png"))) >= 4
     assert "## b01 (b01.png)" in items and "## b03 (b03.png, working)" in items
     assert "- S1: Which node joins the frontier next" in items
+    # One decoded frame can serve several sheets. Preserve the final frame
+    # when decoding ends before the last requested timestamp.
+    end = probe["video_duration"]
+    samples = [end + 1, 0.0, end - 0.01, 0.0]
+    images = [tmp_path / f"sample-{n}.png" for n in range(len(samples))]
+    result = video_runtime.call_worker(
+        {
+            "action": "frames_batch",
+            "file": str(folder.parent / "track.mp4"),
+            "sheets": [
+                {"times": [t], "labels": ["sample"], "output": str(path)}
+                for t, path in zip(samples, images, strict=True)
+            ],
+        }
+    )
+    assert result["ok"], result
+    beyond, start, last, repeated = (path.read_bytes() for path in images)
+    assert start == repeated and last == beyond and start != last
     review.write_text(
         f"Synthetic narration; every beat traced. Run {draft['run']}.\n\n## Pause test\n\n"
         "A fresh reviewer read both sheets: the rule is written as its sentence ends and the "
@@ -76,18 +94,29 @@ def test_real_render_mixes_checks_and_publishes(installed: Path, tmp_path: Path)
             root, STEM, final["run"], teaching_review=review, visual_review="not_performed"
         )
 
-    def checker(judged: list[str]) -> str:
+    def checker(judged: list[str], *, flag: bool = False) -> str:
         pause = [
-            {"beat": key.split()[0], "sentence": int(key.split()[1][1:]), "shown": True}
+            {
+                "beat": key.split()[0],
+                "sentence": int(key.split()[1][1:]),
+                "operation": "Compare the queue entries",
+                "shown": True,
+            }
             for key in judged
         ]
-        answer = json.dumps({"pause": pause, "viewer": [], "summary": "Fine."})
+        viewer = []
+        if flag:
+            pause[0].update(shown=False, missing="The queue entry is absent.")
+            viewer.append({"beat": "b02", "term": "depth", "kind": "unexplained"})
+        answer = json.dumps({"pause": pause, "viewer": viewer, "summary": "Checked."})
         return f"python3 -c {shlex.quote(f'print({answer!r})')}"
 
     sentences = packet["working_sentences"]
     with pytest.raises(CampusError, match=f"judged 0 of {len(sentences)}"):
         project.fresh_review(root, STEM, draft["run"], command=checker([]))
     assert not (project._run_folder(root, STEM, draft["run"]) / "fresh-review.json").exists()
+    with pytest.raises(CampusError, match="one decision"):
+        project.fresh_review(root, STEM, draft["run"], command=checker(sentences + sentences[:1]))
     checked = project.fresh_review(root, STEM, draft["run"], command=checker(sentences))
     assert checked["sentences_not_shown"] == 0 and checked["review"].endswith("fresh-review.json")
     review.write_text(
@@ -96,10 +125,40 @@ def test_real_render_mixes_checks_and_publishes(installed: Path, tmp_path: Path)
         "shown as code before the recap says it.\n",
         encoding="utf-8",
     )
+    folder = project._run_folder(root, STEM, draft["run"])
+    record = folder / "fresh-review.json"
+    valid = record.read_bytes()
+    assert project._matching_review(folder) == json.loads(valid)
+    blank = json.loads(valid)["decisions"]
+    blank[0]["operation"] = " "
+    for field, change in (
+        ("inputs", {}),
+        ("decisions", []),
+        ("decisions", blank),
+        ("run", "r-deadbeef"),
+    ):
+        record.write_text(json.dumps({**json.loads(valid), field: change}), encoding="utf-8")
+        with pytest.raises(CampusError, match="fresh-review"):
+            project.publish(
+                root, STEM, final["run"], teaching_review=review, visual_review="performed"
+            )
+    record.write_bytes(valid)
+    findings = project.fresh_review(root, STEM, draft["run"], command=checker(sentences, flag=True))
+    with pytest.raises(CampusError, match="unresolved"):
+        project.publish(root, STEM, final["run"], teaching_review=review, visual_review="performed")
+    first, second = findings["findings"]
+    with review.open("a", encoding="utf-8") as notes:
+        notes.write(f"\nFalse alarm {first} | b02 S1 shows both queue entries under the rule.\n")
+    with pytest.raises(CampusError, match=second):
+        project.publish(root, STEM, final["run"], teaching_review=review, visual_review="performed")
+    with review.open("a", encoding="utf-8") as notes:
+        notes.write(f"False alarm {second} | b02 labels depth as the count of edges from start.\n")
     receipt = project.publish(
         root, STEM, final["run"], teaching_review=review, visual_review="not_performed"
     )
     assert receipt.duration == pytest.approx(probe["video_duration"])
+    saved = (root / "videos" / receipt.teaching_review).read_text(encoding="utf-8")
+    assert first in saved and second in saved and "The queue entry is absent." in saved
 
 
 def test_transient_rich_speech_stays_below_the_decoded_true_peak_ceiling(

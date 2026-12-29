@@ -1,8 +1,9 @@
 # One prepared problem, completely explained
 
-A walkthrough solves the selected Exercise, not its whole topic. Concise means
-removing detours, never necessary instruction, intuition or visual demonstrations.
-A longer clear solution is better than a short opaque chain of algebra.
+Solve the selected problem. Spend words where a student must make a
+new decision. Work the first difficult case in full. When the rule
+repeats, keep the same picture and explain only what changes and why.
+Keep every requested result, condition and independent check.
 
 ## Bind the actual source
 
@@ -18,10 +19,19 @@ tum-mcp video-notes outline PROJECT STEM
 
 Selection entries use `exercises: [{exercise: {set: SET, exercise: KEY},
 decision: "video", reason: "..."}]`. `outline` writes the storyboard with the hash
-and every locator fingerprint filled in. Exercise storyboards have `exercise`, `exercise_hash`, `answers`;
-not a fabricated Study unit or objectives. Locators address `statement[N]`, exact
+and every locator fingerprint filled in. An Exercise storyboard uses `exercise`, `exercise_hash` and
+`answers` in place of a Study unit and objectives. Locators address `statement[N]`, exact
 step keys, `answers[N]`, `notes[N]`, or a declared `unit[/block]` prerequisite.
-Only actually used prerequisite meaning belongs in this video.
+Read the matching step in `app/exercises/SET/KEY.json`. A self-check can
+put the proof, table or trace in `check.model_answer`, or point to solved
+lines in `check.solution_code`. Use the explanation to supply the missing
+reasons. Keep the givens in view and reveal the working after the attempt.
+The exercise command includes linked definitions and formula explanations
+in `prerequisites`. Match their `ref` to the locator and formula. Check
+`conditions` for a worked case. For other links read the named Study block.
+Use only what this problem needs. If a line uses two unfamiliar rules,
+show what one does on the prepared input before using the pair. Keep the
+same input in view when you write the compact version.
 
 Chapters carry an `answer` locator (or none for an initial shared setup).
 Cover every required answer in original order, including all secondary demands.
@@ -32,58 +42,65 @@ the reason the page serves it better.
 
 ## Build the solution
 
-1. **Setup:** establish the actual shared problem before solving any part. Show
-   the givens, constraints, conventions and needed diagram/table/code context.
-   For each part, state exactly what must be found or proved. The poster shows
-   the setup, not the result.
-2. **Strategy:** explain why this method fits the givens and requested quantity.
-3. **Work:** show meaningful transformations, live state and reasons in order.
-   Retain earlier results when reused. Group only routine arithmetic, not the
-   inference the exercise tests. That inference gets most of the part's time: show it
-   on a `self.board()`, one operation per sentence, with the entries or terms it uses
-   named and coloured. Every worked line of the prepared step appears on screen with its
-   LaTeX as `source_latex`, and so does each computation a line's reason states
-   (\(i \cdot (-i) = 1\)), usually as the `why` math of its board step (`working.inline`);
-   where the prepared working itself skips a step, report the gap
-   to prepare-exercises rather than inventing it. Work one decisive instance fully (one
-   cofactor, one product entry), then ask the viewer for the analogous next one before
-   showing it: the asking work beat sets `"predict": true` with a 1-3 s hold, and the
-   next work beat shows it. Every walkthrough has at least one such moment
-   (`predict.missing`); give each part with two or more work steps one.
-4. **Verify:** independently check domain, signs, units, substitution, residual,
-   boundary conditions or the logical claim as applicable.
-5. **Answer:** emphasize the requested result after its explanation and check.
-   Use a clearly separated answer, an outline/underline or a focused final view,
-   including units and conditions. For multiple parts, finish with a compact
-   summary that includes every requested result.
+The five beat kinds below apply in order to each answer. A part can span
+chapters. Several beats can share one grid, diagram, passage or trace.
+Set the pace by the decisions the student has to make.
 
-Those are the Exercise beat kinds. A proof needs justified implications; a
-physical problem needs consistent diagram conventions; an algorithm needs visible
-state updates; statistics needs conditioning and interpretation.
-`storyboard check` requires setup, strategy, work, verify and answer for each
-mapped part, in teaching order. A part may span chapters and several work beats;
-the roles do not require five disconnected screens or a fixed number of seconds.
+1. **Setup.** Give the learner a clean attempt. Establish the shared
+   problem once, with its givens, constraints, conventions and picture.
+   State each part's task. Point to the first move the learner can try.
+   If a definition is only needed to check the result, teach it at that
+   check. For instance, trace what enters a device before explaining how
+   to verify its output. Keep answers out of the poster, chapter titles,
+   previews, captions and earlier cues.
+2. **Strategy.** Point to the condition that selects the method. If the
+   viewer needs a column, phrase or branch, show that part of the matrix,
+   passage or trace at first use. Check that the planned picture can be
+   built from the available items. Declare missing text or math in `on_screen`.
+3. **Work.** Give the reasoning most of the part's time. Show the operation
+   as you explain it. Keep inputs visible until used. Mark where a tempting
+   alternative fails. Group routine arithmetic while preserving the steps
+   the problem tests. After a full row calculation, keep the headers and
+   fill the next row where it differs. Reuse the filled cells in the recap.
+   Expand a new sign, condition or inference.
 
-At the conceptual bottleneck, integrate the visual demonstration with the live
-calculation: map equation terms to components, show why substitution simplifies
-the task, or show why an update preserves an invariant. A diagram beside unrelated
-algebra is insufficient. Matching equation parts, restrained highlighting and
-measured cues matter more than animating every handwritten stroke.
+   For formula-heavy chapters, budget about 11 seconds of explanation
+   per formula line on average (`density.formula_rate`). Reuse a result
+   already on screen. If two answers arrive at different times, give
+   each its own item and reveal cue. Packing them into one line can
+   show the second answer before the student has tried it.
 
-Show the current operation or inference as it is explained. Do not reveal later
-steps or the final result before the relevant narration. Restore context when
-moving to another part, rather than relying on a chapter label alone.
+   For worked mathematics, use `self.board()`. Show each prepared line
+   with its LaTeX in `source_latex`. Include computations stated in the
+   reason, such as \(i \cdot (-i) = 1\), usually as the board step's
+   `why` math (`working.inline`). Flag gaps in the prepared solution for
+   prepare-exercises. Never invent missing course material.
 
-Lay the screen out like a worked solution on a board: the problem's model (its
-diagram, world or givens) stays in one region for the whole part, the working grows
-or transforms in another, and only the current line changes. Cases or alternatives
-go in a `self.grid` table whose rows fill in as each case is worked, with
-`.highlight(r)` on the row being discussed. Calculations are `math` items that
-transform step by step. The answer gets an `emphasis` frame after its check, and a
-multi-part problem ends on one summary grid of every requested result.
+   Ask for one doable next step before showing it (`predict.missing`).
+   If you just highlighted the deciding clue, ask what follows from it.
+   Leave that conclusion for the student.
+   End the beat with a question, set `"predict": true` and hold the givens
+   for 1–3 s. Invite the viewer to pause longer. The next working beat
+   shares a locator and shows the step. On a single-step problem ask at
+   the end of strategy. Repeat only for a different decision.
+4. **Verify.** Check the result independently. Choose a relevant test
+   such as substitution, a boundary case, a unit check or a counterexample.
+   Explain any sign or assumption that could change the conclusion.
+   When the whole task is to pick a word or phrase from a passage,
+   testing the alternative can carry part of the reasoning. Cite the
+   same step in work and verification when both explain it. The check
+   counts up to the time spent working that step. For calculations,
+   give the working itself at least half the time, even in spoken prose.
+5. **Answer.** Emphasize the checked result and its conditions. For several
+   parts, bring back the completed picture with every answer and part label.
+   Split it across views if needed for legibility. State the conclusion
+   without replaying the derivation.
 
-No stock branding intro, unrelated recap, added example, quiz or mandatory pause-and-solve.
-Source defects return to prepare-exercises; missing exposition/timing returns here.
+Restore the context needed after a chapter seek. For a diagram, connect
+the relevant mark to the calculation. For a process, distinguish the saved
+input from the current value. For a reading, highlight the evidence behind
+the interpretation. In a comparison, `self.grid` with `.highlight(r)` can
+direct attention to one row while keeping alternatives visible.
 
 ## Exam patterns
 

@@ -636,6 +636,78 @@ def test_a_rewritten_storyboard_on_an_old_stem_takes_the_current_rules(
     assert project.check(course, STEM).errors[0].startswith("rules.missing")
 
 
+def test_video_selection_shows_whole_goals_and_each_direction_before_planning(course: Path):
+    content = content_json(course)
+    unit = next(u for u in content["units"] if u["key"] == "bfs")
+    task = (
+        "Use the given distance labels to find the next layer in the graph and explain "
+        "why the traversal visits these nodes together. Prove the converse."
+    )
+    unit["objectives"][0]["text"] = task
+    unit["blocks"].append(
+        {
+            "kind": "derivation",
+            "title": "Layer argument",
+            "groups": [
+                {"label": "Forward", "lines": [{"latex": "a=b"}, {"latex": "b=c"}]},
+                {"label": "Converse", "lines": [{"latex": "c=a"}]},
+            ],
+            "sources": [unit["sources"][0]["key"]],
+        }
+    )
+    write_content(course, content)
+    report = project.unit_locators(course, "bfs")
+    refs = {(item["kind"], item["ref"]): item["preview"] for item in report["locators"]}
+    assert refs["objective", unit["objectives"][0]["key"]] == task
+    proof = refs["block", f"blocks[{len(unit['blocks']) - 1}]"]
+    assert "Forward (2 lines)" in proof and "Converse (1 line)" in proof
+    assert "c=a" not in proof
+    assert report["derivations"] == {"blocks": 1, "groups": 2, "lines": 3}
+    assert not (course / "videos/plan.json").exists()
+
+
+def test_outline_lists_exact_working_without_filling_in_the_draft(course: Path, tmp_path: Path):
+    from tum_mcp.course.media import outline
+
+    content = content_json(course)
+    unit = next(u for u in content["units"] if u["key"] == "bfs")
+    index = len(unit["blocks"])
+    sources = [unit["sources"][0]["key"]]
+    unit["blocks"].extend(
+        [
+            {
+                "kind": "example",
+                "given": [r"Start at \(d(u)=7\)."],
+                "result": r"The next layer is \(d(v)=8\).",
+                "sources": sources,
+            },
+            {
+                "kind": "derivation",
+                "groups": [{"lines": [{"latex": "d(v)=d(u)+1", "reason": r"Use \(d(u)=2\)."}]}],
+                "sources": sources,
+            },
+        ]
+    )
+    write_content(course, content)
+    selection = tmp_path / "selection.json"
+    selection.write_text(
+        json.dumps({"units": [{"unit": "bfs", "decision": "video", "reason": "Follow each edge."}]})
+    )
+    project.plan(course, selection)
+    result = outline.video(course, STEM)
+    assert result["working"] == [
+        {"kind": "block", "ref": f"blocks[{index}]", "derivation": [], "inline": ["d(v)=8"]},
+        {
+            "kind": "block",
+            "ref": f"blocks[{index + 1}]",
+            "derivation": ["d(v)=d(u)+1"],
+            "inline": ["d(u)=2"],
+        },
+    ]
+    draft = (course / f"videos/storyboards/{STEM}.json").read_text()
+    assert "d(v)=8" not in draft and '"source_latex"' not in draft
+
+
 def test_the_outline_of_a_later_part_is_that_part_of_the_series(
     course: Path, tmp_path: Path
 ) -> None:
@@ -989,6 +1061,35 @@ def test_walkthrough_rejects_mixed_identity_or_missing_part_mapping(
             data["chapters"][0]["beats"][-1]["locators"].pop()
     with pytest.raises(ValidationError):
         StoryboardFile.model_validate(data)
+
+
+def test_walkthrough_exposes_the_example_and_conditions_behind_a_rule(
+    exercise_project: Path,
+) -> None:
+    study = content_file(exercise_project, "study")
+    data = json.loads(study.read_bytes())
+    blocks = next(u for u in data["units"] if u["key"] == "weighted")["blocks"]
+    formula = next(b for b in blocks if b.get("title") == "Keep the better distance")
+    formula["key"] = "better-distance"
+    study.write_text(json.dumps(data), encoding="utf-8")
+    exercises = content_file(exercise_project, "exercises")
+    data = json.loads(exercises.read_bytes())
+    exercise = data["sets"][0]["exercises"][0]
+    exercise["prerequisites"] = [
+        {"unit": "weighted", "block": key, "explanation": "Compare the two distances."}
+        for key in ("tentative-distance", "better-distance")
+    ]
+    exercises.write_text(json.dumps(data), encoding="utf-8")
+
+    info = project.exercise_locators(exercise_project, "sheet-1/sample-relaxation")
+    meaning, rule = info["prerequisites"]
+    assert meaning["ref"] == "weighted/tentative-distance"
+    assert "cheapest complete path" in meaning["statement"]
+    assert rule["ref"] == "weighted/better-distance"
+    assert rule["plain"] == formula["plain"]
+    assert rule["conditions"] == formula["conditions"]
+    assert "min(5, 2+1)=3" in rule["conditions"]
+    assert "blocks" not in rule
 
 
 def test_source_variants_do_not_collide_on_bare_keys_or_cross_course(

@@ -2,9 +2,10 @@
 source gets, how much of an exercise part is spent on working, and whether each beat says what
 its picture shows. They catch a video that touches everything briefly instead of teaching."""
 
+import math
 import re
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from itertools import groupby
 
 from tum_mcp.course.content.exam import Pattern
@@ -37,8 +38,20 @@ MAX_HOLD = 2.0
 MAX_QUESTION_HOLD = 3.0
 # A formula line relates or combines terms; a lone symbol or label is not one.
 RELATION = re.compile(r"=|->|<=|>=|!=|\+|-|\bdot\b|\btimes\b|/|\^")
+_ANNOTATION = re.compile(r'"(?:[\w .,:%]+|[^\W\d_]{2,}(?:-[^\W\d_]{2,})+)"|\bq?quad\b')
 
 AnyBeat = Beat | ExerciseBeat | PatternBeat
+
+
+def _labeled_value(typst: str) -> bool:
+    """Adding a caption to a short numeric given costs no extra formula line."""
+    if '"' not in typst:
+        return False
+    plain = re.sub(r"\{\{([^{}]*?)\s*:\s*[\w-]+\s*\}\}", r"\1", typst)
+    value = _ANNOTATION.sub(" ", plain).strip()
+    return not value or (
+        len("".join(value.split())) < 5 and bool(re.fullmatch(r"\d+(?:\s*/\s*\d+)?", value))
+    )
 
 
 def formula_lines(beat: AnyBeat, keep: Callable[[OnScreen], bool] = lambda _: True) -> int:
@@ -50,6 +63,7 @@ def formula_lines(beat: AnyBeat, keep: Callable[[OnScreen], bool] = lambda _: Tr
         and item.typst
         and len(re.sub(r"\s+", "", item.typst)) >= 5
         and RELATION.search(item.typst)
+        and not _labeled_value(item.typst)
         and keep(item)
     )
 
@@ -70,18 +84,41 @@ def _holds(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -> list[s
     return errors
 
 
-def _formula_rate(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -> list[str]:
-    errors = []
+def _formula_chapters(
+    board: Storyboard | ExerciseStoryboard | PatternStoryboard,
+) -> Iterator[tuple[str, int, float]]:
     for chapter in board.chapters:
         lines = sum(formula_lines(beat) for beat in chapter.beats)
-        seconds = sum(beat_seconds(beat, board.rules) for beat in chapter.beats)
-        if lines >= 2 and seconds / lines < SECONDS_PER_FORMULA:
+        if lines >= 2:
+            yield chapter.key, lines, sum(beat_seconds(beat, board.rules) for beat in chapter.beats)
+
+
+def reading_time_hint(board: Storyboard) -> str:
+    """Flag near-limit chapters before trimming an overlong lesson costs another draft."""
+    tight = [
+        key
+        for key, lines, seconds in _formula_chapters(board)
+        if seconds - lines * SECONDS_PER_FORMULA <= 1
+    ]
+    if not tight:
+        return ""
+    return (
+        f". Protect formula reading time in {', '.join(tight)}. These chapters are already "
+        "below or within one second of the minimum. Split the work before cutting explanations"
+    )
+
+
+def _formula_rate(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -> list[str]:
+    errors = []
+    for key, lines, seconds in _formula_chapters(board):
+        if seconds / lines < SECONDS_PER_FORMULA:
+            needed = lines * SECONDS_PER_FORMULA
             errors.append(
-                f"density.formula_rate {chapter.key}: {lines} formula lines in about "
-                f"{seconds:.0f} s, one every {seconds / lines:.0f} s; a viewer needs about "
-                f"{SECONDS_PER_FORMULA:.0f} s to read a line, see which terms it uses and where "
-                "it came from. Teach fewer lines in this chapter, give each its explanation, and "
-                "teach the rest in another part of the unit's series"
+                f"density.formula_rate {key}: {lines} formula lines in {seconds:.1f} s. "
+                f"Allow {math.ceil(needed * 10) / 10:.1f} s for these lines "
+                f"({math.ceil(needed - seconds)} s more explanation). Show how the inputs "
+                "produce each step. Reuse completed results and keep separate cues for "
+                "successive answers. Avoid padding with silence."
             )
     return errors
 
@@ -103,8 +140,8 @@ def _worked_time(
     return [
         f"density.worked_time {kind} {ref}: {lines[(kind, ref)]} worked lines in about "
         f"{spent:.0f} s; give each line at least {SECONDS_PER_WORKED_LINE:.0f} s with its "
-        "reason on screen, or teach one decisive line fully and leave the routine ones to "
-        "the page"
+        "reason on screen. Split the explanation across beats and keep every worked line "
+        "of a derivation you present"
         for (kind, ref), spent in seconds.items()
         if spent / lines[(kind, ref)] < SECONDS_PER_WORKED_LINE
     ]
@@ -172,9 +209,10 @@ def _prose(value: object, field: str = "") -> list[str]:
     return []
 
 
-def _inline_lines(item: Unit | Exercise | Pattern) -> dict[tuple[str, str], list[str]]:
-    """Equations a worked part states inside the prose of its steps, such as a reason's side
-    computation or a walkthrough's addition: working the narrator will say aloud."""
+def _equations(
+    item: Unit | Exercise | Pattern,
+) -> Iterator[tuple[tuple[str, str], list[str], list[str]]]:
+    """Worked lines and additional equations, together in source order."""
     parts = _working(item)
     stated: dict[tuple[str, str], list[str]] = defaultdict(list)
     if not isinstance(item, (Unit, Pattern)):
@@ -191,10 +229,10 @@ def _inline_lines(item: Unit | Exercise | Pattern) -> dict[tuple[str, str], list
     elif isinstance(item, Pattern):
         for part, blocks in parts.items():
             stated[part] += _formulas(tuple(blocks))
-    found = {}
+    derivations = _derivation_lines(item)
     for part in dict.fromkeys([*parts, *stated]):
         dumped = [v.model_dump(mode="json") for v in parts.get(part, ()) if v is not None]
-        display = {_same(line) for line in _derivation_lines(item).get(part, [])}
+        display = {_same(line) for line in derivations.get(part, [])}
         equations = []
         for span in [
             *stated.get(part, ()),
@@ -203,9 +241,21 @@ def _inline_lines(item: Unit | Exercise | Pattern) -> dict[tuple[str, str], list
             if INLINE_RELATION.search(span) and _same(span) not in display:
                 if span not in equations:
                     equations.append(span)
-        if equations:
-            found[part] = equations
-    return found
+        lines = derivations.get(part, [])
+        if lines or equations:
+            yield part, lines, equations
+
+
+def _inline_lines(item: Unit | Exercise | Pattern) -> dict[tuple[str, str], list[str]]:
+    return {part: inline for part, _, inline in _equations(item) if inline}
+
+
+def working_math(item: Unit | Exercise | Pattern) -> list[dict]:
+    """Source LaTeX for planning, separate from the learner's on-screen items."""
+    return [
+        {"kind": kind, "ref": ref, "derivation": lines, "inline": inline}
+        for (kind, ref), lines, inline in _equations(item)
+    ]
 
 
 def _formulas(blocks: tuple) -> list[str]:
@@ -340,7 +390,68 @@ def worked_keys(
     return keys
 
 
-def _work_share(board: ExerciseStoryboard) -> list[str]:
+def _phrase(text: str) -> str:
+    """Keep word boundaries when matching a selection against the source."""
+    return " " + " ".join(re.findall(r"\w+", text.casefold())) + " "
+
+
+def _verbal_step(item: Exercise | None, index: int) -> str | None:
+    """A close reading can test the alternative to a phrase in the passage."""
+    if item is None or index >= len(item.solution.answers):
+        return None
+    if len(item.solution.answers) == 1:
+        steps = item.steps
+    elif index < len(item.parts):
+        steps = tuple(step for step in item.steps if step.part == item.parts[index])
+    else:
+        return None
+    if len(steps) != 1:
+        return None
+    step = steps[0]
+    answer = item.solution.answers[index]
+    check = step.check
+    if check and (
+        check.kind not in {"self_check", "choice", "text"}
+        or (check.kind in {"self_check", "text"} and check.format == "code")
+    ):
+        return None
+    # A calculation in a different part must not disqualify a reading.
+    # Include the common setup and the statement of this part.
+    headings = {key: part for part, key in item.part_blocks.items()}
+    current = None
+    passages = []
+    for block in item.statement:
+        if block.key in headings:
+            current = headings[block.key]
+        if current is None or step.part is None or current == step.part:
+            if block.kind != "text" or r"\(" in block.model_dump_json():
+                return None
+            passages.extend(_phrase(p) for p in (*block.paragraphs, *block.steps, *block.points))
+    if (
+        step.code
+        or answer.code
+        # A text block or the step's own explanation can contain inline
+        # LaTeX even when no formula was declared in the storyboard.
+        or r"\(" in step.model_dump_json()
+        or r"\(" in answer.model_dump_json()
+        or any(block.kind != "text" for block in (*_step_blocks(step), *answer.blocks))
+    ):
+        return None
+    # A calculation can be written entirely in words, without a numeric
+    # check. Give extra credit only for selecting text from the source.
+    selections = [
+        _phrase(line)
+        for block in answer.blocks
+        if block.kind == "text"
+        for line in (*block.paragraphs, *block.steps, *block.points)
+    ]
+    for phrase in selections:
+        if not phrase.strip() or re.search(r"\d", phrase) or not any(phrase in p for p in passages):
+            return None
+    return step.key if selections else None
+
+
+def _work_share(board: ExerciseStoryboard, item: Exercise | None) -> list[str]:
     errors = []
     for answer, chapters in groupby(board.chapters, key=lambda chapter: chapter.answer):
         if answer is None:
@@ -348,12 +459,27 @@ def _work_share(board: ExerciseStoryboard) -> list[str]:
         beats = [beat for chapter in chapters for beat in chapter.beats]
         total = sum(beat_seconds(beat, board.rules) for beat in beats)
         work = sum(beat_seconds(beat, board.rules) for beat in beats if beat.kind == "work")
-        if total and work / total < WORK_SHARE:
-            errors.append(
-                f"density.work_share {answer.ref}: the working takes {work / total:.0%} of "
-                f"this part (about {work:.0f} of {total:.0f} s); the step the exercise tests "
-                "needs most of the time, shown one operation per sentence"
-            )
+        if not total or work / total >= WORK_SHARE:
+            continue
+        # A counterexample can carry part of a close reading. Give it
+        # credit only for the same source step, capped at the work itself.
+        if all(o.kind == "label" for beat in beats for o in beat.on_screen):
+            step = _verbal_step(item, board.answers.index(answer))
+            if step:
+                linked = [
+                    beat
+                    for beat in beats
+                    if any(loc.kind == "step" and loc.ref == step for loc in beat.locators)
+                ]
+                explained = sum(beat_seconds(b, board.rules) for b in linked if b.kind == "work")
+                checked = sum(beat_seconds(b, board.rules) for b in linked if b.kind == "verify")
+                if (work + min(explained, checked)) / total >= WORK_SHARE:
+                    continue
+        errors.append(
+            f"density.work_share {answer.ref}: the working takes {work / total:.0%} of "
+            f"this part (about {work:.0f} of {total:.0f} s). Give the reasoning at least half "
+            "the time. Trim repeated setup or show why the decisive step follows."
+        )
     return errors
 
 
@@ -390,5 +516,5 @@ def density_errors(
         errors += _worked_time(board, item) + _working_shown(board, item)
         errors += _inline_shown(board, item)
     if isinstance(board, ExerciseStoryboard):
-        errors += _work_share(board)
+        errors += _work_share(board, item if isinstance(item, Exercise) else None)
     return errors

@@ -86,7 +86,10 @@ Zulip channel.
   **Full graph** to see the whole course. Select a group to zoom in.
   At the last level, scan all the summaries or choose **Expand all** for details.
 - Video Notes series use one player. Choose a part above the video and scan its
-  Key Ideas glossary and transcript directly below it.
+  Key Ideas glossary and transcript directly below it. Ask for a worked
+  example with a pause to try the next step. For English videos with local
+  Kokoro, you can also ask for slower delivery during calculations and
+  quicker transitions.
 - Audio Notes organize tracks into Lessons, Exam and Exercises playlists
   with a persistent player, previous/next track controls, `0.75×`–`2×` playback
   speed and synchronized Read Along. Drag the timeline or skip 15 seconds

@@ -20,8 +20,8 @@ FIXTURES = Path(__file__).parents[1] / "fixtures/video"
 STYLE = Path(__file__).parents[2] / "src/tum_mcp/bundled/video_runtime/vnotes/style.py"
 
 
-def timing(voice: str = "narrator@" + "a" * 16) -> Timing:
-    long = (
+def timing(voice: str = "narrator@" + "a" * 16, *, text: str = "") -> Timing:
+    long = text or (
         "A deliberately long sentence that goes on to exceed the caption width so that it must "
         "split <cleanly> & safely across several readable cues."
     )
@@ -69,6 +69,20 @@ def test_long_captions_split_escape_and_stay_inside_their_sentence() -> None:
     assert all(len(text) <= 84 for _, _, text in cues)
     assert all(a[1] == b[0] for a, b in itertools.pairwise(cues))
     assert "&lt;cleanly&gt; &amp;" in " ".join(text for _, _, text in cues)
+
+
+@pytest.mark.parametrize("repeat", [1, 2, 3])
+def test_split_caption_does_not_flash_the_final_word(repeat: int) -> None:
+    sentence = (
+        "Compare the lengths of both paths before deciding which route is the shortest one. "
+        * repeat
+        + "Why?"
+    )
+    cues = parse_vtt(captions(timing(text=sentence)))
+    assert len(cues) == repeat + 1
+    assert " ".join(part for _, _, part in cues) == sentence
+    assert all(30 <= len(part) <= 84 for _, _, part in cues)
+    assert all(end - start >= 0.8 / len(cues) for start, end, _ in cues)
 
 
 def test_chapter_track_and_parser_reject_malformed_timing() -> None:
@@ -144,10 +158,13 @@ def test_silent_drafts_and_overlong_cues_never_pass(tmp_path: Path) -> None:
 
 
 def test_style_tokens_meet_contrast_targets_in_both_themes() -> None:
+    from tum_mcp.course.media.video_lint import MIN_FONT
+
     spec = importlib.util.spec_from_file_location("video_style", STYLE)
     assert spec and spec.loader
     style = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(style)
+    assert style.MIN_FONT == MIN_FONT
     for theme in ("light", "dark"):
         tokens = resolve(StyleProfile(theme=theme))["tokens"]
         background = tokens["background"]

@@ -66,8 +66,15 @@ def teaching_issues(
     timed = {beat.key: beat for beat in timings.beats}
     meanings = {symbol.name: symbol.meaning for symbol in storyboard.symbols}
     owner = {item.key: beat.key for beat in storyboard.beats() for item in beat.on_screen}
+    reveals = {
+        item.key: (beat.key, item.cue, timed[beat.key].cues[item.cue - 1].start)
+        for beat in beats.values()
+        for item in beat.on_screen
+        if item.reveal and item.cue and beat.key in timed and item.cue <= len(timed[beat.key].cues)
+    }
     current = storyboard.rules >= 2
     issues: list[dict] = []
+    unpointed = set()
     named: dict[str, float] = {}
     late: set[str] = set()
     for record in trace if current else ():
@@ -102,6 +109,19 @@ def teaching_issues(
         for symbol in set(record["shown"]) | set(named_at):
             named.setdefault(symbol, named_at.get(symbol, 0.0))
         appear = record.get("appear", {})
+        for key in sorted(reveals.keys() & appear.keys()):
+            target, number, start = reveals[key]
+            if appear[key] + SLACK < start:
+                issues.append(
+                    _issue(
+                        record,
+                        "cue.early",
+                        f"'{key}' reveals the result at {appear[key]:.2f}s. Keep only the givens "
+                        f"until {target} sentence {number} ({start:.2f}s).",
+                        False,
+                    )
+                )
+                del reveals[key]
         for item in spec.on_screen:
             if item.cue is None or timing is None or item.cue > len(timing.cues):
                 continue
@@ -168,12 +188,15 @@ def teaching_issues(
         # or points at it, while it is spoken.
         plays = record.get("plays")
         if plays is not None and timing is not None and record["math"]:
+            # A comparison can stay aligned after its first cue. Keep checking
+            # individual sentences for any working outside the grid.
+            cues = timing.cues[:-1] if spec.predict else timing.cues
             still = [
                 str(number)
-                for number, cue in enumerate(timing.cues, 1)
+                for number, cue in enumerate(cues, 1)
                 if not any(a < cue.end - SLACK and b > cue.start + SLACK for a, b in plays)
             ]
-            if still:
+            if still and (not record.get("grid_only") or len(still) == len(cues)):
                 issues.append(
                     _issue(
                         record,
@@ -185,27 +208,45 @@ def teaching_issues(
                     )
                 )
         introduced = record.get("introduced", {})
-        static = sorted(set(introduced) - set(record.get("acted", ())))
+        acted = set(record.get("acted", ()))
+        static = set(introduced) - acted
+        # A row can be built one entry at a time. Pointing at both entries
+        # also covers their separator, unless the mark itself is being taught.
         if static:
+            items = spec.on_screen
+            for left, mark, right in zip(items, items[1:], items[2:], strict=False):
+                if (
+                    mark.typst == ","
+                    and not mark.reveal
+                    and not mark.source_latex
+                    and mark.key not in worked
+                    and left.key in acted
+                    and right.key in acted
+                ):
+                    static.discard(mark.key)
+        if static:
+            unpointed.add(spec.key)
             issues.append(
                 _issue(
                     record,
                     "visual.formula_static",
-                    f"{', '.join(static[:4])}{' ...' if len(static) > 4 else ''}: shown whole "
-                    "and nothing in it is pointed at; mark the terms the narration uses "
-                    "(self.name, self.part with a highlight, a board step, a transform from the "
-                    "line before, or an arrow or box beside it)",
+                    f"{', '.join(sorted(static))}: no recorded action on the formula. "
+                    "Mark the spoken term with self.name, Indicate on the term itself, "
+                    "a board step or a transform from the previous line. "
+                    "Circumscribe alone can animate only the outline.",
                     waived,
                 )
             )
         if record["replaced"]:
+            first = record.get("first_replacement")
+            location = f" (first at {first})" if first else ""
             issues.append(
                 _issue(
                     record,
                     "visual.replaced_working",
                     f"a formula was replaced {record['replaced']} time(s) without carrying "
-                    "its terms; keep earlier lines with self.board() or transform one line "
-                    "into the next",
+                    f"its terms{location}. Keep earlier lines with self.board() or transform "
+                    "one line into the next",
                     waived,
                 )
             )
@@ -221,7 +262,7 @@ def teaching_issues(
             )
         small = sorted(key for key, size in introduced.items() if size < MIN_MATH_SIZE)
         if small or (record["math"] and not introduced and record["math_size"] < MIN_MATH_SIZE):
-            sizes = ", ".join(f"{key} {introduced[key]:.0f} pt" for key in small[:4])
+            sizes = ", ".join(f"{key} {introduced[key]:.0f} pt" for key in small)
             issues.append(
                 _issue(
                     record,
@@ -254,8 +295,8 @@ def teaching_issues(
                 _issue(
                     record,
                     "pace.formula",
-                    f"narration over formulas runs at {rate:.0f} words a minute; set the voice "
-                    f"profile's speed so it runs at {MIN_FORMULA_WPM} to {MAX_FORMULA_WPM}",
+                    f"formula narration runs at {rate:.1f} words a minute "
+                    f"(target {MIN_FORMULA_WPM} to {MAX_FORMULA_WPM})",
                     False,
                 )
             )
@@ -264,9 +305,7 @@ def teaching_issues(
     summary = {
         "rules": storyboard.rules,
         "formula_beats": len(focus),
-        "formula_beats_pointed": sum(
-            1 for r in focus if not set(r.get("introduced", {})) - set(r.get("acted", ()))
-        ),
+        "formula_beats_pointed": sum(r["beat"] not in unpointed for r in focus),
         "symbols_shown": len(shown),
         "symbols_named_first": len(shown - late),
         "median_fill": round(median([r["fill"] for r in trace if r["kind"] in FOCUS]), 3)

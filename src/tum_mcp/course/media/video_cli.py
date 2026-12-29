@@ -135,15 +135,20 @@ def inspect(
 
 @app.command()
 def unit(project: Path, key: str) -> None:
-    """Print a unit's locators, fingerprints and teaching hash for storyboards. Read-only."""
+    """List complete objectives, derivation groups, locators and fingerprints before planning."""
     from tum_mcp.course.media.video_project import unit_locators
 
-    _emit(unit_locators(_project(project), key))
+    _emit(
+        unit_locators(_project(project), key),
+        "Before selecting parts, match each task in the objectives to the reasoning "
+        "and examples it needs. If they cannot fit at teaching pace, split where "
+        "the question changes. Keep each argument with its application.",
+    )
 
 
 @app.command()
 def exercise(project: Path, key: str) -> None:
-    """Print prepared SET/EXERCISE source, answers and exact walkthrough locators."""
+    """List SET/EXERCISE answer and step locators, prerequisites and formulas."""
     from tum_mcp.course.media.video_project import exercise_locators
 
     _emit(exercise_locators(_project(project), key))
@@ -195,8 +200,9 @@ def storyboard_check(project: Path, video: str) -> None:
         report,
         None
         if report.errors
-        else "Review the storyboard's teaching, then run narration --profile KEY and synthesize "
-        "every listed file. Keep going: timing, scenes, render, publish and listen.",
+        else "Review the first hard step with the result hidden. Can a viewer find the inputs "
+        "and explain what to do next? Then run narration --profile KEY and synthesize "
+        "every missing file. Keep going: timing, scenes, render, publish and listen.",
     )
     if report.errors:
         raise typer.Exit(1)
@@ -207,12 +213,18 @@ def narration(
     project: Path,
     video: str,
     profile: Annotated[str, typer.Option(help="Voice profile key from videos/voice.json.")],
+    reuse_from: Annotated[
+        str | None,
+        typer.Option(
+            help="Copy matching local Kokoro WAVs from this timed stem of the same source."
+        ),
+    ] = None,
 ) -> None:
     """List narration chunks to synthesize, one audio file per sentence."""
     require_video_notes()
     from tum_mcp.course.media.video_project import narration as run
 
-    _emit(run(_project(project), video, profile))
+    _emit(run(_project(project), video, profile, reuse_from=reuse_from))
 
 
 @app.command()
@@ -224,14 +236,30 @@ def timing(
 ) -> None:
     """Measure narration audio and lay out beat timing."""
     require_video_notes()
+    from tum_mcp.course.media.video_project import stored_storyboard
     from tum_mcp.course.media.video_project import timing as run
+    from tum_mcp.course.media.video_trace import teaching_issues
 
     if silent == (profile is not None):
         raise CampusError(Code.ACTION_REQUIRED, "Pass exactly one of --profile or --silent.")
-    _emit(
-        run(_project(project), video, profile=profile, silent=silent),
-        f"Write videos/scenes/{video}/chapters.py, then run render --draft.",
+    root = _project(project)
+    measured = run(root, video, profile=profile, silent=silent)
+    action = (
+        f"Write videos/scenes/{video}/chapters.py. When the voice picks out a detail, "
+        "point to that part and keep its inputs readable. Then run render --draft."
     )
+    if not silent:
+        # Reuse the render rule while a repair still costs only the changed sentences.
+        story, _ = stored_storyboard(root, video)
+        issues, _ = teaching_issues(story, measured, [])
+        pace = [f"{i['beat']} {i['detail']}" for i in issues if i["rule"] == "pace.formula"]
+        if pace:
+            action = (
+                "pace.formula — revise phrasing or delivery, regenerate affected audio "
+                "and rerun timing before rendering. With adaptive English Kokoro, adjust "
+                "speech_speed on the affected beat only (0.76–1.00). " + " / ".join(pace)
+            )
+    _emit(measured, action)
 
 
 @app.command()

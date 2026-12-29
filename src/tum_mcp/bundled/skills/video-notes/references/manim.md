@@ -59,9 +59,11 @@ beginning because the whole beat mentions it eventually.
 | `self.part(formula, "name")` (Typst math only; under the LaTeX style name symbols with `self.legend`) | The occurrences of a declared symbol in a formula, to highlight or move. |
 | `self.name(formula, "name", direction=DOWN)` | Flashes the symbol and writes its meaning beside it with a short line; returns the meaning to fade out later. |
 | `self.legend("a", "b", near=None, region="main")` | A column of declared symbols with their meanings, placed in free space (beside `near`, else a free corner of `region`); while it is on screen it names them. |
-| `self.place(mobject, near=None, region="main", prefer=None)` | Moves a label, note or legend to where no text, line or filled shape is: beside `near` (the `prefer` side first) or a free corner or edge of `region`. Use it instead of coordinates for anything placed beside a drawing; `self.name` uses it too. |
-| `self.tag(item, at=point_or_mobject, prefer=None)` | Attaches a diagram label (θ at an angle, `\|0⟩` at a pole, x at an axis, a value on a bar) to a point or mobject. When it is first played it is set beside that point where no line, text or fill is, including lines drawn in the same `play`. Setting such a label or a legend at a chosen point (`.move_to(origin + UP * 0.5)`) is refused by the scene check; a label that lines cross is reported after rendering. |
-| `self.board(region="main")` | Worked lines: `board.step("math-key", why="label-or-math-key")` adds a line under the last, aligns its "=" under the previous line's, dims earlier lines, carries matching terms and shows the reason; a math `why` shows the reason's own computation as a small formula. Old lines scroll away when the region fills. Render lint requires a board step for every worked line of a derivation the beat presents. |
+| `self.place(mobject, near=None, region="main", prefer=None)` | Finds space beside `near` or at a free corner or edge of `region`. Use it for notes that can move to another side. `prefer` only sets the search order. |
+| `self.tag(item, at=point_or_mobject, prefer=None)` | Finds space beside the anchor again at first play. For a pole, tick or axis, anchor to the exact endpoint, e.g. `at=ring.get_right()`. Using the whole ring with `prefer=RIGHT` can move a positive label to the negative end. If the side itself carries meaning, reserve space and use `item.next_to(ring.get_right(), RIGHT)`. Check positions as all labels appear together. |
+| `state = self.replace_state(state, new)` | Put a new readout at the old one's centre and remove all previous parts together. Start with a visible object. Keep the surrounding diagram and scale, and animate the actual decision in its cue. |
+| `self.math("key", annotation=True)` | For a formula labeling a graph, use `self.tag` beside its target. An annotation gets crossing checks even for inequalities. Leave intentional cancellation in ordinary working. The scene check refuses `.move_to` and `.shift` on labels and legends placed at arbitrary coordinates. |
+| `self.board(region="main")` | Worked lines: `board.step("math-key", why="label-or-math-key")` adds a line under the last, aligns its "=" under the previous line's, keeps the last two lines readable, dims older lines and shows the reason; a math `why` shows the reason's own computation as a small formula. To choose exactly which previous inputs stay at full contrast, pass e.g. `keep=(left, right)` with the returned lines. Repeat while needed. Use `keep=()` to dim all prior work. Restate it if it would scroll away. Render lint requires a board step for every worked line of a derivation the beat presents. |
 | `self.number(key, size=32, color=None)` | Formatted storyboard number with its unit. |
 | `self.value(key)` | The number as a float, for geometry or `tracker.set_value(self.value("k"))`. |
 | `self.code(key, size=24)` | `VGroup` of code lines; `lines[i]` is line i + 1. |
@@ -71,15 +73,14 @@ beginning because the whole beat mentions it eventually.
 | `self.asset(name)` | An SVG from `videos/assets/`. |
 
 Every render traces what each beat shows after every animation and times it against the
-sentences. It reports `cue.static` (a sentence of a working beat during which nothing on
-screen changes or is pointed at: show each step, highlight or name while its sentence is
-spoken), `symbols.introduced` (a declared symbol on screen and not named
+sentences. For `cue.static`, show or point to each spoken step in mathematical
+working. The final prediction question can hold still. When all math is
+inside a grid, one well-timed action can support a sustained comparison.
+The other checks include `symbols.introduced` (a declared symbol on screen and not named
 by the end of the sentence that first shows it), `cue.late` and `cue.unshown` (an item
 with a `cue` not on screen by the end of that sentence), `working.board` (a worked line
-of the source not shown as a board step in its beat), `visual.formula_static` (a formula
-a working beat introduces that nothing points at: name a symbol in it, move a part,
-make it a board step, transform the line before into it, or draw an arrow or box beside
-it), `visual.replaced_working` (working removed and a new line added, even sentences
+of the source not shown as a board step in its beat), `visual.formula_static` (no
+recorded action on a new formula), `visual.replaced_working` (working removed and a new line added, even sentences
 later, without carrying its terms), `layout.fill` (content under 30 % of the frame),
 `layout.viewing_size` (a new formula under 56 pt) and `pace.formula` (formula narration
 outside 125 to 165 words a minute). They block the final check. A beat's `layout_waiver`
@@ -87,6 +88,61 @@ with a real reason keeps a layout issue only; it never excuses a teaching findin
 missing board step. Show each item inside `self.cue(n)` for the sentence that says it.
 The render result's `teaching` block summarises them. A storyboard under the first
 rules (no `rules`) gets none of these, as before.
+
+For `visual.formula_static`, use a board step, carry a term into the next line,
+name a symbol or highlight the exact term as the voice uses it. For a single
+target use `Indicate(target, color=self.color("accent"))`. A temporary
+`Circumscribe` animates its outline and can leave the target unrecorded.
+Reveal a formula before highlighting its parts. If the same `self.play`
+directly passes both `FadeIn(formula)` and `Indicate(term)` on its glyphs,
+the runtime sequences the two inside that time. In custom animation groups
+separate them yourself. Simultaneous effects can leave a term invisible.
+
+Pause halfway through a change. Can you still read the inputs? Move a
+term only along a clear path to its new position. If the path crosses
+another operand, keep the original visible and reveal a copy at the
+destination. For a different expression, hold the common terms in place
+and replace just the changed part. Morphing unrelated glyphs can make
+both lines unreadable even when the endpoints are correct.
+
+### Pointing to inputs
+
+When the voice switches from one part to another, a pulse on the whole
+line leaves the viewer searching. Mark the parts in the storyboard. For
+example, `mat({{ 1 : add }}, {{ 1 : sub }}; {{ 1 : add }}, {{ -1 : sub }})`
+names two columns, leaving the separators outside each mark. Give the
+matching cells of the input row the same local name, such as `row`.
+
+```python
+# left and right are lines returned by board.step. Both are still visible.
+with self.cue(5):
+    for column in ("add", "sub"):
+        self.play(
+            Indicate(left.select("row"), color=self.color("accent")),
+            Indicate(right.select(column), color=self.color("accent")),
+        )
+with self.cue(6):
+    result = board.step("product", keep=(left, right))
+```
+
+Time each pairing to its phrase. Check the signs and which entry receives
+each result. For a table or passage, point to the cells or words that
+settle the question. A comparison can stay still while it remains clear.
+
+For `visual.replaced_working`, start at the first reported transition. The
+keys before the arrow left the screen, possibly several cues earlier. The
+keys after it arrived together. When moving from a diagram to a derivation,
+keep the decisive input beside the board while adding the lines that use it.
+Reserve space for both before the first move. A worked source line still
+needs `board.step`. You can clear a finished side comparison when the next
+step carries the visible previous board line forward. Keep any reference
+the student still needs to reconstruct that step.
+
+When a term must return, save `original = term.copy()` **before** playing
+`ReplacementTransform(term, expanded)`. The transform changes the source
+geometry even on a cut. A later copy can put the expanded expression back
+in the narrow slot and cover both neighbours. For a changing readout, use
+`self.replace_state` and reserve room for its widest value.
 
 Every render reports `visual.text_only` for a teaching beat (bridge, instance,
 mechanism, generalize, pitfall, work, verify) that ends with only label text and
@@ -115,6 +171,12 @@ final position first. Known wrong names: `ShowCreation` (use `Create`), `TexMobj
 `add_subcaption` (captions come from timing). Removed CLI flags such as
 `--write_to_movie`, `-i`, `--flush_cache` and `--custom_folders` do not apply; the
 pipeline runs Manim for you.
+
+When each cell enters separately, remove those same cells with
+`self.remove(*cells)`. Removing a group that never entered as a group can
+leave earlier cells behind. Inspect the first frame of the next calculation.
+To highlight a hollow target, change its stroke or point to it. Setting
+opacity on the entire group also fills the target and can hide its symbol.
 
 ## Typst math
 

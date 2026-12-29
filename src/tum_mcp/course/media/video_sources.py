@@ -210,7 +210,7 @@ def read_sources(root: Path) -> VideoSources:
 
 
 def check_pattern(board: PatternStoryboard, source: VideoSource) -> StoryboardReport:
-    from tum_mcp.course.media.video_concepts import concept_errors
+    from tum_mcp.course.media.video_concepts import concept_errors, notation_warnings
     from tum_mcp.course.media.video_density import density_errors
     from tum_mcp.course.media.video_teaching import legacy, pattern_errors
 
@@ -239,7 +239,7 @@ def check_pattern(board: PatternStoryboard, source: VideoSource) -> StoryboardRe
                 + ", ".join(gaps)
                 + "; present them or leave them to the page with a reason"
             )
-    warnings: list[str] = legacy(board)
+    warnings: list[str] = legacy(board) + notation_warnings(board)
     for chapter in board.chapters:
         for index, beat in enumerate(chapter.beats):
             found, notes = spoken(beat.key, beat.narration, opens=index == 0)
@@ -257,13 +257,16 @@ def check_pattern(board: PatternStoryboard, source: VideoSource) -> StoryboardRe
 
 
 def check_exercise(board: ExerciseStoryboard, source: VideoSource) -> StoryboardReport:
-    from tum_mcp.course.media.video_concepts import concept_errors
+    from tum_mcp.course.media.video_concepts import concept_errors, notation_warnings
     from tum_mcp.course.media.video_density import density_errors
     from tum_mcp.course.media.video_teaching import exercise_errors, legacy
 
     errors = exercise_errors(board) + unwritten(board.model_dump(mode="json"))
     errors += density_errors(board, source.data if isinstance(source.data, Exercise) else None)
-    errors += concept_errors(board, source.study.definitions() if source.study else ())
+    warnings = legacy(board) + notation_warnings(board)
+    errors += concept_errors(
+        board, source.study.definitions() if source.study else (), warnings=warnings
+    )
     if source.identity != f"exercises/{board.exercise.key}":
         errors.append("plan.exercise: storyboard does not match the selected exercise")
     if source.teaching_hash != board.exercise_hash:
@@ -271,7 +274,6 @@ def check_exercise(board: ExerciseStoryboard, source: VideoSource) -> Storyboard
     required = tuple(locator for locator in source.locators() if locator.kind == "answer")
     if board.answers != required:
         errors.append("answer.coverage: required answers must match the complete prepared solution")
-    warnings: list[str] = legacy(board)
     placed = [(beat.key, locator) for beat in board.beats() for locator in beat.locators]
     placed += [("left_to_page", item.locator) for item in board.left_to_page]
     for where, locator in placed:

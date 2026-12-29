@@ -140,6 +140,25 @@ def test_check_reports_stale_missing_and_unspeakable_script(demo: Path) -> None:
     assert any(w.startswith("reentry.pronoun") for w in report["warnings"])
 
 
+def test_speech_distinguishes_preparation_from_references_to_teaching_material():
+    from tum_mcp.course.media.speech import spoken
+
+    sentences = (
+        "A prepared state can have two nonzero components.",
+        "Measure the freshly prepared sample.",
+        "The result depends on how it was prepared.",
+        "As the prepared example shows, both routes work.",
+        "Refer to the prepared lecture notes.",
+        "This video explains how the sample was prepared.",
+    )
+    _, warnings = spoken("b01", sentences, opens=False)
+    assert [w.split()[1] for w in warnings if w.startswith("speech.meta")] == [
+        "b01/4:",
+        "b01/5:",
+        "b01/6:",
+    ]
+
+
 def test_speech_warns_on_homophones_print_fonts_and_leaked_instructions() -> None:
     from tum_mcp.course.media.speech import spoken
 

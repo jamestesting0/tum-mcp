@@ -54,6 +54,124 @@ def wrap(text: str, symbols: list[tuple[str, str]]) -> tuple[str, list[str]]:
 _RELATION = re.compile(r"(?<![<>!:=])=(?![=>])")
 
 
+_CELL_TOKEN = re.compile(
+    r'"(?:\\.|[^"\\])*"|\\.|(\b(?:mat|vec))\(|[()[\],;]'
+    r"|\{\{([^{}]*?)\s*:\s*([a-zA-Z_][a-zA-Z0-9_-]*)\s*\}\}"
+)
+
+
+def _grouped_cells(text: str) -> str:
+    """Keep row and column separators outside named MathTypst groups.
+
+    A group becomes a function call. Inside mat({{ 1; -1 : pair }}) the
+    semicolon would belong to that call, leaving only -1 in the matrix.
+    Repeated labels select all the pieces together.
+    """
+    stack: list[bool] = []
+
+    def mark(token: re.Match[str]) -> str:
+        if token[1] or token[0] in ("(", "["):
+            stack.append(bool(token[1]))
+        elif token[0] in (")", "]") and stack:
+            stack.pop()
+        elif token[2] and (not stack or stack[-1]):
+            body, name = token[2], token[3]
+            depth = start = 0
+            pieces = []
+
+            def label(cell: str) -> str:
+                return f"{{{{ {cell} : {name} }}}}" if cell else ""
+
+            for part in _CELL_TOKEN.finditer(body):
+                if part[1] or part[0] in ("(", "["):
+                    depth += 1
+                elif part[0] in (")", "]"):
+                    depth -= 1
+                    if depth < 0:
+                        return token[0]
+                elif not depth and part[0] in (",", ";"):
+                    # In a free-standing equation a comma is punctuation,
+                    # not a second argument to the generated group function.
+                    if not stack:
+                        pieces.append(body[start : part.start()] + f'"{part[0]}"')
+                        start = part.end()
+                        continue
+                    cell = body[start : part.start()].strip()
+                    pieces.append(label(cell) + part[0] + " ")
+                    start = part.end()
+            if pieces and not depth:
+                if not stack:
+                    return "{{" + "".join(pieces) + body[start:] + f" : {name} " + "}}"
+                return "".join(pieces) + label(body[start:].strip())
+        return token[0]
+
+    return _CELL_TOKEN.sub(mark, text)
+
+
+_POWER = re.compile(
+    r'"(?:\\.|[^"\\])*"|\\.|'
+    r'\{\{\s*([^\W\d_]+_(?:\([^(),;{}]+\)|"[^"]+"|[^\W_]+|[+±-]))\s*:\s*([\w-]+)\s*\}\}'
+    r"\s*\^\s*(\{\{[^{}]+\}\}|\d+|[†‡*]|[^\W\d_]+)(?![\w.(])"
+)
+
+
+def grouped_powers(text: str) -> tuple[str, dict[str, str]]:
+    """Probe an indexed term together with its power, then omit the power from selection.
+
+    Hiding only the base of X_i^2 can shift the exponent and every glyph
+    after it. Give the exponent its own nested mark, preserving any author
+    mark it already has. Unrelated expressions need no extra probe.
+    """
+    exclude: dict[str, str] = {}
+    if "^" not in text or "_" not in text or "{{" not in text:
+        return text, exclude
+
+    def mark(match: re.Match[str]) -> str:
+        if not match[1]:
+            return match[0]
+        term, name, power = match.groups()
+        label = f"_power-{name}"
+        while label in text:
+            label += "-"
+        exclude[name] = label
+        return "{{ " + term + "^{{ " + power + " : " + label + " }} : " + name + " }}"
+
+    return _POWER.sub(mark, text), exclude
+
+
+def grouped_rows(text: str) -> str:
+    """Keep labelled rows, columns and individual entries selectable.
+
+    MathTypst skips group markup inside literal brackets. Typst then tries
+    to evaluate the labels as variables. Use equivalent math delimiters
+    for paired brackets containing marks. Leave mixed interval delimiters,
+    strings and ordinary rows intact.
+    """
+    if "{{" not in text:
+        return text
+    if "," in text or ";" in text:
+        text = _grouped_cells(text)
+    if "[" not in text:
+        return text
+
+    # A group or quoted label is one token. Match nested pairs without
+    # spanning separate intervals such as [0, 1) and (2, 3].
+    stack = []
+    changes = {}
+    last_mark = -1
+    for token in _CELL_TOKEN.finditer(text):
+        if token[2]:
+            last_mark = token.start()
+        elif token[1] or token[0] in ("(", "["):
+            stack.append(token)
+        elif token[0] in (")", "]") and stack:
+            opening = stack.pop()
+            if opening[0] == "[" and token[0] == "]" and opening.start() < last_mark:
+                changes[opening.start()] = _glued(text[: opening.start()], "lr(bracket.l ")
+                changes[token.start()] = " bracket.r)"
+    return "".join(changes.get(i, char) for i, char in enumerate(text)) if changes else text
+
+
 def mark_relation(text: str) -> str:
     """Mark the first top-level "=" as the group `relation`, so worked lines can be aligned on
     it. Text inside strings or existing groups is left alone."""

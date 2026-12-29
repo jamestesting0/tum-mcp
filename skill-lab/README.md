@@ -111,6 +111,91 @@ on G5 and G9. Use G8 for the terms it names (the fix list) and as a count only w
 differ by more than 8 gaps; for a closer call, take the median of three G8 runs of each side.
 Never compare a G8 count across judge models or prompts.
 
+### Comparing teaching videos
+
+Freeze the source decisions and the wrong turn each should rule out before an author sees
+the case. Match decisions across versions by source, even if the beat keys change. Keep the
+answer key outside both workspaces. In a visual-only trial compare the voice, sentence bytes,
+cue times and duration first. Use `video_evidence.missing_screen_values` on each matched
+group before rendering. Inspect every difference against the source. A diagram might now
+encode the missing number, or a sum might have lost both of its inputs.
+
+Use independent sessions for pictures, exact spoken words, and both together. The normal
+L2 plan viewer includes screen items and cannot stand in for the words-only condition.
+Freeze predictions before revealing results. Follow with changed inputs and a plausible
+wrong solution for exercises. Check the original operation and its explanation separately
+from whether a model could calculate the answer on its own.
+
+The private judges call [video_evidence.py](skill_lab/video_evidence.py) for G5, G8 and G9.
+Keep each raw attempt in a new directory. A missing frame, failed session or incomplete
+response is unmeasured. Retry just that evaluation. Adjudicate source disputes. A skipped
+decision in a delivered video scores zero in `operation_mean`. A failed delivery stays a
+failed delivery. Compare full request times with repairs, review and listening included.
+Report render cache hits separately. Keep changes experimental while transfer, cost or
+end-to-end timing is unresolved.
+
+For a struggling student's first viewing, call
+[`video_student.study(track, captions, questions, output, judge)`](skill_lab/video_student.py)
+with one rendered MP4 and its matching VTT, a dictionary of unseen problems keyed by ID,
+a new private output path and an explicit `judge(folder, prompt)` callback.
+The student diagnostic has no automatic provider. Native lab hosts cannot launch
+Neon. Keep external T3 trials separate from native rounds. Start a fresh
+session per phase, with no author history. Keep the model fixed across viewing
+and solving. The default check expects Neon High. For an explicitly requested
+Astra High trial, pass `model=video_student.ASTRA` to both phases. Verify
+`codex:gpt-6.3-astra:high` against the requested provider, model and
+`reasoningEffort`, and `gpt-6.3-astra` against the executed model. Report
+these trials separately. Never switch on failure or quota exhaustion.
+Keep raw logs outside the student's folder.
+Return `verdict`, the provider's thread ID in `session`, `model_requested`
+(`antigravity:gemini-4-neon:high` for Neon from provider, model and thought level),
+`model_reported` (the actual `executedModel`, `gemini-4-neon-high` for Neon), the
+completed image-open count `opens` and the list of `tools`
+used (empty on the exam). For viewing, also return `opened_sheets`, the list of
+sheet filenames from successful image reads in the tool log, including repeats.
+Return the filenames of complete caption reads in `opened_captions`. Long
+transcripts split at cue boundaries into numbered WebVTT files. Check each
+read for truncation before counting it.
+Put all attempts under one comparison directory.
+The shared `.student-sessions` directory rejects repeated identities across
+attempts and stages. Every sheet must appear in the log, including the final
+partial sheet. Reading one twice cannot make up for a missed sheet.
+
+The first session sees frames every two seconds with timed captions. For
+a reviewer that can hear local audio, pass `include_audio=True` to `study`.
+The packet adds numbered MP3 clips with start times in seconds. Cuts
+prefer caption gaps near 72 seconds. Return `opened_audio` from successful
+audio reads, including the final clip. The reviewer must also return a
+timestamped `listening` observation. Inspect the log and phrase before
+crediting it. Without audio, leave listening unmeasured. Asynchronous
+hosts can call `prepare_view(track, captions, folder, include_audio=True)`
+on a new `view` folder and use the same `LISTEN` prompt.
+
+Freeze the first session's ratings,
+first loss of attention and short notes before the next session sees the questions.
+Only the notes cross over. Grade the method, decision, result and check independently
+against the sealed key. A correct answer can come from prior knowledge. Check whether
+the student could reconstruct the original example too. Sampled frames cannot
+settle brief transitions. Compressed clips can introduce artifacts at joins.
+Watch and listen to the actual draft. Retention needs a separate delayed test.
+Keep this experiment outside normal video production.
+
+For a pacing comparison, run `video_evidence.long_takes(timing)` on each
+render's saved `timing.json`. It returns beat, sentence and playback
+interval for each recording longer than ten seconds, longest first.
+Use the same `seconds` value on both cuts. Compare the share of recordings
+and listen where the student lost the thread. Check whether a change of
+attention needs a separate cue or the picture needs to hold still. A
+fluent reading of a passage can run long. Duration alone never fails a lesson.
+
+If both drafts solve every item, keep those items as regression checks. Freeze
+a harder question and key before the next change. Call
+`video_student.exam_from_notes(notes, questions, output, judge)` with the exact notes
+from each validated view and a new sibling output directory for each attempt.
+Keep the original scores. Report what the notes support separately from correct
+guesses. Compare each rating and problem individually so a gain in one cannot
+hide a loss in another.
+
 ## A round
 
 A round judges candidate skills against a **baseline**: runs that already exist, normally the

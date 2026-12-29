@@ -67,6 +67,18 @@ def _segments(text: str) -> list[str]:
             current = candidate
     if current:
         parts.append(current)
+    # Cue time is proportional to text length. Greedy wrapping can leave
+    # a single word visible for a fraction of a second. Balance the last
+    # pair without moving earlier boundaries or adding another cue.
+    if len(parts) >= 2:
+        left, right = parts[-2:]
+        while " " in left:
+            shorter, _, word = left.rpartition(" ")
+            longer = f"{word} {right}"
+            if len(longer) > CAPTION_CHARACTERS or len(longer) >= len(left):
+                break
+            left, right = shorter, longer
+        parts[-2:] = [left, right]
     return parts
 
 

@@ -988,3 +988,647 @@ The sheet and both patterns passed one round with two verification passes. All 1
 ### Decision
 
 Keep the existing review limits. Check worked solutions with the Guide closed and test whether a drill changes the decision a student must make. Retain the exact-match display fix. Use timed first attempts and delayed transfer with learners before estimating marks per hour.
+
+## dispatch2 (2026-12-28)
+
+- scenario: dispatch-plan; confirm: None
+- author: codex:gpt-6.3-astra:medium; probe judge: codex:gpt-6.3-astra:medium
+- base: 8ae00defe5e1 + 0 patch(es)
+
+### Weakness
+
+A result table preserved finish times but hid which event made a waiting job runnable. An exercise revealed the final sign during a different operation. A repair that clarified ranking dropped the quantities behind each score.
+
+### Edits
+
+Compared six isolated visual rewrites with fixed narration. Seed the existing intent with the source state and the action that enables the next decision. Keep selected operands visible, separate rankings from physical links, and protect declared answers until their cues. Check intermediate frames and match reviews to render inputs. Reuse unchanged chapters by tracking actual screen item reads.
+
+### Lesson
+
+Blind frame and transcript probes recovered the scheduling cause from the revised picture. Changed-input answers often worked from the old presentation too. The first outline revision still omitted the event in speech. The second unaided plan explained it and asked for the decision before the reveal. Both exercise plans supported the attempt. Checking numeric differences exposed six missing inputs in one revision despite unchanged narration. An edit went from eight chapter rebuilds to one with identical chapter bytes. Warm repeat time and input tokens did not consistently improve.
+
+### Decision
+
+Keep experimental. Confirm unassisted full production, learner transfer, small-screen readability and cost before adoption. Keep the failed attempts in the timing record. Treat an invalid judge as unmeasured and adjudicate source errors separately.
+
+## learner-scheduling (2026-12-28)
+
+- scenario: learner-scheduling, followed by isolated repairs
+- author: codex:gpt-6.3-astra:medium
+- student: codex:gpt-6.3-astra:high
+
+### Weakness
+
+A successful prediction in one revised scene hid problems in the rest of the lesson. The viewer heard about a graph over an unrelated row and could repeat a maximum without reconstructing it. Answers to three transfer questions were correct even with those gaps.
+
+### Experiment
+
+Rewrite voice and pictures together. Use a single visible job before introducing terms. Show what makes a waiting job eligible and what determines selection. Give each change of attention its own cue. Keep the comparison inputs recoverable. Sample the full video with captions and freeze a short teach-back before a separate session attempts unfamiliar problems. Use empty notes as a control.
+
+### Lesson
+
+On the first complete rewrite the student could compute the priority change that had previously been stated. It still lost the thread when unfamiliar terms arrived together during a handoff. The next repair targeted that moment and the inputs for the aggregate comparison. Human listening also matters. The text showed the right job while the synthesizer pronounced its name as an article. A separate native regression reproduced a collision when fading and scrolling the same equation.
+
+### Decision
+
+Retain the diagnostic in the lab. Keep the output experimental. Correct model answers, subjective scores and local cache hits cannot establish human learning gains or end-to-end speed. Check unseen lessons and exercises, delayed transfer and production timing separately.
+
+## Video pacing and first-view comprehension (2026-12-28)
+
+- scope: three lesson and exercise pairs in isolated development copies
+- author: codex:gpt-6.3-astra:medium
+- reviewers: codex:gpt-6.3-astra:high in new sessions for viewing, recall and listening
+
+### Weakness
+
+A student can reproduce the numerical answer from notes while failing to follow
+the first use of notation. A high score for matching pictures to words can
+coexist with low ease. A separate listening pass found a spoken probability
+formula that hid which event was given. Greedy caption wrapping sometimes
+flashed one last word for less than a second.
+
+### Experiment
+
+Adapt the local narrator's rate and pauses by sentence, preserve explicit
+holds, and connect each new symbol to an operation on a visible example.
+Replay the same sentence timings to isolate caption balancing. Review a
+single cut per fresh session. Freeze short notes before releasing changed
+questions to another session. Record the first lost step, including boredom,
+separately from correctness. Compare actual sound on anonymous excerpts.
+
+### Decision
+
+Retain the caption and placement regressions. Keep adaptive pacing optional.
+A script rewrite changed playback length and required substantial repair.
+Quick setup, measured speech and a pause help only when the viewer already
+knows what to compare. For the next comparison, fix the script and pictures
+before varying delivery. Test unseen examples, delayed recall and elapsed
+production through the full workflow before adoption.
+
+## Revisiting the first missing step (2026-12-28)
+
+- scope: three lesson and exercise pairs in isolated development copies
+- author: codex:gpt-6.3-astra:medium
+- reviewers: fresh Astra High student, exam and listening sessions, with separate
+  Gemini Neon xhigh reviews of selected excerpts
+
+### Experiment
+
+Keep the previous notes as well as the video. Freeze an additional problem
+that changes the condition behind the difficult step. Let a new solver use
+the original notes without any new viewing or earlier answers. Compare each
+rating and inspect what the solver had to supply from outside the notes.
+
+### Findings
+
+Two solvers obtained the same result. Only the later notes supported the
+reason for it. A signed quantity and its square needed separate rows, and a
+switch needed its trigger explained before the formal expansion. Another
+student could follow a cancellation but could not construct its terms.
+Reviewers of short excerpts also missed a sign correction just after a cut.
+Check the full calculation before acting on an apparent contradiction.
+
+One failed render listed only four of eight undersized items. Replaying its
+trace now identifies all eight at once. A missing transition now names the
+operands and the first affected cue. An overlong lesson identifies chapters
+already at risk of losing formula reading time.
+
+### Decision
+
+Keep the additional exam optional and outside production. Preserve the
+earlier cut when a revision loses a necessary step or a material rating
+drops pending investigation. Cached repairs and guided revisions cannot
+establish normal authoring speed.
+
+## Split lessons and the first missing operation (2026-12-28)
+
+- scope: six development cases, including a dense lesson split into two
+- author: codex:gpt-6.3-astra:medium
+- reviewers: independent Astra High sessions for viewing, two rounds of
+  changed problems and sampled listening, plus Neon xhigh on proof excerpts
+
+### Experiment
+
+Keep the previous scripts and notes. Let the student enter each half of a
+series independently. Check the combined objectives and source locations.
+Freeze the notes before revealing any questions. Ask a new solver to select
+its own test input as well as trying a supplied one. Compare the reasoning
+with what the notes actually say.
+
+### Findings
+
+A student could compute a product but could not choose the factors. Showing
+a row with a comma, marking its weights against the columns and building
+both mixed terms made the method recoverable. A second lesson opened on a
+concrete choice and immediately assumed knowledge of three matrices. Put
+their entries and one multiplication before the identity.
+
+The same count of marks can stand for different populations. Keep the
+fractions separate until they have been weighted. Show a saved state on a
+real return. Hold a gate through the transition into its outputs.
+
+A highlight can detach glyphs from their parent while leaving them visible.
+The layout helper then offered the occupied space to a legend. Reproduce the
+collision both with a highlighted term and with a truly removed term.
+A full native replay also exposed an overlap in a hand-positioned control.
+
+### Decision
+
+Retain the placement and reuse checks. Keep the delivery changes opt-in.
+Copying 33 matching sentence recordings took less than a tenth of a second
+in an isolated replay. Recreating them took about a minute and produced
+identical bytes. This measures a repair step only. Guided rewrites, extra
+viewing time and repeated renders are material costs. Keep this round out
+of production claims and keep testing ordinary uncoached requests separately.
+
+## Separating recognition from reconstruction (2026-12-28)
+
+### Experiment
+
+Tested whether a student could build an unfamiliar expression from two known
+cases. Kept the whole-video review and a separate notes-only exam. Compared
+changed inputs against notes from the previous round. Replayed storyboard
+and scene checks on 65 archived items. Tested two uncoached authors on the
+same new exercise and replayed the same formula sentences at two base speeds.
+
+### Findings
+
+A correct expression came with an admission that its construction came from
+outside the notes. Count that as missing evidence of learning. A learner who
+understood the previous step applied the entire diagram when the explanation
+needed only one part. Another read two inputs in the opposite order from the
+calculation. Isolate the active operation and build the expression in place.
+
+Earlier questions and record identifiers had seeded false prerequisites.
+Using teaching blocks removed two confirmed false links. The replay retained
+all prior blocking results. A fresh exercise exposed a pointer crossing its
+own formula. Checking the leader against the full expression removed four
+crossings while an independent layout failure still blocked the draft.
+
+### Decision
+
+Retain the source and placement corrections. Keep the candidate pacing
+optional. Among 56 formula sentences the number in beats outside the allowed
+range fell from 52 to 18 at the recommended base rate. Three beats still
+needed correction. One revised authoring attempt took longer and both
+initial drafts failed. No full delivery speed or learning claim. End the
+paired series at the model change. Start fresh comparisons within one
+author and judge configuration.
+
+## Find the first operation the learner cannot perform (2026-12-28)
+
+### Experiment
+
+Fresh Neon High sessions saw sampled frames, timed captions and audio excerpts.
+Each froze its notes before opening changed problems in the same session.
+Keep these results separate from a second solver working only from notes.
+
+### Findings
+
+A correct numerical answer hid reliance on rules the learner supplied from
+elsewhere. One lesson showed how to combine two operations but skipped how
+each acts on an input. An exercise called an object by its position in a
+table just after teaching a different mathematical meaning for that word.
+Another explained a common factor by voice while the picture showed only
+the possible orders. Extra symbolic steps did not restore understanding.
+
+A prerequisite formula already had a worked example in its conditions.
+The exercise command exposed the expression alone. Showing the linked
+conditions and definitions recovered material on 53 of 79 prepared
+exercises without expanding whole units. All 79 outlines validated.
+
+### Decision
+
+Use a linked example before combining unfamiliar rules. Test whether the
+learner can produce the first changed term and explain it. Preserve gaps
+even when the final answer is right. Keep experimental pacing opt-in.
+A board transition also passed at both endpoints while its lines overlapped
+in motion. Sample the moving lines in the native regression. Moving them
+clear before the reveal kept both checked drafts' sound and frame counts.
+No end-to-end speed or student learning claim follows from these checks.
+
+## A whole formula can be visible while one term disappears (2026-12-28)
+
+An emphasis effect that began during a fade restored a term to zero
+opacity. The same expression elsewhere on the board satisfied the cue
+check. A native regression reproduced the loss. Reveal the group, then
+emphasize its term inside the same play interval. The test checks the
+pulse, final opacity and elapsed time. Replaying two original chapters
+restored the missing terms at unchanged frame counts and play timestamps.
+Independent layout errors still blocked the draft. The voice also reduced
+a calculation to a list of symbols. Read it aloud without the punctuation
+before synthesis and check whether the learner can name the operation.
+
+## Check what the student could explain at first use (2026-12-29)
+
+A fresh student solved four changed problems but needed rules missing
+from their notes for three. The first loss of understanding came when
+two expressions agreed in the example and the narration switched names
+before saying why. Show the equality at the switch and derive a shortcut
+once before using it. In the review, keep track of rules the student
+supplied from elsewhere even for correct answers. The student saw timed
+samples and heard part of the track. Normal-speed learning is unverified.
+
+An emphasis pulse also washed out a formula on a white canvas. A native
+test measured contrast of 1.08 at peak. Using theme emphasis when the
+default yellow lacks contrast kept the text readable on replay, preserved
+the dark control and left the chapter's frame count and timing unchanged.
+
+Replaying a graph exposed a second mechanism. A single pulse colour
+merged a node's label with its background on both the original and the
+first repair. Keep the two colours while scaling the group. A native test
+samples contrast during the pulse, including inside animation groups.
+The original chapter replay retained identical timing and 1,583 frames.
+
+Two variables highlighted together also lost their distinct legend colours.
+For the default enlargement of a named symbol or a group of labelled
+objects, preserve the original fills and strokes. A second course replay
+kept both variables legible in their own colours at unchanged timing.
+When scale is fixed, retain a visible colour change against the canvas.
+
+## Check the meaning of the position (2026-12-29)
+
+In a guided T3 trial, two rotations looked identical. Adding labels
+introduced a new error. Automatic placement could put a positive axis
+on the opposite side of the diagram. A preferred side only controls
+search order. Anchor direction-sensitive labels at the actual endpoints.
+Inspection of the repaired draft confirmed two distinct paths and the
+correct poles. The first render failed and counts toward production time.
+
+A table can supply a comparison when two rows share one entry and
+differ in the next. Across 41 lesson outlines, 28 such suggestions
+reached beats and six stayed in reference material. Of 79 exercise
+outlines, 15 steps used a table as the primary illustration and three
+of those had a matching pair. Preserve the prompt to explain the first
+wrong step and build the notation from it. These counts measure which
+suggestions reach authors. Learning and end-to-end speed remain open.
+
+## Can the student tell whether the operation happened? (2026-12-29)
+
+Two fresh students first stumbled at the same equality. In that example,
+doing nothing produced the right result. A third check on the same input
+would still hide the error. Test a changed input on which the operation
+matters and ask for an independent way to check the output. In the later
+review all six answers were correct, yet the student still identified a
+missing step in choosing how to distinguish two outputs. Only engagement
+moved, from six to seven. The students heard the tracks and saw sampled
+frames. Each also answered their own exam, so prior knowledge can help.
+
+Counting objects per sentence also selected readable reference grids.
+Avoid a density rule based on that count. Compare time spent revisiting a
+known result with the time spent teaching a new decision.
+
+## What did the student have to supply? (2026-12-29)
+
+In an isolated T3 trial a fresh Neon High viewer wrote 199 words before
+seeing any problems. A separate fresh solver with only those notes and the
+questions answered all eight correctly. Three answers relied on a missing
+relationship the viewer had flagged. Other answers supplied conventions
+from prior knowledge. Check the first unsupported step even on a correct
+answer. The viewer rated ease 6/10 and reported losing the thread four
+minutes in. Sampled pictures and audio were opened, but the caption read
+was truncated in the record. Split long reads at cue boundaries and check
+the filenames against the packet. Eight real packets reassembled intact.
+
+## When a worked comparison still leaves the rule unexplained (2026-12-29)
+
+A new T3 Neon High viewer opened the complete set of caption chunks,
+sampled frames and audio. Ease remained 6/10 and three other ratings
+fell by one. A tool-free solver received the frozen notes and ten
+questions. All results checked out, but four used a relationship the
+viewer explicitly could not explain. Keep the previous reference. Test
+the direct calculation before the shortcut and check an earlier worked
+example when the same idea returns in different coordinates.
+
+A shared phrase in an objective led to an unrelated method in another
+topic. Requiring the earlier section heading in both the summary and an
+objective suggested three relevant sections across 41 lessons. Verify the
+suggestion before using it. Replay preserved all 935 concept entries across
+41 lessons, 79 exercises and 28 exam patterns. A literal prefilter before
+the full term matcher reduced median time for the 41 in-memory lesson
+outlines including concept selection from 1.378 to 0.916 seconds over four
+alternating pairs. Full delivery speed and student benefit from this
+outline change remain unmeasured.
+
+## Tell a lost input from a completed comparison (2026-12-29)
+
+An author shrank a side reference to avoid a warning when clearing it.
+Two native renders exposed opposite mistakes. Removing a reference and
+keeping the previous board line triggered a warning. Removing the line
+itself went undetected because the board still remembered it. Track
+the previous line's visibility across the transition. Both cases and
+the existing scroll, transform and unlinked replacement controls now
+pass. Replaying all 65 archived storyboards and scenes kept their
+original blocking findings. This replay checks storyboard and lint
+results only.
+
+A separate set of controls caught an interval with uppercase endpoints
+classified as a commutator, Greek words flagged as formulas, and valid
+questions rejected for punctuation. Keep the genuine notation and
+missing-question controls alongside them. A language or interpretation
+lesson can justify a reading by marking the evidence in a passage.
+Prescribing a calculation or an extra quiz for each part obscures that
+decision. The new text hints and review instructions still need
+independent learner evidence outside the original courses.
+
+## What should block a video (2026-12-29)
+
+A fresh Neon High reviewer found that a complete set of decisions could
+still report missing steps. A native draft with a missing operation and
+an unexplained term published in the test. The same test now rejects both
+an unresolved review and a partial response. A verified false alarm needs
+the finding ID, the flagged location and evidence in the teaching review.
+The installed review keeps the flags. A new review changes the IDs.
+
+Make the same checks useful outside the original subjects. Let a comparison
+stay still after its cue and keep the question still for the learner.
+Moving a formal proof to the page needs a worked alternative in the taught
+section. A short exercise can use its strategy and work for its one prediction
+and reveal. Test each exception alongside a case that really loses a step.
+
+In a search lesson the star on a branching factor escaped a false conjugation
+warning only because the word “branching” contained “bra”. Test the notation
+without the term and the term with a genuine conjugation. Replaying all 65
+archived cases preserved the existing blocking findings. Checking concepts
+in memory took a median 0.522 s versus 0.575 s over four alternating pairs.
+This measures one check, not delivery time.
+
+A separate audio packet test split a full draft into eleven clips. The
+decoded sample counts summed to the original at 24 kHz. No cut fell inside
+a caption. This checks packet construction. A listening judgment also
+needs actual audio access and a timestamped observation.
+
+## Can the learner trace a change of representation? (2026-12-29)
+
+In a separate T3 trial a fresh Neon High student lost the thread when
+two dot products disappeared and a weighted sum of rows took their place.
+Ease was 6/10. A second fresh session solved six changed problems from
+the student's notes and school maths. Keep both findings. Solving the
+problems later does not establish that the lesson made the regrouping
+clear at normal speed. Track where the first confusion occurs and whether
+the viewer can explain where each term went.
+
+Two incorrect pictures survived all 20 technical draft checks. Selecting
+an entire matrix column by name dropped its first entry. The runtime now
+selects each cell under the same name and leaves the separators in the
+matrix. A native test compares the result with an unmarked column. In
+another scene two individually plausible views disagreed on which plane
+contained the motion. Check the same point across views before trusting
+the labels.
+
+The second independent skills review found missed notation after an
+earlier attempt to avoid false positives. Pair ordinary words with explicit
+course definitions, an interval with a commutator, an optimizer with a
+conjugate and a bound index with an imaginary unit elsewhere on the same
+line. Replaying all 65 archived cases preserved the blocking findings.
+
+An angle lesson used a factor at 1:22 and explained it at 4:28. The author
+had marked the operation as assumed. A fresh Neon High student gave ease
+5/10 and a separate solver could compute the squared magnitudes but could
+not justify calling them probabilities from the notes. Point out the
+first visible use of assumed notation. Keep this advisory so a legitimate
+given does not block the storyboard.
+
+## What the extra review frames cost (2026-12-29)
+
+Compare extraction on the same tracks before changing the sample rule.
+On a lesson, a scheduling trace and a probability exercise, overlapping
+decoding with one resize at a time kept all 401 samples and produced
+byte-identical sheets. Median preparation time fell on all three in
+alternating local runs. Compared with sampling only sentence endings,
+the new packets also took less wall time but included more image data.
+The densest example used slightly more CPU time. Measure reviewer time,
+input cost and full production separately.
+
+## Test the gap between two correct frames (2026-12-29)
+
+In a separate T3 trial a fresh Neon High viewer followed a repaired
+derivation for longer, yet gave the same ease and exam ratings. A solver
+given only the notes again reached all six answers using some of its own
+algebra. The next loss came where the voice omitted a relationship that
+the author considered obvious. Identify which line demonstrates it.
+Inspect the middle of a replacement as well. A moving operand crossed a
+matrix and a change between unrelated glyphs briefly obscured the line.
+
+The independent skills review accepted the teaching instructions but
+found ordinary notation that triggered unrelated prerequisites. Replay
+both directions with index bounds, graph tuples, statistical means,
+optimization, quoted terms and named groups. Preserve explicit technical
+uses and course definitions. Check that the selected entries still render
+in the right order and with the same bounds as the unmarked original.
+
+## Find stretches a beat average hides (2026-12-29)
+
+Adding prerequisite explanations made some recordings longer even though
+the overall rate passed. Compare actual sentence durations before and
+after a revision. The private long_takes check located the same windows
+as direct WAV measurements on twelve renders across all three subjects.
+The longest stretches combined several operations or a rule and its
+exception. Listen at those timestamps. A deliberate reading or an
+extended visual comparison can earn the time. Counting punctuation,
+words or displayed items would flag hundreds of archived sentences.
+Keep this diagnostic outside the shipped checks.
+
+## Check what survives a shorter explanation (2026-12-29)
+
+In separate Neon High trials, a learner lost a distinction between
+related terms despite a shared definition. In a revision to a different
+lesson, the picture kept an operation that disappeared from the spoken
+claim. Both storyboards passed structural checks.
+
+Keep a grouped explanation when it teaches the distinction in place.
+When a shared term covers several course definitions introduced apart,
+prompt the author to inspect the first decision that depends on them.
+The comparison taught together stayed quiet. Replay on 65 archived
+videos preserved the earlier errors and five notation advisories.
+
+Read compressed statements literally against another case in the source.
+Check the words in the recap too. The new review prompt uses the same
+session and frames. Its effect on unaided authors remains unmeasured.
+
+## Rewriting a result needs a reason (2026-12-29)
+
+A fresh viewer could follow both routes to the answer, then lost the
+argument when the lesson rearranged it. Shorter recordings alone did
+little here. Ask what remains unknown, trace one repeated input through
+the calculation and show where the intermediate result is used. Explain
+a new mark with one value before asking the student to interpret two at
+once. In another trial, a student could repeat a column rule but could
+not explain why it worked. Check cold starts with a case in which both
+inputs matter. These are author choices, not new publication conditions.
+
+Keep reviewer changes separate. The private student check now accepts an
+explicit Astra High trial with matching execution evidence. A Neon trial
+still rejects Astra, and vice versa. A new review always uses a new session.
+
+## Calibrate against working examples (2026-12-29)
+
+- A warning for light text caught a real low-contrast example but also
+  flagged nine archives with filled backgrounds. Accounting for fills in
+  the same beat removed the false alarms. Other fills in that beat can
+  still hide a problem, so inspect the rendered text.
+- Replay of 1,018 archived formulas found no changed grouping. Two
+  equal shares of an odd frame count and two expressions marked as a
+  single group now render. Explicit time overruns still fail.
+- The private value comparison caught 22 individual sign changes.
+  Switching between typographic minus and ASCII minus had no effect in
+  the archive. Keep visual and spoken sign checks in the review.
+
+## Test where a learner needs to switch views (2026-12-29)
+
+A fresh viewer understood two quarter turns and used the result later
+to check a factor. The same viewer lost the connection between two
+entries and a point in space. A separate solver answered seven changed
+problems from the notes and school maths. The notes still lacked a
+general procedure for finding the angles. Keep the two judgments
+separate. Test the first change of representation with the input in view.
+
+The independent skills check also found unrelated lessons blocked by
+ambiguous notation. Check the actual off-diagonal entries before calling
+a matrix diagonal. Keep an index bound through a nested expression.
+Distinguish a factorial product from a series and an optimum or a mean
+from conjugation. A course definition still takes priority over an
+everyday reading. Exercise these cases in pairs with real uses.
+
+## Count the repair, then check the meaning (2026-12-29)
+
+Three isolated Astra High storyboard sessions on the same exercise took
+270, 369 and 351 seconds from request to completion. The last session
+repaired the formula density twice. Combining answers that arrive at
+different times can hide the intended progression. Reuse an existing
+table and keep separately revealed answers separate. All three plans
+preserved the four preselected decisions. This is a T3 comparison on
+frozen variants, outside native delivery trials. The one earlier setup
+failure cost another 76 seconds. No production speed claim follows.
+
+The independent gate exposed an optimizer mistaken for a conjugate and
+an ordinary temporal phrase mistaken for a course term. Test a genuine
+product, including the reversed order, and a sentence with both usages.
+For a one-step reading, check the same source step in the explanation
+and the counterexample. An unrelated check or a token explanation
+cannot earn enough credit to pass. Keep the usual requirement for
+calculations and multi-step work.
+
+## Let the learner use both views (2026-12-29)
+
+Two fresh students could follow an operation in the original display
+but could not explain the shift to a second one at 29 and 26 seconds.
+The time showing both projected lengths with their formula rose from
+2.0 to 7.8 seconds. Alignment rose from 8 to 9 and ease from 6 to 7.
+Both speech and pictures changed. The original break remained.
+Try the first decision without the new view. Introduce it when it
+answers a question, then connect a familiar input to the new view.
+
+One isolated planning trial passed its first check in 232 seconds,
+against 270 on the original and 351 on the preceding candidate.
+Its plan was about a minute longer than the original. Count the
+delivered cost before crediting an improvement. The final gate
+found calculations written as prose, bound indices mistaken for
+complex numbers and technical phrases missed without a glossary.
+Pair these with a close reading, a real conjugate product and ordinary
+language. Keep the exception for selecting text tied to the source.
+
+In a separate draft, changing six recordings shifted later chapters by
+2.17 seconds. Timing was the only changed input in their cache keys.
+At 15 fps, 35 of 86 cue boundaries moved to a different local frame.
+Check the spoken timing before rendering a batch. Keep the timing
+dependency even when the chapter text and scene code are unchanged.
+
+The student recognized the signed steps at 27 seconds. The first
+break moved to 80 seconds, when a choice among unfamiliar methods led
+into an unexplained prerequisite. Ease and exam confidence each fell
+one point. Reject the combined draft. A later first break alone cannot
+qualify a lesson. Use a different source to test whether settling an
+initial decision before a detour helps, and whether a learner can make
+the one requested prediction before seeing the operation.
+
+## Check what the author actually sees (2026-12-29)
+
+An outline can cover every source locator yet send the author to the
+wrong part of a step. Across 79 exercises, 139 model answers held blocks
+and 28 supplied code. Check both the working and the explanation, including
+equations in reasons. In 41 lessons, 13 groups pointed past 19 examples
+or derivations. Point to those blocks without claiming they were taught.
+The revised hints preserved coverage and the 28 pattern outlines.
+
+Two fresh authors put the same detour between a question and the first
+operation. Both highlighted or named the clue their prediction asked for.
+Keep that clue visible and ask what follows from it. Move a check to the
+point where the learner understands what it can rule out. A fresh reader
+then solved the missing row before the reveal. Ease rose from 6 to 8 and
+exam confidence stayed at 7. These were different readers and an edited
+plan. The final change explains the purpose of both tests before the first
+calculation. It has no separate student score.
+
+Check complete equations with the same symbol marks as the renderer.
+An isolated powered term could pass while a longer equation lost its
+highlight. In two plans 16 of 122 formulas failed to mark. All compiled
+after keeping the exponent attached during the probe and excluding it
+from the selected base. Verify glyph positions against unmarked math,
+including the terms after the selection. No archived formula needed the
+new handling.
+
+A separate native Skill Lab pair used fresh Astra High authors and the
+same frozen problem. Planning took 264 seconds with one failed storyboard
+check on the candidate and 388 seconds with three on the original. Each
+retained all ten references. Neither author reached the first operation
+before 300 words. Both explained a test that would matter only later.
+
+The outline asked for the givens twice. Use the statement as the setup
+when there is one answer. A replay removed one repeated prompt in 23
+exercises and preserved all 56 multi-part outlines. Compare the first
+operation on new material before crediting this change with a teaching
+or delivery gain. Keep the answer hidden while showing the inputs.
+
+A spoken property and its adjective can refer to the same concept.
+Accept “linearity” under “linear” while keeping “nonlinearity” separate.
+Check both names before allowing school background. Swapping the two
+must never make the explanation optional. Both fixes followed the timed
+pair. No completed video timing or learner gain follows from these runs.
+
+## Preserve the task when simplifying an explanation (2026-12-29)
+
+An uncoached Astra High lesson passed the draft checks. A fresh student
+using the full audio, captions and two-second samples rated ease 5/10 and
+exam confidence 6/10. A separate notes-only solver handled changed inputs
+but used an outside definition for the final distinction. The first loss
+of understanding was an unexplained reversal in a product.
+
+The revised draft showed the reversal and the individual pairings.
+It also exchanged a general proof for a second numerical example. Replaying
+both drafts with the new advisory surfaced the deferred derivations and
+the original tasks in one place. A companion example can be enough when
+the objective is application. Check the general argument when the objective
+asks for it. Keep the distinction a teaching decision across languages.
+
+The outline now exposes the same working the checks expect, in source
+order. A replay across 148 sources preserved the equations. All 65 archived
+blocking results were unchanged. This measures source coverage and checks,
+not first-view learning or end-to-end speed. The author ran before the
+latest changes. Keep this case as development material.
+
+One review missed two brief pointers because the middle and end samples
+both fell in the same hold. For consecutive plays that already finished
+by the midpoint, sample the last action in the existing intermediate slot.
+Preserve distinct holds and every sentence endpoint. Two draft replays
+kept all 127 endpoints each. The new sample showed the second pairing.
+One sample still cannot establish the complete sequence.
+
+## Plan from the full learning task (2026-12-29)
+
+The selection preview cut short 25 of 160 objectives across 41 units.
+Showing the full task and each derivation group let a fresh Astra High
+planner budget for both the application and the general argument. It
+miscounted the working, so the video lookup now totals it directly.
+The totals inform the author. A passage without a calculation needs
+neither a derivation nor a new part.
+
+The independent plan proposed four parts. A coached two-part draft
+kept all six derivations and five examples using a shared input. The first
+recording reused 124 of 205 sentences. Three sections ran too fast.
+Switching to adaptive delivery after recording needed 121 replacements
+and 172 seconds. The following visual repairs reused all 205. Choose the
+delivery profile before recording and act on timing feedback before
+rendering. The two narrated drafts passed media checks. This case is
+development material. Measure delivery separately from the lookup and
+from recording reuse.

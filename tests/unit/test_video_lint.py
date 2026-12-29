@@ -55,6 +55,37 @@ def test_scene_using_helpers_passes() -> None:
     assert report.warnings == ()
 
 
+def test_default_pulse_gets_one_contrast_reminder_without_blocking_legacy_scenes() -> None:
+    scene = GOOD.replace("Write(title)", "Indicate(title), Indicate(tracker, scale_factor=1.1)")
+    report = lint(scene, BOARD)
+    assert report.ok and len(report.warnings) == 1
+    assert 'color=self.color("accent")' in report.warnings[0]
+    for opts in ('color=self.color("accent")', '1.1, self.color("ink")', "**options"):
+        assert not lint(GOOD.replace("Write(title)", f"Indicate(title, {opts})"), BOARD).warnings
+
+
+def test_inverse_ink_warns_on_plain_canvas_but_allows_a_filled_background() -> None:
+    scene = GOOD.replace('label("title")', 'label("title", color="active_ink")')
+    report = lint(scene, BOARD)
+    assert report.ok and len(report.warnings) == 1
+    assert "active_ink" in report.warnings[0]
+    filled = scene.replace(
+        "Write(title)", 'FadeIn(Dot(fill_color=self.color("active"))), Write(title)'
+    )
+    assert not lint(filled, BOARD).warnings
+    panel = scene.replace(
+        'self.label("title", color="active_ink")',
+        'panel(self.label("title", color="active_ink"), fill_color=self.color("positive"))',
+    )
+    assert not lint(panel, BOARD).warnings
+    assert not lint(
+        panel.replace('fill_color=self.color("positive")', "fill_opacity=0.95"), BOARD
+    ).warnings
+    unrelated = scene.replace("ValueTracker(0)", 'Dot(color=self.color("active"))')
+    assert lint(unrelated, BOARD).warnings == report.warnings
+    assert not lint(scene.replace("active_ink", "emphasis"), BOARD).warnings
+
+
 def test_grid_cells_are_storyboard_keys() -> None:
     scene = GOOD.replace('self.label("title")', 'self.grid([["title", None], [None, "n"]])')
     report = lint(scene, BOARD)

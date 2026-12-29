@@ -37,6 +37,7 @@ All take the course project folder and print JSON.
 | Render | `render PROJECT STEM --draft|--final [--jobs N] [--max-minutes M] [--run RUN]` |
 | Look | `frames PROJECT STEM --run RUN --at 12.5,40` |
 | Recheck | `check PROJECT STEM --run RUN` |
+| Independent teaching review | `fresh-review PROJECT STEM --run RUN --host claude` or `--host codex` on a checked draft. Resolve [findings](verification.md#fresh-review-before-publishing) before publishing. |
 | Publish | `publish PROJECT STEM --run RUN --teaching-review FILE --visual-review performed|not-performed` |
 | Listen | `listen PROJECT STEM` (speech recognition against the cues, speech-aligned frames) |
 | Keep after edit | `acknowledge PROJECT STEM --review FILE` |
