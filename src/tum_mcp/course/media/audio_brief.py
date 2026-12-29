@@ -15,9 +15,9 @@ import re
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, JsonValue, ValidationError, model_validator
+from pydantic import Field, JsonValue, TypeAdapter, ValidationError, model_validator
 
-from tum_mcp.course.content.exam import Concept, Pattern
+from tum_mcp.course.content.exam import Concept, ExamContent, Pattern
 from tum_mcp.course.content.exercises import Exercise
 from tum_mcp.course.content.responses import (
     Check,
@@ -71,10 +71,19 @@ from tum_mcp.course.media.sources import (
     find,
     mode_source_error,
     part_fingerprint,
+    preview_statements,
     required_parts_for_mode,
     teaching_hash,
 )
-from tum_mcp.course.media.video_content import Key, Sentence, Short, Stem, VoiceFile
+from tum_mcp.course.media.video_content import (
+    Key,
+    Sentence,
+    Short,
+    Stem,
+    VoiceFile,
+    canonical,
+    sha256,
+)
 from tum_mcp.course.media.video_project import _read
 from tum_mcp.errors import CampusError, Code
 from tum_mcp.moodle.config import private_write
@@ -886,6 +895,130 @@ def _project_block(
     return header
 
 
+def _preview_block(index: int, block: Block, *, exercise: bool) -> Json:
+    """Expose the setup by construction. Even statement files can contain solved code."""
+    alias, field = ("s", "statement") if exercise else ("b", "blocks")
+    out: Json = {
+        "id": f"{alias}{index}",
+        "ref": f"{field}[{index}]",
+        **block.model_dump(
+            mode="json",
+            exclude_none=True,
+            include={
+                "kind",
+                "key",
+                "title",
+                "paragraphs",
+                "points",
+                "term",
+                "statement",
+                "conditions",
+                "plain",
+                "description",
+                "caption",
+                "alt",
+                "given",
+                "text",
+                "situation",
+                "columns",
+                "label",
+                "insight",
+            },
+        ),
+    }
+    if isinstance(block, FilesBlock):
+        out["files"] = [
+            dict(path=f.path, language=f.language, editable=f.editable) for f in block.files
+        ]
+    elif isinstance(block, CodeBlock):
+        out["language"] = block.language
+        if not exercise:
+            out["explanation"] = block.explanation
+    elif isinstance(block, DiagramBlock):
+        # A listener can locate a landmark on the sheet without hearing the worked trace.
+        out["node_labels"] = [node.label for node in block.nodes]
+    elif isinstance(block, ExampleBlock) and not exercise:
+        out["steps"] = list(block.steps)
+        out["result"] = block.result
+    elif isinstance(block, TableBlock):
+        # A table may be the only place a lesson defines a term or a task gives its inputs.
+        out["rows"] = [list(row) for row in block.rows]
+    elif isinstance(block, FormulaBlock):
+        out["roles"] = [s.meaning for s in block.symbols]
+        # A plain caption can name a formula without explaining the relationship.
+        out["latex"] = block.latex
+    elif isinstance(block, DerivationBlock):
+        out["reasons"] = [line.reason for g in block.groups for line in g.lines if line.reason]
+    elif isinstance(block, TextBlock) and block.steps:
+        out["steps"] = list(block.steps)
+    elif isinstance(block, WalkthroughBlock):
+        out["setup"] = getattr(block.stage, "description", None)
+        out["contrast"] = block.contrast
+        if not exercise:
+            # The reason for a change may only appear in the step, even with no stage.
+            out["steps"] = [{"action": step.action, "why": step.why} for step in block.steps]
+    return out
+
+
+def _example_statements(exam: ExamContent | None) -> dict[str, tuple[Block, ...]]:
+    if exam is None:
+        return {}
+    return {key: q.statement for key, (_, _, q) in exam.past_questions().items()}
+
+
+def _draft_hash(item: Item, statements: dict[str, tuple[Block, ...]]) -> str:
+    """Bind the additional givens used for drafting without changing existing media receipts."""
+    digest = teaching_hash(item)
+    if isinstance(item, Pattern):
+        linked = {
+            ex.question: [
+                block.model_dump(mode="json", exclude_none=True)
+                for block in statements[ex.question]
+            ]
+            for ex in item.examples
+            if ex.question and statements.get(ex.question)
+        }
+        if linked:
+            return sha256(canonical([digest, linked]))
+    return digest
+
+
+def _exam_teaching_data(
+    item: Concept | Pattern, statements: dict[str, tuple[Block, ...]] | None = None
+) -> Json:
+    """Keep the worked examples and their givens, excluding drills and raw artwork."""
+    data = item.model_dump(
+        mode="json",
+        exclude={"sources", "drill", "passages", "exercises", "on_map", "units"},
+        exclude_none=True,
+    )
+    if statements:
+        for example in data.get("examples", []):
+            if key := example.get("question"):
+                example["statement"] = [
+                    block.model_dump(mode="json", exclude_none=True)
+                    for block in statements.get(key, ())
+                ]
+
+    def compact(value: JsonValue) -> None:
+        if isinstance(value, dict):
+            # Sourced blocks also occur inside worked answers and self-checks.
+            if "kind" in value and "sources" in value:
+                value.pop("sources")
+                value.pop("pages", None)
+            if value.get("kind") == "figure":
+                value.pop("svg", None)
+                value.pop("image", None)
+            for child in value.values():
+                compact(child)
+        elif isinstance(value, list):
+            for child in value:
+                compact(child)
+
+    compact(data)
+    return data
+
+
 def _project_source(
     kind: str,
     item_key: str,
@@ -894,12 +1027,56 @@ def _project_source(
     mode: AudioMode,
     assigned_pairs: set[tuple[str, str]] | None,
     equation_prep: list[Json],
+    statements: dict[str, tuple[Block, ...]] | None = None,
 ) -> Json:
     target_id = (
         f"exercises/{group}/{item_key}"
         if kind == "exercise"
         else (f"study/{item_key}" if kind == "unit" else f"exam/{kind}s/{item_key}")
     )
+    if mode == "preview" and isinstance(item, (Unit, Exercise)):
+        preview: Json = {
+            "target": target_id,
+            "kind": kind,
+            "unit": item.key,
+            "title": item.title,
+            "source_hash": teaching_hash(item),
+        }
+        if isinstance(item, Unit):
+            preview.update(
+                summary=item.summary,
+                objectives=[
+                    {"id": f"o{i}", "ref": o.key, "text": o.text}
+                    for i, o in enumerate(item.objectives, 1)
+                ],
+                blocks=[
+                    _preview_block(i, block, exercise=False) for i, block in enumerate(item.blocks)
+                ],
+                teaching_order_note=(
+                    "Prepare each objective (o1 etc.) with a concrete idea. Use the blocks as "
+                    "context. Show why the surprising step happens and what stays fixed. "
+                    "Explain what a formula changes in the example instead of reciting it. "
+                    "End with something specific to notice in the reading."
+                ),
+            )
+        else:
+            preview.update(
+                set=group,
+                label=item.label,
+                parts=list(item.parts),
+                part_blocks=dict(item.part_blocks),
+                statement=[
+                    _preview_block(i, block, exercise=True) for i, block in preview_statements(item)
+                ],
+                prerequisites=[{"unit": p.unit, "block": p.block} for p in item.prerequisites],
+                teaching_order_note=(
+                    "Use the statement IDs shown, which may skip printed hints. Explain what "
+                    "is given, what to produce and how the parts connect. Link the needed "
+                    "prerequisite to a first setup on paper. Leave every assessed decision, "
+                    "worked step, hint and answer for the learner."
+                ),
+            )
+        return preview
     wanted = (
         assigned_pairs if assigned_pairs is not None else set(required_parts_for_mode(item, mode))
     )
@@ -975,7 +1152,7 @@ def _project_source(
                 "title": item.title,
                 "topic": item.topic,
                 "source_hash": teaching_hash(item),
-                "data": item.model_dump(mode="json", exclude={"sources"}, exclude_none=True),
+                "data": _exam_teaching_data(item),
             }
         case Pattern():
             # Exclude drills completely so revision audio never spoils exam drills.
@@ -986,10 +1163,8 @@ def _project_source(
                 "alias": f"p:{item.key}",
                 "title": item.title,
                 "topic": item.topic,
-                "source_hash": teaching_hash(item),
-                "data": item.model_dump(
-                    mode="json", exclude={"sources", "drill"}, exclude_none=True
-                ),
+                "source_hash": _draft_hash(item, statements or {}),
+                "data": _exam_teaching_data(item, statements),
             }
         case Exercise():
             files_map = project_files(item.statement)
@@ -1134,6 +1309,32 @@ def _project_source(
             return out
 
 
+def _unplanned_settings(
+    root: Path, stem: str | None, mode: AudioMode | None, kinds: list[str]
+) -> tuple[AudioMode, str | None]:
+    """Keep the mode and voice of an existing script when repairing narration."""
+    from tum_mcp.course.media.audio_project import CategoryScript
+    from tum_mcp.course.media.audio_project import audio as folder
+    from tum_mcp.course.media.outline import _infer_audio_mode
+
+    previous = None
+    if stem is not None:
+        try:
+            TypeAdapter(Stem).validate_python(stem)
+        except ValidationError:
+            raise CampusError(Code.INVALID_RESPONSE, "Invalid audio stem.") from None
+        previous = _read(folder(root, f"categories/{stem}.json"), CategoryScript)
+    resolved = mode or (previous.mode if previous else None) or _infer_audio_mode(set(kinds))
+    if previous and previous.mode != resolved and "preview" in (previous.mode, resolved):
+        raise CampusError(
+            Code.WORKSPACE_CONFLICT,
+            f"Use a distinct stem to keep the existing audio for '{stem}'.",
+        )
+    if err := mode_source_error(resolved, kinds):
+        raise CampusError(Code.INVALID_RESPONSE, err)
+    return resolved, previous.voice if previous and previous.mode == resolved else None
+
+
 def brief(
     root: Path,
     *,
@@ -1164,6 +1365,10 @@ def brief(
     parsed: list[tuple[str, str, str | None]]
     assigned_by_target: dict[str, set[tuple[str, str]]] = {}
     if planned is not None:
+        if mode and planned.mode and mode != planned.mode:
+            raise CampusError(
+                Code.WORKSPACE_CONFLICT, f"Planned stem '{stem}' has mode '{planned.mode}'."
+            )
         parsed = [(u.kind, u.unit, u.set) for u in planned.units]
         resolved_mode: AudioMode = (
             planned.mode or mode or _infer_audio_mode({k for k, _, _ in parsed})
@@ -1178,9 +1383,7 @@ def brief(
             )
         parsed = [_parse_source_spec(raw) for raw in sources]
         kind_list = [k for k, _, _ in parsed]
-        resolved_mode = mode or _infer_audio_mode(set(kind_list))
-        if err := mode_source_error(resolved_mode, kind_list):
-            raise CampusError(Code.INVALID_RESPONSE, err)
+        resolved_mode, _ = _unplanned_settings(root, stem, mode, kind_list)
 
     # Load ONLY the needed workspace(s); for Study units, read each unit file directly so
     # sealed sibling unit files are never touched.
@@ -1190,6 +1393,7 @@ def brief(
     exercises = read_exercises(root) if need_ex else None
 
     projected_sources: list[Json] = []
+    statements = _example_statements(exam)
     source_hashes: dict[str, str] = {}
     equation_prep: list[Json] = []
     for kind, item_key, group in parsed:
@@ -1205,7 +1409,6 @@ def brief(
             if kind == "exercise"
             else (f"study/{item_key}" if kind == "unit" else f"exam/{kind}s/{item_key}")
         )
-        source_hashes[target_id] = teaching_hash(item)
         projected_sources.append(
             _project_source(
                 kind,
@@ -1215,8 +1418,10 @@ def brief(
                 resolved_mode,
                 assigned_by_target.get(target_id),
                 equation_prep,
+                statements,
             )
         )
+        source_hashes[target_id] = str(projected_sources[-1]["source_hash"])
 
     result: Json = {
         "stem": stem or (planned.stem if planned else None),
@@ -1288,7 +1493,15 @@ class DraftChapter(Frozen):
     covers: tuple[Annotated[str, Field(min_length=2, max_length=160)], ...] = Field(
         min_length=1, max_length=200
     )
-    sentences: tuple[Sentence | DraftSentenceWithPause, ...] = Field(min_length=1, max_length=300)
+    sentences: tuple[Sentence | DraftSentenceWithPause, ...] = Field(
+        min_length=1,
+        max_length=300,
+        description=(
+            "Each entry is one speech segment. Aim for 10–24 words per entry, including "
+            "all sentences in a single string. Keep an inline pause on the last entry "
+            "of the thought it follows."
+        ),
+    )
     walkthrough_plan: tuple[WalkthroughBlockPlan, ...] = Field(default=(), max_length=20)
 
 
@@ -1298,7 +1511,7 @@ class DraftLeftToPage(Frozen):
 
 
 class CompactDraftInput(Frozen):
-    """Author-friendly Audio Notes draft compiled deterministically into CategoryScript."""
+    """Use the source hashes and coverage aliases from your own brief when compiling this draft."""
 
     stem: Stem
     key: Key | None = None
@@ -1639,7 +1852,13 @@ def compile_draft(root: Path, draft_path: Path) -> Json:
         else None
     )
 
+    selected_voice = draft.voice
     if planned is not None:
+        if planned.mode and draft.mode and planned.mode != draft.mode:
+            raise CampusError(
+                Code.WORKSPACE_CONFLICT,
+                f"Planned stem '{draft.stem}' has mode '{planned.mode}'. Use a distinct stem.",
+            )
         parsed = [(u.kind, u.unit, u.set) for u in planned.units]
         resolved_mode: AudioMode = (
             draft.mode or planned.mode or _infer_audio_mode({k for k, _, _ in parsed})
@@ -1655,9 +1874,8 @@ def compile_draft(root: Path, draft_path: Path) -> Json:
             )
         parsed = [_parse_source_spec(raw) for raw in draft.sources]
         kind_list = [k for k, _, _ in parsed]
-        resolved_mode = draft.mode or _infer_audio_mode(set(kind_list))
-        if err := mode_source_error(resolved_mode, kind_list):
-            raise CampusError(Code.INVALID_RESPONSE, err)
+        resolved_mode, previous_voice = _unplanned_settings(root, draft.stem, draft.mode, kind_list)
+        selected_voice = selected_voice or previous_voice
         resolved_key = _default_key(draft.stem, resolved_mode, set(kind_list), draft.key)
         resolved_title = draft.title or ""
         series_payload = None
@@ -1668,6 +1886,7 @@ def compile_draft(root: Path, draft_path: Path) -> Json:
     exercises = read_exercises(root) if need_ex else None
 
     resolved_sources: list[tuple[str, str, str | None, str, Item]] = []
+    statements = _example_statements(exam)
     items_map: dict[str, Item | None] = {}
     for kind, item_key, group in parsed:
         item = (
@@ -1683,7 +1902,7 @@ def compile_draft(root: Path, draft_path: Path) -> Json:
             if kind == "exercise"
             else (f"study/{item_key}" if kind == "unit" else f"exam/{kind}s/{item_key}")
         )
-        actual_hash = teaching_hash(item)
+        actual_hash = _draft_hash(item, statements)
         bound_hash = draft.source_hashes.get(target_id)
         if bound_hash != actual_hash:
             raise CampusError(
@@ -1758,11 +1977,12 @@ def compile_draft(root: Path, draft_path: Path) -> Json:
             cov["reason"] = left_entry.reason
             left_out.append(cov)
 
+    if resolved_mode == "preview" and all_walk_plans:
+        raise CampusError(Code.INVALID_RESPONSE, "A preview cannot include a walkthrough plan.")
     verified_walkthroughs = _validate_walkthrough_plans(all_walk_plans, resolved_sources)
 
     voice_file = _read(folder(root, "voice.json"), VoiceFile)
     profiles = voice_file.profiles if voice_file else {}
-    selected_voice = draft.voice
     if selected_voice is None and planned is not None:
         if planned.voice_key is not None:
             selected_voice = planned.voice_key

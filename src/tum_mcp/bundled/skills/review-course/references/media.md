@@ -9,9 +9,11 @@ perception or learning.
 
 ## Evidence and saving
 
-1. Calibrate on [actual paired assets](media-gallery.md). Then read the selected
-   prepared source, script and coverage. Review claims, notation, assumptions,
-   every Exercise demand and any disclosed Study dependency.
+1. Calibrate on [actual paired assets](media-gallery.md). Check the audio
+   mode in `revision_inputs.mode`. For a `preview`, do the first listen below
+   before opening the script or source. Then check the prepared material and
+   coverage for claims, notation, assumptions, exercise demands and any
+   disclosed Study dependency.
 2. Check raw probe/decode/loudness results against the exact artifact, not a
    handwritten `passed` flag. Open all video entry/middle/exit sheets and compare
    actual states/formulas with source and narration.
@@ -50,8 +52,15 @@ synchronization. An entry without scores is not a review. Every score below 3 ha
 finding; each sentence `listen` still flags after its recheck is a delivery finding
 with its interval.
 
-Scores come from a fresh checker (a session that did not write the item; a subagent
-where the host has one), briefed with the dimension table below, the item's script and
+Scores come from a fresh checker that did not write the item. Use a subagent
+where the host has one. For a preview or revision, first give the checker
+only the audio and its listening goal. Record their first retelling and
+where they needed a replay. For a preview, ask what they would do on the
+page. For revision, check whether they can use the rule when one condition
+changes. If they cannot hear the recording, say so. A script review cannot
+supply that observation.
+
+For scoring, give the checker the dimension table below, the item's script and
 sources and, for video, its frame sheets. It scores every dimension that evidence
 supports and names findings; asking it only for errors leaves the other dimensions
 unscored. Delivery and synchronization follow `listen`: 3 when nothing is flagged after
@@ -93,7 +102,7 @@ ordinary listening or viewing needs no invented interactive question.
 The report selects the profile from the actual source receipt, not a label supplied
 by the reviewer. Do not impose concept-lesson shape on a worked solution.
 
-**Audio (`study`, `revision` and `walkthrough`)**, additional checks:
+**Audio (`preview`, `study`, `revision` and `walkthrough`)**, additional checks:
 `clarity.audio_independence` (no unseen “this”);
 `clarity.quantities_before_notation` (quantities, roles and outside-in formula shape before symbols; no bare upper/lowercase spoken homophones or print-only font cues);
 `cognitive_load.mental_canvas` (spatial frame established before walking steps; multi-step numbers streamed without overloading auditory working memory);
@@ -103,8 +112,23 @@ by the reviewer. Do not impose concept-lesson shape on a worked solution.
 `redundancy.useful_reinforcement` (keep orientation and useful contrast);
 `delivery.condition_emphasis` (negations, exceptions, inequalities and conditions are audible);
 `delivery.deliberate_pauses` (natural breathing gaps plus digestion pauses placed strictly AFTER completed concepts/equations—never after empty intro signposts—and gentle hands-free predict pauses with immediate same-chapter answers in `study` tracks; zero quiz holds in `revision` tracks).
-Test the full track hands-free as a **struggling, zero-prior walking student** (not an expert filling in skipped prerequisites) in ~60-second windows, and directly enter first/middle/last noninitial chapters.
-For `study` tracks, fail if the first 90 seconds dump an overview table/jargon before explaining one concrete idea, if raw LaTeX symbol soup is spoken aloud, or if technical labels precede plain-English meaning. For `revision` tracks, fail mindless vocabulary/formula dumping: the track must calmly walk through how the concepts connect and work while preserving exact rules, objective-level distinctions (including comparison tables), and pitfalls without cross-chapter duplication. Study-required construction is a disclosed limit, not proof of audio-only completeness.
+Test the full track hands-free in roughly one-minute windows. Also enter
+the first, middle and last noninitial chapters directly when present.
+For revision, act as a struggling student
+who has studied the topic but forgotten which rule applies. For other
+modes, assume no prior explanation. Never fill gaps from expert knowledge.
+For `preview`, compare the first retelling with the source. Check whether
+each objective or exercise part has a recognizable starting point. Flag a
+misleading analogy, a missing connection or a choice made for the student.
+Leaving a derivation or an assessed answer for the page is intentional.
+
+For `study` tracks, fail if the first 90 seconds dump an overview table/jargon before explaining one concrete idea, if raw LaTeX symbol soup is spoken aloud, or if technical labels precede plain-English meaning.
+
+For `revision`, try to recall the cue, decision, reason and likely trap
+before consulting the source. Check whether a changed condition would
+change the answer. Preserve required distinctions and allow brief reminders
+that help a listener rejoin. Flag a missing condition or a misleading
+shortcut, even when the presentation sounds fluent. Study-required construction is a disclosed limit, not proof of audio-only completeness.
 
 **Concept video**, additional checks:
 `intuition.visual_construction` (visible reasoning establishes why);

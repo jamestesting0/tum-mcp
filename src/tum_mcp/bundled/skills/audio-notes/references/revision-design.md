@@ -1,55 +1,82 @@
-# Hands-Free Revision Design (`mode: "revision"`)
+# Quick Revision before an exam
 
-Use this guide for **Quick Revision** tracks (`mode: "revision"`). For teaching a Lesson from
-scratch use [study design](study-design.md); for **Exercise Walkthrough** tracks
-(`mode: "walkthrough"`) use [walkthrough design](walkthrough-design.md).
+Use `mode: "revision"` for someone who has studied the material and wants to
+retrieve it quickly. After one listen they should recognize a problem, know
+what to do first and remember what could make their answer wrong. For a first
+encounter use [preview](preview-design.md). For a full explanation use
+[study](study-design.md).
 
-The listener may be tired, walking outside, unable to see formulas, or jumping straight to a chapter. Keep every sentence calm, human, and self-contained; never demand speaking, tapping, writing, or pausing the player; and never invent new course facts or examples.
+## Choose the material
 
-## 1. Quick Revision (`mode: "revision"`): Guided Refresher, NEVER a Vocabulary Dump
+- By default use prepared Exam concepts and solving patterns. Start from the
+  decisions a problem demands. Group related entries in the audio plan so
+  each has a home. For a full course, check the plan against the inventory.
+  For a short selection, state the scope and omissions outside the narration.
+  Use the course's priorities, worked examples and recurring errors. Never
+  promise a question will appear or present inferred marking as official.
+- For explicit Study-unit revision use that unit alone. Cover all objectives,
+  definitions, formulas, notes and pitfalls, including distinctions required
+  by an objective that appear only in a table or derivation. Never substitute
+  a unit for missing Exam material or mix the two sources.
+- Keep practice questions and exam drills out. For a pattern, cover the
+  cues, workflow, cases, marking, pitfalls, variations and worked examples.
+  If a particular table or diagram needs the page, explain the decision by
+  ear and give the exact visual part and reason in `left_to_page`. Use the
+  whole pattern alias only if you actually cover all its parts.
 
-A student listening to Revision audio has studied the topic before, **but their memory is rusty**. They do **NOT** want a robot blasting flashcard definitions, exam metadata (*"Topic X appears first in true-or-false questions..."*), or 12-second raw LaTeX symbol chains at high speed!
+## Make the learner recall a decision
 
-Your job is to act like a **calm, crystal-clear coach walking them through the whole topic in ~5–8 minutes** so the ideas reconnect in their head and every critical rule, boundary, and trap actually sticks.
+Open with a situation the listener could recognize in a problem. Give them
+a moment to think by naming the tempting alternative before resolving it.
+Answer in the same passage. No timed quiz, screen, pause button or spoken
+response is needed.
 
-### Two Sources, Never Mixed
-- **Exam Revision (default):** Adapts prepared `app/exam/` concepts and solving patterns grouped into bounded **decision families** (e.g., 4–6 related concepts + 1–2 solving patterns). Declare explicit family membership in `audio-notes plan` so no entry is omitted or duplicated across families.
-- **Study-unit Revision (explicitly requested on a Study unit, e.g., when `app/exam/` is not prepared yet):** Adapts one prepared `app/study/units/<key>.json` unit. Never silently substitute Study-derived material when the user asks for an Exam cheatsheet or prepared exam-pattern track, and never mix Study units with Exam entries in one track.
-  - Required locators are computed deterministically: every **learning objective** plus every **`definition`**, **`formula`**, and **`callout`** (`pitfall` and `note`) block.
-  - **Cover objective-demanded distinctions beyond block types:** If an objective requires a comparison or selection living in a `table`, `text`, or `derivation` block, cover that block too and record its locator in `chapter.covers`. Do NOT pad `left_to_page` with non-required blocks.
+For example, if the source contrasts a time limit with an average, try
+“Your average finish is inside the deadline. Can you promise every job
+will finish on time? One slow job could still miss it. Look for an upper
+bound on the whole response time.” Only use examples supported by the source.
 
-### Walk the Listener Through a Connected Story (Zero Vocab Dumping)
-1. **Open by re-anchoring the core idea AND carry ONE tiny concrete mental anchor throughout:**
-   - *Bad (mindless vocab dump):* `"Markov decision processes appear first in true-or-false questions. An MDP models sequential decisions in a fully observable, stochastic environment. It is a five-tuple: states S, actions A..."`
-   - *Good (calm guided refresher with a tiny anchor):* `"Let us refresh Markov Decision Processes. Picture a robot in a tiny hallway trying to reach a plus-ten charging dock, always knowing which square it stands on, but with noisy moves where trying to go forward can slip sideways. Because outcomes are random, one fixed path fails — you need a complete backup plan mapping every state to its best action, called a policy."` `[1.2 s pause]`
-   - **Concrete hallway numbers FIRST — BEFORE stating EVERY single formula, convention, or pattern recipe (ZERO exceptions!):**
-     - **Discounting:** Walk step 0 (`10`), step 1 (`9`), step 2 (`8.1`) FIRST, pause `1.4 s`, THEN state the general discounting rule and the `R_max / (1 - gamma)` cap (`10 / 0.1 = 100`)!
-     - **Bellman (BOTH conventions grounded in concrete numbers BEFORE naming the abstract rule — never drop transition rewards without numbers!):** Stand one square from the `+10` dock (`80%` chance forward reaches `+10`, `20%` chance lands in a `0` dead-end → average next value is `80%` of `10`, which is `8`, `[1.4 s pause]`). Under **state rewards** (step cost `-1` for standing here, `gamma = 0.9`), add `-1` outside: `-1 + 7.2 = 6.2` `[1.6 s pause]`. Under **transition rewards**, suppose reaching the dock earns `+10` while slipping costs `-1`: each outcome's reward sits inside the average (`80%` of `+10` plus `20%` of `-1` = `7.8`, `[1.6 s pause]`). Now both Bellman forms are 100% concrete and effortless!
-     - **Policy Evaluation:** Lock the move to always go right along a 2-step chain (`Square A -> Square B -> +10 Dock`) so the maximum vanishes and you solve plain straight-line equations by plugging Square B into Square A (*back-substitution*).
-     - **Pattern 2 (Bounding Unknowns — concrete example FIRST, then 3-step recipe!):** Walk `R + 9 >= 5 -> R >= -4` and the negative-division sign flip (`-2R >= 6 -> R <= -3`) FIRST, pause `1.5 s`, THEN recap the 3-step exam checklist!
-2. **Role-based spoken math, zero cold words, max ONE Big-O per sentence:**
-   - **Never say `"five-tuple"`, `"right-hand side"`, or `"Gaussian elimination"`, and never drop `"discounted"`, `"Bellman equation"`, or `"nonlinear"` before explaining what they mean in 5–10 plain words!** (e.g., *"nonlinear — meaning picking the maximum bends the math so you cannot solve it like plain straight-line equations"*; *"solving n straight-line equations takes work proportional to n cubed, written big O of n cubed"*).
-   - **Max ONE Big-O expression per sentence**, with a `1.6 s` pause separating Value Iteration's cost from Policy Iteration's cost so exponents never blur together!
-   - **Never spell chalkboard subscripts aloud** (`U i plus one`, `U i`, `pi i plus one`, `U pi` — `speech.subscript_jargon` warns!). Speak crystal-clear human roles. Keep terminology 100% consistent.
-3. **Keep Exam Pattern chapters punchy, conceptual, and hands-free (NEVER a dry subscript checklist!):**
-   - Never run 4+ dense/math sentences or >45 seconds without a `1.1–1.2 s` digestion pause right after a completed rule, calculation, or exam case (`pacing.dense_stretch` warns!). Avoid redundant back-to-back pauses on trivial 1-sentence recaps — spend your pauses where real ideas or calculations land.
-   - Focus spoken Pattern chapters on **fast exam-cue dispatch and traps ONLY** — NEVER re-explain concept rules you literally just taught 2 minutes earlier! Give one 15-second concrete numerical anchor per pattern, avoid awkward phrases like `"plus minus one"` (say *"subtracting one"*), place ONE clean pause after a 3-cue dispatch (not mid-list!), summarize exam-marking principles in 1 natural sentence without dry paper-formatting boilerplate, and move multi-row worked tables + past-paper skin/variation lookup lists cleanly to `left_to_page`.
+- Bring back the exact course term at the point where it helps the student
+  choose. If the answer depends on a technical condition, say how to check
+  it in ordinary words. Look up a missing definition in the prepared Exam
+  material. Distinguish what worked in one example from what the method
+  guarantees. Keep exceptions, signs, units and direction.
+- For a procedure, follow one short worked case through the decision,
+  the result and a way to check it. When a worked example links to a past
+  question, use its `statement` to name the starting situation and what
+  to find. If the givens are missing, check the source before recording.
+  Say what each operation changes and how the parts combine. Connect the
+  decisive step to the rule recalled earlier.
+- For a calculation, name quantities by their jobs. Explain what to count,
+  what to exclude and why. Give one operation per breath. Keep meaningful
+  numbers from the source. A consequence can clarify a nonnumeric distinction.
+- When comparing methods, keep the same names for the same objects.
+  Use distinct verbs for actions a student could confuse, such as checking
+  an option and choosing it. Leave a breath where the rule changes. What
+  would you do differently? Explain what a complete answer must show.
+- Finish with a short cue the student can use under exam pressure. For
+  instance, “A guarantee needs the worst case. Count the waiting too.”
+  A brief return to the opening problem can test recall without replaying
+  the whole explanation.
 
-### Smart Adaptive Cadence, Clean Pauses, Zero Unseen-Table Fragments
-- **Built-in smart adaptive prosody (`rules: 2`):** Set local Kokoro Revision voice profiles to base **`speed: 0.94`** (`af_heart` or `bm_george`/`am_michael`). The harness moves briskly through framing, spotting cues, and recaps (`brisk: ~1.02x`, `0.22 s` gap), holds a crisp refresher pace for normal rules (`steady: ~0.94x`, `0.32 s` gap), and eases down smoothly onto dense formulas, calculations, and exam traps (`measured: ~0.86x`, `0.48 s` gap), with `1.6 s` chapter breaks. Use sparse inline `"pace"` overrides in a draft only when you want to adjust a specific line.
-- **Digestion pauses ONLY after completed ideas (zero choppy double-stops):** Place **`1.2–1.6 s`** pauses (`equation` or `reset`) right after a core concept, concrete calculation, formula, or exam case finishes landing — **never** after an intro/setup sentence (`pause.after_signpost`), never right BEFORE the formula it belongs to, never right before a chapter's single closing sentence (`pause.penultimate`), and never on two consecutive sentences (`pause.choppy_double`). Never include `"predict"` quiz pauses in Revision (`check` rejects them).
-- **Zero cross-chapter repetition:** State each definition, trigger, formula, and pitfall **once** cleanly; let pattern chapters focus on workflow order, decision cases, marking rules, and distinct traps while referring back to earlier concepts by name.
-- **No unseen-diagram orphan numbers or labels:** Never drop unexplained exam labels (`"U one of C twelve"`) or numerical fragments from an unseen table/grid; either anchor them completely or move visual-heavy worked examples to `left_to_page` with a specific visual reason.
+## Pace for a last listen
 
-## 2. Exercise Walkthroughs (`mode: "walkthrough"`)
+Use chapter titles that name the decision. Let a listener entering midway
+hear the topic and condition without needing the previous chapter. Skip
+introductions, duplicated derivations and lists of exam references. Keep
+the track as short as accurate coverage allows. Split unrelated decisions
+into separate tracks instead of speeding up the difficult part.
 
-Exercise Walkthroughs have their own dedicated design guide because coaching a walking listener
-through an unseen exercise sheet (graphs, mutable multi-part state, proofs, or multi-file coding
-tasks) needs dedicated mental-picture orientation, board resets, unambiguous spoken parentheses and
-units, and zero screen-only line/filename/matrix dictation. See
-[walkthrough design](walkthrough-design.md).
+Use the revision cadence in [narration](narration.md). Move briskly through
+familiar context, slow down on the deciding word or change of rule, then
+leave a brief breath after a completed idea. Do not use `predict` pauses.
+Listen for a hurried exception even if the average speaking rate is fine.
 
-## 3. Chapter Re-entry & Delivery
-- Every chapter opens by naming its subject and enough local context to stand alone; never begin with *"This"*, *"It"*, or *"Now divide it by that"*.
-- Rewrite raw code operators, array indexing, Big-O, and identifiers into natural speech (`!=` → *"not equal to"*, `O(t)` → *"big O of t"*) and make negations, exceptions, units, and quantifiers unmistakable — `listen` verifies numbers, negations, ordered meaning spans, and real PCM silence on planned pauses.
-- Use the shared eight-dimension [audio profile](../../review-course/references/media.md). Delivery requires full listening evidence (`listen` or human listening) bound to the exact artifact and publication hashes.
+## Check recall
+
+Before looking at the source, say back the cue, first move, reason and trap.
+Can you explain when the other rule applies? Check the first hesitation and
+repair any missing link. Then compare with the prepared material and verify
+every required distinction and worked result. Record the retelling and any
+repairs in the existing teaching review. A fluent reading of a checklist
+does not establish that the listener can make the decision.

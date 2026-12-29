@@ -21,6 +21,7 @@ class SchemaName(StrEnum):
 
 
 class ModeChoice(StrEnum):
+    PREVIEW = "preview"
     STUDY = "study"
     REVISION = "revision"
     WALKTHROUGH = "walkthrough"
@@ -118,7 +119,10 @@ def outline(
     title: Annotated[str | None, typer.Option(help="Track title.")] = None,
     mode: Annotated[
         ModeChoice | None,
-        typer.Option("--mode", help="Track mode: study, revision, or walkthrough."),
+        typer.Option(
+            "--mode",
+            help="Preview (lesson and exercise default), study, revision, or walkthrough.",
+        ),
     ] = None,
     key: Annotated[str | None, typer.Option("--key", help="Explicit category key.")] = None,
 ) -> None:
@@ -171,7 +175,10 @@ def brief(
     ] = None,
     mode: Annotated[
         ModeChoice | None,
-        typer.Option("--mode", help="Track mode: study, revision, or walkthrough."),
+        typer.Option(
+            "--mode",
+            help="Preview (lesson and exercise default), study, revision, or walkthrough.",
+        ),
     ] = None,
 ) -> None:
     """Emit a spoiler-free teaching brief with aliases, walkthrough skeletons and equation prep."""

@@ -26,7 +26,12 @@ EXTENSIONS = {
     "audio-notes": Extension(
         "Audio Notes",
         audio_notes_enabled,
-        ("SKILL.md", "references/voices.md", "references/workflow.md"),
+        (
+            "SKILL.md",
+            "references/voices.md",
+            "references/workflow.md",
+            "references/preview-design.md",
+        ),
         "course/audio/01-topic.m4a",
     ),
     "video-notes": Extension(

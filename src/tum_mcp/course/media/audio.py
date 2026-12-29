@@ -39,7 +39,7 @@ class TeachingReviewFile(MediaFile):
 
 
 SourceKind = Literal["unit", "concept", "pattern", "exercise"]
-AudioMode = Literal["study", "revision", "walkthrough"]
+AudioMode = Literal["preview", "study", "revision", "walkthrough"]
 AudioRules = Literal[1, 2]
 CURRENT_AUDIO_RULES: Final[AudioRules] = 2
 PauseKind = Literal["equation", "predict", "reset", "section"]

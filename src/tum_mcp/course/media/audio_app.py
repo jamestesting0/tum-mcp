@@ -76,6 +76,8 @@ def _chapters(root: Path, receipt: AudioReceipt) -> list[dict]:
                 target = {"kind": item.kind, "key": item.unit}
             elif item.kind == "exercise":
                 target = {"kind": "exercise", "set": item.set, "key": item.unit}
+            elif receipt.mode == "preview" and item.locator.kind == "objective":
+                target = {"kind": "unit", "unit": item.unit}
             elif item.locator.kind == "block" and (match := BLOCK.fullmatch(item.locator.ref)):
                 target = {"kind": "block", "unit": item.unit, "index": int(match[1])}
             else:

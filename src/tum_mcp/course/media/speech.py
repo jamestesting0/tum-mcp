@@ -66,6 +66,15 @@ RAW_FILENAME = re.compile(
     re.I,
 )
 MATRIX_DICTATION = re.compile(r"\btop\s+row\b.{0,80}\bbottom\s+row\b", re.I)
+# Explaining how both rows produce outputs need not read any entries aloud.
+_ROW_OUTPUT = (
+    r"\s+(?:makes|gives|produces|determines)\s+the\s+(?:new\s+)?(?:top|bottom|first|second|other)\b"
+    r"(?:\s+(?:coefficient|output|number|component|entry))?(?:\s+of\s+the\s+output\s+pair)?"
+)
+_MATRIX_ROLES = re.compile(
+    rf"\btop\s+row{_ROW_OUTPUT}[.,]?\s+(?:and\s+)?(?:the\s+)?bottom\s+row{_ROW_OUTPUT}(?=[.!?]|$)",
+    re.I,
+)
 _SYMBOL_MARKER_RE = re.compile(
     r"\b(?:"
     r"(?:of|given|in)\s+[a-zA-Z](?:\s+(?:prime|sub|super)\s+[a-zA-Z0-9]+)?|"
@@ -185,7 +194,7 @@ def spoken(where: str, sentences: tuple[str, ...], *, opens: bool) -> tuple[list
                 "refer to the file's role in plain English (e.g. 'the build file', 'the "
                 "temperature source file')"
             )
-        if found := MATRIX_DICTATION.search(sentence):
+        if MATRIX_DICTATION.search(_MATRIX_ROLES.sub(" ", sentence)):
             warnings.append(
                 f"speech.matrix_dictation {where}/{index}: dictating a matrix row-by-row cannot "
                 "be held by ear; state the geometric action or algebraic property instead"

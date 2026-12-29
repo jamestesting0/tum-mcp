@@ -16,7 +16,7 @@ from filelock import FileLock, Timeout
 from pydantic import Field, ValidationError, model_validator
 
 from tum_mcp.course.content.exam import ExamContent
-from tum_mcp.course.content.exercises import ExerciseContent
+from tum_mcp.course.content.exercises import Exercise, ExerciseContent
 from tum_mcp.course.content.study import StudyContent
 from tum_mcp.course.media.audio import (
     CURRENT_AUDIO_RULES,
@@ -55,6 +55,7 @@ from tum_mcp.course.media.audio_pacing import (
     estimate_sentence_seconds,
     pacing_summary,
     plan_script_pacing,
+    speed_for_tier,
 )
 from tum_mcp.course.media.sources import (
     Item,
@@ -414,7 +415,7 @@ class CategoryScript(Frozen):
         if self.rules >= 2 and self.mode is None:
             raise ValueError(
                 "Audio scripts with rules=2 must declare an explicit mode "
-                "('study', 'revision', or 'walkthrough')."
+                "('preview', 'study', 'revision', or 'walkthrough')."
             )
         if self.rules == 1 and has_v2_fields:
             raise ValueError(
@@ -426,8 +427,18 @@ class CategoryScript(Frozen):
         targets = [unit.target for unit in self.units]
         if len(targets) != len(set(targets)):
             raise ValueError("Category units must be unique.")
+        if self.mode == "preview" and self.left_to_page:
+            raise ValueError("A preview must orient the listener to each objective or statement.")
         for chapter in self.chapters:
             for cover in chapter.covers:
+                if self.mode == "preview" and (
+                    cover.mode != "spoken"
+                    or cover.locator.kind not in {"objective", "block", "statement"}
+                ):
+                    raise ValueError(
+                        "Use only spoken objectives and lesson blocks or exercise statements "
+                        "in a preview. Use walkthrough for worked answers."
+                    )
                 AudioCoverage(**cover.model_dump(), section=chapter.key, chapter=chapter.key)
                 if SourceRef(kind=cover.kind, set=cover.set, unit=cover.unit).target not in targets:
                     raise ValueError(
@@ -530,6 +541,9 @@ def sources(
                     "required": [
                         loc["ref"] for loc in safe_locators if loc["kind"] in {"block", "objective"}
                     ],
+                    "preview_required": [
+                        ref for _, ref in required_parts_for_mode(item, "preview")
+                    ],
                     "revision_required": revision_refs,
                     "locators": safe_locators,
                 }
@@ -553,6 +567,7 @@ def sources(
                 "required": [
                     loc["ref"] for loc in safe_locators if loc["kind"] in {"block", "objective"}
                 ],
+                "preview_required": [ref for _, ref in required_parts_for_mode(item, "preview")],
                 "revision_required": revision_refs,
                 "locators": safe_locators,
             }
@@ -566,6 +581,7 @@ def sources(
                         "unit": exercise.key,
                         "title": exercise.title,
                         "required": parts(exercise),
+                        "preview_required": parts(exercise, "preview"),
                     }
                 )
     if unit is None:
@@ -614,6 +630,8 @@ def _default_key(stem: str, mode: AudioMode, kinds: set[str], explicit: str | No
     if explicit is not None:
         return explicit
     slug = stem.split("_", 1)[-1]
+    if mode == "preview" and not slug.endswith("-preview"):
+        return f"{slug}-preview"
     if mode == "revision" and kinds == {"unit"} and not slug.endswith("-revision"):
         return f"{slug}-revision"[:100]
     return slug
@@ -834,6 +852,17 @@ def plan_tracks(root: Path, spec_path: Path) -> dict:
         if existing_plan is not None:
             for key, prev in existing_plan.categories.items():
                 if key in new_entries:
+                    replacement = new_entries[key]
+                    if (
+                        prev.pending != "removed"
+                        and prev.mode != replacement.mode
+                        and "preview" in (prev.mode, replacement.mode)
+                        and not spec.replace
+                    ):
+                        raise CampusError(
+                            Code.WORKSPACE_CONFLICT,
+                            f"Use a distinct key and stem for a preview alongside '{key}'.",
+                        )
                     continue
                 prev_claims = {(prev.mode or "legacy", unit.target) for unit in prev.units}
                 same_series = prev.series is not None and prev.series.key in replaced_series
@@ -1047,6 +1076,12 @@ _SPOILER_STOP = frozenset(
         "could",
     }
 )
+_PREVIEW_FORMULA_RE = re.compile(
+    r"\b[a-z]\s+equals\b[^.!?]{0,80}\b(?:equals|plus|minus|times|divided by|squared)\b"
+    r"|\b(?:add|subtract|multiply|divide)\b[^.!?]{1,90}\b(?:and|then)\s+"
+    r"(?:multiply|divide)\b[^.!?]{1,60}\b(?:square root|squared|cubed)\b",
+    re.I,
+)
 _DENSE_PROCEDURAL_RE = re.compile(
     r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|"
     r"forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|point|minus|plus|times|divided|"
@@ -1072,7 +1107,7 @@ def _spoiler_warnings(script: CategoryScript, items: dict[str, Item | None]) -> 
     from tum_mcp.course.content.study import Unit
     from tum_mcp.course.media.listening import tokens as spoken_tokens
 
-    if script.mode != "study":
+    if script.mode not in {"study", "preview"}:
         return []
     warnings: list[str] = []
     chapter_tokens = [(ch.key, spoken_tokens(" ".join(ch.sentences))) for ch in script.chapters]
@@ -1133,7 +1168,7 @@ def _spoiler_warnings(script: CategoryScript, items: dict[str, Item | None]) -> 
 
 def _density_warnings(script: CategoryScript, wps: float) -> list[str]:
     """Warn on long dense or unpaused stretches without a digestion pause."""
-    if script.mode not in {"study", "revision", "walkthrough"}:
+    if script.mode not in {"preview", "study", "revision", "walkthrough"}:
         return []
     warnings: list[str] = []
     for chapter in script.chapters:
@@ -1144,18 +1179,38 @@ def _density_warnings(script: CategoryScript, wps: float) -> list[str]:
         count = len(chapter.sentences)
         sent_gap = MODE_SENTENCE_GAP.get(script.mode, SENTENCE_GAP) if script.rules >= 2 else 0.35
         for idx, sentence in enumerate(chapter.sentences, 1):
+            if script.mode == "preview" and _PREVIEW_FORMULA_RE.search(sentence):
+                warnings.append(
+                    f"speech.preview_formula {chapter.key}/{idx}: check for a dictated formula. "
+                    "Rewrite just this step in everyday words. What does the expression "
+                    "tell the listener about the situation? Keep necessary conditions and "
+                    "definitions. Leave the calculation for the page."
+                )
             stretch_s += len(sentence.split()) / wps + sent_gap
-            if _DENSE_PROCEDURAL_RE.search(sentence):
+            marker = _DENSE_PROCEDURAL_RE.search(sentence)
+            # A lone "one" in "choose one play" or "point" in "point to
+            # the evidence" is weak evidence of a calculation in a preview.
+            if marker and (
+                script.mode != "preview"
+                or marker[0].lower() not in {"one", "two", "point"}
+                or _DENSE_PROCEDURAL_RE.search(sentence, marker.end())
+            ):
                 dense_n += 1
             if idx in pause_after or idx == count:
-                if script.mode == "study" and (
+                if script.mode in {"study", "preview"} and (
                     (stretch_s >= 35.0 and dense_n >= 4) or dense_n >= 6
                 ):
+                    advice = (
+                        "keep the main change and its reason. Leave intermediate calculations "
+                        "and secondary details for the page, then pause after the idea lands."
+                        if script.mode == "preview"
+                        else "place a 1.2-1.4s pause AFTER a completed sub-calculation, rule, "
+                        "or takeaway (never after an intro signpost)."
+                    )
                     warnings.append(
                         f"pacing.dense_stretch {chapter.key}/{start_idx}-{idx}: "
                         f"~{stretch_s:.0f}s ({dense_n} math/dense sentences) without a digestion "
-                        "pause; place a 1.2-1.4s pause AFTER a completed sub-calculation, rule, "
-                        "or takeaway (never after an intro signpost)."
+                        f"pause; {advice}"
                     )
                 elif script.mode == "walkthrough" and (
                     (stretch_s >= 40.0 and dense_n >= 4) or dense_n >= 6
@@ -1348,8 +1403,9 @@ def _check_script(
                 long_over_30 += 1
             if script.rules >= 2 and EAR_LONG_WORDS < wc <= 40:
                 warnings.append(
-                    f"speech.long_for_ear {chapter.key}/{s_idx}: {wc} words is heavy to hold in "
-                    "one breath by ear; split into two calmer sentences (aim for 10-24 words)."
+                    f"speech.long_for_ear {chapter.key}/{s_idx}: {wc} words in one speech "
+                    "segment. Split into separate entries at a sentence boundary "
+                    "(aim for 10-24 words each). Keep the pause after the complete thought."
                 )
     for entry in script.left_to_page:
         mark("left_to_page", entry, left, deferred=True)
@@ -1374,6 +1430,12 @@ def _check_script(
             continue
         effective_mode = script.mode if script.rules >= 2 else None
         current_req = set(required_parts_for_mode(item, effective_mode))
+        if effective_mode == "preview" and isinstance(item, Exercise):
+            for _, ref in sorted(said[key] - current_req):
+                errors.append(
+                    f"coverage.hidden_hint {key}: {ref} is outside the preview. "
+                    "Use only the statement IDs shown in the preview brief."
+                )
         if planned is not None and planned.series is not None:
             union_req = {
                 part.pair
@@ -1426,7 +1488,7 @@ def _check_script(
         and active_profile is not None
         and active_profile.provider.lower() == "kokoro"
         and adaptive_enabled(active_profile)
-        and base_speed < 0.85
+        and speed_for_tier("measured", base_speed, mode=script.mode) < 0.80
     ):
         rec = RECOMMENDED_BASE_SPEED[script.mode]
         warnings.append(
@@ -1525,7 +1587,9 @@ def _chunks(
         for index, text in enumerate(chapter.sentences, 1):
             plan = pace_plans[(chapter.key, index)]
             chunk_tag = tag
-            if script.rules >= 2 and plan.speed != base_speed:
+            # A shared profile without an explicit speed can resolve to a different
+            # base in preview. Preserve the existing names for older modes.
+            if script.rules >= 2 and (script.mode == "preview" or plan.speed != base_speed):
                 chunk_tag = f"{chunk_tag}@s{plan.speed:.2f}"
             if rev := chunk_tts_revision(text, prof):
                 chunk_tag = f"{chunk_tag}@{rev}"

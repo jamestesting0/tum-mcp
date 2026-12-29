@@ -6,11 +6,12 @@ page with a reason. Audio and video address a part the same way and fingerprint 
 same function, so a locator means the same thing in both.
 """
 
-from collections.abc import Sequence
+import re
+from collections.abc import Iterator, Sequence
 
 from tum_mcp.course.content.exam import Concept, ExamContent, Pattern
 from tum_mcp.course.content.exercises import Exercise, ExerciseContent
-from tum_mcp.course.content.study import StudyContent, Unit
+from tum_mcp.course.content.study import Block, CalloutBlock, StudyContent, TextBlock, Unit
 from tum_mcp.course.media.audio import AudioMode
 from tum_mcp.course.media.video_content import (
     Locator,
@@ -33,6 +34,10 @@ def mode_source_error(mode: AudioMode, sources: Sequence[str] | set[str]) -> str
     kinds = set(kind_list)
     if not kinds:
         return "Audio track must list at least one source."
+    if mode == "preview":
+        if kinds not in ({"unit"}, {"exercise"}):
+            return "A preview prepares Study units or exercises separately. Use revision for Exam."
+        return None
     if mode == "study":
         if kinds != {"unit"}:
             return "Study audio (mode='study') adapts prepared Study units (unit:KEY) only."
@@ -229,6 +234,53 @@ def required_parts(item: Item) -> tuple[tuple[str, str], ...]:
             return (("concept", item.key),)
 
 
+_HINT_LABEL = r"\*{0,2}(?:hints?|hinweis(?:e)?|tipps?)\*{0,2}"
+_PRINTED_HINT = re.compile(r"(?:^|(?<=[.!?])\s+|\n\s*)" + _HINT_LABEL + r"\s*[:：]", re.I)
+_ASIDE_HINT = re.compile(r"\(\s*" + _HINT_LABEL + r"\s*[:：]", re.I)
+
+
+def _preview_text(text: str) -> str:
+    """Keep instructions after a parenthesized hint or in a new paragraph."""
+    kept = []
+    for paragraph in re.split(r"\n\s*\n", text.strip()):
+        # A hint may contain parenthesized expressions of its own.
+        while aside := _ASIDE_HINT.search(paragraph):
+            depth = 1
+            end = aside.end()
+            while end < len(paragraph) and depth:
+                depth += (paragraph[end] == "(") - (paragraph[end] == ")")
+                end += 1
+            paragraph = paragraph[: aside.start()].rstrip() + " " + paragraph[end:].lstrip()
+        if setup := _PRINTED_HINT.split(paragraph.strip(), 1)[0].strip():
+            kept.append(setup)
+    return "\n\n".join(kept)
+
+
+def preview_statements(item: Exercise) -> Iterator[tuple[int, Block]]:
+    """Remove explicitly marked hints, keeping source indices for coverage and fingerprints."""
+    for index, block in enumerate(item.statement):
+        if block.title and re.match(_HINT_LABEL + r"\s*(?:[:：]|$)", block.title.strip(), re.I):
+            continue
+        if isinstance(block, CalloutBlock) and block.text:
+            setup = _preview_text(block.text)
+            if not setup:
+                continue
+            block = block.model_copy(update={"text": setup})
+        elif isinstance(block, TextBlock):
+            fields = {
+                name: tuple(setup for line in lines if (setup := _preview_text(line)))
+                for name, lines in (
+                    ("paragraphs", block.paragraphs),
+                    ("points", block.points),
+                    ("steps", block.steps),
+                )
+            }
+            if not any(fields.values()):
+                continue
+            block = block.model_copy(update=fields)
+        yield index, block
+
+
 def required_parts_for_mode(
     item: Item, mode: AudioMode | None = None
 ) -> tuple[tuple[str, str], ...]:
@@ -238,6 +290,11 @@ def required_parts_for_mode(
     every definition, formula and callout (pitfall or note) block; authors may also cover
     additional blocks (e.g. comparison tables) when an objective requires their distinctions.
     """
+    if mode == "preview":
+        if isinstance(item, Unit):
+            return tuple(("objective", objective.key) for objective in item.objectives)
+        if isinstance(item, Exercise):
+            return tuple(("statement", f"statement[{i}]") for i, _ in preview_statements(item))
     if mode == "revision" and isinstance(item, Unit):
         blocks = tuple(
             ("block", f"blocks[{i}]")

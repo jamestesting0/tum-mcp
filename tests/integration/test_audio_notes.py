@@ -415,6 +415,82 @@ def test_audio_task_requires_listening_to_the_exact_published_stem(
         assert blocked == {} and task is not None and task.phase == "complete"
 
 
+def test_revision_brief_keeps_teaching_text_without_exam_artwork_or_references(demo: Path) -> None:
+    from tum_mcp.course.content.exam_data import read_exam
+    from tum_mcp.course.content.study import FigureBlock
+    from tum_mcp.course.media import audio_brief
+
+    exam = read_exam(demo)
+    assert exam is not None
+    figure = FigureBlock(
+        kind="figure",
+        alt="Two arrows meet at a junction.",
+        caption="The paths share the last edge.",
+        sources=("lecture",),
+        pages="2",
+        svg=(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 160">'
+            '<path d="M0 0L100 100"/></svg>'
+        ),
+    )
+    concept = exam.concepts[0].model_copy(update={"details": (figure,)})
+    item = audio_brief._project_source("concept", concept.key, None, concept, "revision", None, [])
+    (detail,) = item["data"]["details"]
+    assert detail["alt"] == figure.alt and detail["caption"] == figure.caption
+    assert not {"svg", "sources", "pages"} & detail.keys()
+    pattern = exam.patterns[0]
+    revision = audio_brief.brief(demo, sources=[f"pattern:{pattern.key}"], mode="revision")
+    data = revision["sources"][0]["data"]
+    assert data["examples"][0]["steps"][0]["prompt"] == pattern.examples[0].steps[0].prompt
+    assert "drill" not in data and '"sources":' not in json.dumps(data)
+
+
+def test_revision_brief_pairs_worked_steps_with_their_past_question(demo: Path) -> None:
+    from tum_mcp.course.content.exam_data import read_exam
+    from tum_mcp.course.content.store import write_document
+    from tum_mcp.course.media import audio_brief
+
+    exam = read_exam(demo)
+    assert exam is not None
+    pattern = exam.patterns[0]
+    sources = [f"pattern:{pattern.key}"]
+    brief = audio_brief.brief(demo, sources=sources)
+    item = brief["sources"][0]
+    example = item["data"]["examples"][0]
+    assert example["question"] == "demo-q1"
+    assert "arrival order" in example["statement"][0]["paragraphs"][0]
+    assert not {"solution", "guidance", "drill"} & example.keys()
+    assert item["source_hash"] == brief["source_hashes"][item["target"]]
+
+    draft = demo / "recall.json"
+    draft.write_text(
+        json.dumps(
+            {
+                "stem": "01_recall",
+                "sources": sources,
+                "voice": "narrator",
+                "source_hashes": brief["source_hashes"],
+                "chapters": [
+                    {
+                        "key": "roles",
+                        "title": "The roles",
+                        "covers": [item["alias"]],
+                        "sentences": ["Which request leaves the queue first?"],
+                    }
+                ],
+            }
+        )
+    )
+    assert not audio_brief.compile_draft(demo, draft)["errors"]
+    raw = exam.model_dump(mode="json", exclude_none=True)
+    question = raw["sittings"][0]["variants"][0]["questions"][0]
+    assert question["key"] == example["question"]
+    question["statement"][0]["paragraphs"][0] += " A second request arrives."
+    write_document(demo, "exam", raw)
+    with pytest.raises(CampusError, match="missing or stale"):
+        audio_brief.compile_draft(demo, draft)
+
+
 def test_a_pattern_track_must_say_each_part_not_the_pattern_as_a_whole(demo: Path) -> None:
     # One whole-pattern locator let a track drop a workflow step or case unseen.
     pattern = audio_project.sources(demo)["exam"]["patterns"][0]
@@ -640,6 +716,45 @@ def check_read_along_and_seek(page: "Page") -> None:
         expect(workspace.locator('.audio-sentence[aria-current="true"]')).to_have_count(1)
         play.click()
         expect(player.get_by_role("button", name="Pause", exact=True)).to_be_visible()
+
+
+@browser_only
+def test_exercise_preview_autoplays_only_more_previews(chromium, server: str) -> None:
+    from playwright.sync_api import expect
+
+    with httpx2.Client(trust_env=False) as client:
+        [sample] = client.get(server + "/audio/index.json").json()["tracks"]
+    tracks = [
+        {**sample, "kind": "exercises", "mode": mode, "stem": stem, "key": stem, "title": "Routes"}
+        for stem, mode in [
+            ("01_setup", "preview"),
+            ("02_setup", "preview"),
+            ("03_solution", "walkthrough"),
+        ]
+    ]
+    with chromium.new_context() as context:
+        page = context.new_page()
+        page.route("**/audio/index.json", lambda route: route.fulfill(json={"tracks": tracks}))
+        page.add_init_script(
+            "window.Audio = class extends Audio { constructor() { super(); window.media = this; } }"
+        )
+        page.goto(server + "/#audio?type=exercises")
+        first = page.locator('[data-audio-row="01_setup"]')
+        solution = page.locator('[data-audio-row="03_solution"]')
+        expect(first.locator(".audio-row-sub")).to_contain_text("Preview", timeout=2500)
+        expect(solution.locator(".audio-row-sub")).to_contain_text("Walkthrough")
+        expect(first.locator(".audio-row-lead")).to_have_accessible_name("Play Preview · Routes")
+        first.locator(".audio-row-main").click()
+        expect(page.locator(".audio-detail-head .eyebrow")).to_contain_text("Preview")
+        player = page.locator(".audio-transport")
+        player.get_by_role("button", name="Play", exact=True).click()
+        page.evaluate("window.media.dispatchEvent(new Event('ended'))")
+        expect(page.locator(".audio-detail")).to_have_attribute("data-audio-track", "02_setup")
+        page.evaluate("window.media.dispatchEvent(new Event('ended'))")
+        assert page.evaluate("location.hash") == "#audio/02_setup"
+        player.get_by_role("button", name="Next track").click()
+        expect(page.locator(".audio-detail")).to_have_attribute("data-audio-track", "03_solution")
+        expect(page.locator(".audio-detail-head .eyebrow")).to_contain_text("Walkthrough")
 
 
 @browser_only
@@ -2226,6 +2341,10 @@ def test_brief_compile_section_outline_spoilers_density_and_tts_cache(
     warn_report = audio_project.check(demo, f"02_{unit_key}-compiled")
     assert any(w.startswith("speech.possible_spoiler") for w in warn_report["warnings"])
     assert any(w.startswith("pacing.dense_stretch") for w in warn_report["warnings"])
+    outline.audio(demo, "03_before", [f"unit:{unit_key}"])
+    _fill_outline(demo, "03_before", sentences=compiled_script["chapters"][0]["sentences"][:1])
+    warnings = audio_project.check(demo, "03_before")["warnings"]
+    assert any(w.startswith("speech.possible_spoiler") for w in warnings)
 
     # 5. Built-in synthesize amortizes one worker across stems and reuses text-keyed chunk cache.
     worker_calls: list[dict] = []
@@ -2358,6 +2477,50 @@ def test_struggling_student_speech_pause_and_mode_gap_checks(demo: Path) -> None
     assert not audio_project._SIGNPOST_PAUSE_RE.search(
         "Filtering tracks your belief about today using constant memory."
     )
+
+
+def test_preview_default_speed_cannot_reuse_a_study_recording(demo: Path) -> None:
+    from tum_mcp.course.media import outline
+    from tum_mcp.course.media.video_content import VoiceProfile
+
+    unit = audio_project.sources(demo)["study"][0]["unit"]
+    outline.audio(demo, "01_intro", sources=[f"unit:{unit}"], mode="preview")
+    _fill_outline(demo, "01_intro")
+    script = audio_project.load_script(demo, "01_intro")
+    profile = VoiceProfile(
+        provider="kokoro",
+        route="local-cpu",
+        voice="af_heart",
+        language="en-us",
+        settings={"adaptive_pacing": False},
+    )
+    preview = audio_project._chunks(demo, script, profile=profile)[0]
+    study = audio_project._chunks(
+        demo, script.model_copy(update={"mode": "study"}), profile=profile
+    )[0]
+    assert preview["speed"] != study["speed"]
+    assert preview["file"] != study["file"]
+
+
+def test_preview_pace_leaves_room_for_first_listen_without_stretching() -> None:
+    from tum_mcp.course.media import audio_pacing
+    from tum_mcp.course.media.audio import SpeechPace
+
+    base = audio_pacing.base_speed_for("preview", None)
+    plans = audio_pacing.plan_chapter_pacing(
+        "opening",
+        ("Picture a bridge.", "Both roads reach the bridge.", "The second trip costs less."),
+        pauses=(),
+        overrides=(
+            SpeechPace(sentence=1, pace="brisk"),
+            SpeechPace(sentence=2, pace="steady"),
+            SpeechPace(sentence=3, pace="measured"),
+        ),
+        mode="preview",
+        base_speed=base,
+    )
+    assert [plan.speed for plan in plans] == [0.86, 0.82, 0.80]
+    assert audio_pacing.base_speed_for("study", None) == 0.91
 
 
 def test_adaptive_prosodic_pacing_smoothing_overrides_and_kokoro_patches(demo: Path) -> None:
@@ -2727,3 +2890,59 @@ def test_failed_recording_edit_keeps_the_entire_original(
     assert not (edits._home(demo) / "switch.json").exists()
     if failure == "switch":
         assert demo / "audio/manifest.json" in calls and len(calls) > 2
+
+
+def test_lesson_preview_plans_objectives_and_keeps_study_separate(
+    demo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.media import audio_app, audio_brief, listening, outline, video_runtime
+
+    unit = audio_project.sources(demo)["study"][0]["unit"]
+    sources = [f"unit:{unit}"]
+    brief = audio_brief.brief(demo, sources=sources)
+    assert brief["mode"] == "preview"
+    assert brief["equation_prep"] == []
+    src = brief["sources"][0]
+    assert src["blocks"] and src["objectives"]
+    assert "questions" not in src and "flashcards" not in src
+    assert "walkthrough_skeleton" not in json.dumps(src)
+    plan = tmp_path / "plan.json"
+    plan.write_text(
+        json.dumps(
+            {
+                "tracks": [
+                    {"stem": "01_before", "mode": "preview", "sources": sources},
+                    {"stem": "02_full", "mode": "study", "sources": sources},
+                ]
+            }
+        )
+    )
+    audio_project.plan_tracks(demo, plan)
+    assert audio_brief.brief(demo, stem="01_before")["sources"] == brief["sources"]
+    assert audio_brief.brief(demo, stem="02_full")["mode"] == "study"
+    with pytest.raises(CampusError, match="mode"):
+        audio_brief.brief(demo, stem="02_full", mode="preview")
+    saved = (demo / "audio/plan.json").read_bytes()
+    collision = {"stem": "02_full", "key": "full", "mode": "preview", "sources": sources}
+    plan.write_text(json.dumps({"tracks": [collision]}))
+    with pytest.raises(CampusError, match="distinct"):
+        audio_project.plan_tracks(demo, plan)
+    assert (demo / "audio/plan.json").read_bytes() == saved
+    outline.audio(demo, "01_before")
+    payload = _fill_outline(demo, "01_before")
+    assert {cover["locator"]["kind"] for ch in payload["chapters"] for cover in ch["covers"]} == {
+        "objective"
+    }
+    assert audio_project.check(demo, "01_before")["errors"] == []
+
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=3.0))
+    monkeypatch.setattr(listening, "_recognize", _perfect_recognize)
+    review = demo / "audio/.build/review.md"
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text("Reviewed setup and reading cue.")
+    synthesize(demo, "01_before")
+    audio_project.publish(demo, "01_before", review)
+    listening.listen_audio(demo, "01_before")
+    (track,) = audio_app.preview_index(demo)["tracks"]
+    assert (track["mode"], track["kind"]) == ("preview", "study")
+    assert track["chapters"][0]["recall"] == [{"kind": "unit", "unit": unit}]

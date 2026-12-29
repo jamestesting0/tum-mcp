@@ -70,6 +70,11 @@ function adjacentTrack(track, delta) {
 const prevTrack = track => adjacentTrack(track, -1);
 const nextTrack = track => adjacentTrack(track, 1);
 
+function withMode(track, text) {
+  const label = track.mode === 'preview' ? 'Preview' : track.mode === 'walkthrough' ? 'Walkthrough' : '';
+  return label && text ? `${label} · ${text}` : label || text;
+}
+
 const partLabel = track => (track?.series ? `Part ${track.series.part} of ${track.series.total}` : '');
 const partShort = track => (track?.series ? `Part ${track.series.part}/${track.series.total}` : '');
 const trackLink = track => `#audio/${encodeURIComponent(track.stem)}`;
@@ -420,7 +425,8 @@ player.addEventListener('ended', () => {
   cancelArrow();
   const finished = current; remember();
   const next = nextTrack(finished);
-  if (next) {
+  // Let the student attempt the sheet before a solution starts playing.
+  if (next && (finished?.mode !== 'preview' || next.mode === 'preview')) {
     play(next, heard(next) && !heard(next).done ? undefined : 0);
     if (pageTrack && pageTrack.stem === finished?.stem) location.hash = trackLink(next);
   } else paint();
@@ -642,7 +648,9 @@ function recallTarget(chapter) {
       if (exercise) return { href: `#exercises/${group.key}/${exercise.key}`, title: `${exercise.label} · ${exercise.title}`, label: 'Exercise' };
       continue;
     }
-    const unit = data.units.find(value => value.key === item.unit), block = unit?.blocks[item.index];
+    const unit = data.units.find(value => value.key === item.unit);
+    if (item.kind === 'unit' && unit) return { href: `#lessons/${unit.key}/content`, title: unit.title, label: 'Lesson' };
+    const block = unit?.blocks[item.index];
     if (block?.title && block.key) return { href: `#lessons/${unit.key}/content/${block.key}`, title: block.title, label: 'Lesson' };
   }
   const unit = data.units.find(value => (chapter.recall || []).some(item => item.unit === value.key));
@@ -727,17 +735,17 @@ function buildPlayerBar({ getTrack, playlist, isDetail, signal }) {
     const playing = isCur && !player.paused;
     const now = position(track);
     const chIdx = track.chapters.length ? (isCur && activeChapter !== undefined ? activeChapter : chapterIndex(track, now)) : 0;
-    const chTitle = track.chapters[chIdx]?.title || '';
+    const chTitle = withMode(track, track.chapters[chIdx]?.title || '');
 
     if (track !== shownTrack) {
       shownTrack = track;
       nowTitle.textContent = track.title;
-      if (!isDetail) infoLink.setAttribute('aria-label', `${track.title}, open chapters and read along`);
+      if (!isDetail) infoLink.setAttribute('aria-label', `${withMode(track, track.title)}, open chapters and read along`);
     }
 
     const otherActive = Boolean(isDetail && current && current !== track && !player.paused);
     otherRibbon.hidden = !otherActive;
-    if (otherActive) otherLink.textContent = `Playing: ${current.title}`;
+    if (otherActive) otherLink.textContent = `Playing: ${withMode(current, current.title)}`;
     if (chTitle !== shownChapter) { shownChapter = chTitle; nowSub.textContent = chTitle; }
     seekEl.paint(track, now, chIdx);
     transport.paint(track, playing);
@@ -863,7 +871,7 @@ function libraryPage(missing, requestedType) {
     const titleLine = node('span', 'audio-row-title-line');
     titleLine.append(studyText('span', 'audio-row-title', track.title));
     if (track.series) titleLine.append(node('span', 'audio-row-badge', partShort(track)));
-    const sub = node('span', 'audio-row-sub small', trackPreviewLine(track));
+    const sub = node('span', 'audio-row-sub small', withMode(track, trackPreviewLine(track)));
     const copy = append(node('span', 'audio-row-copy'), titleLine, sub);
 
     const right = node('span', 'audio-row-right');
@@ -905,7 +913,7 @@ function libraryPage(missing, requestedType) {
       li.classList.toggle('is-active', isCur);
       li.classList.toggle('is-playing', isPlaying);
       eqSpan.classList.toggle('paused', !isPlaying);
-      lead.setAttribute('aria-label', `${isPlaying ? 'Pause' : 'Play'} ${track.title}`);
+      lead.setAttribute('aria-label', `${isPlaying ? 'Pause' : 'Play'} ${withMode(track, track.title)}`);
 
       let statusText = clock(track.duration);
       status.classList.remove('is-playing', 'is-done', 'is-updated');
@@ -928,6 +936,7 @@ function libraryPage(missing, requestedType) {
         const ch = track.chapters[idx];
         if (ch?.title) rowSub = `Ch. ${idx + 1} · ${ch.title}`;
       }
+      rowSub = withMode(track, rowSub);
       if (sub.textContent !== rowSub) sub.textContent = rowSub;
       sub.hidden = !rowSub;
     }
@@ -977,7 +986,7 @@ function trackPage(track, requestedType) {
   const header = node('div', 'audio-detail-head');
   const parts = seriesOf(track);
   const metaBits = [parts.length > 1 ? '' : partLabel(track), minutes(track.duration), plural(track.chapters.length, 'chapter')].filter(Boolean);
-  header.append(topRow, node('p', 'eyebrow', metaBits.join(' · ')), heading);
+  header.append(topRow, node('p', 'eyebrow', withMode(track, metaBits.join(' · '))), heading);
   if (updated(track)) header.append(node('p', 'notice', 'Updated since you last listened.'));
 
   if (parts.length > 1) {
@@ -1102,7 +1111,7 @@ function trackPage(track, requestedType) {
     if (item.stem === track.stem) a.setAttribute('aria-current', 'page');
     a.append(
       node('span', 'audio-upnext-num small', String(idx + 1)),
-      studyText('span', 'audio-upnext-title', item.title),
+      studyText('span', 'audio-upnext-title', withMode(item, item.title)),
       node('span', 'audio-upnext-dur small', clock(item.duration)),
     );
     li.append(a);
@@ -1284,7 +1293,7 @@ export function audioOutline(currentStem = '') {
   const makeLink = track => {
     const link = node('a', 'unit-link'); setRoute(link, trackLink(track));
     const meta = [partShort(track), minutes(track.duration)].filter(Boolean).join(' · ');
-    link.append(node('span', 'small', meta), studyText('span', 'unit-title', track.title));
+    link.append(node('span', 'small', withMode(track, meta)), studyText('span', 'unit-title', track.title));
     if (track.stem === currentStem) link.setAttribute('aria-current', 'page');
     return link;
   };
@@ -1345,10 +1354,10 @@ export function mountAudioDock() {
     const index = activeChapter !== undefined ? activeChapter : chapterIndex(current, now);
     progress.paint(current, now, index);
     transport.paint(current, !player.paused);
-    const parts = [current.title, current.chapters[index]?.title || ''];
+    const parts = [current.title, withMode(current, current.chapters[index]?.title || '')];
     if (parts.join('\n') !== shown) {
       shown = parts.join('\n'); [name.textContent, chapter.textContent] = parts;
-      dockHref = trackLink(current); title.setAttribute('aria-label', `${current.title}, open track`);
+      dockHref = trackLink(current); title.setAttribute('aria-label', `${withMode(current, current.title)}, open track`);
     }
   };
   document.body.append(dock);
