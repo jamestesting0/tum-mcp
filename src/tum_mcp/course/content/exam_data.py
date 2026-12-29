@@ -955,6 +955,22 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
     def flag(item: str, measure: str, value: JsonValue, target: JsonValue) -> None:
         targets.append({"item": item, "measure": measure, "value": value, "target": target})
 
+    linked = {concept.key for concept in content.concepts if concept.units or concept.passages}
+    questions = [
+        (f"question:{key}", q.concepts, bool(q.guidance and q.guidance.prerequisites))
+        for key, (_, _, q) in content.past_questions().items()
+        if q.status == "classified"
+    ] + [
+        (f"mock:{mock.key}/{q.key}", q.concepts, False)
+        for mock in content.mocks
+        for q in mock.questions
+    ]
+    for item, keys, guided in questions:
+        if not keys:
+            flag(item, "Recall cheatsheet entries", 0, "link a relevant concept if available")
+        if not guided and linked and not linked.intersection(keys):
+            flag(item, "Recall lesson links", 0, "link a taught passage if available")
+
     # Keep these advisory. Sentence boundaries in short rules can be ambiguous.
     for concept in content.concepts:
         dense: list[JsonValue] = ["line"] if _dense_sheet_text(concept.line) else []

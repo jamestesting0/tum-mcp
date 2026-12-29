@@ -347,11 +347,11 @@ def test_complete_public_app_keeps_learning_panels_and_lecture_timestamp_links(
                     page.get_by_role("button", name="All entries", exact=True).click()
                 expect(fact.locator("summary")).to_be_visible()
                 expect(fact.locator("details")).to_have_count(1)
-                expect(fact.locator(".exam-entry-links a").first).not_to_be_visible()
+                expect(fact.locator(".exam-entry-links button").first).not_to_be_visible()
                 fact.locator("summary").click()
-                expect(fact.locator(".exam-entry-links a").first).to_be_visible()
+                expect(fact.locator(".exam-entry-links button").first).to_be_visible()
                 fact.locator("summary").click()
-                expect(fact.locator(".exam-entry-links a").first).not_to_be_visible()
+                expect(fact.locator(".exam-entry-links button").first).not_to_be_visible()
                 page.locator("#concept-queue > details > summary").click()
                 expect(page.locator(".exam-entry-body:visible")).not_to_have_count(0)
             elif name == "lectures":
@@ -382,3 +382,36 @@ def test_complete_public_app_keeps_learning_panels_and_lecture_timestamp_links(
         assert not any("/materials/" in url or "/_study/" in url for url in requests)
     finally:
         context.close()
+
+
+def test_related_lecture_and_lesson_open_in_place(
+    course_browser: Browser, complete_public_site: tuple[str, Path, dict]
+) -> None:
+    base, _, data = complete_public_site
+    lecture = data["lectures"]["lectures"][0]
+    unit = {**data["units"][0], "lectures": [lecture["key"]]}
+    linked = {**data, "hosted": True, "units": [unit, *data["units"][1:]]}
+    with course_browser.new_page(viewport={"width": 390, "height": 800}) as page:
+        page.route(
+            "**/data.mjs*",
+            lambda route: route.fulfill(
+                content_type="text/javascript", body="export default " + json.dumps(linked) + ";"
+            ),
+        )
+        lesson_url = base + f"#{unit['key']}/content"
+        page.goto(lesson_url)
+        related = page.locator(".unit-header .related-work")
+        related.get_by_role("button", name="Lecture · " + lecture["title"]).click()
+        panel = page.locator("dialog.reference-panel")
+        expect(page).to_have_url(lesson_url)
+        expect(panel.locator(".lecture-note").first).to_be_visible()
+        expect(panel.locator(".lecture-highlight").first).to_be_visible()
+        expect(panel.locator(".lecture-note .lecture-time").first).to_have_attribute(
+            "href", lecture["notes"][0]["url"]
+        )
+        panel.get_by_role("link", name="Open in Lectures").click()
+        lecture_url = base + f"#lectures/{lecture['key']}"
+        expect(page).to_have_url(lecture_url)
+        related.get_by_role("button", name="Lesson · " + unit["title"]).click()
+        expect(panel.locator("#reference-panel-title")).to_have_text(unit["title"])
+        expect(page).to_have_url(lecture_url)

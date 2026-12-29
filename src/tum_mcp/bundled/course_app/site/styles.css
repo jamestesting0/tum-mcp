@@ -916,9 +916,8 @@ button.term-more:hover { background: none; opacity: .82; }
 .passage-options [aria-pressed="true"] { border-color: var(--accent); background: var(--wash); color: var(--accent); }
 .passage-cue { font-weight: 600; margin: 0 0 var(--s4); }
 .reference-panel-header .page-eyebrow { display: flex; align-items: center; gap: var(--s2); }
-.related-work { margin: var(--s3) 0 0; color: var(--muted); }
+.unit-header > .related-work { margin: 0; }
 .exercise-list .pending { margin: var(--s1) 0 var(--s2); color: var(--muted); }
-.related-label { font-weight: 500; }
 .diagram-controls { display: flex; align-items: center; justify-content: center; gap: var(--s3); border-top: 1px solid var(--line); padding-top: var(--s4); }
 .plot svg { display: block; max-width: 100%; height: auto; overflow: visible; }
 .plot-drawing { width: 100%; }
@@ -997,8 +996,8 @@ legend { padding: 0; margin-bottom: var(--space-related); font-size: var(--text-
 /* Choice rows, shared by practice questions, exercise checks and the review dialog. */
 .option { --panel: var(--surface); display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s4); margin-block: var(--s2); border: 1px solid var(--line); border-radius: var(--r1); background: var(--surface); cursor: pointer; font-size: var(--text-body); line-height: 1.5; transition: var(--t-control); }
 .option span { min-width: 0; overflow-wrap: anywhere; }
-/* A block, not a flex column: text, inline code and inline math must stay on one line;
-   only the state badge takes its own row. */
+/* Reserve the mark's space so checking an answer never rewraps the choices. */
+.practice-question .option:not(:has(.option-state))::after { content: ''; flex: 0 0 20px; }
 .option-body { display: block; flex: 1; min-width: 0; }
 .option:hover { border-color: var(--hover-line); background: var(--hover-surface); }
 .option:has(input:checked), .option:has(input:checked):hover { --panel: var(--wash); background: var(--wash); border-color: var(--accent); }
@@ -1012,10 +1011,10 @@ legend { padding: 0; margin-bottom: var(--space-related); font-size: var(--text-
 .practice-question[data-checked] .option[data-state="other"] { color: var(--muted); background: var(--canvas); }
 .practice-question[data-checked] .option[data-state="correct"], .question-review .option[data-state="correct"] { background: var(--wash); }
 .practice-question[data-checked] .option[data-state="incorrect"] { background: var(--surface); }
-.option-state { display: flex; width: fit-content; align-items: center; gap: var(--s1); margin-top: var(--s1); font-size: var(--text-small); font-weight: 600; }
+.option-state { display: flex; flex: 0 0 20px; align-self: center; }
 .option[data-state="correct"] .option-state { color: var(--accent); }
 .option[data-state="incorrect"] .option-state { color: var(--error); }
-.option-state svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.option-state svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Feedback panel, shared by practice and exercise checks. */
 /* A verdict is a compact note: a badge and a word, then any explanation beneath. */
@@ -1250,6 +1249,20 @@ button.ask-launch[hidden] { display: none; }
 .ask-change { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); margin-top: var(--s3); padding-block: var(--s2); border-block: 1px solid var(--line); }
 .ask-change p { min-width: 0; margin: 0; font-size: var(--text-small); line-height: 1.5; overflow-wrap: anywhere; }
 .ask-change button { flex: none; }
+.ask-recording { display: grid; gap: var(--s2); overflow-wrap: anywhere; }
+.ask-recording p { margin: 0; line-height: 1.55; }
+.ask-recording > div:first-child { font-size: 16px; }
+.ask-original, .ask-replacement { display: block; margin-top: var(--s2); }
+.ask-original { color: var(--muted); }
+.ask-recording.is-pending { grid-template-columns: auto 1fr; align-items: center; }
+.ask-recording.is-pending > div:first-child { grid-column: 1 / -1; }
+.ask-recording.is-pending .ask-actions { margin-top: 0; }
+.ask-replacement { padding-inline-start: var(--s3); border-inline-start: 2px solid var(--accent); }
+.ask-recording .ask-actions { flex-wrap: wrap; margin-top: var(--s1); }
+.ask-recording .ask-actions:empty { display: none; }
+.ask-replay { display: inline-flex; gap: var(--s2); align-items: center; border-radius: 999px; }
+.ask-replay svg { width: 16px; height: 16px; fill: currentColor; }
+.ask-recording [role="status"]:empty { display: none; }
 .ask-composer { display: grid; gap: var(--s2); padding: var(--s2) var(--s6) var(--s5); }
 .ask-context-slot:empty { display: none; }
 /* The context card: what the next message is about. A selection clamps to two lines over its
@@ -1281,7 +1294,30 @@ button.ask-launch[hidden] { display: none; }
 .ask-input > .ask-context-slot:not(:empty) { margin-bottom: var(--s1); }
 .ask-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 .ask-input textarea { display: block; min-height: 24px; max-height: 200px; margin: 0; padding: var(--s1) var(--s2) 0; resize: none; border: 0; outline: none; color: var(--ink); background: transparent; font: inherit; line-height: 1.6; }
-.ask-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.ask-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--s1); }
+/* One 32px face inside each 44px target, even when the tools swap during capture. */
+.ask-input :is(.ask-tools .icon-button, .ask-send, .dictation-info .icon-button) {
+  flex: 0 0 var(--target); width: var(--target); height: var(--target); padding: 0;
+  border: calc((var(--target) - 32px) / 2) solid transparent;
+  border-radius: calc(var(--r1) + (var(--target) - 32px) / 2);
+  background-clip: padding-box;
+}
+.ask-input :is(.ask-send, .dictation-finish) { display: grid; place-items: center; color: var(--canvas); background-color: var(--accent); }
+.ask-input :is(.ask-send, .dictation-finish):hover:not(:disabled) { opacity: .88; }
+.ask-input :is(.ask-tools, .dictation-info) button svg { width: 18px; height: 18px; }
+.ask-send svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ask-mic { margin-inline-start: auto; color: var(--muted); }
+.ask-tools.dictating :is(.ask-menus, .ask-send) { display: none; }
+.dictation-info { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); padding: var(--s2); border-top: 1px solid var(--line); cursor: default; }
+.dictation-info .small { flex: 1 1 190px; line-height: 1.45; }
+.dictation-consent, .dictation-controls { display: flex; align-items: center; gap: var(--s2); }
+.dictation-consent { width: 100%; justify-content: space-between; }
+.dictation-consent .primary { font-size: var(--text-small); }
+.dictation-controls { flex: 1; min-width: 0; gap: var(--s1); }
+.dictation-time { margin-inline: var(--s2) auto; color: var(--ink); font-variant-numeric: tabular-nums; }
+.dictation-meter { flex: 1; min-width: 0; display: flex; gap: 3px; align-items: center; justify-content: center; }
+.dictation-meter span { flex: 0 1 3px; height: 3px; border-radius: 2px; background: var(--accent); }
+.dictation-finish svg { fill: currentColor; }
 .ask-menus { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .ask-pick { position: relative; min-width: 0; }
 .ask-pick-trigger { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; height: 32px; padding: 0 var(--s1) 0 var(--s2); border-radius: var(--r1); color: var(--muted); font-size: 13px; white-space: nowrap; cursor: pointer; list-style: none; user-select: none; transition: var(--t-control); }
@@ -1302,9 +1338,6 @@ button.ask-launch[hidden] { display: none; }
 .ask-pick-item svg { width: 16px; height: 16px; color: var(--accent); }
 @keyframes ask-pick-in { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { .ask-pick-menu { animation: none; } .ask-pick[open] .ask-pick-trigger > svg { transform: none; } }
-button.ask-send { flex: none; display: grid; place-items: center; width: 32px; min-height: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r1); color: var(--canvas); background: var(--accent); }
-button.ask-send:hover:not(:disabled) { background: var(--accent); opacity: .88; }
-button.ask-send svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ask-list { flex: 1; overflow: auto; margin: 0; padding: var(--s2) var(--s3); list-style: none; }
 .ask-list li { display: flex; align-items: center; gap: var(--s1); border-radius: var(--r1); position: relative; transition: background-color var(--fast) var(--ease); }
 .ask-list li:hover { background: color-mix(in srgb, var(--wash) 60%, transparent); }
@@ -1889,7 +1922,27 @@ button.exam-map-item:active { transform: none; }
 .exam-topic > h2, .exam-topic > .section-heading > h2 { font-size: var(--text-section); }
 .exam-entry { position: relative; border-bottom: 1px solid var(--line); }
 .exam-entry-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-top: var(--s3); }
-.exam-entry-footer > .exam-entry-links { margin: 0; }
+.exam-entry-footer > .exam-entry-links { margin: 0; min-width: 0; }
+:is(.related-work, .exam-entry-links, .exam-entry-steps, .exam-question-actions) .recall-chip:not(:hover, :focus-visible) { background: transparent; color: var(--muted); }
+.reference-panel-header.reference-index { align-items: center; margin-bottom: var(--s2); }
+.reference-choices { display: grid; gap: 0; }
+.reference-choices .recall-chip { flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--s1); padding: var(--s3) var(--s2); margin-inline: calc(-1 * var(--s2)); max-width: none; border-color: transparent; border-radius: var(--r1); background: transparent; font-size: var(--text-ui); }
+.reference-choices .recall-chip + .recall-chip { border-top-color: var(--line); border-radius: 0; }
+.reference-choices .recall-chip .small { color: var(--muted); font-weight: 400; }
+.reference-choices .recall-chip:is(:hover, :focus-visible) { color: var(--accent); background: var(--wash); }
+.reference-panel .reference-back { min-height: var(--target); padding-inline: var(--s2); margin-inline-start: calc(-1 * var(--s2)); }
+.reference-panel :is(.exercise-workspace, .exam-pattern) { overflow-wrap: anywhere; min-width: 0; }
+.reference-panel-header > div:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.reference-panel-header .page-eyebrow > .small { flex: 1; min-width: 0; }
+.reference-panel:modal .reference-back + .small { display: none; }
+.reference-panel:modal .reference-back { margin-inline-end: auto; }
+.reference-panel-header .reference-back { display: inline-flex; align-items: center; flex-shrink: 0; gap: var(--s1); color: var(--accent); }
+.reference-back svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* The question comes first. Keep its references together, away from the reveal. */
+.exam-question-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3) var(--s8); margin-top: var(--s4); }
+.exam-question-actions > .recall-row { margin: 0; min-width: 0; }
+.exam-question-actions > .pill-panel { display: contents; }
+.exam-question-actions > .pill-panel > .pill-content { flex: 1 0 100%; }
 .exam-detail .section-heading { margin-top: var(--s4); }
 .exam-detail :is(h3, h4, h5, h6) { margin: var(--s3) 0 var(--s1); font-size: var(--text-ui); font-weight: 600; }
 .exam-detail [data-level="2"], .exam-detail [data-level="3"] { color: var(--muted); }
@@ -2017,7 +2070,7 @@ button.exam-entry-collapse:hover { color: var(--ink); }
 .exam-stem > .block-body:first-child > :first-child { margin-top: 0; }
 .exam-stem > .block-body + .block-body { margin-top: var(--s4); }
 .exam-drill-item { margin-block: var(--space-between); }
-.exam-question { padding-bottom: var(--s6); border-bottom: 1px solid var(--line); }
+.exam-question { padding-bottom: var(--s4); border-bottom: 1px solid var(--line); }
 /* The Next link draws its own rule; a second one above it would double the divider. */
 .exam-question:has(+ .next-step) { border-bottom: 0; }
 .exam-marking { margin: var(--s2) 0 0; }

@@ -2,14 +2,19 @@ import data from '../../data.mjs';
 import { setRoute, node, studyText, button, toggletip } from '../shell/dom.mjs';
 import { openReference } from '../shell/reference-panel.mjs';
 
+export function recallGroup() {
+  const row = node('div', 'recall-row');
+  row.append(node('span', 'small recall-label', 'Recall'));
+  return row;
+}
+
 // The ideas a task builds on, one chip each. The chip's name is the cue: the student can try
 // to recall the idea, then open it to see it in one line and, beside the page, the Study
 // passage that teaches it. Items with an href (an exam pattern) are plain links; an item with
 // nothing to open is its own text.
 export function recallRow(items) {
   if (!items.length) return null;
-  const row = node('div', 'recall-row');
-  row.append(node('span', 'small recall-label', 'Recall'));
+  const row = recallGroup();
   for (const item of items) {
     if (item.href) {
       const link = studyText('a', 'recall-chip', item.label); setRoute(link, item.href);

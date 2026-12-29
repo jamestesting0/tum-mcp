@@ -1,7 +1,7 @@
 import { append, button, node, plainText, studyText } from '../shell/dom.mjs';
 import { iconGlyph } from '../shell/navigation.mjs';
 import { concepts, exam, formula, patterns, quietLink, topics } from './exam-state.mjs';
-import { entry } from './exam-entry.mjs';
+import { entry, patternTarget } from './exam-entry.mjs';
 import { previewCluster } from './exam-clusters.mjs';
 import { renderMap } from './exam-map.mjs';
 
@@ -156,22 +156,26 @@ export function semesterMap(openList, initialKey) {
     if (details.length) opened.set(locationKey(current), [...details].map(detail => detail.open));
   }
   function saveLocation(event) {
-    const link = event.target.closest('a[data-route]');
+    const fromPanel = event.type === 'reference-leave';
+    const link = fromPanel ? event.target : event.target.closest('a[data-route]');
     if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     remember();
     const examMap = { key: current.key, graph: graph?.snapshot(),
       path: pathTo(current).slice(1).map(item => item.key || item.topic || item.title),
       trail: previous.map(item => item.key),
-      opened: [...opened], index: [...(graph || panel).querySelectorAll('a')].indexOf(link),
+      opened: [...opened], fromPanel,
+      index: [...(graph || panel).querySelectorAll(fromPanel ? '.recall-chip' : 'a')].indexOf(link),
       href: link.dataset.route, top: link.getBoundingClientRect().top };
     history.replaceState({ ...history.state, examMap }, '');
   }
   section.addEventListener('click', saveLocation);
+  section.addEventListener('reference-leave', saveLocation);
 
   function showFull(saved) {
     const topic = pathTo(current).find(part => part.topic);
     graph = renderMap(topic?.topic, current.key, root, leaves, saved);
     graph.addEventListener('click', saveLocation);
+    graph.addEventListener('reference-leave', saveLocation);
     const back = button('', () => {
       graph.dispose(); graph = null;
       host.replaceChildren(section);
@@ -302,7 +306,9 @@ export function semesterMap(openList, initialKey) {
       const practice = methods.find(method => method.key === concept.workflow_from)
         || (methods.length === 1 ? methods[0] : null);
       if (practice) {
-        more.append(quietLink('Try a question', `#exam/patterns/${practice.key}/practise`, 'exam-quick-practice'));
+        const quick = button('Try a question', () => patternTarget(practice, 'practise').open(quick), 'exam-quick-practice recall-chip');
+        quick.setAttribute('aria-haspopup', 'dialog');
+        more.append(quick);
       }
       more.append(quietLink('View in full sheet', '#exam/sheet/' + item.key));
       const card = append(node('div', 'exam-map-card'), made.article, more,
@@ -393,7 +399,7 @@ export function semesterMap(openList, initialKey) {
     if (saved.graph && leaves.has(saved.graph.key)) showFull(saved.graph);
     history.replaceState({ ...history.state, examMap: null }, '');
     requestAnimationFrame(() => {
-      const link = (graph || panel).querySelectorAll('a')[saved.index];
+      const link = (graph || panel).querySelectorAll(saved.fromPanel ? '.recall-chip' : 'a')[saved.index];
       if (!link?.isConnected || link.dataset.route !== saved.href) return;
       link.focus({ preventScroll: true });
       const scroller = matchMedia('(max-width: 799px)').matches ? window : link.closest('main');

@@ -11,6 +11,7 @@ import { inlineExpression, texElement } from '../reading/mathml.mjs';
 import { renderCode } from '../reading/code.mjs';
 import { withMeanings } from '../reading/symbols.mjs';
 import { iconButton, arrowPaging, cycleIndex } from '../shell/navigation.mjs';
+import { openPanel } from '../shell/reference-panel.mjs';
 import { patternVideo } from '../lecture/video.mjs';
 
 const plain = text => plainText(text || '');
@@ -25,12 +26,22 @@ function blocksWithoutTitles(blocks) {
   for (const block of blocks) root.append(renderBlockBody(block));
   return root;
 }
+// The same question can be attempted beside the sheet or on its own page.
+const drafts = new Map();
+addEventListener('course-data', () => drafts.clear());
+function patternResponse(check, identity, changed = () => {}, shown = []) {
+  return renderResponse(check, drafts.get(identity) || '', value => {
+    drafts.set(identity, value);
+    changed();
+  }, identity, shown);
+}
+
 // An optional check, and the answer whenever the student wants it.
 // A choice is checked; every other item is compared with its answer at will. A hint sits
 // beside Check or Compare in one row, as in an Exercises step.
 function answerControls(check, identity, answer, expected = true, shown = [], hintText = '') {
   const feedback = node('div', 'exercise-feedback'); feedback.setAttribute('role', 'status'); feedback.setAttribute('aria-live', 'polite');
-  const response = renderResponse(check, '', () => feedback.replaceChildren(), identity, shown);
+  const response = patternResponse(check, identity, () => feedback.replaceChildren(), shown);
   const hints = node('div', 'exercise-hints stack'), actions = node('div', 'cluster exercise-actions');
   // The hint's place joins the step only when it is asked for.
   const hint = hintText && button('Hint', () => { hints.replaceChildren(studyText('p', '', hintText)); actions.before(hints); hint.hidden = true; }, 'secondary');
@@ -108,7 +119,7 @@ function drillItem(item, pattern) {
   };
   if (item.guide?.length) {
     if (item.check?.kind === 'choice') root.append(...answerControls(item.check, identity, () => studyText('p', '', item.explanation)));
-    else root.append(renderResponse(item.check, '', () => {}, identity).root);
+    else root.append(patternResponse(item.check, identity).root);
     root.append(pillPanel('Help', [
       { value: 'guide', label: 'Guide', content: () => drillGuide(item, pattern) },
       { value: 'solution', label: 'Solution', content: buildFullSolution },
@@ -121,7 +132,7 @@ function drillItem(item, pattern) {
     return root;
   }
   // A code, table, graph or plot answer keeps its own input above the Solution.
-  const response = renderResponse(item.check, '', () => {}, identity);
+  const response = patternResponse(item.check, identity);
   root.append(response.root, solutionPanel(buildFullSolution));
   return root;
 }
@@ -187,7 +198,9 @@ export function workflowSteps(pattern, mark = element => element, linked = false
     if (step.why) body.append(studyText('p', 'workflow-why', step.why));
     // Only the pattern page's own workflow is the target of its step links; copies elsewhere
     // (cheatsheet entries) carry no id, so ids stay unique.
-    const item = append(node('li'), body); if (linked) item.id = workflowId(pattern, index + 1);
+    const item = append(node('li'), body);
+    item.dataset.workflow = String(index + 1);
+    if (linked) item.id = workflowId(pattern, index + 1);
     steps.append(mark(item, `step:${index}`));
   });
   return steps;
@@ -212,9 +225,15 @@ function guidedCard(pattern, step, field, position, total, shownFiles) {
   const card = node('li', 'exam-guided-step');
   // The header only counts; the step number leads to the workflow step it applies.
   const label = button(`Step ${position + 1} of ${total}`, () => {
-    const target = document.getElementById(workflowId(pattern, step.step));
+    const target = card.closest('.exam-pattern')?.querySelector(`[data-workflow="${step.step}"]`);
+    if (!target && card.closest('.reference-panel')) {
+      openPanel(patternReference(pattern, ''), label);
+      return;
+    }
     if (!target) return;
-    scrollReadingTo(target); target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash');
+    if (card.closest('.reference-panel')) target.scrollIntoView({ block: 'center' });
+    else scrollReadingTo(target);
+    target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash');
   }, 'exam-guided-number');
   label.setAttribute('aria-description', `Workflow step ${step.step}`);
   card.append(append(node('p', 'exam-guided-label'), label));
@@ -278,6 +297,18 @@ function workedPractice(pattern) {
     ensure(0);
   }
   return root;
+}
+
+export function patternReference(pattern, mode) {
+  const body = node('div', 'exam-pattern');
+  if (mode === 'practise') body.append(...pattern.drill.map(item => drillItem(item, pattern)));
+  else {
+    body.append(section('Recognise it', list('exam-cues', pattern.cues)), section('Workflow', workflowSteps(pattern)));
+    if (mode === 'worked') body.append(workedPractice(pattern));
+  }
+  const suffix = mode ? `/${mode}` : '';
+  return { body, title: pattern.title, eyebrow: mode === 'practise' ? 'Practise' : 'Exam pattern',
+    more: { label: 'Open in Exam patterns', href: `#exam/patterns/${pattern.key}${suffix}` } };
 }
 
 export function renderPattern(key) {

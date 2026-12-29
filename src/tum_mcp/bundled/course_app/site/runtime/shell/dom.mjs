@@ -1,6 +1,16 @@
 import data from '../../data.mjs';
 import { inlineExpression } from '../reading/mathml.mjs';
 
+// Only local previews issue a receipt. Keep all range requests and side files together.
+export function pinMedia(item) {
+  if (!data.hosted && item.mediaRevision) {
+    for (const key of ['track', 'captions', 'poster', 'transcript', 'script']) {
+      if (item[key]) item[key] = item[key].replace(/^(audio|videos)\//, prefix => prefix + item.mediaRevision + '/');
+    }
+  }
+  return item;
+}
+
 export function node(tag, className = '', text = '') {
   const element = document.createElement(tag);
   if (className) element.className = className;

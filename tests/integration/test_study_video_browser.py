@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 from collections.abc import Iterator
 from functools import partial
@@ -433,7 +434,7 @@ def test_a_published_site_plays_seeks_and_captions_its_videos(
             context.close()
 
 
-def check_series(page, url: str) -> None:  # noqa: ANN001 - Playwright page
+def check_series(page, url: str, *, hosted: bool = False) -> None:  # noqa: ANN001 - Playwright page
     from playwright.sync_api import expect
 
     errors: list[str] = []
@@ -509,7 +510,10 @@ def check_series(page, url: str) -> None:  # noqa: ANN001 - Playwright page
     expect(panel.get_by_role("button", name="Captions")).to_have_attribute("aria-pressed", "true")
     expect(panel.get_by_role("button", name="Speed 1.25×")).to_be_visible()
     expect(panel.locator("video")).to_have_attribute(
-        "poster", f"videos/posters/{SERIES_STEMS[1]}.jpg"
+        "poster",
+        f"videos/posters/{SERIES_STEMS[1]}.jpg"
+        if hosted
+        else re.compile(rf"^videos/[a-f0-9]{{64}}/posters/{SERIES_STEMS[1]}\.jpg$"),
     )
     assert panel.locator("video").evaluate("v => v.paused")
     transcript = panel.get_by_role("link", name="Transcript")
@@ -567,7 +571,7 @@ def test_study_series_switches_and_plays_each_part(
         if hosted:
             site = {f"course/{name}": body for name, body in export_site(readonly_series).items()}
             with serve_export(site, tmp_path / "pages") as exported:
-                check_series(context.new_page(), exported + "/course")
+                check_series(context.new_page(), exported + "/course", hosted=True)
         else:
             check_series(context.new_page(), readonly_series_server)
     finally:
@@ -583,7 +587,7 @@ def test_study_series_recovers_from_a_failed_track(
     context = browsers["chromium"].new_context()
     try:
         page = context.new_page()
-        track = f"**/videos/tracks/{SERIES_STEMS[1]}.mp4"
+        track = f"**/videos/*/tracks/{SERIES_STEMS[1]}.mp4"
         page.route(track, lambda route: route.abort())
         page.goto(readonly_series_server + "/#components")
         tabs = page.get_by_role("tablist", name="Video parts").get_by_role("tab")
@@ -603,7 +607,7 @@ def test_study_series_recovers_from_a_failed_track(
         expect(panel.get_by_role("status")).to_have_count(0)
         tabs.nth(2).click()
         expect(panel.locator("video")).to_have_attribute(
-            "poster", f"videos/posters/{SERIES_STEMS[2]}.jpg"
+            "poster", re.compile(rf"^videos/[a-f0-9]{{64}}/posters/{SERIES_STEMS[2]}\.jpg$")
         )
     finally:
         context.close()
@@ -627,7 +631,7 @@ def test_study_series_keeps_part_numbers_when_a_clip_is_missing(
         expect(series_panel.get_by_text("2 videos", exact=False)).to_be_visible()
         tabs.nth(1).click()
         expect(series_panel.locator("video:visible")).to_have_attribute(
-            "poster", f"videos/posters/{SERIES_STEMS[2]}.jpg"
+            "poster", re.compile(rf"^videos/[a-f0-9]{{64}}/posters/{SERIES_STEMS[2]}\.jpg$")
         )
     finally:
         context.close()

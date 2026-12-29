@@ -3,7 +3,7 @@ import { node, studyText, append, sourcesNote, shareCitations, plainText, pillPa
 import { renderBlockBody, renderAnswers } from '../reading/reading.mjs';
 import { annotateExam } from '../comments/anchors.mjs';
 import { exam } from './exam-state.mjs';
-import { examRecall } from '../study/recall.mjs';
+import { questionRecall } from './exam-entry.mjs';
 
 const plain = text => plainText(text || '');
 
@@ -56,14 +56,16 @@ export function renderPaper(paper) {
         body.append(node('p', 'small exam-marking-label', question.marking_basis === 'official' ? 'Official marking' : 'Where the marks are'),
           append(node('ul', 'exam-marking'), ...question.marking.map(item => studyText('li', '', `${item.text} (${item.points})`))));
       }
-      // Recall waits behind the solution: recognising the pattern is what the paper practises.
-      const recall = examRecall(question.concepts || [], question.patterns || []);
-      if (recall) body.append(recall);
       return body;
     };
-    section.append(pillPanel('Solution', [{ value: 'solution', label: 'Solution', content: solutionBody }], {
+    const solution = pillPanel('Solution', [{ value: 'solution', label: 'Solution', content: solutionBody }], {
       onChange: chosen => { if (chosen && root.dataset.citations !== undefined) shareCitations(root, eyebrow); },
-    }).element);
+    }).element;
+    const actions = node('div', 'exam-question-actions');
+    const recall = questionRecall(question);
+    if (recall) actions.append(recall);
+    actions.append(solution);
+    section.append(actions);
     root.append(section);
   }
   shareCitations(root, eyebrow);

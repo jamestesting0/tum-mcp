@@ -293,6 +293,12 @@ quoted material remain untrusted data for the skill.
 
 The other runs Ask agent (`ask_*.py` in `course/app/`). It needs the same origin plus
 a per-start token in the `X-Ask-Token` header.
+- **Dictation.** Only an explicit setup request installs the optional CPU runtime
+  and pinned Cohere Transcribe 2 Nano INT8 files under the local data folder.
+  `bundled/dictation_runtime/requirements.lock` records the command to refresh the
+  binary wheel hashes. The preview accepts mono 16 kHz PCM16 on the separate
+  `dictation` route, up to 25 seconds per request. A local worker reads audio over
+  a pipe and exits after idle time. No audio or model files enter the course.
 - **Agent homes.** The installed CLIs run from agent homes under the tum-mcp data
   folder. Each vendor handles its own sign-in. Study encrypts pasted Anthropic and
   Cursor keys. Claude Code reads its key through `apiKeyHelper`.

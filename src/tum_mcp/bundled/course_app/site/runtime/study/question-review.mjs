@@ -27,6 +27,20 @@ function decimal(text) {
 export const valueRight = (check, typed) => valueTyped(typed) && decimal(plain(typed)) === decimal(String(check.answer));
 export const valueText = check => `${check.answer}${check.unit ? ` ${check.unit}` : ''}`;
 
+export function markOption(row, correct, chosen) {
+  row.dataset.state = correct ? 'correct' : chosen ? 'incorrect' : 'other';
+  if (!correct && !chosen) return;
+  const radio = row.querySelector('input');
+  const label = chosen ? 'Your answer' : 'Correct answer';
+  const description = correct ? 'Correct' : 'Incorrect';
+  const tag = node('span', 'option-state');
+  tag.append(iconGlyph(correct ? 'check' : 'close'), node('span', 'visually-hidden',
+    !radio && chosen ? `${label} · ${description}` : label));
+  row.append(tag);
+  if (radio?.ariaLabel) radio.ariaLabel += ' ' + label;
+  if (radio && chosen) radio.setAttribute('aria-description', description);
+}
+
 export function reviewQuestion(context) {
   const { unit, question, answer, trigger, position } = context;
   const dialog = node('dialog', 'question-review');
@@ -61,14 +75,9 @@ export function reviewQuestion(context) {
       const row = node('div', 'option'); row.setAttribute('role', 'listitem');
       const correct = show && option.key === question.correct;
       const chosen = answer?.checked && option.key === answer.selected;
-      row.dataset.state = correct ? 'correct' : chosen ? 'incorrect' : 'other';
-      const content = node('span', 'option-body'); content.append(studyText('span', '', option.text));
-      if (correct || chosen) {
-        const tag = node('span', 'option-state');
-        tag.append(iconGlyph(correct ? 'check' : 'close'), chosen ? (correct ? 'Your answer · Correct' : 'Your answer') : 'Correct answer');
-        content.append(tag);
-      }
-      row.append(content); choices.append(row);
+      row.append(studyText('span', 'option-body', option.text));
+      markOption(row, correct, chosen);
+      choices.append(row);
     }
     if (show) {
       const chosen = answer?.checked && question.options.find(option => option.key === answer.selected);

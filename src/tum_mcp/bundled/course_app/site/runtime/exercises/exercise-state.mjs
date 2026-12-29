@@ -49,6 +49,13 @@ function writer(name) {
   };
 }
 
+// The page and inline references share the same drafts and storage writer.
+export let exercises;
+export function initExercises(read, write) {
+  exercises = exerciseState(read, write);
+  return exercises;
+}
+
 export function exerciseState(read, write, prefix = exercisePrefix) {
   const cache = new Map(), pending = new Map();
   const generation = 'course-app:' + prefix + 'reset';

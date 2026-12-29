@@ -2,6 +2,11 @@
 
 ## 0.39.0 — Unreleased
 
+- Open related lessons, exercises and exam patterns in place. Move through
+  practice with the arrow keys and check an answer with Enter.
+- Dictate an English draft in the local Ask composer after optional setup.
+  At a specific audio or video moment, review a proposed edit before
+  applying it. You can undo the change or restore it later.
 - Video Notes shows complete learning objectives and the steps in each
   derivation when planning a lesson. Exercise walkthroughs can start a
   single question directly and use a close reading to explain a choice.

@@ -198,12 +198,33 @@ export function renderExercises(hash, state) {
   });
 }
 
+// A reference shares actual exercise drafts but never mounts the IDE or starts playback.
+export const exerciseLabel = exercise => /^\d/.test(exercise.label) ? `Exercise ${exercise.label}` : exercise.label;
+export function exerciseReference(group, exercise, state) {
+  const title = exercise.title, eyebrow = exerciseLabel(exercise);
+  const more = { label: 'Open in Exercises', href: exerciseLink(group, exercise) };
+  if (exercise.statement.some(block => block.kind === 'files')) {
+    return { title, eyebrow, more, body: renderReading({ blocks: exercise.statement }, { skipFiles: true, withVideo: false }) };
+  }
+  const page = exercisePage(exercise, {
+    state, embedded: true, eyebrow, annotate: element => element, comment: root => root,
+  });
+  const header = page.root.querySelector('.unit-header');
+  const sources = header.querySelector('.source-note');
+  header.remove();
+  return { title, eyebrow, more, sources, body: page.root, dispose: page.dispose };
+}
+
 // One exercise with optional guided steps and a solution; Exam reuses it for past papers.
 export function exercisePage(exercise, options) {
   const { state, stepKey } = options;
   const videoController = new AbortController();
   const root = node('div', 'exercise-workspace');
   const value = state.get(exercise);
+  const move = key => {
+    if (options.embedded) page.navigateStep(key);
+    else location.hash = options.link(key);
+  };
   const notice = node('p', 'notice');
   notice.setAttribute('role', 'status');
   notice.hidden = true;
@@ -235,7 +256,7 @@ export function exercisePage(exercise, options) {
   const statement = options.untitledStatement
     ? append(node('div', 'exam-stem'), ...exercise.statement.map(block => renderBlockBody(block, { skipFiles: projectBlock })))
     : renderReading({ blocks: exercise.statement }, { skipFiles: projectBlock });
-  statement.id = 'exercise-question';
+  if (!options.embedded) statement.id = 'exercise-question';
   [...statement.querySelectorAll(options.untitledStatement ? '.block-body' : '.reading-material')].forEach((element, index) => target(element, `statement:${index}`));
   const partSections = new Map(), cited = new Set(), parentLabels = [];
   const number = problemNumber(exercise.label);
@@ -313,7 +334,8 @@ export function exercisePage(exercise, options) {
     const named = unit.blocks.slice(0, index + 1).reverse().find(item => item.title || item.term);
     return { label: named ? named.title || named.term : unit.title, line: prerequisite.explanation, unit: prerequisite.unit, block: prerequisite.block };
   }), ...examLinks.ideas, ...examLinks.patterns].filter((item, at, all) => all.findIndex(other => other.label === item.label) === at));
-  if (recall) root.insertBefore(recall, statement);
+  if (options.questionRecall) statement.after(options.questionRecall);
+  else if (recall && !options.embedded) root.insertBefore(recall, statement);
   // One guide per original part, as each part is its own problem; a single-part exercise has one.
   const groups = [];
   for (const step of exercise.steps) {
@@ -340,13 +362,13 @@ export function exercisePage(exercise, options) {
     let index = steps.findIndex(item => item.key === (stepKey || value.lastStep));
     if (index < 0) index = 0;
     const navigation = node('div', 'step-navigation'), counter = node('span', 'step-count');
-    const prev = iconButton('Previous step', 'left', event => { event.currentTarget.focus({ preventScroll: true }); location.hash = options.link(steps[cycleIndex(index - 1, steps.length)].key); });
+    const prev = iconButton('Previous step', 'left', event => { event.currentTarget.focus({ preventScroll: true }); move(steps[cycleIndex(index - 1, steps.length)].key); });
     const next = iconButton('Next step', 'right', event => {
       event.currentTarget.focus({ preventScroll: true });
       const savedStep = value.steps[steps[index].key];
       if (savedStep.checked === null && !savedStep.compared) savedStep.skipped = true;
       save();
-      location.hash = options.link(steps[cycleIndex(index + 1, steps.length)].key);
+      move(steps[cycleIndex(index + 1, steps.length)].key);
     });
     navigation.append(append(node('p', 'small'), counter), prev, next);
     const body = node('div', 'step-body'); panel.append(navigation, body);
@@ -443,9 +465,9 @@ export function exercisePage(exercise, options) {
       body.append(response.root, hints, feedback, actions);
       paintHelp();
       function advance() {
-        if (index < steps.length - 1) { location.hash = options.link(steps[index + 1].key); return; }
+        if (index < steps.length - 1) { move(steps[index + 1].key); return; }
         // The last step of one part leads to the next part's guide.
-        if (!lastGroup) { location.hash = options.link(groups[groupIndex + 1].steps[0].key); return; }
+        if (!lastGroup) { move(groups[groupIndex + 1].steps[0].key); return; }
         // Finishing the last step marks the exercise completed, as right-clicking its entry does.
         if (options.completes) save(() => {
           markCompleted(options.completes, exercise.revision);
@@ -469,7 +491,7 @@ export function exercisePage(exercise, options) {
     const segments = own.map(guide => ({ value: guideValue(guide), label: own.length > 1 && guide.part ? `Guide ${guide.part}` : 'Guide', content: () => { guide.ensurePainted(); return guide.panel; } }));
     if (solution) segments.push({ value: 'solution', label: 'Solution', content: solution });
     const openGuide = own.find(guide => guide.opened);
-    const selected = solution && solutionOpen ? 'solution' : openGuide ? guideValue(openGuide) : null;
+    const selected = options.embedded ? null : solution && solutionOpen ? 'solution' : openGuide ? guideValue(openGuide) : null;
     const choose = chosen => {
       const guide = guides.find(item => guideValue(item) === chosen);
       value.helpOpen = Boolean(guide);
@@ -504,7 +526,6 @@ export function exercisePage(exercise, options) {
       const built = renderAnswers(exercise.solution, (element, field) => target(element, field), null, workspaceFiles);
       const videoSlot = solution.querySelector(':scope > .video-slot');
       const nodes = [...built.childNodes];
-      if (options.afterSolution) nodes.push(options.afterSolution);
       if (videoSlot) videoSlot.before(...nodes);
       else solution.append(...nodes);
       return solution;
@@ -582,7 +603,7 @@ export function exercisePage(exercise, options) {
       const nextIndex = guide.steps.findIndex(item => item.key === key), navigation = guide.navigation;
       const usingArrows = navigation.contains(document.activeElement);
       const previousTop = navigation.getBoundingClientRect().top;
-      const scroller = root.closest('.ide-task') || (matchMedia('(max-width: 799px)').matches ? document.scrollingElement : root.closest('main'));
+      const scroller = root.closest('.reference-panel, .ide-task') || (matchMedia('(max-width: 799px)').matches ? document.scrollingElement : root.closest('main'));
       trim?.(); root.style.paddingBottom = '0px';
       const wasPainted = guide.painted;
       guide.index = nextIndex; guide.reveal();

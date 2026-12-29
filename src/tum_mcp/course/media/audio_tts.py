@@ -428,3 +428,52 @@ def synthesize(root: Path, stems: list[str]) -> dict:
         "synthesis_seconds": round(total_synth_s, 2),
         "chunk_cache": "audio/.build/.chunk-cache",
     }
+
+
+def synthesize_video(root: Path, stem: str, key: str, profile: VoiceProfile) -> None:
+    """Use the same local speaker and model for missing storyboard sentences."""
+    from tum_mcp.course.media.video_project import narration
+    from tum_mcp.course.project.store import confined
+
+    pending = []
+    for line in narration(root, stem, key):
+        if line["present"]:
+            continue
+        target = confined(root, line["file"])
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        pending.append(
+            {
+                "text": normalize_kokoro_text(line["text"])
+                if profile.language.lower().startswith("en")
+                else line["text"],
+                "voice": profile.voice,
+                "speed": float(line.get("speed", profile.settings.get("speed", 1))),
+                "lang": _kokoro_lang(profile),
+                "cache_path": str(target),
+            }
+        )
+    if not pending:
+        return
+    if profile.provider.lower() not in (
+        "kokoro",
+        "kokoro-onnx",
+        "kokoro onnx",
+    ) or not profile.route.startswith("local"):
+        raise CampusError(
+            Code.CAPABILITY_UNSUPPORTED, "This video needs its original speech provider."
+        )
+    model, voices, espeak = _resolve_kokoro_assets(profile)
+    _run_kokoro_worker(
+        _find_kokoro_python(),
+        {
+            "model_path": str(model),
+            "voices_path": str(voices),
+            "espeak_data": str(espeak) if espeak else None,
+            "pronunciation_patches": [list(p) for p in KOKORO_PRONUNCIATION_PATCHES],
+            "items": pending,
+        },
+    )
+    if not all(_valid_wav(Path(str(item["cache_path"]))) for item in pending):
+        raise CampusError(
+            Code.INVALID_RESPONSE, "The revised narration did not produce valid speech."
+        )

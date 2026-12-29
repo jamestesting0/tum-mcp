@@ -1,5 +1,6 @@
 import data from '../../data.mjs';
 import { node, button } from '../shell/dom.mjs';
+import { lessonNames } from '../shell/navigation.mjs';
 
 const expandedCategories = new Set();
 
@@ -22,7 +23,7 @@ export function topicPicker(selected, change) {
   const controls = node('div', 'cluster');
   const group = node('fieldset', 'topic-options');
   group.append(node('legend', 'visually-hidden', 'Revision topics'));
-  const inputs = [], folders = new Map();
+  const inputs = [], folders = new Map(), names = lessonNames();
   function sync() {
     summary.textContent = `Topics · ${selected.size} of ${data.units.length}`;
     for (const { input, keys } of inputs) {
@@ -49,7 +50,10 @@ export function topicPicker(selected, change) {
   }, 'quiet'), button('Clear', () => { selected.clear(); changed(); }, 'quiet'));
   for (const unit of data.units) {
     let parent = group;
-    const ancestry = unit.path || [];
+    const { ancestry: folded, own } = names(unit);
+    // Keep distinct named categories selectable even when they have only one member.
+    const top = unit.path?.[0];
+    const ancestry = top && !top.includes(' · ') && top !== unit.title ? unit.path : folded;
     ancestry.forEach((name, depth) => {
       const path = ancestry.slice(0, depth + 1), key = JSON.stringify(path);
       if (!folders.has(key)) {
@@ -82,7 +86,7 @@ export function topicPicker(selected, change) {
     const label = node('label', 'topic-option');
     checkbox(label, new Set([unit.key]), unit.title, 'topic');
     const text = node('span'); text.append(node('span', '', unit.title));
-    if (!ancestry.length) text.append(node('span', 'small', unit.label));
+    if (own) text.append(node('span', 'small', own));
     label.append(text); parent.append(label);
   }
   sync();
