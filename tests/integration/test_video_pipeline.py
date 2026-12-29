@@ -636,6 +636,78 @@ def test_a_rewritten_storyboard_on_an_old_stem_takes_the_current_rules(
     assert project.check(course, STEM).errors[0].startswith("rules.missing")
 
 
+def test_video_selection_shows_whole_goals_and_each_direction_before_planning(course: Path):
+    content = content_json(course)
+    unit = next(u for u in content["units"] if u["key"] == "bfs")
+    task = (
+        "Use the given distance labels to find the next layer in the graph and explain "
+        "why the traversal visits these nodes together. Prove the converse."
+    )
+    unit["objectives"][0]["text"] = task
+    unit["blocks"].append(
+        {
+            "kind": "derivation",
+            "title": "Layer argument",
+            "groups": [
+                {"label": "Forward", "lines": [{"latex": "a=b"}, {"latex": "b=c"}]},
+                {"label": "Converse", "lines": [{"latex": "c=a"}]},
+            ],
+            "sources": [unit["sources"][0]["key"]],
+        }
+    )
+    write_content(course, content)
+    report = project.unit_locators(course, "bfs")
+    refs = {(item["kind"], item["ref"]): item["preview"] for item in report["locators"]}
+    assert refs["objective", unit["objectives"][0]["key"]] == task
+    proof = refs["block", f"blocks[{len(unit['blocks']) - 1}]"]
+    assert "Forward (2 lines)" in proof and "Converse (1 line)" in proof
+    assert "c=a" not in proof
+    assert report["derivations"] == {"blocks": 1, "groups": 2, "lines": 3}
+    assert not (course / "videos/plan.json").exists()
+
+
+def test_outline_lists_exact_working_without_filling_in_the_draft(course: Path, tmp_path: Path):
+    from tum_mcp.course.media import outline
+
+    content = content_json(course)
+    unit = next(u for u in content["units"] if u["key"] == "bfs")
+    index = len(unit["blocks"])
+    sources = [unit["sources"][0]["key"]]
+    unit["blocks"].extend(
+        [
+            {
+                "kind": "example",
+                "given": [r"Start at \(d(u)=7\)."],
+                "result": r"The next layer is \(d(v)=8\).",
+                "sources": sources,
+            },
+            {
+                "kind": "derivation",
+                "groups": [{"lines": [{"latex": "d(v)=d(u)+1", "reason": r"Use \(d(u)=2\)."}]}],
+                "sources": sources,
+            },
+        ]
+    )
+    write_content(course, content)
+    selection = tmp_path / "selection.json"
+    selection.write_text(
+        json.dumps({"units": [{"unit": "bfs", "decision": "video", "reason": "Follow each edge."}]})
+    )
+    project.plan(course, selection)
+    result = outline.video(course, STEM)
+    assert result["working"] == [
+        {"kind": "block", "ref": f"blocks[{index}]", "derivation": [], "inline": ["d(v)=8"]},
+        {
+            "kind": "block",
+            "ref": f"blocks[{index + 1}]",
+            "derivation": ["d(v)=d(u)+1"],
+            "inline": ["d(u)=2"],
+        },
+    ]
+    draft = (course / f"videos/storyboards/{STEM}.json").read_text()
+    assert "d(v)=8" not in draft and '"source_latex"' not in draft
+
+
 def test_the_outline_of_a_later_part_is_that_part_of_the_series(
     course: Path, tmp_path: Path
 ) -> None:
@@ -989,6 +1061,35 @@ def test_walkthrough_rejects_mixed_identity_or_missing_part_mapping(
             data["chapters"][0]["beats"][-1]["locators"].pop()
     with pytest.raises(ValidationError):
         StoryboardFile.model_validate(data)
+
+
+def test_walkthrough_exposes_the_example_and_conditions_behind_a_rule(
+    exercise_project: Path,
+) -> None:
+    study = content_file(exercise_project, "study")
+    data = json.loads(study.read_bytes())
+    blocks = next(u for u in data["units"] if u["key"] == "weighted")["blocks"]
+    formula = next(b for b in blocks if b.get("title") == "Keep the better distance")
+    formula["key"] = "better-distance"
+    study.write_text(json.dumps(data), encoding="utf-8")
+    exercises = content_file(exercise_project, "exercises")
+    data = json.loads(exercises.read_bytes())
+    exercise = data["sets"][0]["exercises"][0]
+    exercise["prerequisites"] = [
+        {"unit": "weighted", "block": key, "explanation": "Compare the two distances."}
+        for key in ("tentative-distance", "better-distance")
+    ]
+    exercises.write_text(json.dumps(data), encoding="utf-8")
+
+    info = project.exercise_locators(exercise_project, "sheet-1/sample-relaxation")
+    meaning, rule = info["prerequisites"]
+    assert meaning["ref"] == "weighted/tentative-distance"
+    assert "cheapest complete path" in meaning["statement"]
+    assert rule["ref"] == "weighted/better-distance"
+    assert rule["plain"] == formula["plain"]
+    assert rule["conditions"] == formula["conditions"]
+    assert "min(5, 2+1)=3" in rule["conditions"]
+    assert "blocks" not in rule
 
 
 def test_source_variants_do_not_collide_on_bare_keys_or_cross_course(
@@ -1407,3 +1508,124 @@ def test_legacy_recording_requires_proof_for_a_practice_only_edit(
     unit["questions"][0]["prompt"] += " Different case."
     write_content(course, data)
     assert not compatible()
+
+
+def test_ask_rerecords_video_at_the_planned_sentence_speed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: FakeRuntime
+) -> None:
+    import video_native_fixture as fixture
+
+    from tum_mcp.course.media import audio_tts
+
+    runtime.seconds = 2.8
+    root = fixture.course(tmp_path, fixture.SCENE)
+    voice = root / "videos/voice.json"
+    profiles = json.loads(voice.read_bytes())
+    profiles["profiles"]["local"] = {
+        "provider": "Kokoro",
+        "route": "local",
+        "language": "en",
+        "voice": "af_heart",
+        "settings": {"speed": 0.87, "adaptive_pacing": True},
+    }
+    voice.write_text(json.dumps(profiles), encoding="utf-8")
+    path = root / f"videos/storyboards/{STEM}.json"
+    story = json.loads(path.read_bytes())
+    story["chapters"][0]["beats"][0]["speech_speed"] = 0.78
+    path.write_text(json.dumps(story), encoding="utf-8")
+    plan = project.narration(root, STEM, "local")
+    for line in plan[1:]:
+        shutil.copyfile(TONE, root / line["file"])
+    recorded = []
+
+    def worker(_python: Path, job: dict) -> None:
+        for item in job["items"]:
+            recorded.append((Path(item["cache_path"]), item["speed"]))
+            shutil.copyfile(TONE, item["cache_path"])
+
+    monkeypatch.setattr(audio_tts, "_resolve_kokoro_assets", lambda _: (TONE, TONE, None))
+    monkeypatch.setattr(audio_tts, "_find_kokoro_python", lambda: tmp_path / "python")
+    monkeypatch.setattr(audio_tts, "_run_kokoro_worker", worker)
+    audio_tts.synthesize_video(root, STEM, "local", project.load_voice(root).profiles["local"])
+    assert recorded == [(root / plan[0]["file"], 0.78)]
+
+
+def test_ask_edits_one_video_label_and_restores_the_bundle(
+    built_project: Path,
+    tmp_path: Path,
+    runtime: FakeRuntime,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from uuid import uuid4
+
+    import video_native_fixture as fixture
+
+    from tum_mcp.course.app import ask_media as edits
+    from tum_mcp.course.app.ask_context import MediaContext
+    from tum_mcp.course.media import listening
+
+    runtime.seconds = 2.8
+    stem = fixture.STEM
+    root = fixture.course(tmp_path, fixture.SCENE)
+    shutil.copytree(built_project, root, dirs_exist_ok=True)
+    summary = (
+        "The starting node is identified before the frontier expands. The diagram shows "
+        "the layer being added and the queue operation is visible in the code."
+    )
+
+    def reviewer(_root: Path, _prompt: str) -> dict:
+        return {
+            "pause": [
+                {"beat": b, "sentence": 1, "shown": True, "operation": "Trace frontier"}
+                for b in ("b02", "b03")
+            ],
+            "viewer": [],
+            "summary": summary,
+        }
+
+    final = project.render(root, stem, quality="final", jobs=1, max_minutes=None, run=None)
+    assert final["ok"], final
+    run = final["run"]
+    project.fresh_review(root, stem, run, reviewer=reviewer)
+    review_path = tmp_path / "teaching.md"
+    review_path.write_text(
+        f"{run}\n# Pause test\n{summary}\n# First-time viewer\n{summary}", encoding="utf-8"
+    )
+    receipt = project.publish(
+        root, stem, run, teaching_review=review_path, visual_review="performed"
+    )
+    words = []
+    for beat in receipt.beats:
+        for cue in beat.cues:
+            spoken = cue.text.split()
+            step = (cue.end - cue.start) / len(spoken)
+            words.extend(
+                {"word": word, "start": cue.start + i * step, "end": cue.start + (i + 0.8) * step}
+                for i, word in enumerate(spoken)
+            )
+    monkeypatch.setattr(listening, "_recognize", lambda *_: (words, receipt.duration))
+    monkeypatch.setattr(edits, "_reviewer", lambda _: reviewer)
+    old = edits._receipts(root, "videos")[stem]
+    media = MediaContext(
+        kind="video", stem=stem, time_s=receipt.beats[0].cues[0].start, revision=edits.revision(old)
+    )
+    target = edits.targets(root, media)
+    assert target["options"]["screen/start"]["old"] == "s"
+    assert "screen/rule" not in target["options"]
+    chat = uuid4()
+    key = edits.propose(
+        root,
+        chat,
+        "codex",
+        target,
+        json.dumps({"target": "screen/start", "replacement": "Start", "review": summary}),
+    )
+    edits._run(root, edits._job(root, key))
+    status = edits.action(root, chat, key, "status")
+    assert status["phase"] == "Ready", status["error"]
+    changed = edits._receipts(root, "videos")[stem]
+    assert changed["inputs"]["storyboard"] != old["inputs"]["storyboard"]
+    assert changed["inputs"]["scene"] == old["inputs"]["scene"]
+    assert changed["beats"][0]["cues"] == old["beats"][0]["cues"]
+    assert edits.action(root, chat, key, "undo")["phase"] == "Undone"
+    assert edits._receipts(root, "videos")[stem] == old

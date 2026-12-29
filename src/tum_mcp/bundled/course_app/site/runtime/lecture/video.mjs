@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { setRoute, node, studyText, append, button } from '../shell/dom.mjs';
+import { pinMedia, setRoute, node, studyText, append, button } from '../shell/dom.mjs';
 import { cycleIndex, iconGlyph } from '../shell/navigation.mjs';
 
 // The local preview builds the index on request; a published site carries it as a file. It loads
@@ -20,6 +20,9 @@ function loadIndex() {
       .catch(() => ({}))
       .then(value => {
         const result = { videos: value?.videos || {}, exercises: value?.exercises || {}, patterns: value?.patterns || {} };
+        for (const group of Object.values(result)) {
+          for (const entry of Object.values(group)) (entry.series || [entry]).forEach(pinMedia);
+        }
         if (index === request) videos = result;
         return result;
       });
@@ -193,7 +196,18 @@ export function exerciseVideo(exercise, identity, solution = null, signal = unde
   return slot;
 }
 
-function player(entry, item, title, { series = false, partCount = 0, signal } = {}) {
+export async function replayVideo(change) {
+  index = null;
+  const entries = Object.values(await loadIndex()).flatMap(group => Object.values(group)).flatMap(entry => entry.series || [entry]);
+  const fresh = entries.find(entry => entry.stem === change.stem && entry.mediaRevision === change.revision);
+  if (!fresh) throw new Error('This video changed again. Open the latest recording.');
+  const visible = [...document.querySelectorAll('.video-note')].find(section =>
+    section.dataset.videoStem === change.stem && section.getClientRects().length);
+  if (!visible) throw new Error('Open the video to replay the change.');
+  await visible.replay(fresh, change.at);
+}
+
+function player(entry, item, title, { series = false, partCount = 0, signal } = {}, note = {}) {
   const section = node('section', 'video-note');
   if (title && !series) {
     const heading = node('h2', '', title);
@@ -224,7 +238,19 @@ function player(entry, item, title, { series = false, partCount = 0, signal } = 
     utility.append(append(node('div', 'video-utility-bar'), ...(previewNote ? [previewNote] : []), transcript));
   }
   section.append(root, error, utility, ...(ideas && previewNote ? [previewNote] : []));
-  return { section, video, syncPreferences, touch };
+  Object.assign(note, { section, video, syncPreferences, touch });
+  section.dataset.videoStem = entry.stem || '';
+  section.replay = async (fresh, at) => {
+    const next = player(fresh, item, title, { series, partCount, signal }, note);
+    next.video.volume = video.volume;
+    next.video.muted = video.muted;
+    next.video.currentTime = at;
+    video.pause();
+    section.replaceWith(next.section);
+    next.touch();
+    await next.video.play();
+  };
+  return note;
 }
 
 // Pre-training: the names and meanings of the concepts the video relies on, rendered as a
@@ -363,7 +389,7 @@ function controlled(video, source, track, entry, signal, partLabel = '') {
       const ch = titled ? chapters[at(now)] : null;
       return {
         kind: 'video',
-        stem: entry.stem,
+        stem: entry.stem, revision: entry.mediaRevision,
         title: entry.title,
         partLabel,
         chapter: ch?.title || '',
@@ -376,7 +402,7 @@ function controlled(video, source, track, entry, signal, partLabel = '') {
         interactedAt,
       };
     };
-    loadAsk().then(({ trackMedia }) => { if (!signal?.aborted) trackMedia(snapshot, signal); }).catch(() => {});
+    loadAsk().then(({ trackMedia }) => { if (!signal?.aborted) trackMedia(snapshot, signal, video); }).catch(() => {});
   }
   function paint() {
     const now = scrubbing ? scrubTime : video.currentTime, total = length();

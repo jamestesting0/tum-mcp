@@ -31,6 +31,24 @@ def content() -> StudyContent:
     return StudyContent.model_validate_json(FIXTURE.read_bytes())
 
 
+def test_unit_preview_distinguishes_untitled_cases_without_copying_solutions(content):
+    from tum_mcp.course.content.study import ExampleBlock
+    from tum_mcp.course.media.video_project import _unit_locators
+
+    unit = content.units[0]
+    cases = tuple(
+        ExampleBlock(kind="example", key=key, sources=unit.blocks[0].sources, result="Solved.")
+        for key in ("first-route", "return-route")
+    )
+    unit = unit.model_copy(update={"blocks": (unit.blocks[0], *cases)})
+    blocks = [loc for loc in _unit_locators(unit)["locators"] if loc["kind"] == "block"]
+    assert blocks[0]["preview"] == f"text: {unit.blocks[0].title}"
+    assert [loc["preview"] for loc in blocks[1:]] == [
+        "example: first-route",
+        "example: return-route",
+    ]
+
+
 def locate(content: StudyContent, unit: str, kind: str, ref: str) -> dict:
     target = next(item for item in content.units if item.key == unit)
     probe = Locator(kind=kind, ref=ref, fingerprint="0" * 64)
@@ -360,6 +378,32 @@ def test_a_derivation_in_a_presented_section_is_not_sent_to_the_page(
     board["chapters"][0]["beats"][0]["locators"].pop()
     assert series_errors(Storyboard.model_validate(board), 1, {}, unit) == ([], [])
 
+    # A fully worked companion example can carry the argument without a
+    # second formal proof. A mere overview or an unrelated citation cannot.
+    from tum_mcp.course.content.study import ExampleBlock
+
+    example = ExampleBlock(
+        kind="example",
+        sources=working.sources,
+        given=("Start at depth one.",),
+        steps=("Follow one edge.",),
+        result="Depth two.",
+    )
+    unit = unit.model_copy(update={"blocks": (unit.blocks[0], working, example)})
+    beat = board["chapters"][0]["beats"][1]
+    beat.pop("question")
+    beat.update(
+        kind="instance", locators=[{"kind": "block", "ref": "blocks[2]", "fingerprint": "0" * 64}]
+    )
+    errors, notes = series_errors(Storyboard.model_validate(board), 1, {}, unit)
+    assert not errors
+    objective = next(o for o in unit.objectives if o.key == board["objectives"][0])
+    assert len(notes) == 1 and "blocks[1]" in notes[0] and objective.text in notes[0]
+    board["left_to_page"][0]["reason"] = "repeat: b01 gives the result"
+    assert series_errors(Storyboard.model_validate(board), 1, {}, unit)[0]
+    board["left_to_page"][0]["reason"] = "repeat: b02 works this edge from depth one"
+    assert series_errors(Storyboard.model_validate(board), 1, {}, unit) == ([], [])
+
 
 def test_the_outline_links_a_recalled_concept_to_the_lesson_that_first_uses_it(
     content: StudyContent,
@@ -369,12 +413,112 @@ def test_the_outline_links_a_recalled_concept_to_the_lesson_that_first_uses_it(
     from tum_mcp.course.media.outline import _concepts
 
     probability = next(unit for unit in content.units if unit.key == "probability")
+    # In the original fixture only a question ID says "posterior". Put the term
+    # on the actual worked formula before expecting a learner to recall it.
+    assert not any(
+        i["term"] == "posterior" for i in _concepts(probability, content, probability.key)
+    )
+    blocks = list(probability.blocks)
+    blocks[1] = blocks[1].model_copy(update={"title": "Calculate the posterior"})
+    probability = probability.model_copy(update={"blocks": tuple(blocks)})
     later = probability.model_copy(update={"key": "bayes-later"})
-    study = content.model_copy(update={"units": (*content.units, later)})
+    study = content.model_copy(update={"units": (probability, later)})
     seeds = {seed["term"]: seed for seed in _concepts(later, study, "bayes-later")}
     assert seeds["posterior"]["kind"] == "recall" and seeds["posterior"]["unit"] == "probability"
     first = {seed["term"]: seed for seed in _concepts(probability, study, "probability")}
     assert first["posterior"]["kind"] == "new" and "unit" not in first["posterior"]
+
+
+def test_outline_links_a_proof_to_its_worked_cases_without_deciding_coverage(content):
+    from tum_mcp.course.content.study import DerivationBlock, ExampleBlock
+    from tum_mcp.course.media import outline
+
+    sample = content.units[0]
+    proof = DerivationBlock.model_validate(
+        {
+            "kind": "derivation",
+            "sources": ["sheet"],
+            "groups": [{"lines": [{"latex": "a+b=b+a"}]}],
+        }
+    )
+    example = ExampleBlock(
+        kind="example",
+        sources=("sheet",),
+        given=("Three and two.",),
+        steps=("Swap the inputs.",),
+        result="The total stays five.",
+    )
+
+    def draft(blocks):
+        lesson = sample.model_copy(update={"blocks": blocks})
+        return outline._unit(lesson, outline._Beats())
+
+    body = draft((proof, example, proof))
+    (beat,) = body["chapters"][1]["beats"]
+    assert "blocks[1] (example)" in beat["intent"]
+    assert "blocks[2] (derivation)" in beat["intent"]
+    assert "five" not in str(beat) and "a+b" not in str(beat)
+    assert [loc["ref"] for loc in beat["locators"]] == ["blocks[0]"]
+    assert [row["locator"]["ref"] for row in body["left_to_page"]] == ["blocks[1]", "blocks[2]"]
+    separate = example.model_copy(update={"title": "Another section"})
+    assert "blocks[1]" not in draft((proof, separate))["chapters"][1]["beats"][0]["intent"]
+    long = draft((proof, *(example for _ in range(39))))
+    hint = long["chapters"][1]["beats"][0]["intent"]
+    assert "blocks[0] through blocks[39]" in hint and len(hint) <= 600
+
+
+def test_outline_points_to_an_earlier_worked_section_without_claiming_coverage(content):
+    from tum_mcp.course.media import outline
+
+    sample = content.units[0]
+    heading = sample.blocks[0].model_copy(update={"title": "Priority queues", "level": 1})
+    example = content.units[1].blocks[1].model_copy(update={"title": "Example", "level": 2})
+    prior = sample.model_copy(update={"blocks": (heading, example, heading)})
+    objective = sample.objectives[0].model_copy(update={"text": "Trace priority queues."})
+    lesson = sample.model_copy(
+        update={"key": "later", "summary": "Use priority queues.", "objectives": (objective,)}
+    )
+
+    def draft(*units):
+        study = content.model_copy(update={"units": units})
+        return outline._unit(lesson, outline._Beats(), study)
+
+    baseline = draft(lesson, prior)
+    suggested = draft(prior, lesson)
+    intro = suggested["chapters"][0]["beats"][0]
+    assert "graphs blocks[0]" in intro["intent"] and "blocks[1]" in intro["intent"]
+    intro["intent"] = baseline["chapters"][0]["beats"][0]["intent"]
+    assert suggested == baseline
+    # Do not borrow the next section's example or trust an objective alone.
+    other = heading.model_copy(update={"title": "Another topic"})
+    assert draft(prior.model_copy(update={"blocks": (heading, other, example)}), lesson) == baseline
+    unrelated = lesson.model_copy(update={"summary": "Trace a graph."})
+    study = content.model_copy(update={"units": (prior, unrelated)})
+    assert outline._unit(unrelated, outline._Beats(), study) == outline._unit(
+        unrelated, outline._Beats()
+    )
+
+
+def test_outline_suggests_unspoken_notation_without_inventing_a_recall(content):
+    from tum_mcp.course.media.outline import _concepts
+
+    sample = content.units[0]
+
+    def suggestions(text):
+        lesson = sample.model_copy(
+            update={"title": text, "blocks": (), "objectives": (), "summary": ""}
+        )
+        return {s["term"]: s for s in _concepts(lesson, None)}
+
+    seeds = suggestions(r"Apply \(i\lvert 1\rangle\) to the example.")
+    assert {"ket", "imaginary unit"} <= seeds.keys()
+    assert seeds["ket"]["kind"] == "new" and "unit" not in seeds["ket"]
+    assert "bra" in suggestions(r"Read \(\langle x\rvert\).")
+    assert "ket" in suggestions(r"Read \(\lvert\psi\rangle\).")
+    assert "ket" in suggestions(r"Read \(\lvert0\rangle\).")
+    assert "imaginary unit" not in suggestions(r"Sum \(x_i\lvert i\rangle\) over i.")
+    assert not suggestions(r"Use \(\lvert i\rvert\) for the distance.")
+    assert not suggestions(r"Compare \(\lvert x\rvert\) with \(\langle u,v\rangle\).")
 
 
 def test_a_lesson_video_longer_than_twelve_minutes_becomes_a_series(
@@ -394,7 +538,28 @@ def test_a_lesson_video_longer_than_twelve_minutes_becomes_a_series(
         + [beats[-1] | {"key": "b22"}]
     )
     errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: None})
-    assert any(e.startswith("series.length") for e in errors)
+    length = next(e for e in errors if e.startswith("series.length"))
+    assert "s over" in length and "reading time" not in length
+    board["part"] = 2
+    errors, _ = series_errors(Storyboard.model_validate(board), 2, {1: None})
+    length = next(e for e in errors if e.startswith("series.length"))
+    assert "part 2" in length and "stays part 1" not in length
+    board["part"] = 1
+
+    # Cutting this short explanation to meet the overall cap would violate the
+    # chapter's reading time. The long chapter has no such constraint.
+    working = long_beat | {
+        "key": "b23",
+        "narration": ["Add the cost of this edge."],
+        "on_screen": [
+            {"key": "first", "kind": "math", "typst": "d + 1 = 2", "cue": 1},
+            {"key": "next", "kind": "math", "typst": "d + 2 = 3", "cue": 1},
+        ],
+    }
+    board["chapters"].append({"key": "c02", "title": "Cost", "beats": [working]})
+    errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: None})
+    length = next(e for e in errors if e.startswith("series.length"))
+    assert "reading time" in length and "c02" in length and "c01" not in length
 
 
 def test_a_video_with_more_than_six_new_concepts_becomes_a_series(
@@ -413,3 +578,38 @@ def test_a_video_with_more_than_six_new_concepts_becomes_a_series(
     board["concepts"] = board["concepts"][:6]
     errors, _ = series_errors(Storyboard.model_validate(board), 2, {2: None})
     assert not any(e.startswith("series.load") for e in errors)
+
+
+def test_repeat_should_point_to_a_real_teaching_beat(content: StudyContent) -> None:
+    from tum_mcp.course.media.video_content import series_errors
+
+    board = storyboard(content, rules=2)
+    item = next(i for i in board["left_to_page"] if i["locator"]["kind"] == "block")
+    board["left_to_page"] = [item]
+    for reason in ("repeat: same result", "repeat: steps in b999"):
+        item["reason"] = reason
+        errors, notes = series_errors(Storyboard.model_validate(board), 1, {})
+        assert not errors and len(notes) == 1
+        assert notes[0].startswith("series.repeat") and item["locator"]["ref"] in notes[0]
+    beat = board["chapters"][0]["beats"][1]["key"]
+    item["reason"] = f"repeat: {beat} shows the same inputs and queue updates."
+    assert series_errors(Storyboard.model_validate(board), 1, {}) == ([], [])
+
+
+def test_recall_requires_a_teaching_block_not_a_flashcard_or_key(content: StudyContent) -> None:
+    from tum_mcp.course.media.outline import _concepts
+
+    sample = content.units[0]
+    card = sample.flashcards[0].model_copy(update={"front": "What is a tensor product?"})
+    preview = sample.model_copy(update={"key": "tensor-product", "flashcards": (card,)})
+    example = sample.blocks[0].model_copy(update={"title": "Tensor product"})
+    taught = sample.model_copy(update={"key": "pairs", "blocks": (sample.blocks[0], example)})
+    later = taught.model_copy(update={"key": "later"})
+    study = content.model_copy(update={"units": (preview, taught, later)})
+    terms = {item["term"]: item for item in _concepts(later, study, later.key)}
+    assert terms["tensor product"]["unit"] == "pairs"
+    assert "blocks[1]" in terms["tensor product"]["meaning"]
+    assert "tensor product" not in {i["term"] for i in _concepts(preview, study, preview.key)}
+    untaught = study.model_copy(update={"units": (preview, later)})
+    entry = next(i for i in _concepts(later, untaught, later.key) if i["term"] == "tensor product")
+    assert entry["kind"] == "new" and "unit" not in entry

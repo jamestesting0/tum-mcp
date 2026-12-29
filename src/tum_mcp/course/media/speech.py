@@ -6,8 +6,13 @@ from pydantic import JsonValue
 
 # LaTeX, markup and symbols a voice reads as characters (or skips): say them in words.
 UNSPEAKABLE = re.compile(r"\\[(\[a-zA-Z]|[_^{}$|]|[∑∏∫√≤≥≠≈→←↔⇒⇔∀∃¬∧∨⊨⊢∈∉⊂⊆∪∩×÷·∞]")
+# Preparing a state or sample can be the subject of the lesson.
 META = re.compile(
-    r"\bprepared\b|\b(?:this|the) (?:track|audio(?: note)?s?|recording|episode|video)\b", re.I
+    r"\bprepared (?:course |lecture |study |worked )?"
+    r"(?:materials?|content|examples?|lessons?|notes?|exercises?|solutions?|"
+    r"handouts?|slides?|pages?|scripts?|videos?|walkthroughs?|worksheets?)\b"
+    r"|\b(?:this|the) (?:track|audio(?: note)?s?|recording|episode|video)\b",
+    re.I,
 )
 # Empirically observed audio-only defects in spoken transcripts.
 LEAKED_INSTRUCTION = re.compile(

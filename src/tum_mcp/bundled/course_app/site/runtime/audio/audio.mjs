@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { setRoute, node, studyText, append, button } from '../shell/dom.mjs';
+import { pinMedia, setRoute, node, studyText, append, button } from '../shell/dom.mjs';
 import { iconGlyph } from '../shell/navigation.mjs';
 
 // The local preview builds the index on request; a published site carries it as a file.
@@ -11,7 +11,11 @@ export async function loadAudio() {
     const response = await fetch('audio/index.json', options);
     const value = response.ok ? await response.json() : null;
     if (Array.isArray(value?.tracks)) {
-      tracks = value.tracks;
+      tracks = value.tracks.map(item => {
+        const previous = tracks.find(other => other.stem === item.stem);
+        if (previous && previous.mediaRevision === item.mediaRevision && previous.revision === item.revision) return previous;
+        return pinMedia(item);
+      });
       recoverCompletions();
     }
     // The preview names the download in its header; a static host needs the name here.
@@ -83,7 +87,20 @@ const stateKey = `course-app:${data.course.identity}:audio:v1`, prefsKey = 'stud
 function readJson(key) { try { const value = JSON.parse(localStorage.getItem(key)); return value && typeof value === 'object' ? value : {}; } catch { return {}; } }
 const state = readJson(stateKey);
 state.tracks = state.tracks && typeof state.tracks === 'object' ? state.tracks : {};
-function saveState() { try { localStorage.setItem(stateKey, JSON.stringify(state)); } catch { /* lasts for this page */ } }
+function saveState(track, previous) {
+  try {
+    const saved = readJson(stateKey).tracks || {};
+    const entries = { ...state.tracks, ...saved };
+    if (track) {
+      // A reload after an edit can replace the entry it read. A late pause from
+      // an older player cannot overwrite progress already saved by a newer tab.
+      const version = saved[track.stem]?.mediaRevision;
+      if (version && version !== previous?.mediaRevision && version !== track.mediaRevision) return;
+      entries[track.stem] = state.tracks[track.stem];
+    }
+    localStorage.setItem(stateKey, JSON.stringify({ ...state, tracks: entries }));
+  } catch { /* lasts for this page */ }
+}
 function heard(track) { const entry = track ? state.tracks[track.stem] : null; return entry && entry.revision === track.revision ? entry : null; }
 function updated(track) { const entry = track ? state.tracks[track.stem] : null; return Boolean(entry && entry.revision !== track.revision); }
 
@@ -92,16 +109,14 @@ function recoverCompletions() {
   // A new pause in that second is intentional. Only infer completion for legacy saves.
   if (state.completionVersion === 2) return;
   state.completionVersion = 2;
-  let changed = false;
   for (const track of tracks) {
     const entry = heard(track);
     if (entry && !entry.done && entry.time > 0 && entry.time === Math.floor(track.duration)) {
       entry.time = 0;
       entry.done = true;
-      changed = true;
+      saveState(track, entry);
     }
   }
-  if (changed) saveState();
 }
 
 // Ascending playback rates including slower 0.75× listening for dense material.
@@ -123,7 +138,7 @@ function notifyAskMedia(interacted = false) {
   if (interacted) lastInteractedAt = performance.now();
   if (!askableAudio) return;
   loadAsk().then(({ trackMedia, notifyMedia }) => {
-    if (!askMediaRegistered) { askMediaRegistered = true; trackMedia(audioAskSnapshot); }
+    if (!askMediaRegistered) { askMediaRegistered = true; trackMedia(audioAskSnapshot, null, player); }
     notifyMedia(interacted);
   }).catch(() => {});
 }
@@ -159,7 +174,7 @@ function audioAskSnapshot() {
   const ch = track.chapters.length ? track.chapters[chapterIndex(track, now)] : null;
   return {
     kind: 'audio',
-    stem: track.stem,
+    stem: track.stem, revision: track.mediaRevision,
     title: track.title,
     partLabel: partLabel(track),
     chapter: ch?.title || '',
@@ -174,7 +189,7 @@ function audioAskSnapshot() {
 }
 if (askableAudio) {
   loadAsk().then(({ trackMedia }) => {
-    if (!askMediaRegistered) { askMediaRegistered = true; trackMedia(audioAskSnapshot); }
+    if (!askMediaRegistered) { askMediaRegistered = true; trackMedia(audioAskSnapshot, null, player); }
   }).catch(() => {});
 }
 let savedRate = readSavedRate();
@@ -193,11 +208,12 @@ function position(track) {
 }
 function remember() {
   // Until a newly chosen track has loaded, its position is not yet the student's.
-  if (!current || !player.readyState) return;
+  if (!current || !player.readyState || !tracks.includes(current)) return;
   // Pause, ended and loading the next track can all save the same position.
   const done = player.ended || (player.currentTime === 0 && Boolean(heard(current)?.done));
-  state.tracks[current.stem] = { time: done ? 0 : Math.floor(player.currentTime), revision: current.revision, done };
-  state.last = current.stem; saveState(); savedAt = Date.now();
+  const previous = state.tracks[current.stem];
+  state.tracks[current.stem] = { time: done ? 0 : Math.floor(player.currentTime), revision: current.revision, mediaRevision: current.mediaRevision, done };
+  state.last = current.stem; saveState(current, previous); savedAt = Date.now();
 }
 let pendingSeek = null;
 function cancelPendingSeek() {
@@ -310,9 +326,28 @@ function arrowShortcut(track, direction, followRoute) {
   pendingArrow = { track, direction, timer };
 }
 
+export async function replayAudio(change) {
+  const prior = tracks.find(track => track.stem === change.stem);
+  await loadAudio();
+  const next = tracks.find(track => track.stem === change.stem);
+  if (!next || next.mediaRevision !== change.revision) throw new Error('This track changed again. Open the latest recording.');
+  if (prior !== next) {
+    const entry = heard(prior);
+    if (entry) {
+      const index = sentenceIndexAt(prior, entry.time);
+      state.tracks[next.stem] = { ...entry, time: entry.done ? 0 : next.sentences[index]?.start ?? entry.time,
+        revision: next.revision, mediaRevision: next.mediaRevision };
+      saveState(next, entry);
+    }
+  }
+  load(next, change.at);
+  if (pageTrack === prior) dispatchEvent(new Event('audio-refresh'));
+  await player.play();
+}
+
 export function audioShortcut(event) {
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  if (![' ', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  if (![' ', 'ArrowLeft', 'ArrowRight'].includes(event.key) || window.getSelection()?.type === 'Range') return;
   const target = event.target;
   if (!(target instanceof Element) || target.closest(
     'input, textarea, select, [contenteditable], [data-comment-ui], dialog, [role="dialog"], [role="menu"], summary, video, audio, [role="separator"]'
@@ -1037,7 +1072,7 @@ function trackPage(track, requestedType) {
         const ch = track.chapters.length ? track.chapters[chapterIndex(track, time)] : null;
         return {
           kind: 'audio',
-          stem: track.stem,
+          stem: track.stem, revision: track.mediaRevision,
           title: track.title,
           partLabel: partLabel(track),
           chapter: ch?.title || '',
@@ -1300,7 +1335,7 @@ export function mountAudioDock() {
     const control = event.target.closest('.audio-skip, .audio-track-nav, .audio-row-lead, .audio-chapter-go, .audio-sentence');
     if (control && control === document.activeElement) control.blur();
   }, true);
-  for (const name of ['pointerdown', 'focusin', 'blur', 'hashchange', 'pagehide']) {
+  for (const name of ['pointerdown', 'focusin', 'blur', 'hashchange', 'pagehide', 'study-activity-change']) {
     window.addEventListener(name, cancelArrow);
   }
   let shown = '';

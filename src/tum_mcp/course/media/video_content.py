@@ -189,6 +189,8 @@ class OnScreen(Frozen):
     key: Key
     kind: Literal["label", "math", "number", "code"]
     cue: int | None = Field(default=None, ge=1, le=12)
+    # Givens can be visible early. An answer must wait for its own sentence.
+    reveal: bool = Field(default=False, exclude_if=lambda value: not value)
     text: Short | None = None
     typst: TypstMath | None = None
     source_latex: Annotated[str, Field(min_length=1, max_length=5000)] | None = None
@@ -205,6 +207,8 @@ class OnScreen(Frozen):
 
     @model_validator(mode="after")
     def shape(self) -> "OnScreen":
+        if self.reveal and self.cue is None:
+            raise ValueError("Give a reveal the cue that first explains its result.")
         present = {
             "label": self.text is not None,
             "math": self.typst is not None,
@@ -258,11 +262,14 @@ class Concept(Frozen):
 SeriesPart = Annotated[int, Field(ge=1, le=6)]
 
 
+SpeechSpeed = Annotated[float, Field(strict=True, ge=0.76, le=1.0, allow_inf_nan=False)]
+
+
 class Beat(Frozen):
     """One moment of a lesson video: what is said, what is shown and which unit parts it
     presents. Open with an `overview`, close with a `recap`; every teaching beat names its
     knowledge `point`. A `question` beat pauses on one of the unit's practice questions.
-    Each `narration` sentence becomes one audio file and one caption: one idea, under about
+    Each `narration` sentence becomes one audio file with timed captions: one idea, under about
     25 words, symbols written as they are spoken."""
 
     key: BeatKey
@@ -279,6 +286,7 @@ class Beat(Frozen):
     ]
     point: Short | None = None
     narration: tuple[Sentence, ...] = Field(default=(), max_length=12)
+    speech_speed: SpeechSpeed | None = Field(default=None, exclude_if=lambda value: value is None)
     pause_s: float = Field(default=0, ge=0, le=10, allow_inf_nan=False)
     on_screen: tuple[OnScreen, ...] = Field(default=(), max_length=40)
     locators: tuple[Locator, ...] = Field(min_length=1, max_length=20)
@@ -437,14 +445,16 @@ def estimate_seconds(
 
 
 def check_storyboard(storyboard: Storyboard, content: StudyContent) -> StoryboardReport:
-    from tum_mcp.course.media.video_concepts import concept_errors
+    from tum_mcp.course.media.video_concepts import concept_errors, notation_warnings
     from tum_mcp.course.media.video_density import density_errors
     from tum_mcp.course.media.video_teaching import legacy, lesson_errors
 
     errors = lesson_errors(storyboard) + unwritten(storyboard.model_dump(mode="json"))
-    warnings: list[str] = legacy(storyboard)
+    warnings: list[str] = legacy(storyboard) + notation_warnings(storyboard)
     unit = next((item for item in content.units if item.key == storyboard.unit), None)
-    errors += density_errors(storyboard, unit) + concept_errors(storyboard, content.definitions())
+    errors += density_errors(storyboard, unit) + concept_errors(
+        storyboard, content.definitions(), warnings=warnings
+    )
     known = {item.key for item in content.units}
     errors += [
         f"concepts.unit '{concept.term}': no Study unit '{concept.unit}'"
@@ -589,18 +599,22 @@ def series_errors(
     # How to split, spelled out: a lab author that did not see the route made its own videos
     # outside Video Notes instead.
     split = (
-        f'; to split, add "parts": N to unit {storyboard.unit} in the selection file and run '
+        f'. To split part {storyboard.part}, set "parts": N for unit {storyboard.unit} '
+        "in the selection file, using the new total. Run "
         "`tum-mcp video-notes plan PROJECT --selection FILE`, then `video-notes outline` each "
-        "new stem; this video stays part 1"
+        "new stem. Update the part references across the series"
     )
     seconds, _ = estimate_seconds(storyboard)
     if seconds > MAX_LESSON_SECONDS:
+        from tum_mcp.course.media.video_density import reading_time_hint
+
         # A plan-only lab trial wrote a 46-beat, 17-minute lecture video; attention falls off
         # well before that. A long unit is a series of shorter videos, one mechanism each.
         errors.append(
-            f"series.length: about {seconds / 60:.0f} minutes; keep a video under "
-            f"{MAX_LESSON_SECONDS // 60} minutes by making the unit a series (select it with "
-            '"parts": N and send later sections to `part` 2, 3, ...)' + split
+            f"series.length: {seconds - MAX_LESSON_SECONDS:.1f} s over the planned limit. "
+            f"Allow at most {MAX_LESSON_SECONDS // 60} planned minutes per part. "
+            "Remove repetition where possible. If the worked steps need more time, "
+            "split where the question changes" + split + reading_time_hint(storyboard)
         )
     new = [concept.term for concept in storyboard.concepts if concept.kind == "new"]
     if len(new) > MAX_NEW_CONCEPTS:
@@ -614,6 +628,8 @@ def series_errors(
     if storyboard.part > parts:
         errors.append(f"series.part: the plan makes this unit a series of {parts} video(s)")
     presented = {loc.ref for beat in storyboard.beats() for loc in beat.locators}
+    taught = {beat.key for beat in storyboard.beats() if beat.kind not in {"overview", "recap"}}
+    deferred_proofs: list[str] = []
     groups = []
     if unit is not None:
         from tum_mcp.course.media.outline import sections
@@ -630,14 +646,34 @@ def series_errors(
             and unit.blocks[index].kind == "derivation"
             and any(f"blocks[{other}]" in presented for other in section)
         ):
-            # A lab video walked through a section's procedure and sent the derivation
-            # that works it to the page; the gate changes it skipped were the lost steps.
-            errors.append(
-                f"series.derivation {where}: a beat presents its section, so it shows this "
-                "working: locate the derivation in that beat and show its lines, or teach the "
-                "whole section in another part (`part`)"
-            )
-            continue
+            # A title or a stated result cannot stand in for the section's working.
+            alternatives = {
+                f"blocks[{i}]"
+                for i in section
+                if i != index
+                and (
+                    unit.blocks[i].kind in {"walkthrough", "derivation"}
+                    or (unit.blocks[i].kind == "example" and unit.blocks[i].steps)
+                )
+            }
+            worked = {
+                beat.key
+                for beat in storyboard.beats()
+                if beat.kind in WORKING_KINDS
+                and any(loc.ref in alternatives for loc in beat.locators)
+            }
+            if not worked or (
+                item.reason.lower().startswith("repeat:")
+                and not worked.intersection(re.findall(r"\bb\d{2,3}\b", item.reason))
+            ):
+                errors.append(
+                    f"series.derivation {where}: show the derivation or teach the section's "
+                    "worked example, walkthrough or other derivation. For repeat: cite that "
+                    "beat. Otherwise teach the section in another part (`part`)."
+                )
+                continue
+            if item.reason.lower().startswith("proof:"):
+                deferred_proofs.append(item.locator.ref)
         if item.part is None:
             kind = (
                 unit.blocks[index].kind
@@ -655,6 +691,14 @@ def series_errors(
                     f"one video cannot); page reasons that fit a {kind or item.locator.kind}: "
                     f"{fits}" + split
                 )
+            elif item.reason.lower().startswith("repeat:") and not taught.intersection(
+                re.findall(r"\bb\d{2,3}\b", item.reason)
+            ):
+                warnings.append(
+                    f"series.repeat {where}: name the beat (e.g. b03) that already shows "
+                    "the same inputs, decisive steps and result. If only the result repeats, "
+                    "bring the missing steps into the video."
+                )
             continue
         if item.part == storyboard.part or item.part > parts:
             errors.append(
@@ -671,6 +715,18 @@ def series_errors(
             for loc in beat.locators
         ):
             errors.append(f"series.uncovered {where}: part {item.part} does not present it")
+    if deferred_proofs and unit is not None:
+        # A companion example can meet an application objective while losing a proof.
+        # Only the author can judge equivalence, especially across languages.
+        goals = [o.text for o in unit.objectives if o.key in storyboard.objectives]
+        if goals:
+            warnings.append(
+                f"series.proof {', '.join(deferred_proofs)}: compare the working kept in "
+                "the video with each task below. Keep supplementary proofs on the page. "
+                "If the student must derive or prove a result, show the reasoning here "
+                "or in another part. A single example may only show how to apply it.\n"
+                + "\n".join(f"- {goal}" for goal in goals)
+            )
     return errors, warnings
 
 
@@ -778,12 +834,13 @@ class ExerciseBeat(Frozen):
     """One moment of a worked solution. Each part runs `setup`, `strategy` (the method and
     why it fits), `work` (one operation per beat, with the rule that permits it), `verify` and
     `answer`, which emphasizes the result. Each `narration`
-    sentence becomes one audio file and one caption: one idea, under about 25 words, symbols
+    sentence becomes one audio file with timed captions: one idea, under about 25 words, symbols
     written as they are spoken."""
 
     key: BeatKey
     kind: Literal["setup", "strategy", "work", "verify", "answer"]
     narration: tuple[Sentence, ...] = Field(default=(), max_length=12)
+    speech_speed: SpeechSpeed | None = Field(default=None, exclude_if=lambda value: value is None)
     pause_s: float = Field(default=0, ge=0, le=10, allow_inf_nan=False)
     on_screen: tuple[OnScreen, ...] = Field(default=(), max_length=40)
     locators: tuple[ExerciseLocator, ...] = Field(min_length=1, max_length=20)
@@ -891,12 +948,13 @@ class PatternBeat(Frozen):
     the student sees and the move it calls for; an `example` beat works one workflow step of a
     worked example; a `pitfall` shows the wrong working, then the right one, and why; the
     `recap` lists the steps. Each `narration`
-    sentence becomes one audio file and one caption: one idea, under about 25 words, symbols
+    sentence becomes one audio file with timed captions: one idea, under about 25 words, symbols
     written as they are spoken."""
 
     key: BeatKey
     kind: Literal["cue", "step", "case", "example", "pitfall", "recap"]
     narration: tuple[Sentence, ...] = Field(default=(), max_length=12)
+    speech_speed: SpeechSpeed | None = Field(default=None, exclude_if=lambda value: value is None)
     pause_s: float = Field(default=0, ge=0, le=10, allow_inf_nan=False)
     on_screen: tuple[OnScreen, ...] = Field(default=(), max_length=40)
     locators: tuple[Locator, ...] = Field(min_length=1, max_length=20)
@@ -1032,9 +1090,9 @@ class VideoPlan(Frozen):
 
 
 class Selection(Frozen):
-    """A Study unit with `video` or `text-first` and why: a diagram with frames, a plot, a
-    derivation or a code trace earns a video; a definition list stays text-first. `parts`
-    makes a long unit a series of that many short videos, one mechanism each."""
+    """A Study unit with `video` or `text-first` and why. Guided comparisons, close
+    readings and changing processes can all benefit from a video. `parts`
+    makes a long unit a series of that many short videos, one central question each."""
 
     unit: Key
     decision: Literal["video", "text-first"]
@@ -1234,7 +1292,10 @@ def compose_timing(
     storyboard_sha256: str,
     voice: str,
     durations: dict[str, tuple[float, str | None]],
+    *,
+    gap_after: dict[str, float] | None = None,
 ) -> Timing:
+    gap_after = gap_after or {}
     beats: list[BeatTiming] = []
     clock = 0.0
     for chapter in storyboard.chapters:
@@ -1245,8 +1306,6 @@ def compose_timing(
             if beat.narration:
                 clock += PACE[storyboard.rules].lead_in
                 for index, sentence in enumerate(beat.narration, 1):
-                    if index > 1:
-                        clock += between
                     length, audio = durations[f"{beat.key}/{index}"]
                     cues.append(
                         Cue(
@@ -1257,7 +1316,8 @@ def compose_timing(
                         )
                     )
                     clock += length
-                clock += tail
+                    default = tail if index == len(beat.narration) else between
+                    clock += gap_after.get(f"{beat.key}/{index}", default)
             clock += beat.pause_s
             beats.append(
                 BeatTiming(

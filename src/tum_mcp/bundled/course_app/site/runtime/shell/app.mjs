@@ -5,12 +5,14 @@ import { renderReading } from '../reading/reading.mjs';
 import { renderExplore } from '../study/explore.mjs';
 import { renderPractice } from '../study/learning.mjs';
 import { renderFlashcards, flashcardShortcut } from '../study/flashcards.mjs';
-import { renderSidebar, nextStep, contentsOutline, iconGlyph, workspacePicker } from './navigation.mjs';
+import { lessonNames, renderSidebar, nextStep, contentsOutline, iconGlyph, workspacePicker } from './navigation.mjs';
 import { revisionDeck, topicPicker, itemKey } from '../study/revision.mjs';
 import { clearExerciseCompletions } from './completion.mjs';
-import { exerciseState, exercisePrefix } from '../exercises/exercise-state.mjs';
+import { initExercises, exercisePrefix } from '../exercises/exercise-state.mjs';
 import { renderExercises, exerciseOutline } from '../exercises/exercises.mjs';
-import { renderLectures, lectureOutline } from '../lecture/lectures.mjs';
+import { destinations } from './reference-panel.mjs';
+import { exerciseTargets, patternTarget } from '../exam/exam-entry.mjs';
+import { renderLectures, lectureOutline, lectureTarget } from '../lecture/lectures.mjs';
 import { renderExam, examOutline } from '../exam/exam.mjs';
 import { examPrefix } from '../exam/exam-state.mjs';
 import { loadAudio, hasAudio, renderAudio, audioOutline, mountAudioDock, syncDock, audioShortcut } from '../audio/audio.mjs';
@@ -35,7 +37,7 @@ const rawPositions = readStored(positionKey, {});
 const positions = rawPositions && typeof rawPositions === 'object' && !Array.isArray(rawPositions) ? rawPositions : {};
 let exercisePageView, currentScrollContainer = null;
 let workspace = 'study', renderedHash = '', unavailable = false, routeMessage = '';
-const exercises = exerciseState(readStored, store);
+const exercises = initExercises(readStored, store);
 const ratingPrefix = `${storageKey}:rating:`;
 function validRatings(value) {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -279,23 +281,17 @@ function renderPanel() {
 // Where else this topic is worked on, derived from links authors already made: the lecture's
 // notes, exercises that build on the topic and exam patterns whose cheatsheet entries cite it.
 function relatedWork(unit) {
-  const groups = [];
+  const row = node('div', 'recall-row related-work');
   const notes = (unit.lectures || []).map(key => data.lectures?.lectures.find(item => item.key === key)).filter(Boolean);
-  if (notes.length) groups.push(['Lectures', notes.map(lecture => [lecture.title, `#lectures/${encodeURIComponent(lecture.key)}`])]);
-  const work = (data.exercises?.sets || []).flatMap(group => group.exercises.filter(exercise => exercise.prerequisites.some(item => item.unit === unit.key))
-    .map(exercise => [`${exercise.label} · ${exercise.title}`, `#exercises/${group.key}/${exercise.key}`]));
-  if (work.length) groups.push(['Exercises', work]);
+  if (notes.length) row.append(destinations('Lecture', notes.map(lectureTarget), 'Lectures'));
+  const work = exerciseTargets((data.exercises?.sets || []).flatMap(group => group.exercises
+    .filter(exercise => exercise.prerequisites.some(item => item.unit === unit.key))
+    .map(exercise => ({ set: group.key, exercise: exercise.key }))));
+  if (work.length) row.append(destinations('Exercise', work, 'Exercises'));
   const tested = new Set((data.exam?.concepts || []).filter(concept => (concept.units || []).includes(unit.key)).map(concept => concept.key));
   const patterns = (data.exam?.patterns || []).filter(pattern => pattern.concepts.some(key => tested.has(key)));
-  if (patterns.length) groups.push(['Exam', patterns.map(pattern => [pattern.title, `#exam/patterns/${pattern.key}`])]);
-  if (!groups.length) return null;
-  const line = node('p', 'small related-work');
-  groups.forEach(([name, links], index) => {
-    if (index) line.append(' · ');
-    line.append(node('span', 'related-label', `${name}: `));
-    links.forEach(([title, href], position) => { if (position) line.append(', '); const link = studyText('a', '', title); setRoute(link, href); line.append(link); });
-  });
-  return line;
+  if (patterns.length) row.append(destinations('Exam pattern', patterns.map(pattern => patternTarget(pattern)), 'Exam patterns'));
+  return row.childNodes.length ? row : null;
 }
 function confirmReset(trigger) {
   const isExercise = workspace === 'exercises', isExam = workspace === 'exam';
@@ -370,8 +366,10 @@ function renderHome() {
   const topics = node('section', 'home-topics'); topics.setAttribute('aria-labelledby', 'home-topics-title');
   const title = node('h2', '', 'Topics'); title.id = 'home-topics-title'; topics.append(title);
   let list, group;
+  const names = lessonNames();
   for (const unit of data.units) {
-    const path = (unit.path || []).join(' · ');
+    const { ancestry, own } = names(unit);
+    const path = ancestry.join(' · ');
     if (!list || path !== group) {
       group = path;
       if (path) topics.append(node('h3', 'topic-group', path));
@@ -380,7 +378,7 @@ function renderHome() {
     const result = unitProgress(unit), status = [];
     if (result.answered) status.push(`Practice ${practiceLabel(result)}`);
     if (result.rated) status.push(`Cards ${result.known} of ${result.cards} known`);
-    const metadata = [path ? `${unit.minutes} min` : `${unit.label} · ${unit.minutes} min`];
+    const metadata = [own, `${unit.minutes} min`].filter(Boolean);
     list.append(topicRow(`#${unit.key}/content`, unit.title, metadata, status.join(' · ') || 'Not started'));
   }
   return [header, topics, studyPreparation(), resetButton()];
@@ -457,13 +455,10 @@ function render() {
         renderPanel(); updateProgress();
       }));
     } else {
-      const ancestry = unit.path || [];
-      // A group label such as "Lecture 4 · Informed search" often already names the unit's label.
-      const named = ancestry.some(part => part.split(' · ').includes(unit.label));
-      const breadcrumb = [...ancestry, ...(named ? [] : [unit.label])].join(' · ');
+      const { trail } = lessonNames()(unit);
       const summary = studyText('p', 'unit-summary', unit.summary), objectives = node('div', 'objectives');
       objectives.append(node('p', 'small objectives-label', 'Objectives'), append(node('ul'), ...unit.objectives.map(item => studyText('li', '', item.text))));
-      unitEyebrow = node('p', 'eyebrow', `${breadcrumb} · ${unit.minutes} min`);
+      unitEyebrow = node('p', 'eyebrow', [...trail, `${unit.minutes} min`].join(' · '));
       heading.append(unitEyebrow, unitHeading, summary, objectives);
       headerDetails = [summary, objectives];
       const related = relatedWork(unit);
@@ -568,6 +563,7 @@ addEventListener('storage', event => {
   else updateProgress();
 });
 // An Ask agent edit replaced the course data: redraw this view where the reader is.
+addEventListener('audio-refresh', () => { if (workspace === 'audio') route(true); });
 addEventListener('course-data', () => { unitByKey = new Map(data.units.map(unit => [unit.key, unit])); route(true); });
 addEventListener('keydown', event => {
   audioShortcut(event);

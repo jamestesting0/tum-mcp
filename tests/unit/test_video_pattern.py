@@ -18,6 +18,14 @@ def locate(pattern: Pattern, kind: str, ref: str) -> dict:
     return {"kind": kind, "ref": ref, "fingerprint": part_fingerprint(pattern, kind, ref)}
 
 
+def test_unshown_drill_cannot_supply_a_video_prerequisite(pattern):
+    from tum_mcp.course.media.outline import _concepts
+
+    drill = pattern.drill[0].model_copy(update={"prompt": "Calculate an eigenvector."})
+    example = pattern.model_copy(update={"drill": (drill,)})
+    assert "eigenvector" not in {s["term"] for s in _concepts(example, None)}
+
+
 def board(pattern: Pattern) -> dict:
     steps = range(len(pattern.workflow))
     beats = [
@@ -69,7 +77,7 @@ def test_a_complete_pattern_video_covers_every_required_part(pattern: Pattern) -
     assert errors(pattern, board(pattern)) == ()
 
 
-@pytest.mark.parametrize("defect", ["step", "order", "apply", "pitfall", "cue"])
+@pytest.mark.parametrize("defect", ["step", "order", "example", "apply", "pitfall", "cue"])
 def test_a_pattern_video_names_what_it_misses(pattern: Pattern, defect: str) -> None:
     value = board(pattern)
     beats = value["chapters"][0]["beats"]
@@ -86,6 +94,9 @@ def test_a_pattern_video_names_what_it_misses(pattern: Pattern, defect: str) -> 
                 examples[0]["locators"],
             )
             expected = "pattern.example examples[0]"
+        case "example":
+            examples[0]["locators"].pop(0)
+            expected = f"pattern.locator {examples[0]['key']}"
         case "apply":
             first_step["on_screen"] = []
             expected = f"pattern.apply {first_step['key']}"

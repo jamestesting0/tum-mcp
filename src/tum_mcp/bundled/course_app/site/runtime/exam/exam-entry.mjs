@@ -1,9 +1,12 @@
 import data from '../../data.mjs';
 import { node, svgNode, studyText, append, button, sourcesNote } from '../shell/dom.mjs';
 import { renderBlockBody } from '../reading/reading.mjs';
-import { exam, formula, statusMarker, quietLink } from './exam-state.mjs';
-import { openPanel } from '../shell/reference-panel.mjs';
-import { workflowSteps } from './exam-patterns.mjs';
+import { exam, formula, statusMarker, concepts, patterns } from './exam-state.mjs';
+import { destinations, openPanel, openReference } from '../shell/reference-panel.mjs';
+import { workflowSteps, patternReference } from './exam-patterns.mjs';
+import { exerciseLabel, exerciseReference } from '../exercises/exercises.mjs';
+import { exercises } from '../exercises/exercise-state.mjs';
+import { recallGroup } from '../study/recall.mjs';
 import { symbolName } from '../reading/symbols.mjs';
 
 // One cheatsheet entry, shown the same way in the list, the Recall panel and the map card.
@@ -27,7 +30,7 @@ export function entryHead(concept) {
 
 // What an entry shows when opened: cue, pitfall, meanings, conditions, its method and its
 // details. Detail titles keep their levels below `base`, the heading level around the entry.
-export function entryBody(concept, { mark = element => element, base = 3 } = {}) {
+export function entryBody(concept, { mark = element => element, base = 3, help = false } = {}) {
   const body = node('div', 'exam-entry-body');
   // Recognition cue and pitfall read as two labelled rows; the label sits in a side column.
   const cues = node('dl', 'exam-entry-cues');
@@ -58,9 +61,9 @@ export function entryBody(concept, { mark = element => element, base = 3 } = {})
   if (method) {
     body.append(append(node('div', 'exam-entry-steps'),
       workflowSteps(method),
-      append(node('p', 'small'),
-        quietLink('Worked practice', `#exam/patterns/${method.key}/worked`),
-        ...(method.drill?.length ? [' · ', quietLink('Practise', `#exam/patterns/${method.key}/practise`)] : []))));
+      ...(help ? [] : [append(node('div', 'recall-row'),
+        destinations('Worked practice', [patternTarget(method, 'worked')]),
+        ...(method.drill?.length ? [destinations('Practise', [patternTarget(method, 'practise')])] : []))])));
   }
   for (const [index, block] of (concept.details || []).entries()) {
     const section = node('div', 'exam-detail');
@@ -75,30 +78,81 @@ export function entryBody(concept, { mark = element => element, base = 3 } = {})
   return body;
 }
 
-// Where else the entry leads: the Study units that teach it and the patterns that use it.
-export function entryLinks(concept) {
-  const links = node('p', 'small exam-entry-links');
-  const add = link => { if (links.childNodes.length) links.append(' · '); links.append(link); };
-  const linked = new Set();
-  for (const passage of concept.passages || []) {
-    const unit = data.units.find(item => item.key === passage.unit);
-    const block = unit?.blocks.find(item => item.key === passage.block);
-    if (!block?.key) continue;
-    add(quietLink(`Lesson: ${block.title || block.term || unit.title}`, `#lessons/${unit.key}/content/${block.key}`));
-    linked.add(unit.key);
+export function patternTarget(pattern, mode = '') {
+  return { title: pattern.title, open: trigger => openPanel(patternReference(pattern, mode), trigger) };
+}
+
+function lessonTargets(ideas, prerequisites = []) {
+  const result = new Map(), whole = new Set(), precise = new Set();
+  for (const idea of ideas) for (const key of idea.units || []) whole.add(key);
+  for (const ref of [...ideas.flatMap(idea => idea.passages || []), ...prerequisites]) {
+    const unit = data.units.find(item => item.key === ref.unit);
+    if (!unit) continue;
+    const block = unit.blocks.find(item => item.key && item.key === ref.block);
+    if (!block) { whole.add(unit.key); continue; }
+    precise.add(unit.key);
+    result.set(`${unit.key}/${block.key}`, { title: block.title || block.term || unit.title,
+      open: trigger => openReference(unit, block, trigger) });
   }
-  for (const key of concept.units || []) {
+  for (const key of whole) {
     const unit = data.units.find(item => item.key === key);
-    if (unit && !linked.has(key)) add(quietLink(`Lesson: ${unit.title}`, `#lessons/${unit.key}/content`));
+    if (unit && !precise.has(key)) result.set(key, { title: unit.title, open: trigger => openReference(unit, null, trigger) });
   }
-  for (const target of concept.exercises || []) {
-    const group = data.exercises?.sets.find(item => item.key === target.set);
-    const exercise = group?.exercises.find(item => item.key === target.exercise);
-    if (exercise) add(quietLink(`Exercise ${exercise.label} · ${exercise.title}`, `#exercises/${group.key}/${exercise.key}`));
+  return [...result.values()];
+}
+
+export function questionRecall(question) {
+  const ideas = (question.concepts || []).map(key => concepts.get(key)).filter(Boolean);
+  const methods = (question.patterns || []).map(key => patterns.get(key)).filter(Boolean);
+  const prerequisites = question.guidance?.prerequisites || [];
+  const lessons = lessonTargets(ideas, prerequisites);
+  if (!ideas.length && !methods.length && !lessons.length && !prerequisites.length) return null;
+  const row = recallGroup();
+  // Keep the method hidden until requested. A single target opens in one tap.
+  if (ideas.length) row.append(destinations('Cheatsheet', ideas.map(idea => ({
+    title: idea.title, open: trigger => openConcept(idea, trigger, true),
+  }))));
+  if (methods.length) row.append(destinations('Exam pattern', methods.map(pattern => patternTarget(pattern)), 'Exam patterns'));
+  if (lessons.length) row.append(destinations('Lesson', lessons, 'Lessons'));
+  if (prerequisites.length) {
+    const hint = button('Prerequisites', () => {
+      const body = node('div');
+      for (const item of prerequisites) body.append(studyText('p', '', item.explanation));
+      openPanel({ title: 'Prerequisites', eyebrow: `Question ${question.number}`, body }, hint);
+    }, 'recall-chip');
+    hint.setAttribute('aria-haspopup', 'dialog');
+    row.append(hint);
   }
-  for (const pattern of exam.patterns) {
-    if (pattern.key !== concept.workflow_from && pattern.concepts.includes(concept.key)) add(quietLink(`Practise: ${pattern.title}`, `#exam/patterns/${pattern.key}/practise`));
+  return row;
+}
+
+export function exerciseTargets(refs) {
+  const tasks = new Map();
+  for (const ref of refs) {
+    const group = data.exercises?.sets.find(item => item.key === ref.set);
+    const exercise = group?.exercises.find(item => item.key === ref.exercise);
+    if (exercise) tasks.set(`${ref.set}/${ref.exercise}`, { label: exerciseLabel(exercise),
+      group: group.title, title: exercise.title,
+      open: trigger => openPanel(exerciseReference(group, exercise, exercises), trigger) });
   }
+  const choices = [...tasks.values()];
+  return choices.map(item => choices.some(other => other !== item && other.label === item.label)
+    ? { ...item, label: `${item.group} · ${item.label}` } : item);
+}
+
+export function entryLinks(concept, help = false) {
+  const links = node('div', 'recall-row exam-entry-links');
+  const lessons = lessonTargets([concept]);
+  if (lessons.length) links.append(destinations('Lesson', lessons, 'Lessons'));
+  if (!help) {
+    const items = exerciseTargets(concept.exercises || []);
+    if (items.length) links.append(destinations(items[0].label, items, 'Exercises'));
+  }
+  const related = exam.patterns.filter(item => (help || item.key !== concept.workflow_from) && item.concepts.includes(concept.key));
+  const practice = related.filter(item => !help && item.drill?.length);
+  const methods = related.filter(item => !practice.includes(item));
+  if (practice.length) links.append(destinations('Practise', practice.map(item => patternTarget(item, 'practise'))));
+  if (methods.length) links.append(destinations('Exam pattern', methods.map(item => patternTarget(item)), 'Exam patterns'));
   return links.childNodes.length ? links : null;
 }
 
@@ -139,12 +193,12 @@ export function entry(concept, { cite = false, mark = element => element, base =
 }
 
 // A cheatsheet entry beside the page, as a Study passage opens, so the question stays in place.
-export function openConcept(concept, trigger) {
+export function openConcept(concept, trigger, help = false) {
   const body = node('div', 'exam-entry exam-entry-panel');
   const head = append(node('p', 'exam-entry-head'), studyText('span', 'exam-entry-line', concept.line));
   const math = formula(concept.formula); if (math) head.prepend(math, ' ');
-  body.append(head, entryBody(concept));
-  const links = entryLinks(concept); if (links) body.append(links);
+  body.append(head, entryBody(concept, { help }));
+  const links = entryLinks(concept, help); if (links) body.append(links);
   openPanel({
     eyebrow: 'Cheatsheet', title: concept.title, body,
     sources: sourcesNote(citedBy(concept), data.sources, data.course.synthetic, concept.title),

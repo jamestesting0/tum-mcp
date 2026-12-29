@@ -147,6 +147,7 @@ def render(request: dict) -> dict:
         "duration": round(frames / quality["fps"], 4),
         "layout": context.issues,
         "trace": context.trace,
+        "screen_reads": sorted(scene.screen_reads) if scene.screen_reads is not None else None,
     }
 
 
@@ -765,6 +766,8 @@ def _compose_sheet(thumbs: list, labels: list[str], output: str) -> dict:
 
 
 def _extract_sheets(file_path: str, specs: list[dict]) -> list[dict]:
+    from concurrent.futures import Future, ThreadPoolExecutor
+
     import av
 
     if not specs:
@@ -773,10 +776,14 @@ def _extract_sheets(file_path: str, specs: list[dict]) -> list[dict]:
     if not unique_times:
         return [{"sheet": None} for _ in specs]
     width = 480
-    captured: dict[float, object] = {}
+    captured: dict[float, Future] = {}
     last = None
-    with av.open(file_path, "r") as container:
+    with av.open(file_path, "r") as container, ThreadPoolExecutor(max_workers=1) as pool:
         stream = container.streams.video[0]
+        # Decode successive frames while the selected frame is resized.
+        # Bound both decoder threads and outstanding full-resolution images.
+        stream.thread_count = 3
+        stream.thread_type = "FRAME"
         # Start at the keyframe before the earliest sample instead of decoding the track
         # from its start for every sheet; the frames shown are the same.
         container.seek(
@@ -787,14 +794,18 @@ def _extract_sheets(file_path: str, specs: list[dict]) -> list[dict]:
         cached_frame = None
         cached_thumb = None
 
-        def thumb(source_frame):
-            nonlocal cached_frame, cached_thumb
-            if source_frame is cached_frame and cached_thumb is not None:
-                return cached_thumb
+        def resize(source_frame):
             image = source_frame.to_image()
             height = int(image.height * width / image.width)
-            cached_frame = source_frame
-            cached_thumb = image.resize((width, height))
+            return image.resize((width, height))
+
+        def thumb(source_frame):
+            nonlocal cached_frame, cached_thumb
+            if source_frame is not cached_frame:
+                if cached_thumb is not None:
+                    cached_thumb.result()
+                cached_frame = source_frame
+                cached_thumb = pool.submit(resize, source_frame)
             return cached_thumb
 
         for frame in container.decode(stream):
@@ -809,14 +820,15 @@ def _extract_sheets(file_path: str, specs: list[dict]) -> list[dict]:
             if position >= len(unique_times):
                 break
             previous = frame
-        last = None if previous is None else thumb(previous)
+        if position < len(unique_times) and previous is not None:
+            last = thumb(previous)
     results = []
     for spec in specs:
         thumbs = []
         for target in spec["times"]:
             image = captured.get(float(target), last)
             if image is not None:
-                thumbs.append(image)
+                thumbs.append(image.result())
         results.append(_compose_sheet(thumbs, spec["labels"], spec["output"]))
     return results
 

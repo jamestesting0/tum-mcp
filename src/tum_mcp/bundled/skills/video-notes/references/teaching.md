@@ -1,60 +1,82 @@
 # Teaching through narrated animation
 
-A video is a visual adaptation of one prepared Study unit. It earns its place when
-motion shows something the page cannot: a state changing, a quantity moving, a
-derivation step transforming, a trace advancing. The prepared unit stays the
-reference; flashcards and practice stay in the app.
+A video adapts one prepared Study unit. Use the picture to show how a
+state changes, where an argument turns or which evidence distinguishes
+two interpretations. Keep the prepared unit as the reference. Flashcards
+and practice stay in the app.
 For prepared Exercises use [walkthroughs](exercise-walkthroughs.md), not this lesson
 shape. [Explanation design](explanation-design.md) gives concrete visual mechanisms.
 
 ## Choose units
 
-Recommend a video for units with a diagram that has frames, a plot, a formula
-derivation, a code trace or a comparison of mechanisms. Mark definitional,
-administrative or prose-only units `text-first` with a short reason; the user may
-override. A selection file is `{"units": [{"unit": KEY, "decision": "video" |
+Recommend a video where guided attention helps, including a close reading,
+a sequence of events or a comparison of cases. Reserve `text-first` for
+items better read or looked up and give a short reason. Honor an explicit
+video request even for prose. A selection file is `{"units": [{"unit": KEY, "decision": "video" |
 "text-first", "reason": TEXT}]}`, with `exercises` and `patterns` beside `units`;
 `tum-mcp video-notes schema --example selection` prints one. Planning keeps existing
 video numbers and never renumbers.
 
 ## Rules
 
-- **R1 Orient first.** Open with the source-backed learning question, what the
-  viewer will understand, and a short map of the sections. State the selected
-  scope as what the viewer will learn; never narrate what the video leaves out or
-  how it was made ("this overview leaves ... to Study" is meta, not teaching).
-- **One mechanism, taught fully.** A video teaches one central mechanism (a loop, a
-  memory trace, a rotation, an expected-value choice) so that a viewer can name every
-  symbol, trace every line and do the next step alone. A unit is not a checklist: the
+- **R1 Orient first.** Show the source-backed problem as you ask it. Give the
+  viewer one thing to follow and show how to read it. For example, trace a
+  numbered bar from its start to its end before asking who gets the empty slot.
+  Let that choice introduce the lesson. Check that the first rule has
+  something to act on. A probability bar can show that the shares add to
+  one. To explain the length of a vector, wait until the vector is visible.
+  Save the list of sections for chapter
+  navigation. Never narrate omissions or production details.
+- **One idea, taught fully.** Build around a question the viewer can answer
+  and justify, from interpreting a passage to tracing a loop. The
   outline gives a section with a derivation one mechanism beat and starts its other blocks
   on the page; a section without one keeps a beat per block, and each beat shows what it
   says (the listed criteria, the events of a sequence), not only their category names.
-  Move a block into a beat only when the mechanism needs it. A long unit becomes a short
-  series of videos, one mechanism each, rather than one fast survey: select it with
+  Move a block into a beat when the explanation needs it. Before planning,
+  follow one example through the tasks it can teach together. Budget time
+  for the hardest step and a likely mistake. A shared input can carry
+  several objectives without another introduction. Split where the
+  question changes if fitting the work would cost a reason or rush the
+  example. Select the series with
   `"parts": N` and `plan` gives each part its own stem (part 1 keeps the unit's). A lesson
-  video teaches at most six new concepts (`series.load`) and stays under 12 planned minutes
-  (`series.length`); shortening sentences meets the clock but not the load, and made a lab video
-  harder to follow. Plan the parts before writing storyboards: count the new concepts the
-  unit's sections need and split where they pass six. A block
+  video teaches at most six new concepts (`series.load`) in up to 12 planned minutes
+  (`series.length`). Count new concepts before drafting. For a small overrun,
+  cut repeated conclusions. Protect the time needed to work each example.
+  A block
   or objective a part leaves to the page names the part that teaches it (`"part": 2`), or
   says why the page serves it better with a reason that fits what it is: `repeat:` for a
-  derivation, example or walkthrough a video already teaches, `proof:` for a derivation
+  derivation, example or walkthrough a video already teaches (cite the beat and
+  check that a viewer can reconstruct the decision from it, including where the
+  numbers came from). A repeated answer alone can hide a missing route or
+  calculation. Use `proof:` for a supplementary derivation
   to read at one's own pace, `table:` or `reference:` for a table, `reference:` for code
-  or a formula to look up, `list:` for a text list. Explanations, definitions, diagrams,
+  or a formula to look up, `list:` for a text list. For `series.proof`, compare
+  what students must do with what the retained example teaches. An example
+  may suffice for applying a rule. If the goal also asks for a proof,
+  teach the general argument in this lesson or its series.
+  Explanations, definitions, diagrams,
   figures and objectives go to a part of the series. `storyboard check` refuses any other
   reason (`series.left`) and a part that does not present what another part sends it
   (`series.uncovered`). It also refuses survey pacing: a new formula line faster than one
   per 10 s in a chapter, a derivation given under 7 s per worked line, an exercise part
   whose working takes less than half its time, and the same intent sentence in more than
-  two beats.
+  two beats. See [exercise verification](exercise-walkthroughs.md#build-the-solution)
+  for how a one-step reading can include the counterexample in its working time.
 - **R2 Concrete before abstract.** Show the course's own worked example, diagram
   frames, plot data or practice givens before the general rule. If the unit has no
   concrete instance, report the gap to prepare-study instead of inventing one.
-- **R3 Pre-training: every concept is known before it is said.** A viewer who meets an
+- **R3 Explain each concept before relying on it.** A viewer who meets an
   unexplained word ("orthonormal", "adjoint", "eigenspace") loses the thread, even when
   an earlier lecture taught it. List each concept the narration relies on in `concepts`
-  (the outline seeds the unit's own definitions as `new`, and earlier definitions and
-  common mathematical vocabulary the source uses as `recall`):
+  before the first step that requires it. The outline can suggest an earlier
+  section when its heading occurs in both the summary and a learning objective.
+  Verify that the operation and assumptions match. Revisit the worked input
+  when the viewer first needs it. If the earlier material only mentions the
+  term, teach the operation here as `new`. Remove suggestions that match
+  only an everyday word. A historical phase needs no lesson on angles.
+  Keep the term when the course defines it or the reasoning requires it.
+  A learner should be able to point to each input and perform the step before you
+  compress it into symbols.
   - `new`: taught in its `beat` before the narration leans on it, concrete first: a
     picture or a small case that shows it, then its meaning in plain words, then the
     formal statement ([explanation design](explanation-design.md) has patterns). One new
@@ -88,10 +110,10 @@ video numbers and never renumbers.
   "branch", a "junction") is a concept too: show what it stands for before using it.
 - **R4 Temporal contiguity.** A visual change happens in the beat whose narration
   names it. The beat timing enforces this; keep each beat to one idea.
-- **R5 Redundancy and modality.** Narration explains; the screen shows objects, short
-  labels, the key formula and at most one short sentence. Never put the narration on
-  screen. Name essential referents for orientation; do not force narration to
-  replace the visual construction. A video transcript is not an audio-only lesson.
+- **R5 Redundancy and modality.** Use the voice to explain what to notice
+  and why it matters. Keep labels short. When exact wording matters, show
+  the relevant excerpt and mark the phrase as you interpret it. Avoid
+  duplicating the spoken explanation on screen.
 - **R6 Signaling.** Highlight or indicate what is being named, never by color alone.
   Declare every symbol a newcomer must know in the storyboard's `symbols` with its
   meaning in plain words (the outline seeds them from the source). The renderer colours
@@ -105,25 +127,30 @@ video numbers and never renumbers.
   animation shows a relationship or a state change.
 - **R8 Sections and knowledge points.** Chapters are meaningful sections. Each
   substantive beat names its `point`: a specific knowledge point supported by its
-  prepared locators. Several beats may develop the same point. Keep its objects
-  and useful intermediate results visible; explain why the next section follows.
+  prepared locators. Several beats can develop one point. If the opening
+  question needs a long detour, settle the part students can already answer.
+  Carry the result into the next section. For example, after a swap leaves
+  two equal inputs unchanged, try an operation that combines them. If a
+  prerequisite intervenes, show exactly where it is needed and return to
+  that step. Save a choice among unfamiliar methods until students have
+  seen the evidence that distinguishes them.
   There is no chapter, knowledge-point count or video duration target. A chapter
   title labels the player's seek bar and chapter list: name what the section does
   in a few words ("Bayes' rule on the test result", not "Part 2"), so a student
   can find it again.
-- **R9 Predict, then see.** Watching a correct step feels like understanding; working it
-  out first is what a viewer remembers (generation and retrieval effects; questions inside
-  a video also keep attention). Every video asks the viewer to work out at least one step
-  before showing it: after the video has shown how a step works, the beat whose last
-  sentence asks for the next one and invites a pause ("Pause the video and try it: what does
-  H do to one?") sets `"predict": true` and `pause_s` 1 to 3, a short hold with the givens on
-  screen and a "Pause and try it" badge the renderer adds; the next working beat, presenting
-  the same part, shows the step. The viewer who wants to try pauses; a long silent hold only
-  slows everyone else. Any other narrated beat holds at most 2 s after its last sentence
-  (`pace.hold`): a line that needs more time to read needs more explanation, not silence.
-  Ask for a step the video has
-  just made doable (the analogous term, the other branch, the next line), never for a new
-  idea. `storyboard check` refuses a video without one (`predict.missing`) and an ask that
+- **R9 Predict, then see.** Ask the viewer to work out at least one step
+  the video has just made doable. If the full task takes several moves,
+  ask for the decisive one. For example, combine the first pair of signed
+  terms, then leave the second result blank. If the signs are already
+  marked, ask for the resulting expression. In a reading, ask which clause
+  supports a claim before highlighting it. Preserve reasonable alternative
+  interpretations. In the last sentence invite a pause and ask the question.
+  Set `"predict": true` and `pause_s` 1 to 3. Keep the givens visible during
+  the short hold. The renderer adds a "Pause and try it" badge. The next
+  working beat shows the step on the same part. Any other narrated beat
+  holds at most 2 s after its last sentence (`pace.hold`). Use explanation
+  to give a hard line more reading time.
+  `storyboard check` refuses a video without a prediction (`predict.missing`) and an ask that
   the next beat does not answer (`predict.reveal`). A `question` beat may also reuse an
   existing practice question; show its givens and answer from prepared feedback.
 - **R10 Rediscoverable steps.** Say why the next step helps and what makes it valid.
@@ -145,10 +172,9 @@ a final synthesis are teaching; branding intros and stock goodbyes add nothing.
 ## Storyboards
 
 `tum-mcp video-notes outline PROJECT STEM` writes a draft with every locator, its
-fingerprint and the unit hash; never compute them. Each section starts with one
-mechanism beat; every other block starts in `left_to_page` with a reason to write. Each
+fingerprint and the unit hash. Use those values unchanged. Each
 beat lists the locators it teaches from. A block or objective the video does not present
-stays in `left_to_page` with the reason the page serves it better (a long table, a proof
+stays in `left_to_page` with the reason the page serves it better (a long table, an optional proof
 to read at one's own pace, a list to look up);
 length alone is no reason; a later part of the unit's series is named with `part`. Write
 `intent` as what the picture shows and what changes in it during the beat, different for
@@ -163,10 +189,14 @@ A beat with no narration needs a pause of at
 least 0.5 seconds. On-screen text, math, numbers and code live in the beat's
 `on_screen` items; scene code shows them by key. Math items carry `typst` (no `#`)
 and, when copied from a formula block, the original `source_latex` for comparison.
-Mathematics is never label text: a label with kets, roots, Greek letters, subscripts or
+Mathematics is never label text: a label with kets, roots, Greek symbols, subscripts or
 relations is refused (`screen.notation`); make it a math item, which Typst can mix with
-words. A section a beat presents keeps its derivation in the video: `series.derivation`
-refuses sending it to the page while another block of its section is on screen.
+words. Keep the section's decisive working in the video. To leave a
+supplementary proof or repeated derivation on the page in a section you
+teach, work a different derivation, a stepped example or a walkthrough
+from that section in a working beat. For `repeat:`, cite that beat and
+check that it covers the same reasoning. A title or a result alone cannot
+replace a derivation (`series.derivation`).
 
 ## Provenance
 

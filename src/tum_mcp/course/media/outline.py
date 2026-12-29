@@ -11,7 +11,8 @@ from pydantic import JsonValue
 
 from tum_mcp.course.content.exam import Pattern
 from tum_mcp.course.content.exercises import Exercise
-from tum_mcp.course.content.study import StudyContent, Unit
+from tum_mcp.course.content.responses import Check
+from tum_mcp.course.content.study import Block, StudyContent, TableBlock, Unit, WalkthroughBlock
 from tum_mcp.course.media.audio import CURRENT_AUDIO_RULES, AudioMode, AudioPlan
 from tum_mcp.course.media.sources import (
     Item,
@@ -166,6 +167,22 @@ def _symbols(data: object) -> list[Json]:
     return symbols
 
 
+def _notation_terms(text: str) -> list[str]:
+    """Suggest names when the source uses only the notation. A mention in a
+    formula alone is never evidence that an earlier lesson taught it."""
+    if r"\lvert" not in text and r"\langle" not in text:
+        return []
+    text = re.sub(_GREEK, r" \1 ", text)
+    terms = []
+    if re.search(r"\\lvert(?![A-Za-z])[^\\|\0]+\\rangle(?![A-Za-z])", text):
+        terms.append("ket")
+        if re.search(r"\bi\s*\\lvert\s*[01+-]\s*\\rangle", text):
+            terms.append("imaginary unit")
+    if re.search(r"\\langle(?![A-Za-z])[^\\|\0]+\\rvert(?![A-Za-z])", text):
+        terms.append("bra")
+    return terms
+
+
 def _concepts(item: Item, study: StudyContent | None, unit: str | None = None) -> list[Json]:
     """Seed the concepts the source relies on: terms this unit defines start as new; terms
     earlier lessons define and common mathematical vocabulary the source uses start as
@@ -173,7 +190,31 @@ def _concepts(item: Item, study: StudyContent | None, unit: str | None = None) -
     removes the ones the narration will not say."""
     from tum_mcp.course.media.video_concepts import LEXICON, pattern
 
-    text = json.dumps(item.model_dump(mode="json"), ensure_ascii=False)
+    # Practice questions, Explore and internal IDs are not prerequisite instruction.
+    # Keep block boundaries so the author can inspect the exact example before
+    # treating a mention as something the learner has already been taught.
+    def material(value: JsonValue) -> str:
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            return "\0".join(map(material, value))
+        if isinstance(value, dict):
+            return "\0".join(
+                material(v)
+                for k, v in value.items()
+                if k not in {"key", "kind", "sources", "pages", "sha256", "svg"}
+            )
+        return ""
+
+    text = material(
+        item.model_dump(
+            mode="json",
+            exclude={"drill"} if isinstance(item, Pattern) else None,
+            include={"summary", "objectives", "blocks", "title"}
+            if isinstance(item, Unit)
+            else None,
+        )
+    )
     units = [u.key for u in study.units] if study else []
     before = set(units[: units.index(unit)]) if unit in units else set(units)
     found: list[Json] = []
@@ -195,28 +236,41 @@ def _concepts(item: Item, study: StudyContent | None, unit: str | None = None) -
         if kind == "recall":
             entry["unit"] = str(info["unit"])
         found.append(entry)
-    # The earliest earlier lesson that uses a common term is the unit a recall links to, so the
-    # author does not look it up; a term no earlier lesson uses starts as new.
     earlier = [
-        (u.key, json.dumps(u.model_dump(mode="json"), ensure_ascii=False))
+        (u.key, index, material(block.model_dump(mode="json")))
         for u in (study.units if study else ())
         if u.key in before
+        for index, block in enumerate(u.blocks)
     ]
+    explicit = []
     for word in LEXICON:
-        term = word.replace("-", " ")
-        if any(pattern(term).search(s) or pattern(s).search(term) for s in seen):
+        # A literal search can skip most absent terms before the costlier
+        # boundary checks. Allow the optional final s and either word separator.
+        prefix = word.partition("-")[0].removesuffix("s")
+        if not re.search(re.escape(prefix), text, re.IGNORECASE):
             continue
+        term = word.replace("-", " ")
         if pattern(term).search(text):
-            seen.add(term.casefold())
-            first = next((key for key, body in earlier if pattern(term).search(body)), None)
-            entry = {
-                "term": term,
-                "kind": "recall" if first else "new",
-                "meaning": f"{PLACEHOLDER} {'recall' if first else 'new'}? in plain words",
-            }
-            if first:
-                entry["unit"] = first
-            found.append(entry)
+            explicit.append(term)
+    # Give explicit vocabulary priority over notation when the outline is full.
+    for term in [*explicit, *_notation_terms(text)]:
+        match = pattern(term)
+        if any(match.search(s) or pattern(s).search(term) for s in seen):
+            continue
+        seen.add(term.casefold())
+        first = next(((key, i) for key, i, body in earlier if match.search(body)), None)
+        entry = {
+            "term": term,
+            "kind": "recall" if first else "new",
+            "meaning": f"{PLACEHOLDER} show what it does on an input before naming it",
+        }
+        if first:
+            entry["unit"] = first[0]
+            entry["meaning"] = (
+                f"{PLACEHOLDER} check blocks[{first[1]}] in {first[0]}. "
+                "If only mentioned, teach as new. Show its use on the current input."
+            )[:150]
+        found.append(entry)
     return found[:40]
 
 
@@ -231,9 +285,120 @@ def sections(unit: Unit) -> list[list[int]]:
     return found
 
 
-def _unit(unit: Unit, beat: _Beats) -> Json:
+_EVIDENCE = "mark the decisive evidence and explain how it supports the conclusion"
+
+
+def _picture(block: Block, ref: str) -> str:
+    """Direct the author to prepared state, without copying prose into the script."""
+    kind = block.kind
+    if block.kind == "text" and block.steps:
+        return f"{ref} (steps): keep the order visible and show why the next step follows"
+    if isinstance(block, TableBlock):
+        # A shared entry followed by a difference gives the author a possible
+        # comparison. It says nothing about which field caused the difference.
+        for column in range(len(block.columns) - 1):
+            first: dict[str, int] = {}
+            for index, row in enumerate(block.rows):
+                other = first.setdefault(row[column], index)
+                if block.rows[other][column + 1] != row[column + 1]:
+                    return (
+                        f"{ref} (table): consider rows {other + 1} and {index + 1}. "
+                        f"They agree in column {column + 1} but differ in column {column + 2}. "
+                        "If this matters, align both cases and explain the difference."
+                    )
+    if isinstance(block, WalkthroughBlock):
+        steps = block.steps
+        kind = block.stage.kind if block.stage else "state"
+        ref += f" ({len(steps)} steps)"
+        if block.variant:
+            ref += " and its variant at the first differing decision"
+        # A change in eligibility can precede the first visible grid update.
+        # Name the source fields, never manufacture a decision from arbitrary prose.
+        labels = list(
+            dict.fromkeys(" ".join(row.label.split()) for step in steps for row in step.state)
+        )
+        if labels:
+            ref += ", trace " + ", ".join(label[:42] for label in labels[:4])
+        if any(step.grid_values for step in steps):
+            return (
+                f"{ref}: apply grid_values in order including clears, "
+                "keep the axes fixed and narrate the event that enables each decisive change "
+                "from steps[].why, including steps without cell updates"
+            )
+        if any(step.frontier or step.node_values for step in steps):
+            return (
+                f"{ref}: separate edges from frontier order, "
+                "compare the values before each choice and update"
+            )
+    focus = {
+        "text": _EVIDENCE,
+        "definition": "point to the feature that makes the definition apply",
+        "diagram": "label connections and trace the decisive path, marking omitted branches",
+        "plot": "keep the scale and reference fixed, mark the decisive change on the curve",
+        "figure": "locate the relevant feature in the whole figure before isolating it",
+        "example": "follow the givens through each deciding step to the result",
+        "derivation": (
+            "build the rule from one input. Keep its operands visible. "
+            "Check each line and its reason for equations to show with source_latex"
+        ),
+        "code": "mark the line and distinguish saved values from live state before each write",
+        "table": "align comparable entries and show which inputs select or produce the result",
+    }.get(kind, "show the givens, what determines the choice and how to check the result")
+    return f"{ref} ({kind}): {focus}"
+
+
+def _recall_hint(unit: Unit, study: StudyContent) -> str:
+    """Suggest one earlier section to inspect. A shared title alone can mean different things."""
+    summary = unit.summary.casefold()
+    goals = "\n".join(o.text for o in unit.objectives).casefold()
+    for prior in study.units:
+        if prior.key == unit.key:
+            break
+        for start, head in enumerate(prior.blocks):
+            title = (head.title or "").casefold()
+            if not title or title not in summary or title not in goals or len(title.split()) < 2:
+                continue
+            phrase = re.compile(rf"(?<!\w){re.escape(title)}(?!\w)")
+            if not phrase.search(summary) or not phrase.search(goals):
+                continue
+            # Include subsections, stopping at the next peer even in long units
+            # where the outline groups several sections into a single chapter.
+            end = start
+            for block in prior.blocks[start + 1 :]:
+                if block.title and block.level <= head.level:
+                    break
+                end += 1
+            if any(
+                b.kind in {"derivation", "example", "walkthrough", "diagram", "figure", "plot"}
+                for b in prior.blocks[start : end + 1]
+            ):
+                ref = f"{prior.key} blocks[{start}]"
+                if end > start:
+                    ref += f" through blocks[{end}]"
+                return (
+                    f" Check {ref} for a relevant example. If needed, show how one familiar "
+                    "input maps to the new picture before using the general rule."
+                )
+    return ""
+
+
+def _unit(unit: Unit, beat: _Beats, study: StudyContent | None = None) -> Json:
     sections_ = sections(unit)
     point = f"{PLACEHOLDER} name the knowledge point"
+    # Suggest a real starting state without claiming coverage of the full example.
+    cases = [
+        f"blocks[{i}] ({block.kind})"
+        for i, block in enumerate(unit.blocks)
+        if block.kind in {"walkthrough", "example", "diagram", "figure", "plot", "derivation"}
+    ]
+    opening = (
+        f"{PLACEHOLDER} show one unresolved case with the first sentence. "
+        "Point out what to follow and how to read it. Keep the outcome hidden."
+    )
+    if cases:
+        opening += " Consider " + ", ".join(cases[:3]) + " for the starting picture."
+    if study:
+        opening += _recall_hint(unit, study)
     overview = [_locator(unit, "summary", "summary")] + [
         _locator(unit, "objective", objective.key) for objective in unit.objectives
     ]
@@ -241,7 +406,7 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
         (
             "Overview",
             [
-                beat("overview", chunk, "the question this lesson answers")
+                beat("overview", chunk, "what to decide about the visible case", intent=opening)
                 for chunk in _chunks(overview)
             ],
             {},
@@ -264,6 +429,7 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
                     else "mechanism",
                     [_locator(unit, "block", f"blocks[{i}]")],
                     f"what blocks[{i}] teaches",
+                    intent=f"{PLACEHOLDER} {_picture(unit.blocks[i], f'blocks[{i}]')}",
                     point=point,
                 )
                 for i in section
@@ -273,11 +439,28 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
         lead = next(
             i for i in section if unit.blocks[i].kind in {"derivation", "example", "walkthrough"}
         )
+        related = [
+            f"blocks[{i}] ({unit.blocks[i].kind})"
+            for i in section
+            if i != lead
+            and unit.blocks[i].kind
+            in {"figure", "diagram", "walkthrough", "grid", "plot", "example", "derivation"}
+        ]
+        picture = _picture(unit.blocks[lead], f"blocks[{lead}]")
+        if related:
+            refs = ", ".join(related)
+            if len(picture) + len(refs) > 450:
+                refs = f"blocks[{section[0]}] through blocks[{section[-1]}]"
+            picture = (
+                f"{picture.rstrip('.')}. Inspect {refs}. Work each critical case in full. "
+                "Move its locators into the relevant beats. Separate distinct questions."
+            )
         beats = [
             beat(
                 "instance" if unit.blocks[lead].kind in {"example", "walkthrough"} else "mechanism",
                 [_locator(unit, "block", f"blocks[{lead}]")],
                 f"how blocks[{lead}] works, shown step by step",
+                intent=f"{PLACEHOLDER} {picture}",
                 point=point,
             )
         ]
@@ -295,7 +478,17 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
                 }
             )
     groups.append(
-        ("Recap", [beat("recap", [_locator(unit, "summary", "summary")], "the taught results")], {})
+        (
+            "Recap",
+            [
+                beat(
+                    "recap",
+                    [_locator(unit, "summary", "summary")],
+                    "the opening choice, the decisive evidence and when the result applies",
+                )
+            ],
+            {},
+        )
     )
     return {
         "unit": unit.key,
@@ -307,18 +500,83 @@ def _unit(unit: Unit, beat: _Beats) -> Json:
     }
 
 
+def _step_picture(
+    key: str, explanation: str | tuple[Block, ...], check: Check | None = None
+) -> str:
+    # A self-check puts the working in the model answer. The explanation can
+    # supply a missing step or just commentary. Never take the givens in
+    # step.blocks for worked answers or copy a solution into a draft label.
+    model = check.model_answer if check and check.kind == "self_check" else None
+    if check and check.kind == "self_check" and check.format == "code":
+        ref = "check.solution_code" if check.solution_code else "check.model_answer"
+        return (
+            f"{key} {ref}: trace the decisive line on the given input. "
+            "Use the explanation to connect the change to the result."
+        )
+    blocks = [
+        (f"{name}[{i}]", block)
+        for name, items in (("check.model_answer", model), ("explanation", explanation))
+        if isinstance(items, tuple)
+        for i, block in enumerate(items)
+    ]
+    prompt = (
+        "If the source contrasts methods, show where a wrong method diverges and why. "
+        "Build unfamiliar notation from the same input"
+    )
+    if not blocks:
+        return f"{key}: {_EVIDENCE}. Show why the method fits before using it"
+
+    def priority(entry: tuple[str, Block]) -> int:
+        block = entry[1]
+        if block.kind in {"walkthrough", "derivation", "example"}:
+            return 0
+        if block.kind == "text" and block.steps:
+            return 1
+        if block.kind in {"diagram", "figure", "code", "plot"}:
+            return 2
+        if isinstance(block, TableBlock):
+            return 3
+        if block.kind in {"text", "definition", "callout"}:
+            return 5
+        return 4
+
+    ref, lead = min(blocks, key=priority)
+    picture = _picture(lead, f"{key} {ref}")
+    if isinstance(lead, TableBlock):
+        picture = f"{picture.rstrip('.')}. {prompt}"
+    if model:
+        other = "explanation" if ref.startswith("check.") else "check.model_answer"
+        companion = min(
+            (entry for entry in blocks if entry[0].startswith(other)),
+            key=priority,
+            default=None,
+        )
+        if companion:
+            other = companion[0]
+        picture = f"{picture.rstrip('.')}. Also inspect {other}."
+    return picture
+
+
 def _exercise(exercise: Exercise, group: str, beat: _Beats) -> Json:
     statement = [
         _locator(exercise, "statement", f"statement[{i}]") for i in range(len(exercise.statement))
     ]
-    groups: list[tuple[str, list[Json], Json]] = [
-        (
-            "The problem",
-            [beat("setup", chunk, "the givens and what is asked") for chunk in _chunks(statement)],
-            {},
+    setup = [
+        beat(
+            "setup",
+            chunk,
+            "the givens and what is asked",
+            intent=(
+                f"{PLACEHOLDER} show the problem and point to where the learner can start. "
+                "Keep the answer hidden. Explain each later tool just before using it."
+            ),
         )
+        for chunk in _chunks(statement)
     ]
     answers = exercise.solution.answers
+    groups: list[tuple[str, list[Json], Json]] = []
+    if len(answers) > 1:
+        groups.append(("The problem", setup, {}))
     for index, answer in enumerate(answers):
         label = getattr(answer, "label", None)
         steps = [s for s in exercise.steps if s.part == label] or (
@@ -326,20 +584,39 @@ def _exercise(exercise: Exercise, group: str, beat: _Beats) -> Json:
         )
         target = _locator(exercise, "answer", f"answers[{index}]")
         method = [_locator(exercise, "step", steps[0].key)] if steps else [target]
-        beats = [
-            beat("setup", [target], "what this part asks"),
-            beat("strategy", method, "the method and why it fits"),
-        ]
+        # A single problem is already its own setup. Only a shared statement
+        # needs a separate chapter before introducing each part.
+        beats = (
+            setup
+            if len(answers) == 1
+            else [beat("setup", [target], f"what part {index + 1} asks, with the givens alone")]
+        )
+        strategy = beat(
+            "strategy", method, f"which condition in part {index + 1} selects the method"
+        )
+        if index == 0 and exercise.prerequisites:
+            strategy["intent"] = (
+                f"{PLACEHOLDER} show why this method fits. Check the linked prerequisites "
+                "for a worked case. Show the first unfamiliar operation on an input "
+                "before combining it with another rule."
+            )
+        beats.append(strategy)
         beats += [
-            beat("work", [_locator(exercise, "step", s.key)], f"the working of step {s.key}")
+            beat(
+                "work",
+                [_locator(exercise, "step", s.key)],
+                f"the working of step {s.key}",
+                intent=f"{PLACEHOLDER} " + _step_picture(s.key, s.explanation, s.check),
+            )
             for s in steps
         ] or [beat("work", [target], "the working")]
         beats += [
-            beat("verify", [target], "how the result is checked"),
-            beat("answer", [target], "the result"),
+            beat("verify", [target], f"an independent check against part {index + 1}'s givens"),
+            beat("answer", [target], f"part {index + 1}'s checked result with its conditions"),
         ]
         title = f"Part {label}" if label else f"{PLACEHOLDER} chapter title"
-        groups.append((str(title)[:150], beats, {"answer": target}))
+        for chunk in _chunks(beats, 40):
+            groups.append((str(title)[:150], chunk, {"answer": target}))
     return {
         "exercise": {"set": group, "exercise": exercise.key},
         "exercise_hash": teaching_hash(exercise),
@@ -434,6 +711,7 @@ def _pattern(pattern: Pattern, beat: _Beats) -> Json:
 
 def video(root: Path, stem: str, language: str = "en") -> dict[str, JsonValue]:
     from tum_mcp.course.media.video_content import CURRENT_RULES, StoryboardFile
+    from tum_mcp.course.media.video_density import working_math
     from tum_mcp.course.media.video_project import _planned, videos
     from tum_mcp.course.media.video_sources import read_sources
 
@@ -449,7 +727,7 @@ def video(root: Path, stem: str, language: str = "en") -> dict[str, JsonValue]:
     beat = _Beats()
     match source.data:
         case Unit() as unit:
-            body = _unit(unit, beat)
+            body = _unit(unit, beat, sources.study)
             # A later part of the unit's series ("study/unit#2") is that part of the series.
             body["part"] = int(identity.partition("#")[2] or 1)
             concepts = _concepts(unit, sources.study, unit.key)
@@ -468,12 +746,14 @@ def video(root: Path, stem: str, language: str = "en") -> dict[str, JsonValue]:
         "concepts": concepts,
     }
     StoryboardFile.model_validate(board)
+    working = working_math(source.data)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.write_text(json.dumps(board, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return {
         "storyboard": f"videos/storyboards/{stem}.json",
         "beats": beat.count,
         "to_write": len(unwritten(board)),
+        **({"working": working} if working else {}),
     }
 
 

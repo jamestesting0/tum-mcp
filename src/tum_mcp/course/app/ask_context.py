@@ -53,6 +53,7 @@ class MediaContext(BaseModel):
     time_s: float = Field(ge=0.0, le=86400.0, allow_inf_nan=False)
     paused: bool = True
     sentence_index: int | None = Field(default=None, ge=0, le=100000)
+    revision: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
 
 
 class View(BaseModel):

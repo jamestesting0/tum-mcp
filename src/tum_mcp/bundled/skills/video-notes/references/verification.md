@@ -5,18 +5,67 @@ teaching review is not proof that students learn.
 
 ## Before audio
 
-- `storyboard check` has no errors; its warnings are deliberate.
-- Before narrating, read your own storyboard once as a student who knows only school maths
-  and has forgotten earlier lectures: every word, symbol or picture is a `concepts` entry
-  taught or recalled with a picture before it is said, or plainer phrasing. The rendered
-  video gets the fresh check below; this pass only saves a render.
+- Resolve `storyboard check` errors. Review each warning and keep only
+  deliberate choices. For early or assumed notation, cover the
+  next line. Can a beginner work it out from what they have seen? A given can
+  stay visible until the student needs to interpret it. If the explanation
+  comes later, move its first useful example here. Keep the later application
+  brief. When the report groups related course terms, check the first
+  decision that depends on their difference. A shared definition may
+  suffice if the distinction plays no role yet.
+- Read a shortened claim literally, including in the recap. Try it on a
+  contrasting case already in the source. Does it still hold? Restore any
+  missing condition or operation. Distinguish what caused the change from
+  how you rewrote or displayed the result.
+- When changing representation, name the two roles the viewer must
+  distinguish. Expand shorthand once. Check units, dimensions and order.
+  Can the viewer explain why the words and picture agree **at that instant**?
+  When building a sum, distinguish a running subtotal from the final
+  result. Check that each equality holds as the terms appear.
+  If the result looks unchanged, could the student tell whether you did
+  the operation? Trace one column into its new row even when the matrix
+  equals its adjoint. In a trace, mark the read even if the value stays put.
+  When the input or question changes, check the labels still in view.
+  Update stale values and headings, especially when reversing an argument.
+- Compare the longest explanation with the action the objective asks the
+  student to perform. What new possibility does each repeated test rule
+  out? Keep the deciding cases. Use time saved on repeats to show how to
+  distinguish two cases that look identical at first. Follow them through
+  the same next step until the difference matters.
+- Read the storyboard once as a student who remembers school basics but
+  has forgotten earlier lectures. For each unfamiliar idea needed for the
+  next step, check its `concepts` entry and where the viewer learns to use
+  it. Ordinary words and self-explanatory marks need no glossary. Check
+  that a viewer can point to the evidence as the voice uses it. At a
+  detour, can they say what remains unanswered and where the result goes?
 - Teaching review, written to a file you will pass to `publish`: every beat traced to
   its locators; R1 to R12 from [teaching](teaching.md) applied to a concept video, or
   the checks in [exercise walkthroughs](exercise-walkthroughs.md) to a solution video; every formula's
   `typst` compared with its `source_latex`; numbers, directions, units and conditions
   matched; objectives left to practice named. Fix problems first.
 
+Stop at the prediction. What must the student still work out? If an earlier
+sentence, heading or highlight already gives that answer, move the reveal
+or ask for the next inference. Keep the evidence for it in view. Check
+the order against the source, including the narration before the pause.
+On a rewrite, compare each action in the objective with the revised
+explanation. If the student must both justify and apply a rule, keep the
+reason it holds when simplifying the example. For a reading, preserve
+the evidence behind the interpretation. A ranked list still needs the
+quantities that explain each score. Keep the original inputs and conditions.
+Try to rebuild one unworked entry from the same picture. Where the source
+provides raw inputs, make them recoverable before summarizing. When a job,
+value or signal moves, check what it carries and where it resumes.
+
 ## After each render
+
+At normal speed, try the opening, the hardest change and the ending. Check
+where attention goes at a narrow size. Seek into a later chapter and check
+that you can recover the question, labels and givens. Listen without the
+picture too. Record any lost step by time and check it again after repair.
+Listen for short names that sound like ordinary words. For example, check
+that a job named A sounds like the letter when it competes with B. Correct
+the pronunciation only at the affected occurrences and remeasure the audio.
 
 - The JSON lists `lint`, `failures`, `layout` and `check`. Fix the reported line,
   then the beat, then the chapter.
@@ -39,15 +88,32 @@ reviewed "fresh" in their own session added the very notation that lost the view
 
 Work at draft speed: `render --draft`, then `video-notes fresh-review PROJECT STEM --run RUN
 --host claude` (or `codex`). It starts a separate read-only session that sees the whole
-narration with one frame as each sentence ends, checks every working sentence's operation against
-its frame, reads the video from the first beat as a newcomer, and records its findings with the
-run. A session that compared fewer working sentences than the run has (one that could not open
-the packet compares none) records nothing; run it again. Fix what it lists by
+narration with every sentence ending and intermediate states for transitions. It checks each
+working sentence against the sequence, reads the video from the first beat as a newcomer
+and records its findings with the run. Missing or duplicate decisions, missing operations
+and unexplained negative decisions require a fresh review. Fix what it lists by
 showing the step or by removing notation, never by adding more to a crowded frame; render
 `--draft` and run it again. When it lists nothing that matters, render `--final` once and
 publish: `publish` requires a recorded fresh review of the final run or of its draft with the
 same storyboard, scenes, timing and voice. Summarize it under `## Pause test` and
-`## First-time viewer` in the teaching review, naming the run.
+`## First-time viewer` in the teaching review, naming the reviewed run. Keep each finding,
+its timestamp, and the frame or source evidence that settled it. Use the
+latest matching review. If an older draft lacks the recorded decisions,
+review the matching run again before publishing.
+
+For a genuine gap, repair the video and review the new draft. If the
+reviewer missed an existing step, inspect the flagged moment and record
+one line per verified false alarm in the teaching review. Use the ID from
+`findings`, the beat key, the sentence if flagged, and specific frame or
+source evidence (at least 15 characters). For example,
+`False alarm 0123456789ab-1 | b04 S2 at 01:17 shows the original input beside the result.`
+The saved review retains the original findings. A new review issues new IDs.
+
+Start a new read-only session for every independent review, including a recheck.
+Give it only the current evidence and the same neutral questions. Keep old scores,
+author reasoning, intended fixes and answer keys out of the packet. Compare findings
+after the new verdict is frozen. A reviewer given only frames and captions cannot
+score pronunciation, vocal rhythm or listening effort.
 
 ## Perception and source review
 

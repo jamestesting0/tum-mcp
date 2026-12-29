@@ -16,6 +16,7 @@ from manim import (
     DOWN,
     DR,
     LEFT,
+    PURE_YELLOW,
     RIGHT,
     UL,
     UP,
@@ -33,14 +34,28 @@ from manim import (
     Mobject,
     Rectangle,
     Scene,
+    Succession,
     SVGMobject,
     Typst,
     VectorizedPoint,
     VGroup,
     config,
 )
+from manim.utils.rate_functions import smooth, squish_rate_func
 
 from vnotes import parts, style
+
+
+class _Formula(MathTypst):
+    def __init__(self, expression: str, **kwargs: Any) -> None:
+        code, self._powers = parts.grouped_powers(expression)
+        super().__init__(code, **kwargs)
+
+    def select(self, key: str | int) -> VGroup:
+        group = super().select(key)
+        if isinstance(key, str) and key in self._powers:
+            group.remove(*super().select(self._powers[key]))
+        return group
 
 
 class VideoNotesError(Exception):
@@ -118,6 +133,19 @@ def _along(points: np.ndarray) -> np.ndarray:
     return np.concatenate(found)
 
 
+def _crosses_text(points: np.ndarray, box: tuple[float, float, float, float]) -> bool:
+    left, right, bottom, top = box
+    dx, dy = (right - left) * 0.15, (top - bottom) * 0.2
+    return bool(
+        (
+            (points[:, 0] > left + dx)
+            & (points[:, 0] < right - dx)
+            & (points[:, 1] > bottom + dy)
+            & (points[:, 1] < top - dy)
+        ).any()
+    )
+
+
 def _stroked(mobject: Mobject) -> bool:
     """Whether a leaf draws a visible line (images and plain points have no stroke)."""
     try:
@@ -130,6 +158,36 @@ def _run_time(animations: tuple[Any, ...], kwargs: dict[str, Any]) -> float:
     if "run_time" in kwargs:
         return float(kwargs["run_time"])
     return max(float(getattr(a, "run_time", 1.0)) for a in animations)
+
+
+def _reveal_before_highlight(animations: tuple[Any, ...]) -> tuple[Any, ...]:
+    """Indicate restores the opacity it sees at begin(). During FadeIn that is
+    zero. Start the pulse after its own reveal, keeping the same play budget."""
+    if len(animations) < 2:
+        return animations
+    pulses = [a for a in animations if isinstance(a, Indicate)]
+    if not pulses:
+        return animations
+    result = list(animations)
+    for fade in animations:
+        if not isinstance(fade, FadeIn):
+            continue
+        family = set(fade.mobject.get_family())
+        # A selection can be a new group around the original glyphs.
+        together = []
+        for pulse in pulses:
+            glyphs = pulse.mobject.family_members_with_points()
+            if glyphs and family.issuperset(glyphs):
+                together.append(pulse)
+        if together:
+            highlight = together[0] if len(together) == 1 else AnimationGroup(*together)
+            result[result.index(fade)] = Succession(
+                fade, highlight, run_time=max(fade.run_time, highlight.run_time)
+            )
+            for pulse in together:
+                result.remove(pulse)
+                pulses.remove(pulse)
+    return tuple(result)
 
 
 def _typst_string(text: str) -> str:
@@ -189,7 +247,7 @@ class Grid(VGroup):
 
 class Board:
     """Worked lines that stay on screen: each step adds the next line below the last one,
-    dims the earlier lines, carries matching terms across and shows the step's reason beside
+    keeps the previous line readable, dims older lines and shows the step's reason beside
     it. When the region fills, the oldest lines scroll away."""
 
     def __init__(self, scene: "NotesScene", region: str) -> None:
@@ -197,16 +255,28 @@ class Board:
         self.left, self.right, self.bottom, self.top = scene.region(region)
         self.lines: list[Mobject] = []
         self.notes: list[Mobject] = []
+        self.kept: tuple[Mobject, ...] = ()
 
-    def step(self, key: str, why: str | None = None, *, run_time: float = 0.8) -> Mobject:
+    def step(
+        self,
+        key: str,
+        why: str | None = None,
+        *,
+        keep: tuple[Mobject, ...] | None = None,
+        run_time: float = 0.8,
+    ) -> Mobject:
         scene = self.scene
         line = scene.math(key, relation=True)
+        line.vnotes_board_line = True
         width = self.right - self.left - 0.2
         if line.width > width:
             line.scale_to_fit_width(width)
         x = self.left + 0.1 + line.width / 2
         if self.lines:
             line.next_to(self.lines[-1], DOWN, buff=0.4)
+            for note in self.notes:
+                if keep and note in keep:
+                    line.set_y(min(line.get_y(), note.get_bottom()[1] - 0.4 - line.height / 2))
             line.set_x(self.lines[0].get_left()[0] + line.width / 2)
             # Continue an equality chain: this line's "=" sits under the previous line's.
             above = next((m for m in reversed(self.lines) if m.vnotes_relation), None)
@@ -226,7 +296,7 @@ class Board:
             # A reason that computes something (i(-i) = 1) is a math item, a small formula. One
             # that states a result (cos(π/6) = √3/2) is part of the working: an independent
             # review found such steps set small and grey, so it is set in ink and larger.
-            item = scene.screen.get(why, {})
+            item = scene._lookup(why) or {}
             if item.get("kind") == "math":
                 computes = "=" in (item.get("typst") or "")
                 note = scene.math(why, size=46 if computes else 40,
@@ -243,24 +313,60 @@ class Board:
         shift = max(0.0, self.bottom + 0.1 - lowest.get_bottom()[1])
         animations: list[Animation] = []
         if shift:
-            moved = VGroup(*self.lines, *self.notes)
             line.shift(UP * shift)
             if note is not None:
                 note.shift(UP * shift)
-            animations.append(moved.animate.shift(UP * shift))
         gone = [m for m in (*self.lines, *self.notes) if m.get_top()[1] + shift > self.top + 0.05]
-        animations += [FadeOut(m) for m in gone]
-        animations += [n.animate.set_opacity(0) for n in self.notes if n not in gone]
-        animations += [m.animate.set_opacity(0.4) for m in self.lines[-1:] if m not in gone]
+        # Keep the transition readable without a second play. Only an explicit
+        # request to retain an operand can block a scroll.
         previous = self.lines[-1] if self.lines else None
+        implicit = keep is None
+        if keep is None:
+            keep = (previous,) if previous is not None and previous not in gone else ()
+        for operand in keep:
+            if operand in gone or operand not in (*self.lines, *self.notes):
+                raise VideoNotesError(
+                    f"{key}: kept operand is off this board. Restate it beside the new working."
+                )
+        # A separate opacity animation overwrites a group scroll on the same glyphs.
+        # Give each line one target for both position and contrast.
+        # During a scroll the new line's destination is still occupied. Clear it
+        # before revealing either the line or its reason in the same play.
+        scroll = squish_rate_func(smooth, 0, 0.6) if shift else smooth
+        reveal = squish_rate_func(smooth, 0.6, 1) if shift else smooth
+        for item in (*self.lines, *self.notes):
+            if item in gone:
+                animations.append(FadeOut(item, shift=UP * shift, rate_func=scroll))
+                continue
+            opacity = None
+            if item in keep:
+                if not implicit and item not in self.kept:
+                    opacity = 1.0
+            elif item in self.notes:
+                opacity = 0.0
+            elif item is self.lines[-1] or item in self.kept:
+                opacity = 0.4
+            if shift or opacity is not None:
+                target = item.animate(rate_func=scroll)
+                if shift:
+                    target = target.shift(UP * shift)
+                if opacity is not None:
+                    target = target.set_opacity(opacity)
+                animations.append(target)
+        self.kept = keep
         # The new line fades in under the previous one, which stays. Morphing one line into
         # the next scrambled the glyphs mid-way (seen by the user in a lab video).
-        animations.append(FadeIn(line, shift=0.1 * DOWN))
-        if previous is not None:
+        animations.append(FadeIn(line, shift=0.1 * DOWN, rate_func=reveal))
+        if previous is not None and scene.record and id(previous) in scene.record["keys"]:
             # The board carries the working on, even when the previous line scrolls away.
             scene._link(previous, line)
+            if previous not in gone:
+                line.vnotes_input = id(previous)
+                # The last line stays as the input. Older rows scrolling off
+                # this board are distinct from an unrelated formula being erased.
+                scene.scrolls.update((id(old), id(line)) for old in gone)
         if note is not None:
-            animations.append(FadeIn(note))
+            animations.append(FadeIn(note, rate_func=reveal))
         scene.play(*animations, run_time=run_time)
         for m in gone:
             scene.remove(m)
@@ -286,7 +392,17 @@ class BeatHandle:
     def share(self, fraction: float) -> float:
         if not 0 < fraction <= 1:
             raise VideoNotesError(f"{self.key}: share() takes a fraction in (0, 1].")
-        return max(1 / config.frame_rate, self.duration * fraction)
+        fps = config.frame_rate
+        requested = max(1 / fps, self.duration * fraction)
+        # A cue may start one frame late. Manim rounds each play up, so
+        # even two equal halves can then miss the deadline by two frames.
+        # Absorb only that rounding margin in the closing share. Leave
+        # larger overruns and explicit run_time values to the cue check.
+        if self.scene.active_cue:
+            left = round(self.remaining * fps)
+            if left >= 1 and left < requested * fps <= left + 2:
+                return max(1 / fps, math.nextafter(left / fps, 0))
+        return requested
 
     @property
     def remaining(self) -> float:
@@ -315,7 +431,8 @@ class NotesScene(Scene):
         # Fades that end a beat, played at the end of its hold instead of before it.
         self.closing: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
         self.tokens = context.style["tokens"]
-        self.screen = {
+        self.screen_reads: set[str] | None = set()
+        self._screen = {
             item["key"]: item
             for chapter in context.storyboard["chapters"]
             for beat in chapter["beats"]
@@ -349,6 +466,7 @@ class NotesScene(Scene):
             }
         self.record: dict[str, Any] | None = None
         self.links: set[tuple[int, int]] = set()
+        self.scrolls: set[tuple[int, int]] = set()
         # Every storyboard item made in this chapter. Write() leaves an item's glyphs in the
         # scene instead of the item, so the trace finds items through their glyphs.
         self.marked: list[Mobject] = []
@@ -394,6 +512,7 @@ class NotesScene(Scene):
             "shown": set(),
             "named": set(),
             "math": False,
+            "grid_only": True,
             "drawing": False,
             "part_action": False,
             "board": False,
@@ -519,8 +638,19 @@ class NotesScene(Scene):
         self._probe(key)
         self._observe()
 
+    @property
+    def screen(self) -> dict[str, dict[str, Any]]:
+        # Custom scenes can inspect the whole mapping, including order and absent keys.
+        self.screen_reads = None
+        return self._screen
+
+    def _lookup(self, key: str) -> dict[str, Any] | None:
+        if self.screen_reads is not None:
+            self.screen_reads.add(key)
+        return self._screen.get(key)
+
     def _item(self, key: str, kind: str) -> dict[str, Any]:
-        item = self.screen.get(key)
+        item = self._lookup(key)
         if item is None or item["kind"] != kind:
             raise VideoNotesError(f"No storyboard on-screen {kind} named '{key}'.")
         return item
@@ -617,6 +747,7 @@ class NotesScene(Scene):
         size: float | None = None,
         color: str | None = None,
         relation: bool = False,
+        annotation: bool = False,
     ) -> Mobject:
         """A storyboard math item. Every declared symbol it contains is a coloured part:
         `self.part(formula, name)` selects it and `self.name(formula, name)` explains it.
@@ -656,6 +787,7 @@ class NotesScene(Scene):
                     None,
                 )
                 found = []
+        mobject.vnotes_annotation = annotation
         mobject.vnotes_symbols = tuple(found)
         mobject.vnotes_shown = tuple(found or shown)
         mobject.vnotes_relation = None
@@ -667,8 +799,8 @@ class NotesScene(Scene):
         return self._mark(mobject, key, "math", size)
 
     def _math_typst(self, code: str, size: float, color: str | None) -> Mobject:
-        return MathTypst(
-            code,
+        return _Formula(
+            parts.grouped_rows(code),
             font_size=size,
             color=self._text_color(color),
             font_paths=[str(_context().fonts)],
@@ -694,7 +826,8 @@ class NotesScene(Scene):
         run_time: float = 0.7,
     ) -> VGroup:
         """Flash a symbol in a formula and write its meaning beside it, joined by a short line.
-        Returns the meaning and its line, to fade out when the space is needed."""
+        If the line would cross text, show the symbol beside the meaning instead.
+        Returns the group to fade out when the space is needed."""
         info = self.symbols[symbol]
         target = self.part(formula, symbol)
         label = self._typst(_typst_string(info["meaning"]), 28, info["color"])
@@ -715,12 +848,24 @@ class NotesScene(Scene):
             stroke_width=2.5,
             color=info["color"],
         )
-        group = VGroup(label, line)
+        # A pointer to an interior symbol can also strike through the rest of
+        # its own formula. Check the same path as for intervening labels.
+        points = self._sample_along(line.points)
+        if any(
+            _crosses_text(
+                points, (t.get_left()[0], t.get_right()[0], t.get_bottom()[1], t.get_top()[1])
+            )
+            for t in self._texts()
+        ):
+            group = self.legend(symbol, near=target[0])
+            reveal = [FadeIn(group)]
+        else:
+            group = VGroup(label, line)
+            reveal = [FadeIn(label), Create(line)]
         group.vnotes_names = (symbol,)
         self.play(
             Indicate(target, color=info["color"], scale_factor=1.15),
-            FadeIn(label),
-            Create(line),
+            *reveal,
             run_time=run_time,
         )
         self._record("named", symbol)
@@ -910,7 +1055,7 @@ class NotesScene(Scene):
         ]
         found = []
         for mobject in self._texts():
-            item = self.screen.get(getattr(mobject, "vnotes_key", ""), {})
+            item = self._lookup(getattr(mobject, "vnotes_key", "")) or {}
             text = item.get("typst") or item.get("text") or ""
             if id(mobject) not in own and any(p.search(text) for p in spellings):
                 found.append(mobject)
@@ -957,6 +1102,14 @@ class NotesScene(Scene):
     def board(self, region: str = "main") -> Board:
         """Worked lines that stay on screen; see Board.step."""
         return Board(self, region)
+
+    def replace_state(self, previous: Mobject, current: Mobject) -> Mobject:
+        """Swap a readout in place, even when its parts were added separately."""
+        current.move_to(previous)
+        self.remove(*previous.get_family())
+        self.add(current)
+        self._observe()
+        return current
 
     # Trace: what each beat showed, named and pointed at, for the render's teaching checks.
 
@@ -1030,7 +1183,7 @@ class NotesScene(Scene):
         if self.record is not None:
             self._watch(animations)
         try:
-            super().play(*animations, **kwargs)
+            super().play(*_reveal_before_highlight(animations), **kwargs)
         finally:
             self._invalidate_after_play(animations)
         # Scene.wait plays a Wait; a frozen pause shows nothing new and is not a sentence's step.
@@ -1040,6 +1193,20 @@ class NotesScene(Scene):
         # Observe after every animation, so the trace knows during which sentence each
         # formula, symbol and name appeared.
         self._observe()
+
+    def _style_pulse(self, pulse: Indicate) -> None:
+        """Preserve colour cues and keep default emphasis legible on the canvas."""
+        target = pulse.mobject
+        if isinstance(target, VGroup) and pulse.scale_factor != 1:
+            # Scale alone keeps a symbol tied to its legend and a label
+            # distinct from its node. None preserves vector fills and strokes.
+            if getattr(target, "vnotes_part", None) or any(
+                getattr(m, "vnotes_key", None) for m in target.get_family()
+            ):
+                pulse.color = None
+                return
+        if style.contrast(PURE_YELLOW.to_hex(), self.tokens["background"]) < 4.5:
+            pulse.color = self.color("emphasis")
 
     def _watch(self, animations: Any) -> None:
         maths = [m for m in self._shown_items() if m.vnotes_kind == "math"]
@@ -1056,6 +1223,8 @@ class NotesScene(Scene):
             if isinstance(animation, AnimationGroup):
                 self._watch(animation.animations)
                 continue
+            if isinstance(animation, Indicate) and animation.color is PURE_YELLOW:
+                self._style_pulse(animation)
             if type(animation).__name__ in POINTING and getattr(mobject, "vnotes_kind", "") == (
                 "math"
             ):
@@ -1126,6 +1295,8 @@ class NotesScene(Scene):
         for mobject in maths:
             key = mobject.vnotes_key
             record["math"] = True
+            if not getattr(mobject, "vnotes_cell", False):
+                record["grid_only"] = False
             shown = getattr(mobject, "vnotes_shown", ())
             record["shown"].update(shown)
             for symbol in shown:
@@ -1164,9 +1335,29 @@ class NotesScene(Scene):
             if added and record["gone"]:
                 # Working removed earlier in the beat, even sentences before, and a new line
                 # that does not carry it on: the viewer lost the line it came from.
-                linked = any((id(r), id(a)) in self.links for r in record["gone"] for a in added)
-                if not linked:
+                removed = [
+                    r
+                    for r in record["gone"]
+                    if not any((id(r), id(a)) in self.scrolls for a in added)
+                ]
+                linked = any((id(r), id(a)) in self.links for r in removed for a in added)
+                # Ending a side comparison is safe when the sole new line continues
+                # directly from a board input still visible across the transition.
+                source = getattr(added[0], "vnotes_input", None)
+                continued = (
+                    len(added) == 1
+                    and source in previous
+                    and source in keys
+                    and (source, id(added[0])) in self.links
+                    and not any(getattr(r, "vnotes_board_line", False) for r in removed)
+                )
+                if removed and not linked and not continued:
                     record["replaced"] += 1
+                    if record["replaced"] == 1:
+                        before = ", ".join(dict.fromkeys(m.vnotes_key for m in removed))
+                        after = ", ".join(dict.fromkeys(m.vnotes_key for m in added))
+                        where = f"cue {self.last_cue}" if self.active_cue else f"{now:.1f} s"
+                        record["first_replacement"] = f"{where}, {before} → {after}"
                 record["gone"] = []
         record["keys"] = keys
 
@@ -1263,7 +1454,7 @@ class NotesScene(Scene):
                 if key is None:
                     built.append(None)
                     continue
-                kind = self.screen.get(key, {}).get("kind")
+                kind = (self._lookup(key) or {}).get("kind")
                 if kind not in builders:
                     raise VideoNotesError(
                         f"Grid cell '{key}' must be a label, math or number item."
@@ -1338,17 +1529,28 @@ class NotesScene(Scene):
 
     def _texts(self) -> list[Mobject]:
         found: list[Mobject] = []
+        loose: set[int] = set()
 
         def walk(mobject: Mobject) -> None:
             if getattr(mobject, "vnotes_key", None) is not None:
                 if self._visible(mobject) and len(mobject.get_family()) > 0:
                     found.append(mobject)
                 return
+            if mobject.has_points():
+                loose.add(id(mobject))
             for child in mobject.submobjects:
                 walk(child)
 
         for mobject in self.mobjects:
             walk(mobject)
+        # Indicate(part) can leave a formula's glyphs in the scene without
+        # their marked parent. Reserve the full box only while all remain.
+        if loose and not loose.isdisjoint(self._marked_glyphs()):
+            for item in self.marked:
+                _, glyphs = self._item_family(item)
+                if glyphs and all(g in loose for g in glyphs) and self._visible(item):
+                    found.append(item)
+                    loose.difference_update(glyphs)
         return found
 
     def _visual(self, beat: str) -> None:
@@ -1431,25 +1633,41 @@ class NotesScene(Scene):
         # A label crossed by a drawing's lines (a caption written across a sphere, ½θ across
         # its arrow) is unreadable. Formulas are left out: crossing out working is deliberate.
         glyphs = self._marked_glyphs()
+        # Cairo draws in stable z order. A token can be present in the scene
+        # yet completely hidden by the opaque destination box added after it.
+        drawing = [leaf for obj in self.mobjects for leaf in obj.get_family() if leaf.has_points()]
         strokes = [
             self._sample_along(leaf.points)
-            for mobject in self.mobjects
-            for leaf in mobject.get_family()
-            if leaf.has_points()
-            and id(leaf) not in glyphs
+            for leaf in drawing
+            if id(leaf) not in glyphs
             and getattr(leaf, "vnotes_key", None) is None
             and _stroked(leaf)
         ]
+        covers = [
+            shape for shape in drawing if type(shape) is Rectangle and shape.get_fill_opacity() == 1
+        ]
+        if covers and boxes:
+            order = {id(obj): (obj.z_index, i) for i, obj in enumerate(drawing)}
+            for cover in covers:
+                vertices = cover.get_vertices()
+                xs, ys = set(vertices[:, 0]), set(vertices[:, 1])
+                # Bounding boxes alone would falsely reject rotated rectangles.
+                if len(xs) != 2 or len(ys) != 2:
+                    continue
+                for text, (x0, x1, y0, y1) in boxes:
+                    if min(xs) <= x0 and x1 <= max(xs) and min(ys) <= y0 and y1 <= max(ys):
+                        ink = [order[id(g)] for g in text.get_family() if g.has_points()]
+                        if ink and max(ink) < order[id(cover)]:
+                            self._issue(context, beat, "layout.covered", text.vnotes_key, None)
         for mobject, (left, right, bottom, top) in boxes:
-            if mobject.vnotes_kind != "label" and not self._symbol_label(mobject):
+            if (
+                mobject.vnotes_kind != "label"
+                and not self._symbol_label(mobject)
+                and not getattr(mobject, "vnotes_annotation", False)
+                and not getattr(mobject, "vnotes_anchor", None)
+            ):
                 continue
-            dx, dy = (right - left) * 0.15, (top - bottom) * 0.2
-            inner = (left + dx, right - dx, bottom + dy, top - dy)
-            if any(
-                ((points[:, 0] > inner[0]) & (points[:, 0] < inner[1])
-                 & (points[:, 1] > inner[2]) & (points[:, 1] < inner[3])).any()
-                for points in strokes
-            ):  # fmt: skip
+            if any(_crosses_text(points, (left, right, bottom, top)) for points in strokes):
                 # Never waived: unlike a label set on its own node, text that lines run through
                 # is never deliberate (a legend drawn across a sphere, seen by the user).
                 self._issue(context, beat, "layout.crossing", mobject.vnotes_key, None)
@@ -1531,7 +1749,7 @@ class NotesScene(Scene):
     def _symbol_label(self, mobject: Mobject) -> bool:
         """Math with no relation in it, such as θ, |0⟩ or ½θ, names a part of a drawing; a
         line through it is never deliberate (a lab video set ½θ across its own arrow)."""
-        item = self.screen.get(getattr(mobject, "vnotes_key", ""), {})
+        item = self._lookup(getattr(mobject, "vnotes_key", "")) or {}
         typst = item.get("typst") or ""
         short = len(re.sub(r"\s+", "", typst)) <= 12  # as video_lint._symbol_label
         return item.get("kind") == "math" and short and not re.search(r"=|<|>|\u2264|\u2265", typst)

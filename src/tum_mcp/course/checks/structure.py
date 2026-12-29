@@ -457,6 +457,34 @@ def _categories(content: StudyContent, flag: Flag) -> None:
     for unit in units:
         for depth in range(len(unit.path)):
             children[unit.path[:depth]].add(unit.path[depth])
+    # Use explicit syllabus identifiers. A label like 7a can legitimately refine Lecture 7.
+    groups: dict[tuple[tuple[str, ...], str], tuple[str, str]] = {}
+    for unit in units:
+        for index, name in enumerate(unit.path):
+            identifier, _, _topic = name.partition(" · ")
+            match = re.fullmatch(r"([^\W\d_]+)\s+(\d+[a-z]?)", identifier.strip(), re.I)
+            if not match:
+                continue
+            key = (unit.path[:index], " ".join(match.groups()).casefold())
+            other, original = groups.setdefault(key, (unit.key, name))
+            if original != name:
+                flag(
+                    f"study/{unit.key}",
+                    "inconsistent_group",
+                    f"Use the same path for {identifier} as study/{other} ('{original}').",
+                )
+            numeric = re.fullmatch(r"(?:[^\W\d_]+\s+)?(\d+)[a-z]?", unit.label.strip(), re.I)
+            if (
+                not index
+                and content.organization != "topics"
+                and numeric
+                and int(numeric[1]) != int(re.match(r"\d+", match[2])[0])
+            ):
+                flag(
+                    f"study/{unit.key}",
+                    "conflicting_number",
+                    f"Check '{unit.label}' against '{name}'. Use the syllabus number in both.",
+                )
     # Lecture and week groups follow the calendar, so a short lecture may hold one unit.
     topical = content.organization == "topics"
     for group, size in sizes.items():
@@ -502,8 +530,12 @@ def _categories(content: StudyContent, flag: Flag) -> None:
 
 def _titles(content: StudyContent, exercises: ExerciseContent | None, flag: Flag) -> None:
     def repeated(titles: list[str]) -> list[str]:
-        counts = Counter(title.strip().casefold() for title in titles)
-        return [title for title in dict.fromkeys(titles) if counts[title.strip().casefold()] > 1]
+        counts = Counter(" ".join(title.split()).casefold() for title in titles)
+        return [
+            title
+            for title in dict.fromkeys(titles)
+            if counts[" ".join(title.split()).casefold()] > 1
+        ]
 
     if same := repeated([unit.title for unit in content.units]):
         flag("outline", "duplicate_title", f"Several units are titled '{same[0]}'.")

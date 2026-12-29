@@ -40,6 +40,14 @@ count, rate, order, map position and blueprint; the schema has no count fields.
 Publishing the course app includes prepared Exam content; original documents and
 source citations stay local. Use publish-course for a publication request.
 
+Check **Recall** before opening Solution on each in-scope past subquestion and mock
+question. Link the specific `concepts` and applicable `patterns`. Give each concept
+precise `passages` where taught, or `units` if the whole lesson is relevant.
+Use guide prerequisites for extra background. Keep recognition cues and workflow
+steps free of the answer. Link only exercises that practise this particular skill.
+Check the exam report for missing links. Leave genuinely unavailable lessons and
+patterns out, including a novel mock with no recurring pattern.
+
 **Maths.** Everything a student reads that is mathematics is LaTeX in `\( ... \)`, one
 span per expression (JSON doubles each backslash). `study lint` reports `plain_math` and
 `math_word`, and readiness waits until both are gone:

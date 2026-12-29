@@ -70,6 +70,33 @@ def board(beats_per_part: list[list[tuple[str, int]]], **extra: object) -> Exerc
 STAGES = [("setup", 0), ("strategy", 0), ("work", 1), ("work", 1), ("verify", 0), ("answer", 0)]
 
 
+def test_storyboard_error_explains_how_to_split_a_beat_without_echoing_text(tmp_path: Path) -> None:
+    import json
+
+    from tum_mcp.course.media.video_project import stored_storyboard
+
+    story = board([STAGES])
+    path = tmp_path / "videos" / "storyboards" / f"{story.video}.json"
+    path.parent.mkdir(parents=True)
+    data = story.model_dump(mode="json")
+    beats = data["chapters"][0]["beats"]
+    beats[2]["narration"] = ["Private example."] * 13
+    beats[2]["on_screen"][0]["cue"] = 13
+    path.write_text(json.dumps(data))
+    with pytest.raises(CampusError) as limits:
+        stored_storyboard(tmp_path, story.video)
+    detail = str(limits.value)
+    assert "narration" in detail and "12" in detail and "cue" in detail
+    assert "Private example" not in detail
+
+    beats[2]["narration"].pop()
+    beats[2]["on_screen"][0]["cue"] = 12
+    beats[2]["key"] = "b07"
+    path.write_text(json.dumps(data))
+    with pytest.raises(CampusError, match="Beat keys must be unique and ascend"):
+        stored_storyboard(tmp_path, story.video)
+
+
 def rules(errors: list[str]) -> set[str]:
     return {error.split(" ", 1)[0].rstrip(":") for error in errors}
 
@@ -78,7 +105,45 @@ def test_a_formula_every_few_seconds_is_refused_and_a_steady_pace_passes() -> No
     survey = board([[("setup", 0), ("strategy", 0), ("work", 4), ("work", 4), ("verify", 1),
                      ("answer", 0)]])  # fmt: skip
     assert "density.formula_rate" in rules(density_errors(survey, None))
+    assert any("94.0 s" in message for message in density_errors(survey, None))
     assert "density.formula_rate" not in rules(density_errors(board([STAGES]), None))
+
+
+def test_labeling_a_given_does_not_turn_it_into_a_new_calculation() -> None:
+    from tum_mcp.course.media.video_density import formula_lines
+
+    def lines(typst: str) -> int:
+        beat = board([[("work", 1)]]).beats()[0]
+        item = beat.on_screen[0].model_copy(update={"typst": typst})
+        return formula_lines(beat.model_copy(update={"on_screen": (item,)}))
+
+    for given in (
+        '"Group A" quad 1/4',
+        '3/4 "litres"',
+        '"pre-test" quad 3',
+        '"north-west"',
+        '"Group A" quad {{ 1/4 : share }}',
+    ):
+        assert lines(given) == lines("1/4") == 0
+    for step in (
+        '"Group A" = 1/4',
+        "1/4 + 1/2",
+        "1/4 dot 1",
+        '"A" quad x/y',
+        '"A" = "B"',
+        '"x = 2"',
+        '"2 + 3"',
+        '"x-y" quad 1/4',
+        '"P" quad 1/2 quad 1/4',
+        '"Group A" quad {{ 1/4 + 1/2 : share }}',
+    ):
+        assert lines(step) == 1
+
+
+def test_formula_repair_reports_the_deficit_and_protects_separate_reveals() -> None:
+    story = board([[("work", 4), ("work", 4)]])
+    error = next(e for e in density_errors(story, None) if "density.formula_rate" in e)
+    assert "more explanation" in error and "separate" in error and "cue" in error
 
 
 def test_an_exercise_part_spends_most_of_its_time_on_the_working() -> None:
@@ -87,6 +152,199 @@ def test_an_exercise_part_spends_most_of_its_time_on_the_working() -> None:
     assert "density.work_share" in rules(density_errors(thin, None))
     worked = board([[*frame[:2], *[("work", 1)] * 5, *frame[2:]]])
     assert "density.work_share" not in rules(density_errors(worked, None))
+
+
+@pytest.mark.parametrize("signal", ["number", "check", "statement", "label", "bare", "words"])
+def test_a_calculation_cannot_use_the_single_reading_allowance(signal):
+    from tum_mcp.course.content.exercises import Exercise
+    from tum_mcp.course.media.video_sources import VideoSource, check_exercise
+
+    step = {
+        "key": "divide",
+        "purpose": "Determine how many crates.",
+        "prompt": "How many crates?",
+        "explanation": "Divide twelve by three.",
+    }
+    if signal == "check":
+        step["check"] = {
+            "kind": "numeric",
+            "answer": 4,
+            "unit": "crates",
+            "feedback": "Divide by capacity.",
+        }
+    prompt = (
+        r"Evaluate \(12/3\) for the number of crates."
+        if signal == "statement"
+        else "Pack twelve bottles in crates of three. How many crates?"
+    )
+    source = Exercise.model_validate(
+        {
+            "key": "problem",
+            "label": "1",
+            "title": "Packing bottles",
+            "objectives": ["Determine the required capacity."],
+            "sources": [{"key": "handout", "sha256": "c" * 64}],
+            "statement": [{"kind": "text", "paragraphs": [prompt], "sources": ["handout"]}],
+            "steps": [step],
+            "solution": {
+                "answers": [
+                    {
+                        "blocks": [
+                            {"kind": "text", "paragraphs": ["Four crates."], "sources": ["handout"]}
+                        ]
+                    }
+                ]
+            },
+        }
+    )
+    if signal in {"bare", "label"}:
+        record = source.model_dump(mode="json")
+        record["solution"]["answers"][0]["blocks"][0]["paragraphs"] = ["4 crates."]
+        source = Exercise.model_validate(record)
+    item = VideoSource("exercises/sheet/problem", source)
+    statement, work, answer = [loc.model_dump(mode="json") for loc in item.locators()]
+    data = board(
+        [[(kind, 0) for kind in ("setup", "strategy", "work", "verify", "answer")]]
+    ).model_dump(mode="json")
+    data.update(answers=[answer], exercise_hash=item.teaching_hash)
+    chapter = data["chapters"][0]
+    chapter["answer"] = answer
+    beats = chapter["beats"]
+    for beat, locator, words in zip(
+        beats,
+        [statement, work, work, work, answer],
+        [
+            "We have twelve bottles and three spaces per crate.",
+            "Pause and try it, how many crates?",
+            "Divide the total of twelve bottles by the three spaces in each crate "
+            "to get four full crates.",
+            "Four groups of three hold twelve bottles, which uses every bottle exactly once.",
+            "We need four crates.",
+        ],
+        strict=True,
+    ):
+        beat.update(narration=[words], locators=[locator])
+    beats[1].update(predict=True, pause_s=2)
+    if signal == "number":
+        beats[2]["on_screen"] = [
+            {"kind": "number", "value": 4, "key": "result", "cue": 1, "reveal": True}
+        ]
+    elif signal == "label":
+        beats[2]["on_screen"] = [{"kind": "label", "text": "Four crates", "key": "result"}]
+    errors = check_exercise(ExerciseStoryboard.model_validate(data), item).errors
+    assert len(errors) == 1 and errors[0].startswith("density.work_share")
+
+
+def test_a_one_step_reading_can_spend_time_on_the_counterexample() -> None:
+    from tum_mcp.course.content.exercises import Exercise
+    from tum_mcp.course.media.video_sources import VideoSource, check_exercise
+
+    source = Exercise.model_validate(
+        {
+            "key": "problem",
+            "label": "1",
+            "title": "Compare the promises",
+            "sources": [{"key": "handout", "sha256": "c" * 64}],
+            "statement": [
+                {"kind": "text", "paragraphs": ["Compare must and may."], "sources": ["handout"]}
+            ],
+            "objectives": ["Identify an obligation."],
+            "steps": [
+                {
+                    "key": "compare",
+                    "purpose": "Distinguish a duty from permission.",
+                    "prompt": "Which word creates a duty?",
+                    "explanation": "Must rules out refusal.",
+                }
+            ],
+            "solution": {
+                "answers": [
+                    {"blocks": [{"kind": "text", "paragraphs": ["Must."], "sources": ["handout"]}]}
+                ]
+            },
+        }
+    )
+    item = VideoSource("exercises/sheet/problem", source)
+    statement, step, answer = [loc.model_dump(mode="json") for loc in item.locators()]
+    data = board(
+        [[("setup", 0), ("strategy", 0), ("work", 0), ("verify", 0), ("answer", 0)]]
+    ).model_dump(mode="json")
+    data.update(answers=[answer], exercise_hash=item.teaching_hash)
+    chapter = data["chapters"][0]
+    chapter["answer"] = answer
+    beats = chapter["beats"]
+    for beat, locator, words in zip(
+        beats,
+        [statement, step, step, step, answer],
+        [
+            "Compare the two promises.",
+            "Pause and decide which word imposes a duty?",
+            "Must creates an obligation because it rules out refusing the request.",
+            "With may, refusal would still be possible.",
+            "Only the first promise binds.",
+        ],
+        strict=True,
+    ):
+        beat.update(narration=[words], locators=[locator])
+    beats[1].update(predict=True, pause_s=2)
+    beats[2]["narration"].append(
+        "The second version lets the witness decide whether to reply to a request."
+    )
+    assert not check_exercise(ExerciseStoryboard.model_validate(data), item).errors
+    story = ExerciseStoryboard.model_validate(data)
+    mixed = source.model_dump(mode="json")
+    mixed.update(parts=["a", "b"], part_blocks={"a": "reading", "b": "count"})
+    mixed["statement"][0].update(key="reading", title="Reading")
+    mixed["statement"].append(
+        {
+            "key": "count",
+            "title": "Count",
+            "kind": "text",
+            "paragraphs": [r"Calculate \(12/3\)."],
+            "sources": ["handout"],
+        }
+    )
+    mixed["steps"][0]["part"] = "a"
+    mixed["steps"].append(
+        {
+            "part": "b",
+            "key": "count",
+            "purpose": "Divide.",
+            "prompt": "How many crates?",
+            "explanation": "Divide twelve by three.",
+        }
+    )
+    mixed["solution"]["answers"][0]["label"] = "a"
+    mixed["solution"]["answers"].append(
+        {
+            "label": "b",
+            "blocks": [{"kind": "text", "paragraphs": ["Four."], "sources": ["handout"]}],
+        }
+    )
+    assert not density_errors(story, Exercise.model_validate(mixed))
+    algebra = source.model_dump(mode="json")
+    algebra["steps"][0]["explanation"] = r"Divide by two to get \(x=2\)."
+    assert "density.work_share" in rules(density_errors(story, Exercise.model_validate(algebra)))
+    algebra = source.model_dump(mode="json")
+    algebra["solution"]["answers"][0]["blocks"][0]["paragraphs"] = [r"\(x=2\)."]
+    assert "density.work_share" in rules(density_errors(story, Exercise.model_validate(algebra)))
+    extra_step = source.steps[0].model_copy(update={"key": "contrast"})
+    multi = source.model_copy(update={"steps": (*source.steps, extra_step)})
+    assert "density.work_share" in rules(density_errors(story, multi))
+    beats[3]["locators"] = [answer]
+    assert "density.work_share" in rules(
+        density_errors(ExerciseStoryboard.model_validate(data), source)
+    )
+    beats[3]["locators"] = [step]
+    beats[2]["on_screen"] = [{"key": "value", "kind": "math", "typst": "x=1", "cue": 1}]
+    assert "density.work_share" in rules(
+        density_errors(ExerciseStoryboard.model_validate(data), source)
+    )
+    beats[2]["on_screen"] = []
+    beats[2]["narration"] = ["Read it."]
+    assert "density.work_share" in rules(
+        density_errors(ExerciseStoryboard.model_validate(data), source)
+    )
 
 
 def test_a_boilerplate_intent_repeated_across_beats_is_refused() -> None:
@@ -180,6 +438,10 @@ def test_outline_merges_only_sections_with_a_derivation_into_one_beat() -> None:
                 if u.key == "weighted")  # fmt: skip
     # Its first section is a text block and an untitled definition, with no derivation.
     assert unit.blocks[0].title and not getattr(unit.blocks[1], "title", None)
+    opening = outline._unit(unit, outline._Beats())["chapters"][0]["beats"][0]
+    assert "blocks[2] (diagram)" in opening["intent"]
+    assert "first sentence" in opening["intent"]
+    assert all(loc["kind"] in {"summary", "objective"} for loc in opening["locators"])
 
     def first_section(item: object) -> tuple[list[list[str]], list[str]]:
         body = outline._unit(item, outline._Beats())  # type: ignore[arg-type]
@@ -312,6 +574,30 @@ def test_a_storyboard_under_the_first_rules_keeps_its_checks_and_pace() -> None:
     assert all(b.duration == pytest.approx(6.45) for b in timing.beats)
     trace = [record("b03", shown=["theta"], replaced=3, fill=0.05)]
     assert teaching_issues(legacy, timing, trace)[0] == []
+
+
+def test_timing_warns_about_fast_working_before_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from tum_mcp.course.media import video_cli, video_project
+    from tum_mcp.course.media.video_content import compose_timing
+
+    story = board([STAGES])
+    monkeypatch.setattr(video_cli, "require_video_notes", lambda: None)
+    monkeypatch.setattr(video_project, "stored_storyboard", lambda *_: (story, b""))
+    for seconds in (4.0, 5.8):
+        measured = compose_timing(story, "a" * 64, "kokoro@" + "0" * 16, {
+            f"{b.key}/1": (seconds, None) for b in story.beats()})  # fmt: skip
+        monkeypatch.setattr(video_project, "timing", lambda *a, value=measured, **k: value)
+        video_cli.timing(tmp_path, "example", "voice", False)
+        action = json.loads(capsys.readouterr().out)["next_action"]
+        if seconds == 4:
+            assert "pace.formula" in action and "b03" in action and "b04" in action
+            assert "b01" not in action
+        else:
+            assert "render --draft" in action and "pace.formula" not in action
 
 
 def test_formula_narration_faster_than_reading_speed_is_reported() -> None:
@@ -457,8 +743,20 @@ def test_a_diagram_on_screen_does_not_excuse_replaced_working() -> None:
     timing = compose_timing(story, "a" * 64, "silent", {
         f"{b.key}/1": (6.0, None) for b in story.beats()})  # fmt: skip
     trace = [record("b03", replaced=1, drawing=True, part_action=True)]
-    rules = {issue["rule"] for issue in teaching_issues(story, timing, trace)[0]}
-    assert "visual.replaced_working" in rules
+    trace[0]["first_replacement"] = "cue 1, inputs → total"
+    issues = teaching_issues(story, timing, trace)[0]
+    lost = next(issue for issue in issues if issue["rule"] == "visual.replaced_working")
+    assert "cue 1, inputs → total" in lost["detail"]
+
+
+def test_size_finding_names_every_small_operand_in_one_pass() -> None:
+    story = board([STAGES])
+    sizes = {f"factor-{i}": 42 for i in range(7)}
+    trace = [record("b03", introduced={**sizes, "sum": 37, "full": 56})]
+    issues, _ = teaching_issues(story, timed(story), trace)
+    detail = next(issue["detail"] for issue in issues if issue["rule"] == "layout.viewing_size")
+    assert all(f"{key} 42 pt" in detail for key in sizes)
+    assert "sum 37 pt" in detail and "full" not in detail
 
 
 def test_worked_source_lines_must_be_board_steps() -> None:
@@ -588,6 +886,36 @@ def lesson(beats: list[tuple[str, list[str]]], concepts: list[dict]):
     )  # fmt: skip
 
 
+@pytest.mark.parametrize(
+    ("term", "first", "second"),
+    [
+        ("deadline", "Soft deadline", "Firm deadline"),
+        ("source", "Primary source", "Secondary source"),
+        ("phase", "global phase", "relative phase"),
+    ],
+)
+def test_related_course_terms_prompt_a_comparison_without_blocking(
+    term: str, first: str, second: str
+) -> None:
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    intro = ("mechanism", [f"Start with a {term}.", "Check the example."])
+    declaration = [{"term": term, "meaning": "Object to compare", "kind": "new", "beat": "b01"}]
+    comparison = f"Compare a {first} with a {second}."
+    story = lesson([intro, ("bridge", [f"Take a {first}."]), ("recap", [comparison])], declaration)
+    warnings = []
+    assert not concept_errors(story, [term, second, first], warnings=warnings)
+    assert len(warnings) == 1
+    assert f"{first} (b02)" in warnings[0] and f"{second} (b03)" in warnings[0]
+    assert warnings[0].count(first) == 1
+    warnings.clear()
+    together = lesson([intro, ("bridge", [comparison])], declaration)
+    assert not concept_errors(together, [term, first, second], warnings=warnings)
+    assert not concept_errors(story, [term, first], warnings=warnings)
+    assert not warnings
+    assert "concepts.undeclared" in concept_errors(lesson([intro], []), [term])[0]
+
+
 def test_a_term_the_narration_leans_on_is_declared_and_taught_first() -> None:
     # A viewer lost track at "orthonormal" and "eigenvalue", each said once, never explained.
     from tum_mcp.course.media.video_concepts import concept_errors
@@ -651,11 +979,17 @@ def test_mathematics_typed_as_label_text_must_be_a_math_item() -> None:
         {"key": "bell", "kind": "label", "text": "β₀₀   (|00⟩ + |11⟩) / √2"},
         {"key": "wire", "kind": "label", "text": "q₁"},
         {"key": "plain", "kind": "label", "text": "Alice measures both wires"},
+        {"key": "place", "kind": "label", "text": "Αθήνα και Σπάρτη"},
+        {"key": "city", "kind": "label", "text": "η πόλη"},
+        {"key": "river", "kind": "label", "text": "Ο ποταμός"},
+        {"key": "angle", "kind": "label", "text": "Angle θ"},
     ]
     story = ExerciseStoryboard.model_validate(data)
     errors = [e for e in screen_errors(story.beats(), 2) if e.startswith("screen.notation")]
     assert len(errors) == 1 and "β₀₀" in errors[0] and "q₁" in errors[0]
-    assert "Alice measures" not in errors[0]
+    assert "Angle θ" in errors[0]
+    assert "Alice measures" not in errors[0] and "Αθήνα" not in errors[0]
+    assert "πόλη" not in errors[0] and "ποταμός" not in errors[0]
     assert not [e for e in screen_errors(story.beats(), 1) if e.startswith("screen.notation")]
 
 
@@ -674,6 +1008,20 @@ def test_a_working_sentence_said_over_a_still_screen_is_reported() -> None:
 
     assert static([first]) and "sentence(s) 2" in static([first])[0]
     assert not static([first, second])
+    comparison = record("b03", plays=[first], grid_only=True)
+    assert not any(
+        i["rule"] == "cue.static" for i in teaching_issues(story, timing, [comparison])[0]
+    )
+    assert any(
+        i["rule"] == "cue.static"
+        for i in teaching_issues(story, timing, [comparison | {"plays": []}])[0]
+    )
+    data["chapters"][0]["beats"][2].update(
+        predict=True, pause_s=2, narration=[SENTENCE, "Which entry changes?"]
+    )
+    story = ExerciseStoryboard.model_validate(data)
+    assert not static([first])
+    assert "sentence(s) 1" in static([])[0]
 
 
 def test_page_reasons_fit_the_kind_of_part_they_excuse() -> None:
@@ -707,6 +1055,31 @@ def test_a_university_concept_cannot_be_assumed() -> None:
     assert [e.split(" ", 1)[0] for e in errors] == ["concepts.assumed"] * 2
 
 
+def test_assumed_notation_still_needs_a_first_use_check() -> None:
+    from tum_mcp.course.media.video_concepts import notation_warnings
+
+    story = board(
+        [[("setup", 0), ("work", 2), ("verify", 0)]],
+        concepts=[
+            {"term": "complex exponential", "meaning": "Unit circle factor", "kind": "assumed"},
+            {"term": "fraction", "meaning": "A ratio", "kind": "assumed"},
+        ],
+    )
+    setup, work, verify = story.beats()
+
+    def warnings(formula: str) -> list[str]:
+        items = tuple(item.model_copy(update={"typst": formula}) for item in work.on_screen)
+        revised = work.model_copy(update={"on_screen": items})
+        chapter = story.chapters[0].model_copy(update={"beats": (setup, revised, verify)})
+        return notation_warnings(story.model_copy(update={"chapters": (chapter,)}))
+
+    assert not warnings("frac(1,2)")
+    assert not warnings('"e^(i phi)"')
+    notes = warnings("e^(i phi) sin(theta/2)")
+    assert len(notes) == 1
+    assert all(t in notes[0] for t in ("assumed", "complex exponential", "b02", "m2-0"))
+
+
 def test_a_video_asks_the_viewer_to_work_out_a_step_before_showing_it() -> None:
     # Across the vq6 and vq7 lab videos no beat ever asked the viewer anything.
     from tum_mcp.course.media.video_teaching import predict_errors
@@ -718,6 +1091,9 @@ def test_a_video_asks_the_viewer_to_work_out_a_step_before_showing_it() -> None:
     assert rules(predict_errors(ExerciseStoryboard.model_validate(data))) == {"predict.ask"}
     beats[2]["narration"] = [SENTENCE, "What is the next product?"]
     assert predict_errors(ExerciseStoryboard.model_validate(data)) == []
+    for question in ("次の積は何ですか？", "ما هو الناتج؟", "Which term follows?”"):
+        beats[2]["narration"] = [SENTENCE, question]
+        assert predict_errors(ExerciseStoryboard.model_validate(data)) == []
     beats[2]["predict"] = False
     beats[3].update(predict=True, pause_s=2, narration=["Which entry comes next?"])
     # The beat after b04 presents another part, so nothing shows the asked step.
@@ -1036,12 +1412,101 @@ def test_a_letter_keeps_its_meaning_across_the_videos_watched_before() -> None:
         ("alpha = e^(i gamma) cos(theta/2)", "complex exponential"),
         ("⟨ u_j | u_(j') ⟩ = delta_(j j')", "kronecker delta"),
         ("[ X , S ] = X S - S X", "commutator"),
+        ("[A, B] = 0", "commutator"),
+        ("[A, B] != 0", "commutator"),
+        ("[X, Y] = 2 i Z", "commutator"),
+        ("[sigma_x, sigma_y] = 2 i sigma_z", "commutator"),
+        ("bracket.l X, S bracket.r = X S - S X", "commutator"),
+        ("[A, B] = [0, 1]", None),
+        ("A[I, J] = 0", None),
+        ("P[A, B] = 1 - p", None),
+        ("Cov[X, Y] = 0", None),
+        ("[A, B] = (1, -1)", None),
+        ("[{{ X : x }}, {{ Y : y }}] = X Y - Y X", "commutator"),
+        ("{{ [X, S] : pair }} = X S - S X", "commutator"),
+        ("v_1, dots, v_n != 0", None),
+        ("x_1 != x_2, ..., x_n", None),
+        ("n! = 1 * 2 * ... * n", None),
+        ("n! = n dot (n - 1) dots 1", None),
+        ("n! = n (n - 1) (n - 2) ... 1", None),
+        ("1 + x + x^2/2! + dots", "power series"),
+        ("A = mat(a, dots, b; dots.v, dots.down, dots.v; c, dots, d)", None),
+        ("mat(0,1,dots,1;1,0,dots,1;dots.v,dots.v,dots.down,dots.v;1,1,dots,0)", None),
+        ("mat(1,0,b;0,dots.down,0;c,0,1)", None),
+        ("mat(a,0,dots;0,dots.down,0;dots,0,b)", "diagonal matrix"),
         ("A = U mat(lambda_1, 0; 0, dots.down) U^(†)", "diagonal matrix"),
         ("abs(1 + i)^(2) = 1^(2) + 1^(2)", "complex number"),
         ("mat(overline(alpha), overline(beta))", "complex conjugate"),
+        ("vec(overline(alpha), overline(beta))", "complex conjugate"),
+        ("vec(1, 2) + overline(v)", None),
+        ("f^*(i) = g(i) + h^*(i)", None),
+        ("abs(x - x^*)^2", None),
+        ("x^* := arg min_x abs(A x - b)^2", None),
+        ("x^* in arg min_x abs(A x - b)^2", None),
+        ("z^ast = a - b i", "complex conjugate"),
+        ("|psi angle.r ≃ |phi angle.r", "equal up to a phase"),
+        ("alpha^* alpha = abs(alpha)^2", "complex conjugate"),
+        ("abs(alpha)^2 = alpha alpha^ast", "complex conjugate"),
+        ("overline(z) z = abs(z)^2", "complex conjugate"),
+        ("abs(z)^2 = z dot overline(z)", "complex conjugate"),
+        ("z^* z = |z|^2", "complex conjugate"),
+        ("z^*z = |z|^2", "complex conjugate"),
+        ("overline(z) times z = abs(z)^2", "complex conjugate"),
+        ("lr(|z|)^2 = z * z^(ast)", "complex conjugate"),
+        ("|x|^2 >= |x^ast|^2", None),
+        ("abs(x)^2 >= abs(x^ast)^2", None),
+        ("abs(x^*)^2 <= abs(x)^2", None),
+        ("abs(x)^2 + overline(y)", None),
         ("e^(i gamma) lr(|psi⟩) ≃ lr(|psi⟩)", "complex exponential"),
         ("lr(|psi⟩) ≃ lr(|phi⟩)", "equal up to a phase"),
+        ("pi ≃ 3.14", None),
+        ("b^* = 1.92", None),
+        ("overline(x) = sum_(j=1)^n x_j / n", None),
+        ("x^(ast) = arg min f(x)", None),
+        ("x^* = arg min_i f(i)", None),
+        ("i^ast = arg min_i abs(x_i - x^ast)^2", None),
+        ("i^ast = arg min_i abs(x^ast - i)^2", None),
+        ("j^ast = arg min_j abs(x^ast - j)^2", None),
+        ("i^ast = arg min_(i in S) abs(x^ast - i)^2", None),
+        ("i^ast = arg min_i abs(x^ast - i)^2 quad i^2 = -1", "complex number"),
+        ("k^* = arg max_k abs(z_(k))^2 quad abs(z_(k))^2 = z_(k) z_(k)^*", "complex conjugate"),
+        ("abs(z_(k))^2 = z_k^* z_(k)", "complex conjugate"),
+        ("abs(z_(k))^2 = z_j^* z_(j)", None),
+        ("j^ast = arg min_j abs(x_j - x^ast)^2", None),
+        ("k^* = arg max_k abs(z_k)^2 quad abs(z_k)^2 = z_k z_k^*", "complex conjugate"),
+        ("k^* = arg max_k abs(z_k)^2 quad abs(z_k)^2 = z_k^* z_k", "complex conjugate"),
+        ("arg max_i abs(x_i)^2 = i^*", None),
+        ("x^* = arg min_i abs(overline(z) - i)^2", "complex conjugate"),
+        ("i^2 = -1, sum_(i=1)^n x_i", "complex number"),
+        ("sum_(i=1)^n x_i + e^(i theta)", "complex exponential"),
+        ("sum_(i in S) i^2, i^2 = -1", "complex number"),
+        ("sum_(n=1)^oo 1/n^2", None),
+        ("sum_(n=1)^oo a_n x^n", "power series"),
+        ("sum_(k=0)^oo x^(2 k) / (2 k)!", "power series"),
+        ("sum_(k=0)^oo x^(2 k+1) / (2 k+1)!", "power series"),
+        ("sum_(k=0)^oo 1 / (2 k+1)^2", None),
         ("x in [a, b]", None),  # an interval is not a commutator
+        ("x in [A, B]", None),
+        ("x ∈ [A, B]", None),
+        ("x in [A, B], [X,Y] = X Y - Y X", "commutator"),
+        ("Q = [S, A]", None),
+        ("I = [A, B]", None),
+        ("sum_(i=1)^n i^2", None),
+        ("sum_(i=1)^n (1 + i)", None),
+        ("sum_(i=1)^n (n - i^2)", None),
+        ("sum_(i=1)^n (i^2 + (n-i)^2)", None),
+        ("sum_(i=1)^n [(n-i)^2 + i^2]", None),
+        ("sum_(i=1)^n {x_i + [i^2 - 1]}", None),
+        ("sum_(i=1)^n [(n-i)^2 + i^2] + i^2", "complex number"),
+        ("prod_(i in S) ((1+i) (1-i)) + i^2 = -1", "complex number"),
+        ("sum_(i=1)^n ((i^2 + (n-i)^2)) + e^(i theta)", "complex exponential"),
+        ("sum_(i=1)^n e^(-i)", None),
+        ("sum_(i=1)^n (n - i^2) + e^(i theta)", "complex exponential"),
+        ("sum_(i in S) i^2", None),
+        ("sum_(i ∈ S) i^2", None),
+        ("sum_(i=1)^(oo) a_i x^i", "power series"),
+        ("a_(1 + i)", None),
+        ("i^2 = -1", "complex number"),
         ("delta_(x) = 0.1", None),  # one index is not a Kronecker delta
     ],
 )
@@ -1059,7 +1524,72 @@ def test_notation_a_formula_shows_is_a_concept_to_declare(typst: str, term: str 
         {"key": "line", "kind": "math", "typst": typst, "cue": 1}
     ]
     errors = concept_errors(Storyboard.model_validate(data))
-    assert (term is not None and f"'{term}' (b02)" in errors[0]) if term else not errors, errors
+    if term:
+        assert any(f"'{term}' (b02)" in error for error in errors), errors
+    else:
+        assert not errors, errors
+
+
+def test_branching_does_not_teach_a_bra_or_complex_conjugation() -> None:
+    from tum_mcp.course.media.video_concepts import concept_errors
+    from tum_mcp.course.media.video_content import Storyboard
+
+    story = lesson(
+        [("mechanism", ["Compare the branching factor.", "Count the children."])],
+        [{"term": "branching factor", "kind": "new", "beat": "b01", "meaning": "Child count"}],
+    )
+    data = story.model_dump(mode="json")
+    beat = data["chapters"][0]["beats"][0]
+    beat["on_screen"] = [{"key": "line", "kind": "math", "typst": "b^* = 1.92", "cue": 1}]
+    assert not concept_errors(Storyboard.model_validate(data))
+    beat["on_screen"][0]["typst"] = "mat(overline(alpha), overline(beta))"
+    assert any("complex conjugate" in e for e in concept_errors(Storyboard.model_validate(data)))
+
+
+@pytest.mark.parametrize(
+    "signal", ["|psi⟩", "|psi angle.r", "chevron.l x |", "A^dagger", "e^(i gamma)", "i^2 = -1"]
+)
+def test_conjugate_in_a_different_beat_from_complex_notation(signal: str) -> None:
+    from tum_mcp.course.media.video_concepts import concept_errors
+    from tum_mcp.course.media.video_content import Storyboard
+
+    data = lesson(
+        [("overview", ["Start here."]), ("mechanism", ["Multiply the entries."])], []
+    ).model_dump(mode="json")
+    intro, work = data["chapters"][0]["beats"]
+    intro["on_screen"] = [{"key": "given", "kind": "math", "typst": signal, "cue": 1}]
+    work["on_screen"] = [{"key": "pair", "kind": "math", "typst": "overline(alpha) beta", "cue": 1}]
+    assert any(
+        "'complex conjugate' (b02)" in e for e in concept_errors(Storyboard.model_validate(data))
+    )
+
+
+@pytest.mark.parametrize(
+    ("words", "formula"),
+    [
+        ("Compare the estimates.", "b^* = 1.92"),
+        ("Read the winning index.", "i^ast = 3"),
+        ("Use the two means.", "vec(overline(x), overline(y))"),
+        ("Use these two means.", "vec(overline(x), overline(y))"),
+        ("Compare group means.", "mat(overline(x), overline(y))"),
+        ("Compare distances to the mean.", "i^* = arg min_i abs(overline(z) - i)^2"),
+        ("Find the centroid from both means.", "vec(overline(x), overline(y))"),
+    ],
+)
+def test_graph_and_average_notation_dont_require_conjugation(words: str, formula: str) -> None:
+    from tum_mcp.course.media.video_concepts import concept_errors
+    from tum_mcp.course.media.video_content import Storyboard
+
+    data = lesson([("overview", ["Start here."]), ("mechanism", [words])], []).model_dump(
+        mode="json"
+    )
+    intro, work = data["chapters"][0]["beats"]
+    intro["on_screen"] = [{"key": "given", "kind": "math", "typst": "G = ⟨V, E⟩", "cue": 1}]
+    work["on_screen"] = [{"key": "pair", "kind": "math", "typst": formula, "cue": 1}]
+    assert not concept_errors(Storyboard.model_validate(data))
+    if "overline" in formula:
+        work["narration"] = ["The bar means conjugate each entry."]
+        assert "'complex conjugate' (b02)" in concept_errors(Storyboard.model_validate(data))[0]
 
 
 @pytest.mark.parametrize(
@@ -1070,6 +1600,14 @@ def test_notation_a_formula_shows_is_a_concept_to_declare(typst: str, term: str 
         ("Eigenvalue", "eigenvector", True),
         ("Matrix exponential", "power series", True),
         ("normalization", "normalized", False),  # another spelling of the same term
+        ("unitary", "unitarity", False),
+        ("linearity", "linear", False),
+        ("singular", "singularities", False),
+        ("unitary", "unit", True),
+        ("linear", "nonlinearity", True),
+        ("unitarity", "Hermitian", True),
+        ("parity", "par", True),
+        ("seminar", "seminary", True),
         ("Eigenvalue", "eigenvalues", False),
         ("Orthogonal projection", "projector", False),
     ],
@@ -1086,3 +1624,831 @@ def test_spoken_forms_of_a_concept_are_spellings_of_its_term(
                    [concept])  # fmt: skip
     aliases = [e for e in concept_errors(story) if e.startswith("concepts.alias")]
     assert bool(aliases) == refused, aliases
+
+
+@pytest.mark.parametrize(("term", "form"), [("unitarity", "unitary"), ("linear", "linearity")])
+def test_spoken_property_still_needs_teaching(term, form):
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    spoken = [("overview", [f"Consider {form}."]), ("mechanism", ["Apply it.", "Check it."])]
+    concept = {"term": term, "meaning": "A property.", "said": [form]}
+    assumed = lesson(spoken, [concept | {"kind": "assumed"}])
+    late = lesson(spoken, [concept | {"kind": "new", "beat": "b02"}])
+    assert any(e.startswith("concepts.assumed") for e in concept_errors(assumed))
+    assert any(e.startswith("concepts.early") for e in concept_errors(late))
+
+
+@pytest.mark.parametrize(
+    ("term", "phrase"),
+    [
+        ("prior", "Multiply the prior odds by three."),
+        ("prior", "Multiply the prior by the likelihood."),
+        ("prior", "Set the prior to one half."),
+        ("norm", "Divide by the norm of the vector."),
+        ("norm", "Divide by the norm of our vector."),
+        ("norm", "Divide by the Euclidean norm."),
+        ("determinant", "Take the determinant of the matrix."),
+        ("determinant", "Take the determinant of the square matrix."),
+        ("determinant", "Compute the matrix determinant."),
+    ],
+)
+def test_technical_uses_without_study_definitions(term, phrase):
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    beats = [("mechanism", [phrase, "Use this value to check the result."])]
+    assert "concepts.undeclared" in rules(concept_errors(lesson(beats, [])))
+    concept = {"kind": "assumed", "term": term, "meaning": "Technical meaning"}
+    assert "concepts.assumed" in rules(concept_errors(lesson(beats, [concept])))
+    concept.update(kind="new", beat="b01")
+    assert not concept_errors(lesson(beats, [concept]))
+
+
+def test_common_words_are_not_math_prerequisites_but_course_terms_still_count() -> None:
+    from tum_mcp.course.media.video_concepts import concept_errors
+
+    text = [
+        "On the basis of this letter, the second phase challenges the social norm.",
+        "This loop spans four lines and uses the plus operator.",
+        "The judge found the evidence admissible.",
+        "The projector casts a shadow.",
+        "The characters are entangled in a dispute.",
+        "The treaty aimed to normalize relations and avoid political entanglement.",
+        "The treaty normalized relations. Normalization followed.",
+        "Income was the primary determinant of access to care.",
+        "The zoning variance allows a steeper gradient here.",
+        "Check the prior agreement prior to the vote.",
+        "This social norm of our community changed.",
+    ]
+    story = lesson([("overview", ["Which passage?"]), ("mechanism", text)], [])
+    assert not concept_errors(story)
+    assert "'phase' (b02)" in concept_errors(story, ["phase"])[0]
+    assert "'admissible' (b02)" in concept_errors(story, ["admissible"])[0]
+    assert "'determinant' (b02)" in concept_errors(story, ["determinant"])[0]
+    assert "'normalized' (b02)" in concept_errors(story, ["normalized"])[0]
+    for phrase in (
+        "admissible heuristic",
+        "entangled state",
+        "orthogonal projector",
+        "quantum entanglement",
+        "gradient descent",
+        "sample variance",
+        "matrix determinant",
+        "normalized vector",
+    ):
+        technical = lesson([("mechanism", [f"Use the {phrase}."])], [])
+        assert concept_errors(technical), phrase
+    technical = lesson([("mechanism", ["A global phase leaves the probabilities alone."])], [])
+    assert "'global phase'" in concept_errors(technical)[0]
+    prior = lesson([("mechanism", ["Prior to the draw, check the label."])], [])
+    assert not concept_errors(prior, ["prior"])
+    ordinary = lesson([("mechanism", ["The promise was unconditional prior to the signing."])], [])
+    assert not concept_errors(ordinary, ["prior"])
+    personal = lesson([("mechanism", ["We told her prior to the signing."])], [])
+    assert not concept_errors(personal, ["prior"])
+    both = lesson([("mechanism", ["Prior to sampling, set the prior to one half."])], [])
+    assert "'prior'" in concept_errors(both, ["prior"])[0]
+    mixed = lesson([("mechanism", ["Prior to the draw, set the prior."])], [])
+    assert "'prior'" in concept_errors(mixed, ["prior"])[0]
+    technical = lesson([("mechanism", ["Set the prior to one half."])], [])
+    assert any("'prior'" in e for e in concept_errors(technical, ["prior"]))
+    taught = lesson(
+        [
+            ("overview", ["Prior to the draw, check the label."]),
+            ("mechanism", ["Set the prior to one half.", "Both outcomes start equally likely."]),
+        ],
+        [{"term": "prior", "kind": "new", "beat": "b02", "meaning": "Starting probability"}],
+    )
+    assert not concept_errors(taught, ["prior"])
+
+
+def test_review_dispositions_are_specific_to_the_finding_and_the_fresh_session() -> None:
+    from tum_mcp.course.media import video_project
+
+    review = {
+        "run": "r-abcdef01",
+        "recorded_at": "2026-01-01T10:00:00+00:00",
+        "pause": [{"beat": "b02", "sentence": 3, "missing": "Both branches."}],
+        "viewer": [],
+    }
+    (key,) = video_project._findings(review)
+    reason = f"False alarm {key} | b02 S3 displays both branches beside the evidence."
+    for bad in (
+        reason.replace("b02", "b03"),
+        reason.replace("S3", "S2"),
+        f"False alarm {key} | b02 everything looks fine to me.",
+        reason + "\n" + reason,
+    ):
+        with pytest.raises(CampusError, match="unresolved"):
+            video_project._resolve_findings(bad.encode(), review)
+    assert b"Both branches." in video_project._resolve_findings(reason.encode(), review)
+    newer = review | {"recorded_at": "2026-01-01T10:00:01+00:00"}
+    with pytest.raises(CampusError, match="unresolved"):
+        video_project._resolve_findings(reason.encode(), newer)
+
+
+def test_a_bridge_only_lesson_still_gets_a_pause_review() -> None:
+    from tum_mcp.course.media.video_project import _review_beats
+
+    story = lesson([("overview", ["Which difference?"]), ("bridge", ["Find the clause."])], [])
+    assert _review_beats(story) == {"b02"}
+
+
+def test_newcomer_evidence_refers_to_the_beat_even_with_a_null_sentence() -> None:
+    from tum_mcp.course.media import video_project
+
+    viewer = {"beat": "b01", "sentence": None, "term": "depth", "kind": "unexplained"}
+    review = {"run": "r-abcdef01", "pause": [], "viewer": [viewer]}
+    (key,) = video_project._findings(review)
+    evidence = f"False alarm {key} | b01 labels depth as the number of edges from the root."
+    assert b"depth" in video_project._resolve_findings(evidence.encode(), review)
+
+
+@pytest.mark.parametrize("index", ["(+)", "-", "i", "12", '"out"', "(i+1)"])
+def test_power_stays_outside_the_selected_indexed_symbol(index):
+    from tum_mcp.course.media.video_parts import _module
+
+    term = f"X_{index}"
+    marked, names = wrap(f"{term}^2 = {term}", [("term", term)])
+    fixed, exclude = _module.grouped_powers(marked)
+    assert names == ["term"] and exclude == {"term": "_power-term"}
+    assert fixed == ("{{ " + term + "^{{ 2 : _power-term }} : term }} = {{ " + term + " : term }}")
+    for literal in ('"{{ x_i : term }}^2"', "{{ x_i : term }}", "{{ x : term }}^2"):
+        assert _module.grouped_powers(literal) == (literal, {})
+
+
+def test_named_matrix_entries_keep_delimiters_and_nested_functions() -> None:
+    from tum_mcp.course.media.video_parts import _module
+
+    group = _module.grouped_rows
+    assert group("mat(1, 0; {{ frac(1, 2), -1 : row }})") == (
+        "mat(1, 0; {{ frac(1, 2) : row }}, {{ -1 : row }})"
+    )
+    assert group('vec({{ "a,b", 2 : pair }})') == 'vec({{ "a,b" : pair }}, {{ 2 : pair }})'
+    assert group("mat({{ 1; -1; : pair }})") == "mat({{ 1 : pair }}; {{ -1 : pair }}; )"
+    for literal in (
+        '"mat({{ 1; -1 : pair }})"',
+        "mat({{ 1 : a }}; {{ -1 : b }})",
+        "{{ mat(1; -1) : column }}",
+        "mat({{ (x,y) : point }}; 2)",
+        "mat({{ [1,2] : range }}; 2)",
+        "mat(f({{ a, b : args }}); 0)",
+        "[0, 1) union {{ A : a }} union (2, 3]",
+        "mat({{ ]0, 1[; ]1, 2[ : iv }})",
+    ):
+        assert group(literal) == literal
+
+
+def test_nested_and_quoted_rows_preserve_named_parts() -> None:
+    from tum_mcp.course.media.video_parts import _module
+
+    group = _module.grouped_rows
+    assert group('[[{{ A : a }}, B], "cost"(v)]') == (
+        'lr(bracket.l lr(bracket.l {{ A : a }}, B bracket.r), "cost"(v) bracket.r)'
+    )
+    assert group('[{{ x : a }}, "]"]') == 'lr(bracket.l {{ x : a }}, "]" bracket.r)'
+
+
+def test_grouped_comparison_preserves_literal_separator_and_nested_calls() -> None:
+    from tum_mcp.course.media.video_parts import _module
+
+    text = "{{ frac(1,2) = x, quad (1, 2) : pair }}"
+    fixed = _module.grouped_rows(text)
+    assert fixed == '{{ frac(1,2) = x"," quad (1, 2) : pair }}'
+    assert _module.grouped_rows(fixed) == fixed
+
+
+def test_only_explicit_reveals_forbid_showing_a_result_before_its_cue() -> None:
+    data = board([STAGES]).model_dump(mode="json")
+    work = data["chapters"][0]["beats"][2]
+    work["narration"] = [SENTENCE, SENTENCE]
+    item = work["on_screen"][0]
+    item["cue"] = 2
+    for protected in (False, True):
+        item["reveal"] = protected
+        story = ExerciseStoryboard.model_validate(data)
+        timing = timed(story, sentences=2)
+        for beat, cue in (("b02", 1), ("b03", 1), ("b03", 2)):
+            trace = [record(beat, appear={"m3-0": during(timing, beat, cue)})]
+            issues, _ = teaching_issues(story, timing, trace)
+            assert any(i["rule"] == "cue.early" for i in issues) == (
+                protected and (beat, cue) != ("b03", 2)
+            )
+
+
+def test_pause_review_keeps_every_endpoint_and_shows_the_state_between_updates() -> None:
+    from tum_mcp.course.media.video_content import BeatTiming, Cue
+    from tum_mcp.course.media.video_project import _review_frames
+
+    beat = BeatTiming(
+        key="b01",
+        chapter="c01",
+        start=10,
+        duration=15,
+        cues=tuple(Cue(start=t, end=t + 5, text=SENTENCE) for t in (10, 15, 20)),
+    )
+    frames = _review_frames(beat, [[10, 11], [13, 14], [16, 17]], {3})
+    assert frames == [
+        ("b01 M1", 12),
+        ("b01 S1", 14.9),
+        ("b01 S2", 19.9),
+        ("b01 M3", 22.45),
+        ("b01 S3", 24.9),
+    ]
+    # Two brief pointers followed by a long sentence hold. A sample halfway
+    # through the sentence would duplicate the endpoint and miss both.
+    frames = _review_frames(beat, [[10, 11], [11, 12], [15, 17], [17, 19]], set())
+    assert frames == [
+        ("b01 M1", 11.5),
+        ("b01 S1", 14.9),
+        ("b01 M2", 17.45),
+        ("b01 S2", 19.9),
+        ("b01 S3", 24.9),
+    ]
+
+
+def test_outline_points_at_prepared_updates_without_writing_the_answer() -> None:
+    from tum_mcp.course.content.study import WalkthroughBlock
+    from tum_mcp.course.media.speech import PLACEHOLDER
+
+    walk = WalkthroughBlock.model_validate(
+        {
+            "kind": "walkthrough",
+            "sources": ["sheet"],
+            "stage": {
+                "kind": "grid",
+                "description": "Two cells.",
+                "grids": [{"key": "g", "cells": [["A", "B"]]}],
+            },
+            "steps": [
+                {
+                    "action": "Visit A.",
+                    "why": "It is first.",
+                    "grid_values": [{"grid": "g", "cell": "1:1", "value": "1"}],
+                },
+                {
+                    "action": "Clear A.",
+                    "why": "Start again.",
+                    "grid_values": [{"grid": "g", "cell": "1:1", "value": ""}],
+                },
+            ],
+        }
+    )
+    hint = outline._step_picture("compare", (walk,))
+    assert "compare explanation[0]" in hint and "grid_values" in hint and "clears" in hint
+    assert "Visit A" not in hint
+    assert outline._Beats()("work", [], "a step", intent=f"{PLACEHOLDER} {hint}")[
+        "intent"
+    ].startswith(PLACEHOLDER)
+
+
+def _returns_exercise(where="model"):
+    from tum_mcp.course.content.exercises import Exercise
+
+    text = {"kind": "text", "paragraphs": ["Only the remaining share."], "sources": ["sheet"]}
+    calculation = {
+        "kind": "derivation",
+        "groups": [{"lines": [{"latex": "x=17-5=12", "reason": "Remove returns."}]}],
+        "sources": ["sheet"],
+    }
+    answer, explanation = (calculation, text) if where == "model" else (text, calculation)
+    return Exercise.model_validate(
+        {
+            "key": "returns",
+            "label": "1",
+            "title": "Returns",
+            "sources": [{"key": "sheet", "sha256": "a" * 64}],
+            "objectives": ["Find the number kept."],
+            "statement": [
+                {
+                    "kind": "text",
+                    "paragraphs": ["Five of seventeen were returned."],
+                    "sources": ["sheet"],
+                }
+            ],
+            "steps": [
+                {
+                    "key": "count",
+                    "purpose": "Count the rest.",
+                    "prompt": "How many remain?",
+                    "explanation": [explanation],
+                    "check": {
+                        "kind": "self_check",
+                        "rubric": ["Use the difference."],
+                        "model_answer": [answer],
+                    },
+                }
+            ],
+            "solution": {"answers": [{"blocks": [calculation]}]},
+        }
+    )
+
+
+def test_single_answer_starts_on_the_problem_without_a_second_setup():
+    exercise = _returns_exercise()
+    draft = outline._exercise(exercise, "returns", outline._Beats())
+    (chapter,) = draft["chapters"]
+    assert chapter["answer"] == draft["answers"][0]
+    assert [b["kind"] for b in chapter["beats"]] == [
+        "setup",
+        "strategy",
+        "work",
+        "verify",
+        "answer",
+    ]
+    assert [loc["ref"] for loc in chapter["beats"][0]["locators"]] == ["statement[0]"]
+
+
+def test_long_problem_keeps_every_given_and_step_in_the_same_part():
+    exercise = _returns_exercise()
+    data = exercise.model_dump(mode="json")
+    data["statement"] *= 40
+    data["steps"] = [dict(data["steps"][0], key=f"step{i}") for i in range(36)]
+    exercise = type(exercise).model_validate(data)
+    draft = outline._exercise(exercise, "returns", outline._Beats())
+    for chapter in draft["chapters"]:
+        assert chapter["answer"] == draft["answers"][0]
+        assert len(chapter["beats"]) <= 40
+    beats = [b for chapter in draft["chapters"] for b in chapter["beats"]]
+    assert all(1 <= len(b["locators"]) <= 20 for b in beats)
+    assert [loc["ref"] for b in beats if b["kind"] == "setup" for loc in b["locators"]] == [
+        f"statement[{i}]" for i in range(40)
+    ]
+    assert [b["locators"][0]["ref"] for b in beats if b["kind"] == "work"] == [
+        f"step{i}" for i in range(36)
+    ]
+
+
+@pytest.mark.parametrize("where", ["model", "explanation"])
+def test_exercise_outline_finds_the_work_in_either_half_of_compare(where):
+    exercise = _returns_exercise(where)
+    draft = outline._exercise(exercise, "returns", outline._Beats())
+    beats = [b for chapter in draft["chapters"] for b in chapter["beats"]]
+    (work,) = [b for b in beats if b["kind"] == "work"]
+    expected = "check.model_answer" if where == "model" else "explanation"
+    assert f"count {expected}[0] (derivation)" in work["intent"]
+    assert "check.model_answer" in work["intent"] and "explanation" in work["intent"]
+    assert work["locators"][0]["ref"] == "count"
+    assert all("model_answer" not in b["intent"] for b in beats if b["kind"] != "work")
+    assert "17-5" not in str(beats) and "Only the remaining" not in str(beats)
+    both = outline._step_picture(
+        "count", (exercise.solution.answers[0].blocks[0],), exercise.steps[0].check
+    )
+    if where == "model":
+        assert "check.model_answer[0]" in both and "explanation[0]" in both
+        assert "source_latex" in both and "reason" in both
+
+
+@pytest.mark.parametrize("file", [False, True])
+def test_outline_points_to_solved_code_without_inserting_it(file):
+    from tum_mcp.course.content.exercises import SelfCheck
+
+    solution = (
+        {"file": "sum.py", "solution_code": [{"path": "sum.py", "lines": "5-6"}]}
+        if file
+        else {"model_answer": "return left + right"}
+    )
+    check = SelfCheck.model_validate(
+        {"kind": "self_check", "format": "code", "rubric": ["Returns a sum."], **solution}
+    )
+    hint = outline._step_picture("total", "The caller needs the result.", check)
+    assert ("check.solution_code" if file else "check.model_answer") in hint
+    assert "return left" not in hint and "sum.py" not in hint
+
+
+def test_text_hints_follow_the_source_without_inventing_a_calculation() -> None:
+    from tum_mcp.course.content.study import TextBlock
+
+    text = TextBlock(kind="text", sources=("sheet",), paragraphs=("A competing reading.",))
+    for hint in (
+        outline._picture(text, "blocks[1]"),
+        outline._step_picture("read", (text,)),
+        outline._step_picture("read", "A competing reading."),
+    ):
+        assert "evidence" in hint and "A competing reading" not in hint
+        assert "wrong method" not in hint
+    process = text.model_copy(update={"steps": ("Start.", "Finish.")})
+    assert "order" in outline._picture(process, "blocks[1]")
+
+
+def test_comparison_hint_points_to_a_shared_case_without_giving_away_the_result() -> None:
+    from tum_mcp.course.content.study import TableBlock
+
+    table = TableBlock(
+        kind="table",
+        sources=("sheet",),
+        caption="Compare dispatch rules.",
+        columns=("Rule", "First dispatch", "Next dispatch"),
+        rows=(("A", "north", "east"), ("B", "west", "east"), ("C", "north", "south")),
+    )
+    for hint in (outline._picture(table, "blocks[2]"), outline._step_picture("job", (table,))):
+        assert "rows 1 and 3" in hint and "column 2" in hint and "column 3" in hint
+        assert "east" not in hint and "south" not in hint
+    identical = table.model_copy(update={"rows": (table.rows[0], table.rows[0])})
+    assert "rows 1 and 2" not in outline._picture(identical, "blocks[2]")
+    for source in (table, identical):
+        instruction = outline._step_picture("job", (source,))
+        assert "wrong method diverges and why" in instruction
+        assert "Build unfamiliar notation" in instruction
+
+
+def test_adaptive_narration_measures_the_files_it_requested(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tum_mcp.course.media import video_project as project
+    from tum_mcp.course.media import video_runtime
+    from tum_mcp.course.media.video_content import VoiceFile, VoiceProfile
+
+    story = board([[("setup", 0), ("work", 1), ("verify", 0)]])
+    chapter = story.chapters[0]
+    start, work, check = chapter.beats
+    start = start.model_copy(
+        update={
+            "narration": (
+                "Here is the puzzle.",
+                "Three times four equals twelve.",
+                "Where would you draw the line?",
+            ),
+            "predict": True,
+            "pause_s": 2.5,
+        }
+    )
+    work = work.model_copy(update={"narration": ("Subtract four from twelve.", "Keep the row.")})
+    check = check.model_copy(update={"narration": ("Check the output.",)})
+    chapter = chapter.model_copy(update={"beats": (start, work, check)})
+    story = story.model_copy(update={"chapters": (chapter,)})
+    key = "local"
+    profile = VoiceProfile(
+        provider="Kokoro",
+        route="local",
+        language="en-US",
+        voice="af_heart",
+        settings={"speed": 0.87},
+    )
+    voices = VoiceFile(profiles={key: profile})
+    monkeypatch.setattr(project, "load_voice", lambda root: voices)
+    monkeypatch.setattr(project, "stored_storyboard", lambda *_: (story, b"story"))
+    monkeypatch.setattr(project, "_ready_storyboard", lambda *_: (story, b"story", None))
+    original = project.narration(tmp_path, story.video, key)
+    assert all("speed" not in item for item in original)
+    profile.settings["adaptive_pacing"] = True
+    items = project.narration(tmp_path, story.video, key)
+    assert [a["pace"] for a in items[:3]] == ["brisk", "measured", "measured"]
+    assert items[0]["speed"] > 0.87 > items[1]["speed"]
+    assert items[0]["gap_after"] >= 0.4
+    assert items[3]["gap_after"] == items[4]["gap_after"] == 0.87
+    assert items[4]["speed"] == 0.87
+    for new, old in zip(items, original, strict=True):
+        assert (new["file"] == old["file"]) == (new["speed"] == 0.87)
+        path = tmp_path / new["file"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture")
+
+    def measure(job, **kwargs):
+        return {"ok": True, "durations": {f: 2.0 for f in job["files"]}}
+
+    monkeypatch.setattr(video_runtime, "call_worker", measure)
+    measured = project.timing(tmp_path, story.video, profile=key, silent=False)
+    first, second, third = measured.beats
+    assert first.cues[1].start - first.cues[0].end == pytest.approx(items[0]["gap_after"])
+    assert second.start - first.cues[-1].end == pytest.approx(0.17 + 2.5)
+    assert second.cues[1].start - second.cues[0].end == pytest.approx(0.87)
+    assert third.start - second.cues[-1].end == pytest.approx(0.87)
+    assert third.start + third.duration - third.cues[-1].end == pytest.approx(0.48)
+    del profile.settings["adaptive_pacing"]
+    with pytest.raises(CampusError, match="voice profile changed"):
+        project.load_timing(tmp_path, story.video, b"story", storyboard=story)
+    silent = project.timing(tmp_path, story.video, profile=None, silent=True)
+    assert silent.beats[0].cues[1].start - silent.beats[0].cues[0].end == pytest.approx(0.26)
+
+
+def test_adaptive_video_flags_ambiguous_spoken_letters_without_rewriting_captions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tum_mcp.course.media import video_project as project
+    from tum_mcp.course.media.video_content import VoiceFile, VoiceProfile
+
+    story = board([STAGES])
+    lines = (
+        "A square matrix has the same number of rows and columns.",
+        "Multiply by A and then by B.",
+        "A star uses the estimate.",
+        "A fixed priority puts B first and makes A late.",
+        "After a wait, choose B. A new task arrives.",
+        "A dagger reverses the order.",
+        "A-star compares estimated totals.",
+        "A squared gives the identity.",
+        "Write the answer as a plus i b.",
+        "The second term carries a minus sign.",
+        "Compare a times b with b times a.",
+        "Now subtract a minus i b.",
+    )
+    chapter = story.chapters[0]
+    opening = chapter.beats[0].model_copy(update={"narration": lines})
+    chapter = chapter.model_copy(update={"beats": (opening, *chapter.beats[1:])})
+    story = story.model_copy(update={"chapters": (chapter,)})
+    profile = VoiceProfile(
+        provider="Kokoro",
+        route="local",
+        language="en-US",
+        voice="af_heart",
+        settings={"speed": 0.87, "adaptive_pacing": True},
+    )
+    monkeypatch.setattr(project, "load_voice", lambda _: VoiceFile(profiles={"local": profile}))
+    monkeypatch.setattr(project, "stored_storyboard", lambda *_: (story, b"story"))
+    items = project.narration(tmp_path, story.video, "local")[: len(lines)]
+    assert tuple(item["text"] for item in items) == lines
+    assert [item["sentence"] for item in items if item.get("pronunciation_review")] == [
+        2,
+        3,
+        4,
+        6,
+        7,
+        8,
+        9,
+        11,
+        12,
+    ]
+    profile.settings.pop("adaptive_pacing")
+    assert all(
+        "pronunciation_review" not in item
+        for item in project.narration(tmp_path, story.video, "local")
+    )
+
+
+def test_adaptive_video_keeps_unvalidated_profiles_and_legacy_rules_fixed() -> None:
+    from tum_mcp.course.media.video_content import VoiceProfile
+    from tum_mcp.course.media.video_pacing import delivery_plan
+
+    story = board([STAGES])
+    profile = VoiceProfile(
+        provider="kokoro-onnx",
+        route="local",
+        voice="af_heart",
+        language="en",
+        settings={"adaptive_pacing": True, "speed": 0.83},
+    )
+    assert delivery_plan(story, profile)
+    for change in ({"rules": 1}, {"language": "de"}):
+        assert not delivery_plan(story.model_copy(update=change), profile)
+    for change in (
+        {"route": "web"},
+        {"provider": "external"},
+        {"language": "fr"},
+        {"settings": {"adaptive_pacing": "false", "speed": 0.83}},
+        {"settings": {"adaptive_pacing": True, "speed": 0.75}},
+    ):
+        assert not delivery_plan(story, profile.model_copy(update=change))
+
+
+def test_a_question_gets_thinking_time_without_double_counting_the_next_lead() -> None:
+    from tum_mcp.course.media.video_content import VoiceProfile
+    from tum_mcp.course.media.video_pacing import delivery_plan
+
+    story = board([[("setup", 0), ("work", 1)]])
+    chapter = story.chapters[0]
+    start, work = chapter.beats
+    start = start.model_copy(update={"narration": ("What happens next?", "Which row wins?")})
+    story = story.model_copy(
+        update={"chapters": (chapter.model_copy(update={"beats": (start, work)}),)}
+    )
+    profile = VoiceProfile(
+        provider="kokoro",
+        route="local",
+        language="en",
+        voice="af_heart",
+        settings={"speed": 0.87, "adaptive_pacing": True},
+    )
+    plan = delivery_plan(story, profile)
+    assert plan["b01/1"].gap == 1.25
+    assert plan["b01/2"].gap + PACE[2].lead_in == pytest.approx(1.25)
+    assert plan["b01/2"].speed <= 0.87
+
+
+def test_literal_text_size_fails_before_rendering_unrelated_chapters() -> None:
+    story = board([STAGES])
+    scene = """from vnotes import NotesScene
+class C01(NotesScene):
+    def construct(self):
+        self.label("first", size=22)
+        self.label("second", size=23)
+        self.math("m3-0", size=30)
+        self.number("total", size=24)
+        self.code("program", size=20)
+"""
+    errors = [e for e in lint(scene, story).errors if e.startswith("size ")]
+    assert len(errors) == 2
+    assert "line 4" in errors[0] and "line 5" in errors[1]
+    assert all("at least 24" in error for error in errors)
+
+
+@pytest.mark.parametrize("provider", ["Kokoro", "Kokoro ONNX", "kokoro-onnx"])
+def test_split_reuses_only_identical_timed_speech(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    from tum_mcp.course.media import video_project as project
+    from tum_mcp.course.media.video_content import (
+        VoiceFile,
+        VoiceProfile,
+        compose_timing,
+        voice_tag,
+    )
+
+    original = board([[("setup", 0), ("work", 1), ("verify", 0)]])
+    chapter = original.chapters[0]
+
+    def lines(*sentences):
+        first = chapter.beats[0].model_copy(update={"narration": sentences})
+        return original.model_copy(
+            update={"chapters": (chapter.model_copy(update={"beats": (first,)}),)}
+        )
+
+    story = lines(
+        "Keep the top wire.", "Change the sign.", "Keep the top wire.", "Read the lower bit."
+    )
+    profile = VoiceProfile(
+        provider=provider,
+        route="local",
+        language="en-US",
+        voice="af_heart",
+        settings={"speed": 0.87},
+    )
+    monkeypatch.setattr(project, "load_voice", lambda root: VoiceFile(profiles={"local": profile}))
+    monkeypatch.setattr(project, "stored_storyboard", lambda *_: (story, b"story"))
+    monkeypatch.setattr(
+        project,
+        "_planned",
+        lambda root, stem: {
+            original.video: "study/a",
+            "02_second": "study/a#2",
+            "03_other": "study/b",
+        }[stem],
+    )
+    old = project.narration(tmp_path, original.video, "local")
+    durations = {}
+    for i, item in enumerate(old):
+        path = tmp_path / item["file"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(bytes([i]))
+        durations[f"{item['beat']}/{item['sentence']}"] = (2.0, path.name)
+    timing = compose_timing(story, "a" * 64, voice_tag("local", profile), durations)
+    project._write_json(project.work(tmp_path, original.video, "timing.json"), timing)
+    story = lines(
+        "Change the sign.", "Keep the top wire.", "Read the upper bit.", "Read the lower bit."
+    )
+
+    def copy():
+        return project.narration(tmp_path, "02_second", "local", reuse_from=original.video)
+
+    assert not any(i["present"] for i in project.narration(tmp_path, "02_second", "local"))
+    with pytest.raises(CampusError, match="same"):
+        project.narration(tmp_path, "03_other", "local", reuse_from=original.video)
+    profile.settings["speed"] = 0.91
+    assert not any(i["present"] for i in copy())
+    profile.settings["speed"] = 0.87
+    alternate = (tmp_path / old[1]["file"]).with_suffix(".mp3")
+    alternate.write_bytes(b"other take")
+    assert not copy()[0]["present"]
+    alternate.unlink()
+    items = copy()
+    assert [i["present"] for i in items] == [True, False, False, True]
+    reused = tmp_path / items[0]["file"]
+    assert reused.read_bytes() == bytes([1])
+    reused.write_bytes(b"edited")
+    copy()
+    assert reused.read_bytes() == b"edited"
+    assert (tmp_path / old[1]["file"]).read_bytes() == bytes([1])
+
+
+def test_measured_speech_correction_changes_only_that_beat() -> None:
+    from pydantic import ValidationError
+
+    from tum_mcp.course.media.video_content import VoiceProfile
+    from tum_mcp.course.media.video_pacing import delivery_plan, recording_name
+
+    base = board([STAGES])
+    profile = VoiceProfile(
+        provider="Kokoro",
+        route="local",
+        language="en-US",
+        voice="af_heart",
+        settings={"speed": 0.87, "adaptive_pacing": True},
+    )
+    data = base.model_dump(mode="json")
+    assert "speech_speed" not in str(data)
+    step = data["chapters"][0]["beats"][2]
+    step["speech_speed"] = 0.78
+    edited = type(base).model_validate(data)
+    before, after = delivery_plan(base, profile), delivery_plan(edited, profile)
+    assert before.keys() == after.keys()
+    for b in base.beats():
+        for j, text in enumerate(b.narration, 1):
+            k = f"{b.key}/{j}"
+            if b.key != step["key"]:
+                assert before[k] == after[k]
+                continue
+            assert after[k].speed == 0.78 and after[k].gap == before[k].gap
+            assert recording_name(b.key, j, text, "local", profile, before[k]) != recording_name(
+                b.key, j, text, "local", profile, after[k]
+            )
+    for value in (True, 0.55, 1.15):
+        step["speech_speed"] = value
+        with pytest.raises(ValidationError):
+            type(base).model_validate(data)
+    profile.settings.pop("adaptive_pacing")
+    with pytest.raises(CampusError, match="adaptive"):
+        delivery_plan(edited, profile)
+
+
+@pytest.mark.parametrize(
+    ("separator", "reveal", "static"),
+    [(",", False, False), (",", True, True), ("-", False, True), ("=", False, True)],
+)
+def test_separator_between_explained_entries_needs_no_separate_gesture(
+    separator: str, reveal: bool, static: bool
+) -> None:
+    data = board([STAGES]).model_dump(mode="json")
+    data["chapters"][0]["beats"][2]["on_screen"] = [
+        {"key": "left", "kind": "math", "typst": "x"},
+        {"key": "mark", "kind": "math", "typst": separator, "cue": 1, "reveal": reveal},
+        {"key": "right", "kind": "math", "typst": "y"},
+    ]
+    story = ExerciseStoryboard.model_validate(data)
+    trace = record("b03", introduced={"left": 56, "mark": 56, "right": 56}, acted=["left", "right"])
+    issues, summary = teaching_issues(story, timed(story), [trace])
+    assert any(i["rule"] == "visual.formula_static" for i in issues) is static
+    assert summary["formula_beats_pointed"] == int(not static)
+    issues, _ = teaching_issues(story, timed(story), [trace], frozenset({"mark"}))
+    assert any(i["rule"] == "visual.formula_static" for i in issues)
+    trace["acted"] = ["left"]
+    issues, _ = teaching_issues(story, timed(story), [trace])
+    assert any(i["rule"] == "visual.formula_static" and "right" in i["detail"] for i in issues)
+
+
+def test_render_diagnoses_all_static_items_and_near_limit_speed_in_one_pass() -> None:
+    from tum_mcp.course.media.video_content import compose_timing
+
+    story = board([STAGES])
+    timing = compose_timing(story, "a" * 64, "kokoro@" + "0" * 16, {
+        f"{b.key}/1": (5.08, None) for b in story.beats()})  # fmt: skip
+    names = {f"x{i}": 60 for i in range(7)}
+    issues, _ = teaching_issues(story, timing, [record("b03", introduced=names)])
+    details = {i["rule"]: i["detail"] for i in issues}
+    assert all(name in details["visual.formula_static"] for name in names)
+    assert "165.4" in details["pace.formula"]
+
+
+def test_notation_before_its_operation_is_reviewed_once_without_blocking() -> None:
+    from tum_mcp.course.media.video_concepts import notation_warnings
+
+    story = board(
+        [[("setup", 0), ("work", 2), ("verify", 0)]],
+        concepts=[
+            {
+                "term": "outer product",
+                "meaning": "Keeps a matching input.",
+                "kind": "new",
+                "beat": "b03",
+            }
+        ],
+    )
+    setup, work, verify = story.beats()
+
+    def showing(
+        text: str, term: str = "outer product", *, home: str = "b03", rules: int = 2
+    ) -> list[str]:
+        terms = tuple(m.model_copy(update={"typst": text, "cue": 1}) for m in work.on_screen)
+        revised = work.model_copy(update={"on_screen": terms})
+        chapter = story.chapters[0].model_copy(update={"beats": (setup, revised, verify)})
+        return notation_warnings(
+            story.model_copy(
+                update={
+                    "rules": rules,
+                    "chapters": (chapter,),
+                    "concepts": (
+                        story.concepts[0].model_copy(update={"beat": home, "term": term}),
+                    ),
+                }
+            )
+        )
+
+    notes = showing("|0⟩ ⟨0|")
+    assert len(notes) == 1 and all(t in notes[0] for t in ("outer product", "b02", "b03", "m2-0"))
+    assert not showing("⟨0|1⟩")
+    assert not showing('"|0⟩⟨0|"')
+    assert not showing("|0⟩⟨0|", rules=1)
+    assert not showing("|0⟩⟨0|", home="b01")
+    assert showing("a times.o b", "tensor product")
+    assert showing("P(A | B)", "conditional probability")
+    assert not showing("P(|0⟩)", "conditional probability")
+    assert not showing("x ⊗ y", "tensor product", home="b02")
+    assert showing("|psi⟩", "ket")
+    assert showing("[A,B] ≠ 0", "commutator")
+    assert not showing("Q = [S,A]", "commutator")
+    assert showing("⟨0|1⟩", "bra")
+    assert showing("U^(dagger) U", "adjoint")
+    assert showing("U† U", "conjugate transpose")
+    assert not showing("⟨u,v⟩", "bra")
+    assert not showing("P(A | B)", "ket")
+    assert not showing('"|0⟩" + |x|', "ket")
+    assert not showing("daggerboard", "adjoint")

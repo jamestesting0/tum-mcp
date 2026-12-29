@@ -37,9 +37,13 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    readiness belongs to authoring Study, Exercises, Exam or Lecture.
 2. **Select.** Use [teaching](references/teaching.md) for concepts and
    [exercise walkthroughs](references/exercise-walkthroughs.md) for solutions and
-   Exam patterns. The selection file lists `units`, `exercises` and `patterns`
+   Exam patterns. For a lesson, compare the objectives with the examples
+   and reasoning before choosing the number of parts. `video-notes unit
+   PROJECT KEY` lists each derivation's groups and line counts. A single
+   objective can require both a general argument and a worked application.
+   The selection file lists `units`, `exercises` and `patterns`
    (`schema --example selection`); a long unit becomes a series of short videos with
-   `"parts": N`, one mechanism each. Run `tum-mcp video-notes plan PROJECT --selection
+   `"parts": N`, one central question each. Run `tum-mcp video-notes plan PROJECT --selection
    FILE`. Explicit Exercise requests are not filtered out for being text-heavy. For a
    course, finish one demanding target end to end before batching. Register all requested stems together using the plan's
    `next_action`. Repeat `--media video/STEM` for each selected part in one
@@ -51,17 +55,35 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    STEM` writes `videos/storyboards/STEM.json` as a draft: one chapter per source section (unit
    sections, exercise parts, pattern stages), with every required part already located
    and fingerprinted. Replace every text that starts with `Write:`; the checks refuse
-   it. Regroup beats freely. Every required part stays in a beat, or moves to
-   `left_to_page` with the reason the page serves it better. `unit`, `exercise` or
-   `pattern` prints the source itself. `schema --example unit-beat` prints a beat with its
+   it. Use each `intent` to decide what a viewer can work out from the
+   picture. Read the indicated walkthrough or figure before grouping beats. Keep
+   an input visible while you show what to do to it and why. If the voice
+   will distinguish parts of a formula, mark those parts in its Typst now
+   (see [pointing to inputs](references/manim.md#pointing-to-inputs)).
+   Let the viewer
+   try the first move before teaching tools used only in later steps. For a calculation,
+   work one case before compressing it into notation. For an interpretation,
+   mark the evidence and explain how it supports the reading. Regroup beats
+   freely. Every required part stays in a beat, or moves to
+   `left_to_page` with the reason the page serves it better. Use `unit`, `exercise`
+   or `pattern` to locate material. Read the actual givens, steps and results in
+   `app/study/units/KEY.json`, `app/exercises/SET/KEY.json` or
+   `app/exam/patterns/KEY.json`. When the outline command prints `working`, use
+   that list to budget time for the steps you teach. It gives the exact
+   `source_latex` for derivation lines and equations inside reasons and results.
+   Keep each equation with the step it explains. `schema --example unit-beat` prints a beat with its
    rule; `exercise-beat`, `pattern-beat`, `on-screen` and `left-to-page` work the same way. Then
    run `storyboard check PROJECT STEM`. The outline starts a section that holds a
    derivation with one mechanism beat and its other blocks on the page (other sections
    keep a beat per block), and seeds `symbols` and `concepts` from the
-   source; write each symbol's meaning in plain words, and give each concept its kind
-   (new, recall, assumed) and the beat that teaches or recalls it with a picture before
-   the narration says it. Each math item in a working beat names its `cue` sentence. At
-   least one beat asks the viewer to work out a step the video has just made doable
+   source. Check the suggestions against the actual narration and notation.
+   Drop unused suggestions. Give each symbol a plain meaning and each concept
+   a kind (new, recall, assumed). Name and show a new or recalled concept in its
+   teaching beat before relying on it. Each math item in a working beat names its `cue` sentence.
+   Give an answer item `"reveal": true` and the cue that first explains it.
+   Let givens appear earlier. At
+   least one beat asks the viewer to work out a step the video has made doable
+   without giving away the answer in words or highlights
    (`"predict": true`, a 1-3 s hold: the viewer pauses the video to try) before the next beat shows it. The
    check refuses survey pacing, undeclared or doubled symbols, concepts said before they
    are taught, and parts left to the page that no part of the series teaches. For lessons, name sections and their
@@ -69,26 +91,30 @@ separately stated scope; see [Explore](../prepare-study/references/explore.md).
    For Exercises, establish the problem and work through every part to an emphasized
    checked answer. For an Exam pattern, teach the method a student reuses: its cues,
    each step and case, a worked example, its pitfalls and a recap. Use
-   [explanation design](references/explanation-design.md); no duration target.
+   the relevant example in [explanation design](references/explanation-design.md)
+   for the hardest step. Use the references for the current stage as needed.
+   The lesson limits are ceilings, never duration targets.
 4. **Teaching gate.** Review the storyboard against its locators before any audio:
    coverage (including each `left_to_page` reason), fidelity, reasoning, referents,
    orientation/ending, visual correspondences and the first-time viewer pass in
-   [verification](references/verification.md): every word and picture is known before it
-   is said. Passing role checks does not establish good teaching. Questions
-   are optional, source-backed and never a quota. Record the review. A gap it finds is
+   [verification](references/verification.md). Passing role checks does not establish
+   good teaching. The prediction above is required. Additional practice questions
+   are optional and source-backed. Record the review. A gap it finds is
    yours to fix now: revise the storyboard, review again and continue; the gate never
    ends the request with a storyboard or outline.
 5. **Narration.** Follow [narration and voice](references/narration.md): `narration`
-   lists one audio file per sentence; synthesize them, then `timing --profile KEY`.
+   lists one audio file per sentence. Synthesize at each listed speed, then run
+   `timing --profile KEY`. Audition the opening, hardest change and closing at 1×.
 6. **Scenes.** Write `videos/scenes/STEM/chapters.py` by hand, chapter by chapter,
    with the helpers in [Manim and helpers](references/manim.md) and the style in
-   [visuals](references/visuals.md). Each chapter keeps one object on screen and
-   changes it: the diagram, the problem's world, a `self.grid` table or the working.
-   A screen of label text is a slide, not an explanation. `render PROJECT STEM
+   [visuals](references/visuals.md). Keep a recognizable object across related
+   steps. Update it when state changes. A stable comparison can stay still
+   while you point to the evidence. `render PROJECT STEM
    --draft` lints, renders, mixes, checks and writes contact sheets.
 7. **Repair.** Fix every reported issue (`visual.text_only`, `visual.no_thread`,
    `symbols.introduced`, `cue.static`, `cue.late`, `cue.unshown`, `working.board`,
-   `visual.formula_static`, `visual.replaced_working`, layout including `layout.crossing`,
+   `visual.formula_static`, `visual.replaced_working`, layout including `layout.crossing`
+   and `layout.covered`,
    which no waiver excuses, pace) and what the entry/middle/exit sheets show, then render again. Repeat
    until the sheets pass the six visual criteria; a defect you can see is yours to
    fix in this request, not a note for the student.

@@ -140,6 +140,25 @@ def test_check_reports_stale_missing_and_unspeakable_script(demo: Path) -> None:
     assert any(w.startswith("reentry.pronoun") for w in report["warnings"])
 
 
+def test_speech_distinguishes_preparation_from_references_to_teaching_material():
+    from tum_mcp.course.media.speech import spoken
+
+    sentences = (
+        "A prepared state can have two nonzero components.",
+        "Measure the freshly prepared sample.",
+        "The result depends on how it was prepared.",
+        "As the prepared example shows, both routes work.",
+        "Refer to the prepared lecture notes.",
+        "This video explains how the sample was prepared.",
+    )
+    _, warnings = spoken("b01", sentences, opens=False)
+    assert [w.split()[1] for w in warnings if w.startswith("speech.meta")] == [
+        "b01/4:",
+        "b01/5:",
+        "b01/6:",
+    ]
+
+
 def test_speech_warns_on_homophones_print_fonts_and_leaked_instructions() -> None:
     from tum_mcp.course.media.speech import spoken
 
@@ -2532,3 +2551,179 @@ def test_playlist_bytes_depend_on_content_not_file_times(published):
     with zipfile.ZipFile(io.BytesIO(after)) as archive:
         assert all(member.date_time == (1980, 1, 1, 0, 0, 0) for member in archive.infolist())
         assert archive.read(track.name) == track.read_bytes()
+
+
+def editable_audio(demo: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, dict]:
+    from tum_mcp.course.media import audio_tts, listening, outline, video_runtime
+
+    monkeypatch.setattr(video_runtime, "call_worker", FakeWorker(output=TRACK, seconds=3.2))
+    monkeypatch.setattr(listening, "_recognize", _perfect_recognize)
+    monkeypatch.setattr(audio_tts, "synthesize", lambda root, stems: synthesize(root, stems[0]))
+    unit = audio_project.sources(demo)["study"][0]["unit"]
+    stem = f"01_{unit}"
+    outline.audio(demo, stem, [f"unit:{unit}"], mode="study")
+    data = _fill_outline(
+        demo,
+        stem,
+        sentences=[
+            "The key equation connects speed, distance, and time.",
+            "Double the speed and the travel time drops in half.",
+        ],
+    )
+    synthesize(demo, stem)
+    review = demo / "audio/.build/review.md"
+    review.write_text("Reviewed.", encoding="utf-8")
+    audio_project.publish(demo, stem, review)
+    listening.listen_audio(demo, stem)
+    return stem, data
+
+
+def test_ask_recording_change(demo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from uuid import uuid4
+
+    from tum_mcp.course.app import ask_media as edits
+    from tum_mcp.course.app.ask_context import MediaContext
+
+    stem, data = editable_audio(demo, monkeypatch)
+    old = edits._receipts(demo, "audio")[stem]
+    revision = edits.revision(old)
+    first = json.loads((demo / f"audio/.build/{stem}/timeline.json").read_bytes())["sentences"][0]
+    media = MediaContext(
+        kind="audio", stem=stem, time_s=first["start"], sentence_index=0, revision=revision
+    )
+    target = edits.targets(demo, media)
+    assert target["options"]["sentence"]["old"] == data["chapters"][0]["sentences"][0]
+    assert not edits.targets(demo, media.model_copy(update={"revision": "0" * 64}))
+    chat = uuid4()
+    key = edits.propose(
+        demo,
+        chat,
+        "codex",
+        target,
+        json.dumps(
+            {
+                "target": "seconds",
+                "replacement": 1.4,
+                "review": "Allow time to recall the units before doubling the speed.",
+            }
+        ),
+    )
+    job = edits._job(demo, key)
+    with pytest.raises(CampusError):
+        edits.action(demo, uuid4(), key, "apply")
+    assert edits.action(demo, chat, key, "status")["phase"] == "Proposed"
+    edits._run(demo, job)
+    status = edits.action(demo, chat, key, "status")
+    assert status["phase"] == "Ready", status["error"]
+    assert status["revision"] != revision
+    assert not edits.targets(demo, media)
+    timeline = demo / f"audio/.build/{stem}/timeline.json"
+    assert json.loads(timeline.read_bytes())["sentences"][0]["pause_after"]["seconds"] == 1.4
+    with edits.open_version(demo, f"audio/tracks/{stem}.m4a", revision) as stream:
+        assert stream.read() == TRACK.read_bytes()
+    assert edits.action(demo, chat, key, "undo")["phase"] == "Undone"
+    assert edits._receipts(demo, "audio")[stem] == old
+    source = demo / f"audio/categories/{stem}.json"
+    assert json.loads(source.read_bytes()) == data
+    assert edits.action(demo, chat, key, "redo")["phase"] == "Ready"
+    source.write_bytes(source.read_bytes() + b" ")
+    with pytest.raises(CampusError, match="changed"):
+        edits.action(demo, chat, key, "undo")
+
+
+@browser_only
+def test_practice_arrows_and_enter_with_audio(audio_page: "Page") -> None:
+    from playwright.sync_api import expect
+
+    page = audio_page
+    press = page.keyboard.press
+    press("Space")
+    page.evaluate("""async () => {
+        const {default: data} = await import('./data.mjs');
+        const unit = data.units[0];
+        unit.questions = [unit.questions[0], {...unit.questions[0], key: 'other'}];
+        location.hash = unit.key + '/practice';
+    }""")
+    dock = page.locator(".audio-dock")
+    expect(dock.locator(".audio-main")).to_have_attribute("aria-label", "Pause")
+    meta = page.locator(".practice-meta p.small").first
+    expect(meta).to_contain_text("Question 1 of 2")
+    press("ArrowLeft")
+    option = page.locator(".practice-question input[type=radio]").first
+    option.check()
+    press("ArrowRight")
+    expect(meta).to_contain_text("Question 2 of 2")
+    press("ArrowRight")
+    press("ArrowLeft")
+    expect(option).to_be_checked()
+    option.focus()
+    press("Enter")
+    expect(page.locator(".practice-question")).to_have_attribute("data-checked", "true")
+    expect(meta).to_contain_text("Question 1 of 2")
+    dock.locator(".audio-main").click()
+    press("ArrowRight")
+    page.locator(".practice-question legend").focus()
+    page.wait_for_timeout(350)
+    assert int(dock.get_by_role("slider").get_attribute("aria-valuenow") or "0") < 10
+    expect(dock.locator(".audio-dock-name")).to_have_text("First")
+
+
+@pytest.mark.parametrize("failure", ["cancel", "disk", "switch", "source", "restart"])
+def test_failed_recording_edit_keeps_the_entire_original(
+    demo: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    from uuid import uuid4
+
+    from tum_mcp.course.app import ask_media as edits
+    from tum_mcp.course.app.ask_context import MediaContext
+
+    stem, _ = editable_audio(demo, monkeypatch)
+    receipt = edits._receipts(demo, "audio")[stem]
+    lines = edits._read(demo / f"audio/.build/{stem}/timeline.json")["sentences"]
+    media = MediaContext(
+        kind="audio", stem=stem, time_s=lines[0]["start"], revision=edits.revision(receipt)
+    )
+    target = edits.targets(demo, media)
+    assert not edits.targets(demo, media.model_copy(update={"time_s": lines[0]["end"] + 0.001}))
+    chat = uuid4()
+    proposal = {
+        "target": "sentence",
+        "replacement": "The equation links distance and time.",
+        "review": "Keep the units consistent with the example that follows.",
+    }
+    with pytest.raises(CampusError):
+        edits.propose(demo, chat, "codex", target, json.dumps(proposal | {"target": "../file"}))
+    key = edits.propose(demo, chat, "codex", target, json.dumps(proposal))
+    job = edits._job(demo, key)
+    if failure == "cancel":
+        edits.action(demo, chat, key, "cancel")
+        assert edits.action(demo, chat, key, "apply")["phase"] == "Cancelled"
+    if failure == "disk":
+        monkeypatch.setattr(edits, "LIMIT", 1)
+    if failure == "source":
+        source = demo / f"audio/categories/{stem}.json"
+        source.write_bytes(source.read_bytes() + b" ")
+    calls = []
+    if failure == "switch":
+        install = edits._install
+
+        def fail_once(source: Path, dest: Path, digest: str | None) -> None:
+            calls.append(dest)
+            if dest.name == "manifest.json" and calls.count(dest) == 1:
+                raise OSError("locked manifest")
+            install(source, dest, digest)
+
+        monkeypatch.setattr(edits, "_install", fail_once)
+    paths = edits._outputs(demo, "audio", stem, receipt)
+    before = {name: edits._hash(demo / name) for name in paths}
+    if failure == "restart":
+        edits._status(job, "Rendering")
+        os.utime(job / "state.json", (1, 1))
+    else:
+        edits._run(demo, job)
+    state = edits.action(demo, chat, key, "status")
+    assert state["phase"] == ("Cancelled" if failure == "cancel" else "Failed")
+    assert {name: edits._hash(demo / name) for name in paths} == before
+    assert not (edits._home(demo) / "switch.json").exists()
+    if failure == "switch":
+        assert demo / "audio/manifest.json" in calls and len(calls) > 2

@@ -28,8 +28,11 @@ CALCULATION = re.compile(
 # formula check could see.
 NOTATION = re.compile(
     r"[\u27e8\u27e9\u2329\u232a\u221a\u2297\u2295\u2211\u220f\u222b\u2264\u2265"
-    r"\u2260\u2248\u21a6\u2020\u0391-\u03a9\u03b1-\u03c9\u2080-\u2089\u2070-\u2079"
+    r"\u2260\u2248\u21a6\u2020\u2080-\u2089\u2070-\u2079"
     r"\u00b2\u00b3\u00b9]|\|[^|\s]+\u27e9"
+    # A standalone Greek letter may be an article before a Greek word.
+    r"|(?<![\u0370-\u03ff\u1f00-\u1fff])(?![ΟοΗη]\s+[\u0370-\u03ff\u1f00-\u1fff]{2})"
+    r"[Α-Ωα-ω](?![\u0370-\u03ff\u1f00-\u1fff])"
 )
 
 
@@ -139,7 +142,7 @@ def predict_errors(board: Storyboard | ExerciseStoryboard | PatternStoryboard) -
         shared = reveal is not None and {(loc.kind, loc.ref) for loc in ask.locators} & {
             (loc.kind, loc.ref) for loc in reveal.locators
         }
-        if not ask.narration[-1].rstrip().endswith("?"):
+        if not re.search(r"""[?？؟]["'”’»」』)]*\s*$""", ask.narration[-1]):
             errors.append(
                 f"predict.ask {ask.key}: the last sentence asks the viewer for the step, as a "
                 "question"
@@ -248,7 +251,7 @@ def lesson_errors(board: Storyboard) -> list[str]:
         + predict_errors(board)
     )
     if beats[0].kind != "overview":
-        errors.append("lesson.overview: open with the learning question and section map")
+        errors.append("lesson.overview: open with an overview showing the problem and its givens")
     if beats[-1].kind != "recap":
         errors.append("lesson.closure: finish by connecting the taught results")
     teaching = [beat for beat in beats if beat.kind not in {"overview", "recap"}]
@@ -302,7 +305,9 @@ def pattern_errors(board: PatternStoryboard, pattern: Pattern | None = None) -> 
     for beat in beats:
         if beat.kind != "example":
             continue
-        example = next(loc.ref for loc in beat.locators if loc.kind == "example")
+        example = next((loc.ref for loc in beat.locators if loc.kind == "example"), None)
+        if example is None:
+            continue  # Already reported as pattern.locator above.
         worked.setdefault(example, []).extend(
             int(loc.ref[9:-1]) for loc in beat.locators if loc.kind == "workflow"
         )

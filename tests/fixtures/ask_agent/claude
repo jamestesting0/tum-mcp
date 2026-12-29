@@ -47,6 +47,9 @@ def turn(args: list[str], prompt: str) -> None:
         "2. Unequal costs: \\(99 + 211 = 310\\) beats nothing.\n\n"
         "Source: Lecture 3, p. 41"
     )
+    if "Change this pause" in prompt and "Verified media fields" in prompt:
+        answer = json.dumps({"target": "seconds", "replacement": 1.4,
+                             "review": "The student needs time to recall the units before doubling the speed."})
     # Like Claude Code's print mode: a thinking block whose text is redacted.
     emit({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}})
     emit({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": ""}}})

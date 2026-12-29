@@ -1,5 +1,25 @@
 # Changes
 
+## 0.39.0 — Unreleased
+
+- Open related lessons, exercises and exam patterns in place. Move through
+  practice with the arrow keys and check an answer with Enter.
+- Dictate an English draft in the local Ask composer after optional setup.
+  At a specific audio or video moment, review a proposed edit before
+  applying it. You can undo the change or restore it later.
+- Video Notes shows complete learning objectives and the steps in each
+  derivation when planning a lesson. Exercise walkthroughs can start a
+  single question directly and use a close reading to explain a choice.
+- Authors can highlight individual terms and keep the relevant inputs in
+  view as the calculation changes. The renderer reuses unchanged chapters
+  when a local scene edit leaves their dependencies intact.
+- English videos with local Kokoro can opt into variable narration speed
+  and pauses. Authors can reuse matching recordings when splitting a lesson
+  or moving sentences. Existing voice profiles keep their pace.
+- Before installing a new video, the author needs a fresh review of the
+  matching draft or final render. The review records what the viewer sees
+  as the narration progresses. Older drafts may need a new review.
+
 ## 0.38.0 — 2026-12-28
 
 - Open Recall beside Check in Practice and Revision. Switch between guided

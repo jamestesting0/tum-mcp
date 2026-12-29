@@ -10,7 +10,7 @@ import { renderPattern } from './exam-patterns.mjs';
 import { renderPaper, paperFor } from './exam-mock.mjs';
 import { nextStep, iconGlyph } from '../shell/navigation.mjs';
 import { isCompleted } from '../shell/completion.mjs';
-import { examRecall } from '../study/recall.mjs';
+import { questionRecall } from './exam-entry.mjs';
 
 const decode = value => { try { return decodeURIComponent(value || ''); } catch { return ''; } };
 let guided, store;
@@ -125,7 +125,7 @@ function guidedExercise(paper, question) {
   return {
     key: question.key, label: `Question ${question.number}`, title: `Question ${question.number}`,
     revision: paper.revision, statement: question.statement, parts: [], objectives: question.guidance?.objectives || [],
-    prerequisites: question.guidance?.prerequisites || [], steps, solution: question.solution, transfer: question.guidance?.transfer,
+    prerequisites: [], steps, solution: question.solution, transfer: question.guidance?.transfer,
     sources: paper.sitting.variants.find(variant => variant.key === paper.key).sources.map(source => ({ key: source.key })),
   };
 }
@@ -149,8 +149,7 @@ function guidedQuestion(variantKey, questionKey, stepKey) {
     link: step => `#exam/paper/${variantKey}/${question.key}/${step}`,
     annotate: (element, field, step) => annotateExam(element, `question:${question.key}`, paper.revision, step ? `${step}:${field}` : field),
     comment: root => renderCommentedView({ key: question.key, revision: paper.revision, title: exercise.title, items: [`question:${question.key}`] }, 'exam', root).root,
-    // Recall waits behind the full solution: recognising the pattern is what the paper practises.
-    afterSolution: examRecall(question.concepts || [], question.patterns || []),
+    questionRecall: questionRecall(question),
     onward: following ? { href: `#exam/paper/${variantKey}/${following.key}`, title: `Question ${following.number}`, detail: paper.title }
       : { href: `#exam/paper/${variantKey}/exam`, title: 'See the whole paper', detail: paper.title },
   });

@@ -8,8 +8,9 @@ not its look.
 
 Use `self.color(token)`, never raw hex. Text tokens: `ink`, `muted`, `accent`,
 `emphasis`, `positive`, `negative`, `frontier`. Shapes: `line`, `wash`, `active`,
-`visited`, `background`. Six distinct series/symbol colors: `c1` to `c6`. Text on an
-`active` fill must use `active_ink`. `self.symbol(name)` returns a symbol's course
+`visited`, `background`. Six distinct series/symbol colors: `c1` to `c6`. Text on a
+solid `active` fill must use `active_ink`. On the canvas use `ink` or `emphasis`,
+including for underlined text. `self.symbol(name)` returns a symbol's course
 color from `videos/style.json`, or `ink`. Tokens meet 4.5:1 for text and 3:1 for
 graphics against the background in both themes. New projects default to `light`;
 explicit `dark` remains supported. MP4s have a fixed theme, independent of the app.
@@ -36,6 +37,12 @@ minimum is reported. Text never overlaps other text; dim context beside new cont
 (opacity about 0.15) and fade out anything that new content will cover. If a
 deliberate overlap is right (a label on its node is not text-on-text), add a
 `layout_waiver` with the reason to that beat.
+
+Keep labels and moving tokens in front of every destination. Add filled boxes
+before their contents or set a higher `z_index` on the token. Check both ends of
+the move. A fully opaque rectangular box covering text at a sampled boundary
+triggers `layout.covered` even with a waiver. Inspect the motion itself too,
+including any other shapes that can hide the label.
 
 Size the main object to fill the main region: a diagram, world or table spans at least
 half of the frame width, and its labels sit at 32 or more. A small figure floating in
@@ -70,9 +77,30 @@ hide captions or reduce the type to make the check pass.
 ## Motion
 
 - First appearance: `Create` for shapes, `Write` or `FadeIn` for labels and math.
-- Equation steps: `TransformMatchingShapes` between math items; group parts with
-  `{{ ... : name }}` in Typst and color them by symbol.
-- Emphasis: `Indicate` or `Circumscribe`, sparingly, on the thing being named.
+- For an equation step, keep the operands still and build the result beside
+  them. Use `TransformMatchingShapes` for parts that genuinely correspond.
+  Group parts with `{{ ... : name }}` in Typst and color them by symbol.
+  Check halfway through the change. A whole-line `ReplacementTransform`
+  can turn a product into a tangle on its way to a single number.
+  In that case keep the product and reveal its value on the next board line.
+  Fade out an old heading before fading in unrelated words. When changing
+  a value in place, keep the old one until its replacement arrives. An
+  empty cell can look like zero, missing data or a question to answer.
+  If a moving term would cross another expression, highlight the source
+  and reveal its copy in place at the destination. For a rearrangement,
+  clear obsolete lines first. Check the middle of the move itself, which
+  can finish well before the middle of the sentence.
+- Use `Indicate` sparingly on a single symbol. The renderer replaces Manim's
+  `PURE_YELLOW` with theme emphasis when yellow would wash out against the
+  canvas. A default pulse that enlarges a named symbol or a group of
+  storyboard items keeps their colours, so symbols still match the legend
+  and labels remain distinct from filled nodes. An explicit colour
+  can still merge the label with its background. Check the peak or use
+  `Circumscribe` around the box.
+  When the learner needs two marks together, keep both visible through
+  the calculation. For a matrix squared, show two copies side by side.
+  Mark the row of the first and the column of the second just outside the
+  brackets so the viewer can still read every entry.
 - Reveal and highlight the current step at its sentence cue. Do not pre-fill
   later calculation results or state updates. Final answer emphasis follows the
   explanation; it is not a substitute for the visible reasoning.
@@ -93,5 +121,5 @@ hide captions or reduce the type to make the check pass.
 | files | Show only the file and lines the beat explains, as code; never scroll through a whole project. |
 | tree | Grow the tree level by level from the root, keeping indentation and connector lines; reveal notes such as sizes as the beat reaches them. |
 | table | `self.grid` with the source's columns; reveal rows against the comparison criterion and `highlight` the row being discussed. |
-| text points | Narration plus objects, not bullet slides. |
+| text points | Show the relevant passage, mark the words that support the claim and link related phrases with an underline or bracket. For a procedure, follow the steps on the object. |
 | cards and questions | Question beats and pitfalls; distractor feedback names misconceptions. |

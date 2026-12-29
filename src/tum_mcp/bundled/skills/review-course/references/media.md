@@ -113,7 +113,7 @@ For `study` tracks, fail if the first 90 seconds dump an overview table/jargon b
 `cognitive_load.reorientation` (return from close-up to whole);
 `redundancy.complementary_explanations` (a second view adds understanding);
 `organization.lesson_overview` (the opening establishes the learning question,
-scope and section map); `organization.knowledge_points` (sections develop their
+scope and what to follow in the picture); `organization.knowledge_points` (sections develop their
 named points rather than skipping from label to label);
 `organization.lesson_closure` (the ending connects the results and resolves the
 opening question).
@@ -132,16 +132,25 @@ central mechanism is lost. Duration is not a failure.
 `representation.answer_emphasis`. These mean: preserve the exact problem and origin;
 answer all parts and secondary demands; justify this route and its bottleneck;
 show transformations and their meaning; independently verify the result; avoid
-unrelated theory; align each step with speech. No compulsory extra example, theorem
-exposition or prediction. Longer and clear beats shorter and opaque.
+unrelated theory; align each step with speech. Current video walkthroughs include
+one brief prediction opportunity before the reveal. Require no additional quiz,
+example or theorem exposition. Longer and clear beats shorter and opaque.
 Establish the actual givens, conventions and requested parts before solving.
 Keep the current reasoning visible and emphasize each final result after its
 explanation and verification. A complete multi-part answer summary should not
 require the student to reconstruct results from scattered frames.
 
+**Exam pattern video** adds seven checks. Show when to choose the method
+(`intuition.method_choice`), why the deciding step works
+(`intuition.local_mechanism`) and how to carry it out on the prepared example
+(`representation.working_shown`). Check the result (`correctness.result_verified`),
+time its reveal (`synchronization.step_reveal`) and make it easy to identify
+(`representation.answer_emphasis`). Close by connecting the result to the cues
+for using the method again (`organization.lesson_closure`).
+
 ## Repair and completion
 
-Fix source meaning in prepare-study/prepare-exercises. Fix adaptation, scenes,
+Fix source meaning in prepare-study, prepare-exercises or prepare-exams. Fix adaptation, scenes,
 pronunciation or timing in audio-notes/video-notes. Rebuild only affected material,
 then listen again, have a fresh checker read the changed chapters or frames and save
 fresh observations. Byte,

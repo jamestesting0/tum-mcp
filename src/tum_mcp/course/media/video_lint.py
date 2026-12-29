@@ -93,6 +93,8 @@ FILE_ATTRIBUTES = {
     "renderer",
     "manager",
 }
+# The renderer runs in a separate environment. test_video_media checks parity.
+MIN_FONT = {"label": 24, "math": 30, "number": 24, "code": 20}
 HELPERS = {"label": "label", "math": "math", "number": "number", "value": "number", "code": "code"}
 
 
@@ -140,6 +142,9 @@ def lint(
     screen = storyboard.screen()
     symbols = {symbol.name for symbol in storyboard.symbols}
     used: set[str] = set()
+    default_pulses: list[int] = []
+    inverse_ink: dict[str | None, int] = {}
+    filled: set[str | None] = set()
     beats_by_chapter = {c.key: [b.key for b in c.beats] for c in storyboard.chapters}
     classes: dict[str, list[str]] = {}
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
@@ -183,6 +188,10 @@ def lint(
         return None
 
     for node in ast.walk(tree):
+        # A backdrop can be passed to a helper or drawn separately. Restrict
+        # this advisory to beats with no evidence of a fill at all.
+        if isinstance(node, ast.keyword) and node.arg in {"fill_color", "fill_opacity"}:
+            filled.add(enclosing(node))
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name.split(".")[0] not in ALLOWED_IMPORTS:
@@ -214,8 +223,19 @@ def lint(
                 errors.append(f"text {where(node)}: {node.attr} is not allowed")
             if node.attr in FILE_ATTRIBUTES:
                 errors.append(f"forbidden {where(node)}: .{node.attr} can touch files")
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "Indicate"
+            and len(node.args) < 3
+            and not any(isinstance(arg, ast.Starred) for arg in node.args)
+            and all(kw.arg not in {"color", None} for kw in node.keywords)
+        ):
+            default_pulses.append(node.lineno)
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             name = node.func.attr
+            if name == "set_fill":
+                filled.add(enclosing(node))
             owner = node.func.value
             is_self = isinstance(owner, ast.Name) and owner.id == "self"
             if is_self and name == "cue":
@@ -232,6 +252,17 @@ def lint(
                     errors.append(
                         f"cue {where(node)}: use a literal sentence index 1-{len(beat.narration)}"
                     )
+            if is_self and name in MIN_FONT:
+                for kw in node.keywords:
+                    if kw.arg == "color" and _literal(kw.value) == "active_ink":
+                        inverse_ink.setdefault(enclosing(node), node.lineno)
+                    if kw.arg == "size" and isinstance(kw.value, ast.Constant):
+                        size = kw.value.value
+                        if type(size) in (float, int) and size < MIN_FONT[name]:
+                            errors.append(
+                                f"size {where(node)}: self.{name} uses {size} pt; "
+                                f"use at least {MIN_FONT[name]} pt and reflow crowded items"
+                            )
             if is_self and name in HELPERS:
                 key = _literal(node.args[0]) if node.args else None
                 if key is None:
@@ -404,4 +435,15 @@ def lint(
     unused = sorted(set(screen) - used)
     if unused:
         warnings.append("on-screen items never shown: " + ", ".join(unused))
+    if bare := [line for key, line in inverse_ink.items() if key not in filled]:
+        warnings.append(
+            f"contrast line {min(bare)}: active_ink can disappear on the canvas. "
+            "Use ink or emphasis for plain text, or check the fill behind it."
+        )
+    if default_pulses:
+        warnings.append(
+            f"contrast line {min(default_pulses)}: {len(default_pulses)} Indicate "
+            "call(s) use default emphasis. Check contrast at peak. For a single glyph "
+            'try color=self.color("accent") where legible. Outline a filled node instead.'
+        )
     return LintReport(tuple(dict.fromkeys(errors)), tuple(warnings))

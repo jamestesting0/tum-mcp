@@ -86,6 +86,17 @@ def test_label_slides_are_reported_and_a_grid_is_a_drawing(installed: Path, tmp_
     assert slides_only == ["b02"]
 
 
+def test_two_half_cue_actions_fit_an_odd_frame_count(installed: Path, tmp_path: Path) -> None:
+    scene = SCENE.replace(
+        "self.play(Create(node), FadeIn(label), run_time=cue.share(0.5))",
+        "self.play(Create(node), run_time=cue.share(0.5))\n"
+        "                self.play(FadeIn(label), run_time=cue.share(0.5))",
+    )
+    root = course(tmp_path, scene)
+    result = project.render(root, STEM, quality="draft", jobs=1, max_minutes=None, run=None)
+    assert result["ok"], result.get("failures")
+
+
 def test_real_probe_reports_overlap_and_overrun(installed: Path, tmp_path: Path) -> None:
     overlap = (
         SCENE.replace(

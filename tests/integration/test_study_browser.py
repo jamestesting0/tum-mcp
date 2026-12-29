@@ -970,6 +970,23 @@ def test_practice_radio_names_include_the_maths_in_chromium(
             nodes = session.send("Accessibility.getFullAXTree")["nodes"]
             names = {n["name"]["value"] for n in nodes if n["role"]["value"] == "radio"}
             assert names == {"3 edges", "6 edges", "12 edges", "36 edges"}
+            page.get_by_role("radio", name="36 edges", exact=True).check()
+            options = page.locator(".practice-question .option")
+            heights = options.evaluate_all("rows => rows.map(row => row.offsetHeight)")
+            page.keyboard.press("Enter")
+            expect(page.locator(".feedback.incorrect")).to_be_visible()
+            assert options.evaluate_all("rows => rows.map(row => row.offsetHeight)") == heights
+            marks = page.locator(".option-state svg")
+            expect(marks).to_have_count(2)
+            assert marks.evaluate_all("""icons => icons.every(icon => {
+                const mark = icon.getBoundingClientRect();
+                const row = icon.closest('.option').getBoundingClientRect();
+                return row.right - mark.right <= 20 && mark.left > row.left + row.width / 2;
+            })""")
+            nodes = session.send("Accessibility.getFullAXTree")["nodes"]
+            names = {n["name"]["value"] for n in nodes if n["role"]["value"] == "radio"}
+            assert "36 edges Your answer" in names
+            assert any(name.endswith("Correct answer") for name in names)
     finally:
         server.shutdown()
         worker.join(timeout=3)

@@ -74,6 +74,8 @@ TEMPLATE_FILES = (
     "assets/marked/marked-license.txt",
     "assets/marked/marked.esm.js",
     "runtime/ask/ask.mjs",
+    "runtime/ask/dictation.mjs",
+    "runtime/ask/microphone.mjs",
     "runtime/ask/marks.mjs",
     "runtime/audio/audio.mjs",
     "runtime/comments/anchors.mjs",

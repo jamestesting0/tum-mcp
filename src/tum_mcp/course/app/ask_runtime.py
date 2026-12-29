@@ -61,7 +61,10 @@ Page edits
 - Edit only when the student asks for a change, or accepts your offer.
 - Never edit published Audio Notes or Video Notes files (`audio/**`, `videos/**`) directly in
   chat; if the student asks to fix an underlying Study, Exercise, Exam or Lecture page, edit
-  that authored page file instead.
+  that authored page file instead. For a recording edit only use a verified field
+  from this turn and the proposal format supplied with it. Never guess a target
+  from the previous turn. Ask the student to select a moment if needed. If a
+  request spans page and recording, explain the separate edits before changing either.
 - Follow the passage-comment steps of the workspace's skill: Study in
   {skills}/prepare-study/references/comments.md; Exercises, Exam and Lecture in the feedback
   step of {skills}/prepare-exercises, prepare-exams or prepare-lecture SKILL.md. Record no

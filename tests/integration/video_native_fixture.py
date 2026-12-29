@@ -36,7 +36,7 @@ class C01(NotesScene):
                 self.play(Indicate(node), run_time=cue.share(0.5))
         with self.beat("b02") as b:
             formula = self.math("rule").to_edge(UP, buff=1)
-            names = self.legend("u", "v").to_edge(RIGHT, buff=0.8)
+            names = self.legend("u", "v")
             self.play(Write(formula), FadeIn(names),
                       node.animate.set_fill(self.color("active"), opacity=1),
                       label.animate.set_color(self.color("active_ink")), run_time=b.share(0.25))
