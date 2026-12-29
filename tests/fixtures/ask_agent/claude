@@ -118,9 +118,7 @@ def main() -> None:
         signed_out.write_text("", encoding="utf-8")
     elif "-p" in args:
         # One process serves a chat's turns over stream-json input, like the real CLI.
-        if log := os.environ.get("FAKE_ASK_LOG"):
-            with Path(log).with_suffix(".starts").open("a", encoding="utf-8") as starts:
-                starts.write(session(args) + "\n")
+        first_turn = True
         for line in sys.stdin:
             message = json.loads(line)
             if message.get("type") == "control_request":
@@ -129,6 +127,11 @@ def main() -> None:
                     reply["response"] = {"models": MODELS}
                 emit({"type": "control_response", "response": reply})
             else:
+                # Model discovery uses the same CLI with only an initialize request.
+                if first_turn and (log := os.environ.get("FAKE_ASK_LOG")):
+                    with Path(log).with_suffix(".starts").open("a", encoding="utf-8") as starts:
+                        starts.write(session(args) + "\n")
+                first_turn = False
                 turn(args, message["message"]["content"])
 
 

@@ -75,6 +75,52 @@
     }
   },
   "audio": {
+    "lesson-preview": {
+      "stem": "01_accounts-preview",
+      "mode": "preview",
+      "title": "Before reading about eyewitness accounts",
+      "sources": ["unit:accounts"],
+      "source_hashes": {"study/accounts": "0000000000000000000000000000000000000000000000000000000000000000"},
+      "chapters": [{
+        "key": "witness",
+        "title": "Who saw the bridge fall?",
+        "covers": ["o1"],
+        "sentences": [
+          "Can someone write a firsthand account of a flood twenty years after it happened?",
+          "A resident saw a bridge collapse in the flood.",
+          "Twenty years later she wrote down what she remembered.",
+          "Her account is firsthand because she saw the bridge fall herself.",
+          "A reporter who was away that day interviewed her and published a story the next morning.",
+          "The reporter relied on someone else's experience.",
+          {"say": "So the secondhand account appeared first.", "pause": ["reset", 1.0]},
+          "Even an eyewitness can forget details over time.",
+          "As you read, look for two clues.",
+          "How did each writer learn what happened, and when did they write it down?"
+        ]
+      }]
+    },
+    "exercise-preview": {
+      "stem": "02_routes-preview",
+      "mode": "preview",
+      "title": "Before comparing routes",
+      "sources": ["exercise:sheet-1/routes"],
+      "source_hashes": {"exercises/sheet-1/routes": "0000000000000000000000000000000000000000000000000000000000000000"},
+      "chapters": [{
+        "key": "setup",
+        "title": "One trip, two questions",
+        "covers": ["s0", "s1"],
+        "sentences": [
+          "Your sheet asks for the quickest trip between two towns, then the cheapest.",
+          "Both maps show the same train lines.",
+          "On one map, each stretch of track costs you minutes.",
+          {"say": "On the other, that very same stretch costs you money.", "pause": ["reset", 0.9]},
+          "A low number can mean a short ride or a cheap ticket.",
+          "Before you follow a single line, mark the same start and destination on both maps.",
+          "Label one set of notes with minutes and the other with the currency on the fare map.",
+          "Now you can check which cost you're adding each time you change trains."
+        ]
+      }]
+    },
     "chapter": {
       "key": "relaxation",
       "title": "Relaxing an edge",

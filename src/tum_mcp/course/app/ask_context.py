@@ -277,6 +277,7 @@ def location(anchor: AnyAnchor) -> str:
 def _audio_mode_label(receipt: object) -> str:
     mode = getattr(receipt, "mode", None)
     base = {
+        "preview": "Pre-learning preview",
         "study": "Lesson",
         "revision": "Exam Prep",
         "walkthrough": "Exercise Walkthrough",

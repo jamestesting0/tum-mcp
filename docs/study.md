@@ -753,7 +753,23 @@ Create audio notes from this prepared study website, one file per category.
 Keep course outputs under audio/; prefer free ElevenLabs with local Kokoro fallback.
 ```
 
-Audio Notes makes three explicit modes of track (`rules: 2`):
+Audio Notes supports four listening goals (`rules: 2`).
+
+- **Pre-learning (`mode: "preview"`)** is the default for new lessons and exercises.
+  Before reading, hear the idea behind each objective and what to notice in the text.
+  Before attempting an exercise, hear what each part asks, how to get started and
+  what to watch out for. The brief withholds guide steps, solved code and answers.
+  With the default Kokoro settings, speech ranges from `0.80x` for a difficult
+  step to `0.86x` for framing. A voice profile with an explicit speed overrides
+  the `0.82x` base. Check the speaking rate as well as the pauses.
+  Request a full lesson or a worked walkthrough for the complete solution.
+  In the course player, a preview can lead straight into another preview.
+  Playback stops before a full track so you can try the sheet first. Select
+  Next track when you want to continue. External playlist players control
+  their own autoplay.
+  Existing plans retain their modes. For new unplanned sources, `brief`, `outline`
+  and compact drafts without a mode infer preview for units or exercises.
+  Specify `study` or `walkthrough` explicitly when importing older unplanned drafts.
 
 - **Study Lessons (`mode: "study"`):** Teach prepared `app/study/` units from scratch for a
   walking listener with no screen—using a **Zoom-Lens Macro-to-Micro Opening** (a brisk 25–35 s
@@ -768,16 +784,14 @@ Audio Notes makes three explicit modes of track (`rules: 2`):
   hands-free predict-then-hear checks (`2.5–3.0 s` pause followed immediately by the spoken answer
   in the same chapter) without spoiling Study practice questions. Heavy units split cleanly into a
   plan-owned multi-part series (`part: 1..N`).
-- **Quick Revision (`mode: "revision"`):** Crisp, guided conceptual refreshers (never mindless
-  vocabulary or raw-LaTeX dumps)—carrying one tiny concrete anchor through every concept and
-  pattern (concrete numbers before every formula/recipe) with role-based spoken math, smart
-  adaptive prosody (brisk near `1.02x` / `0.22 s` on framing and recaps, steady near `0.94x` /
-  `0.32 s` on refreshers, and measured near `0.86x` / `0.48 s` on equations and traps; `1.6 s`
-  chapter breaks; `1.2–1.6 s` digestion pauses). Groups prepared `app/exam/` entries and patterns
-  into bounded decision families by default, and also supports explicit **Study-unit Revision**
-  on one `app/study/` unit (requiring all objectives, definitions, formulas, and callouts plus
-  any objective-demanded comparison tables, without silently substituting Study content for an
-  Exam cheatsheet). Revision tracks include zero quiz holds and zero cross-chapter duplication.
+- **Quick Revision (`mode: "revision"`)** refreshes a student who has already
+  studied. Group prepared `app/exam/` concepts and patterns by the decision a
+  question requires. Connect a recognizable cue to the rule, a worked case
+  and a common mistake. Slow down for the condition that changes the answer.
+  End with a short reminder, without a timed quiz. Keep the scope clear when
+  covering only selected topics. Explicit **Study-unit Revision** uses one
+  `app/study/` unit, including its objectives, definitions, formulas, callouts
+  and required comparisons. Keep it separate from Exam material.
 - **Exercise Walkthroughs (`mode: "walkthrough"`):** Talk smoothly through a prepared
   `app/exercises/` solution step by step (adaptive prosody around base `0.92x`, `0.24–0.50 s`
   tier gaps, `1.6 s` chapter breaks)—givens, what each part asks, why the method fits,
@@ -795,13 +809,18 @@ uninterrupted hands-free listening: no screen, spoken response or mandatory inte
 Study dependencies are disclosed where a visual construction cannot be taught through sound alone.
 These checks do not replace human listening.
 
-Behind the skill, `tum-mcp audio-notes` does the checkable work: `sources [--unit | --topic]`
-lists the required parts of each Study unit (including both full `required` and Study-unit
-`revision_required` locators, never practice questions), exercise, cheatsheet entry and pattern;
-`plan` writes a plan-owned layout (`audio/plan.json`) for multi-part Study series, decision
-families, planned voices and unified playback order; `brief` emits a compact, spoiler-free
-teaching brief with locator aliases, Walkthrough Planning Skeletons for multi-step procedures,
-Equation Prep Checklists, and `code_prep` structural skeletons for code blocks; `compile` expands
+Use `tum-mcp audio-notes schema --example lesson-preview` or
+`tum-mcp audio-notes schema --example exercise-preview` to see a complete compact
+draft. Copy the identifiers and hashes from your own brief. An exercise brief
+keeps the problem's givens, including table rows, and omits marked hints in
+statement prose. A hint-only block can leave a gap in the statement numbers.
+
+Under `tum-mcp audio-notes`, `sources [--unit | --topic]` lists `preview_required`
+for lessons and exercises alongside their full requirements. Study units
+also list `revision_required` and omit practice questions.
+`plan` records playback order, voices, Study series and decision families in
+`audio/plan.json`. The `brief` command supplies coverage aliases and, for full
+tracks, planning aids for procedures, equations and code. The `compile` command expands
 a compact alias + inline-pause draft into `audio/categories/STEM.json` bound to the current source
 hash and validates it (and `outline` produces a section-grouped `rules: 2` draft when editing
 directly). The agent registers all stems of a request or series together with `study task start
@@ -809,10 +828,11 @@ PROJECT --media audio/STEM ...`, finished only once the complete series is publi
 `check` validates a category script (mode/source match, plan/series alignment, fresh semantic
 hashes and fingerprints, coverage, deferred Study objectives, pause bounds, unspeakable symbols,
 raw code operators and `Write:` placeholders, plus warnings for symbol soup, bare `"order 1/t"`
-phrasing, distracting pauses after intro signposts, sentences over 28 words, spoken case
+phrasing, distracting pauses after intro signposts, speech entries over 28 words, spoken case
 homophones, print-only font cues, leaked authoring prose, possible practice-question spoilers and
-dense procedural stretches). A part the track does not say is listed in `left_to_page` with the
-reason the page serves it better.
+dense procedural stretches). Previews orient the listener to every required part
+without deferrals. For modes that allow deferral, record what belongs on the
+page and why in `left_to_page`.
 `synthesize` runs local Kokoro across one or more stems in a single amortized CPU session with
 a course-local text-keyed chunk cache (`.build/.chunk-cache/`), `narration` lists one file per
 sentence for other providers, and `publish` applies mode-aware single-gap pause scheduling,

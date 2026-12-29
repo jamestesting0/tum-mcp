@@ -607,8 +607,11 @@ def test_antigravity_account_in_the_panel(preview: str, course_browser: Browser)
         log = page.locator(".ask-work").last
         log.locator("summary").click()
         expect(log.locator("strong").first).to_have_text("Checking")
-        assert log.locator(":scope > ol").evaluate(
-            "(list) => list.scrollHeight > list.clientHeight && list.clientHeight <= 160"
+        # With content-visibility: auto the newly opened rows initially have placeholder heights.
+        page.wait_for_function(
+            "(list) => list.scrollHeight > list.clientHeight && list.clientHeight <= 160",
+            arg=log.locator(":scope > ol").element_handle(),
+            timeout=5000,
         )
         change.get_by_role("button", name="Undo").click()
         expect(change.get_by_role("button", name="Redo")).to_be_visible()

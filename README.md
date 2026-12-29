@@ -90,7 +90,9 @@ Zulip channel.
   example with a pause to try the next step. For English videos with local
   Kokoro, you can also ask for slower delivery during calculations and
   quicker transitions.
-- Audio Notes organize tracks into Lessons, Exam and Exercises playlists
+- Audio Notes prepare you to read a lesson or start an exercise without giving
+  away the solution. Ask for a full lesson, worked walkthrough or quick revision
+  when you need more detail. Audio Notes organize tracks into Lessons, Exam and Exercises playlists
   with a persistent player, previous/next track controls, `0.75×`–`2×` playback
   speed and synchronized Read Along. Drag the timeline or skip 15 seconds
   in either direction, even while reading in another workspace. Press Space to

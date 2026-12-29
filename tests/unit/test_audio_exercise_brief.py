@@ -436,6 +436,12 @@ def test_exercise_brief_strips_svg_compacts_files_builds_eq_prep_and_validates_w
     compiled = audio_brief.compile_draft(root, draft_path)
     assert compiled["walkthrough_plans"] == 1
     assert compiled["errors"] == []
+    updated = audio_brief.brief(root, stem="01_ex-full", sources=["exercise:s1/ex-full"])
+    assert updated["mode"] == "walkthrough"
+    assert updated["sources"] == b["sources"]
+    draft_obj.pop("mode")
+    draft_path.write_text(json.dumps(draft_obj), encoding="utf-8")
+    assert audio_brief.compile_draft(root, draft_path)["mode"] == "walkthrough"
 
     # Missing step in Exercise walkthrough_plan is rejected
     bad_draft = json.loads(json.dumps(draft_obj))
@@ -494,6 +500,66 @@ def test_walkthrough_density_warning_fires_on_unpaused_dense_calculation(tmp_pat
     assert any("pacing.dense_stretch" in w for w in compiled["warnings"])
 
 
+def test_preview_distinguishes_ordinary_counts_from_dense_steps(tmp_path: Path) -> None:
+    root = tmp_path / "course"
+    _make_exercise_project(root, _rich_exercise_doc())
+    sources = ["exercise:s1/ex-full"]
+    brief = audio_brief.brief(root, sources=sources)
+    chapter = {
+        "key": "setup",
+        "title": "Reading records",
+        "covers": [s["id"] for s in brief["sources"][0]["statement"]],
+    }
+    draft = {
+        "stem": "01_records",
+        "sources": sources,
+        "source_hashes": brief["source_hashes"],
+        "chapters": [chapter],
+    }
+    path = tmp_path / "draft.json"
+
+    def density(sentences: list[str]) -> bool:
+        path.write_text(json.dumps({**draft, "chapters": [{**chapter, "sentences": sentences}]}))
+        report = audio_brief.compile_draft(root, path)
+        assert not report["errors"]
+        return any(w.startswith("pacing.dense_stretch") for w in report["warnings"])
+
+    assert not density(
+        [
+            "Choose one play.",
+            "Look for two accounts.",
+            "What can you point to in the letter?",
+            "Which one describes the performance?",
+            "Did the two actors agree?",
+            "Write down one remaining question.",
+        ]
+    )
+    assert density(["Compare one and two."] * 6)
+    assert density(["Multiply the result by the current factor."] * 6)
+
+
+def test_matrix_roles_are_not_dictated_entries() -> None:
+    from tum_mcp.course.media.speech import spoken
+
+    _, warnings = spoken(
+        "gate",
+        (
+            "The top row makes the new top coefficient. The bottom row makes the other.",
+            "The top row gives the first output and the bottom row gives the second.",
+            "The top row is one, zero. The bottom row is zero, one.",
+            "The top row gives the first output. The bottom row is zero, one.",
+            "The top row gives the first output and the bottom row gives the second. "
+            "Top row one zero, bottom row zero one.",
+        ),
+        opens=True,
+    )
+    assert [w.split(":")[0] for w in warnings if w.startswith("speech.matrix_dictation")] == [
+        "speech.matrix_dictation gate/3",
+        "speech.matrix_dictation gate/4",
+        "speech.matrix_dictation gate/5",
+    ]
+
+
 def test_exercise_speech_checks_and_kokoro_kp4_pronunciation_patches() -> None:
     from tum_mcp.course.media import audio_tts, speech
     from tum_mcp.course.media.video_content import VoiceProfile
@@ -544,3 +610,243 @@ def test_exercise_speech_checks_and_kokoro_kp4_pronunciation_patches() -> None:
         "preprocessing",
     ]
     assert listening.tokens("value -3") == ["value", "minus", "three"]
+
+
+def test_preview_keeps_the_distinction_taught_only_in_a_lesson_table() -> None:
+    from tum_mcp.course.content.study import TableBlock
+
+    block = TableBlock(
+        kind="table",
+        sources=("lecture",),
+        columns=("Property", "Question"),
+        rows=(("Resolution", "How small is one tick?"), ("Accuracy", "How close to true time?")),
+        caption="Two properties of a clock",
+    )
+    lesson = audio_brief._preview_block(3, block, exercise=False)
+    assert lesson["rows"] == [list(row) for row in block.rows]
+
+
+def test_preview_can_name_a_diagram_landmark_without_revealing_the_trace() -> None:
+    from tum_mcp.course.content.study import DiagramBlock
+
+    diagram = DiagramBlock.model_validate(
+        {
+            "kind": "diagram",
+            "description": "A workshop",
+            "sources": ["sheet"],
+            "nodes": [{"key": "cam", "label": "Inspection", "shape": "box", "row": 0, "col": 0}],
+            "edges": [],
+            "frames": [{"caption": "Check the camera first."}],
+        }
+    )
+    setup = audio_brief._preview_block(1, diagram, exercise=True)
+    assert setup["node_labels"] == ["Inspection"]
+    assert "Check the camera" not in json.dumps(setup)
+
+
+def test_preview_preserves_lesson_reasoning_without_leaking_exercise_work() -> None:
+    from tum_mcp.course.content.study import CodeBlock, ExampleBlock, WalkthroughBlock
+
+    code = CodeBlock(
+        kind="code",
+        sources=("lecture",),
+        language="Python",
+        code="seen.add(item)",
+        explanation="Remember a value so later copies do not count twice.",
+    )
+    trace = WalkthroughBlock.model_validate(
+        {
+            "kind": "walkthrough",
+            "sources": ["lecture"],
+            "steps": [
+                {"action": "Count the first item.", "why": "It is new."},
+                {"action": "Skip the next item.", "why": "It repeats the first."},
+            ],
+        }
+    )
+    example = ExampleBlock(
+        kind="example",
+        sources=("lecture",),
+        given=("Two equal entries.",),
+        steps=("Count each value once.",),
+        result="Only one value contributes.",
+    )
+    for block, reason in [
+        (code, code.explanation),
+        (trace, trace.steps[-1].why),
+        (example, example.result),
+    ]:
+        lesson = json.dumps(audio_brief._preview_block(0, block, exercise=False))
+        exercise = json.dumps(audio_brief._preview_block(0, block, exercise=True))
+        assert reason in lesson and reason not in exercise
+        assert code.code not in lesson and code.code not in exercise
+
+
+def test_preview_preserves_problem_inputs_and_skips_standalone_hints(tmp_path: Path) -> None:
+    root = tmp_path / "course"
+    doc = _rich_exercise_doc()
+    statement = doc["sets"][0]["exercises"][0]["statement"]
+    statement[1:1] = [
+        {"kind": "text", "sources": ["sheet-1"], "paragraphs": ["Hint: substitute zero."]},
+        {"kind": "text", "sources": ["sheet-1"], "title": "Hint", "paragraphs": ["Try zero."]},
+        {"kind": "callout", "sources": ["sheet-1"], "tone": "note", "text": "Hinweis: null."},
+        {
+            "kind": "table",
+            "sources": ["sheet-1"],
+            "columns": ["Input", "Unit"],
+            "rows": [["Supply", "Volts"], ["Current", "Amperes"]],
+            "caption": "Given quantities",
+        },
+    ]
+    _make_exercise_project(root, doc)
+    sources = ["exercise:s1/ex-full"]
+    brief = audio_brief.brief(root, sources=sources)
+    blocks = brief["sources"][0]["statement"]
+    assert [b["id"] for b in blocks[:2]] == ["s0", "s4"]
+    assert blocks[1]["rows"] == statement[4]["rows"]
+    full = audio_brief.brief(root, sources=sources, mode="walkthrough")
+    assert "Try zero." in json.dumps(full) and "Hinweis: null." in json.dumps(full)
+    outlined = outline.audio(root, "01_setup", sources)
+    payload = json.loads((root / outlined["script"]).read_text())
+    refs = [c["locator"]["ref"] for ch in payload["chapters"] for c in ch["covers"]]
+    assert refs == [b["ref"] for b in blocks]
+    # A draft that guesses the missing alias must not count the printed hint as teaching.
+    draft = {
+        "stem": "02_attempt",
+        "sources": sources,
+        "source_hashes": brief["source_hashes"],
+        "chapters": [
+            {
+                "key": "prepare",
+                "title": "Inputs",
+                "covers": [b["id"] for b in blocks] + ["s1"],
+                "sentences": ["Find the input and its unit in the table."],
+            }
+        ],
+    }
+    path = tmp_path / "attempt.json"
+    path.write_text(json.dumps(draft))
+    result = audio_brief.compile_draft(root, path)
+    assert any("coverage.hidden_hint" in error for error in result["errors"])
+
+
+def test_preview_repair_preserves_the_selected_pace_profile(tmp_path: Path) -> None:
+    root = tmp_path / "course"
+    _make_exercise_project(root, _rich_exercise_doc())
+    sources = ["exercise:s1/ex-full"]
+    brief = audio_brief.brief(root, sources=sources)
+    voice = {"provider": "kokoro", "route": "local", "voice": "af_heart", "language": "en-us"}
+    profiles = {"study": {**voice, "settings": {"speed": 0.91}}, "before": voice}
+    (root / "audio").mkdir(exist_ok=True)
+    voice_path = root / "audio/voice.json"
+    voice_path.write_text(json.dumps({"profiles": profiles}))
+    draft = {
+        "stem": "01_signal",
+        "sources": sources,
+        "source_hashes": brief["source_hashes"],
+        "chapters": [
+            {
+                "key": "setup",
+                "title": "Signal",
+                "covers": [s["id"] for s in brief["sources"][0]["statement"]],
+                "sentences": ["Think of a signal passing through a device."],
+            }
+        ],
+    }
+    path = tmp_path / "draft.json"
+    for override, expected in [
+        ({"voice": "before"}, "before"),
+        ({}, "before"),
+        ({"voice": "study"}, "study"),
+    ]:
+        path.write_text(json.dumps({**draft, **override}))
+        report = audio_brief.compile_draft(root, path)
+        assert report["errors"] == []
+        assert json.loads((root / report["compiled"]).read_text())["voice"] == expected
+    assert json.loads(voice_path.read_text()) == {"profiles": profiles}
+
+
+def test_exercise_preview_withholds_working_and_solution_files(tmp_path: Path) -> None:
+    root = tmp_path / "course"
+    doc = _rich_exercise_doc()
+    setup = doc["sets"][0]["exercises"][0]["statement"][0]
+    setup["paragraphs"] = ["Find the output. Hint: the result vanishes.", "Explain your choice."]
+    setup["points"] = [
+        "  Hint: substitute zero.",
+        "Hint: try the origin.\n\nUse the given units.",
+        "Check the sign. (Hint: try f(0).) Explain why.",
+    ]
+    _make_exercise_project(root, doc)
+    sources = ["exercise:s1/ex-full"]
+    brief = audio_brief.brief(root, sources=sources)
+    assert brief["mode"] == "preview"
+    source = brief["sources"][0]
+    assert source["statement"][0]["paragraphs"] == ["Find the output.", "Explain your choice."]
+    assert source["statement"][0]["points"] == [
+        "Use the given units.",
+        "Check the sign. Explain why.",
+    ]
+    full = audio_brief.brief(root, sources=sources, mode="walkthrough")
+    assert "the result vanishes" in json.dumps(full)
+    assert source["parts"] == ["(a)", "(b)", "(c)"]
+    assert not ({"steps", "answers", "objectives"} & source.keys())
+    assert "solution" not in json.dumps(source["statement"])
+    assert "adc_read" not in json.dumps(brief)
+    assert "Check linearity first" not in json.dumps(brief)
+    assert "Basic graph traversal." not in json.dumps(brief)
+    assert brief["equation_prep"] == []
+    covers = [s["id"] for s in source["statement"]]
+    assert covers == [f"s{i}" for i in range(6)]
+    chapter = {
+        "key": "setup",
+        "title": "Start the exercise",
+        "covers": covers,
+        "sentences": [
+            "Think of a signal passing through a device.",
+            "Which quantity enters the device and which leaves it?",
+        ],
+    }
+    draft = {
+        "stem": "01_signal",
+        "sources": sources,
+        "source_hashes": brief["source_hashes"],
+        "chapters": [chapter],
+    }
+    path = tmp_path / "draft.json"
+    path.write_text(json.dumps(draft))
+    report = audio_brief.compile_draft(root, path)
+    assert report["errors"] == []
+    assert report["mode"] == "preview"
+    assert not any(w.startswith("speech.preview_formula") for w in report["warnings"])
+    chapter["sentences"].extend(
+        [
+            "Two plus three gives five minutes for the whole trip.",
+            "Copy the numbers, a equals three plus four i, and b equals two minus i.",
+            "Square the size of the top entry to get the chance of this reading.",
+            "Add the zero and one states and divide the whole sum by the square root of two.",
+        ]
+    )
+    path.write_text(json.dumps(draft))
+    revised = audio_brief.compile_draft(root, path)
+    assert revised["errors"] == []
+    formula = [w for w in revised["warnings"] if w.startswith("speech.preview_formula")]
+    assert [w.split(":")[0] for w in formula] == [
+        "speech.preview_formula setup/4",
+        "speech.preview_formula setup/6",
+    ]
+    original = (root / report["compiled"]).read_bytes()
+    path.write_text(json.dumps({**draft, "mode": "walkthrough"}))
+    with pytest.raises(CampusError, match="distinct stem"):
+        audio_brief.compile_draft(root, path)
+    assert (root / report["compiled"]).read_bytes() == original
+    covers.append("a0")
+    path.write_text(json.dumps(draft))
+    with pytest.raises(CampusError, match="preview"):
+        audio_brief.compile_draft(root, path)
+    outlined = outline.audio(root, "02_before", sources)
+    assert outlined["mode"] == "preview"
+    assert outlined["chapters"] == 1
+    payload = json.loads((root / outlined["script"]).read_text())
+    assert {cover["locator"]["kind"] for ch in payload["chapters"] for cover in ch["covers"]} == {
+        "statement"
+    }

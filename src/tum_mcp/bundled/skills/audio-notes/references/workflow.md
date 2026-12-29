@@ -65,7 +65,12 @@ credentials stay in the established secret store/environment, never in audio/.
 
 ## Stable categories, modes, series and complete coverage
 
-Audio supports three explicit `mode` values (`rules: 2`): `study` (teach a Study unit from
+New unplanned lesson and exercise briefs and outlines default to `preview` under
+`rules: 2`. Plans and existing scripts keep their explicit modes. Use a distinct
+key and stem per mode. Preview coverage means spoken orientation to every objective
+or every statement block in the preview brief, with no deferred items. Use the
+listed aliases even if hiding a hint leaves a gap. Never count that as a worked
+solution. The other modes are `study` (teach a Study unit from
 scratch, split into a plan-owned multi-part series when heavy), `revision` (Exam decision
 families by default, or explicitly requested Study-unit Revision), and `walkthrough`
 (prepared exercises). A single Study unit may have **both** a `study` track/series and a
@@ -81,7 +86,7 @@ together in one `study task start --media ...` call; `study task finish` rejects
 series.
 
 `sources [--unit KEY | --topic KEY]` prints each source's required parts with fingerprints:
-Study units list both full `required` (blocks and objectives) and `revision_required`
+Study units and exercises list `preview_required`. Study units list full `required` (blocks and objectives) and `revision_required`
 (objectives plus definitions, formulas, and pitfall/note callouts); exercises list statement
 parts, guide steps, and answers; Exam patterns list cues, workflow steps, cases, marking,
 pitfalls, variations, and examples (never drills); Exam concepts list one part. In
@@ -90,7 +95,7 @@ an objective's decisions without deferring non-required blocks to `left_to_page`
 
 `outline` copies the assigned parts into a `rules: 2` draft with collision-proof chapter keys
 (`concept-KEY` / `pattern-KEY` for Exam items). Blocks have no stable IDs, so `check`
-compares copied fingerprints against current content. Map each substantive concept,
+compares copied fingerprints against current content. For full lessons, map each substantive concept,
 definition, nonredundant example, mechanism, condition, comparison, and limitation to a named
 chapter. COVERAGE.md lists parts left to the page and anything still unpublished.
 
@@ -167,6 +172,12 @@ app, hosted export, `playlist.m3u`, and downloadable ZIP) read ONLY active track
 A published track has signal, script and coverage evidence, not listening
 evidence. Publish it anyway: the student asked for audio. Report what was and was
 not heard; the media review keeps delivery unscored until someone listens.
+
+For a word reported inside a pause, listen from the end of one sentence
+through the start of the next. A repeated word can be assigned to the wrong
+side of the break. Check the actual onset against the timeline before
+changing the pace. If the recording is clear, document what you heard at
+those times with `--dispose`. A planned pause alone cannot settle the flag.
 
 ## Explore boundary
 

@@ -10,6 +10,7 @@ from tum_mcp.errors import CampusError, Code
 
 def _models() -> dict[str, dict[str, type[BaseModel]]]:
     from tum_mcp.course.media.audio import SpeechPause
+    from tum_mcp.course.media.audio_brief import CompactDraftInput
     from tum_mcp.course.media.audio_project import (
         AudioPlanInput,
         LeftToPage,
@@ -38,6 +39,8 @@ def _models() -> dict[str, dict[str, type[BaseModel]]]:
             "selection": SelectionFile,
         },
         "audio": {
+            "lesson-preview": CompactDraftInput,
+            "exercise-preview": CompactDraftInput,
             "chapter": ScriptChapter,
             "left-to-page": LeftToPage,
             "source": SourceRef,

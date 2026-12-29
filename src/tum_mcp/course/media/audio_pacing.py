@@ -20,9 +20,9 @@ if TYPE_CHECKING:
     from tum_mcp.course.media.audio_project import CategoryScript
 
 # Recommended Kokoro base speeds per mode (`voice.json` `settings.speed`).
-# Produces brisk ~0.99-1.02, steady ~0.91-0.94, measured ~0.84-0.86 — always clear of
-# Kokoro's <0.80 stretching cliff while keeping context brisk and complex material crystal clear.
+# Short, plain-language previews can run faster by ear than technical explanations.
 RECOMMENDED_BASE_SPEED: dict[AudioMode, float] = {
+    "preview": 0.82,
     "study": 0.91,
     "revision": 0.94,
     "walkthrough": 0.92,
@@ -34,9 +34,12 @@ PACE_SPEED_MULT: dict[PaceTier, float] = {
     "steady": 1.00,
     "measured": 0.92,
 }
+# Keep measured speech at 0.80 or above at the recommended preview speed.
+PREVIEW_SPEED_MULT: dict[PaceTier, float] = {"brisk": 1.05, "steady": 1.00, "measured": 0.98}
 
 # Added inter-sentence silence (seconds) on top of TTS chunk padding (~0.13 s in Kokoro).
 MODE_TIER_GAP: dict[AudioMode, dict[PaceTier, float]] = {
+    "preview": {"brisk": 0.24, "steady": 0.36, "measured": 0.54},
     "study": {"brisk": 0.24, "steady": 0.36, "measured": 0.54},
     "revision": {"brisk": 0.22, "steady": 0.32, "measured": 0.48},
     "walkthrough": {"brisk": 0.24, "steady": 0.34, "measured": 0.50},
@@ -44,12 +47,14 @@ MODE_TIER_GAP: dict[AudioMode, dict[PaceTier, float]] = {
 
 # Natural intake breath inserted right before entering a `measured` beat from a `brisk` line.
 PRE_MEASURED_BREATH: dict[AudioMode, float] = {
+    "preview": 0.42,
     "study": 0.42,
     "revision": 0.38,
     "walkthrough": 0.40,
 }
 
 MODE_CHAPTER_GAP: dict[AudioMode, float] = {
+    "preview": 1.8,
     "study": 1.8,
     "revision": 1.6,
     "walkthrough": 1.6,
@@ -57,6 +62,7 @@ MODE_CHAPTER_GAP: dict[AudioMode, float] = {
 
 # Baseline steady-tier words-per-second calibrated against Kokoro `af_heart` at recommended speed.
 MODE_WORDS_PER_SECOND: dict[AudioMode, float] = {
+    "preview": 2.60,
     "study": 2.60,
     "revision": 2.72,
     "walkthrough": 2.65,
@@ -207,10 +213,13 @@ def base_speed_for(mode: AudioMode | None, profile: VoiceProfile | None) -> floa
     return 1.0
 
 
-def speed_for_tier(tier: PaceTier, base_speed: float, *, adaptive: bool = True) -> float:
+def speed_for_tier(
+    tier: PaceTier, base_speed: float, *, mode: AudioMode | None = None, adaptive: bool = True
+) -> float:
     if not adaptive:
         return round(max(0.60, min(1.80, base_speed)), 2)
-    raw = base_speed * PACE_SPEED_MULT[tier]
+    multipliers = PREVIEW_SPEED_MULT if mode == "preview" else PACE_SPEED_MULT
+    raw = base_speed * multipliers[tier]
     return round(max(0.60, min(1.80, raw)), 2)
 
 
@@ -396,7 +405,7 @@ def plan_chapter_pacing(
                 chapter=chapter_key,
                 sentence=i + 1,
                 tier=tier,
-                speed=speed_for_tier(tier, base_speed, adaptive=adaptive),
+                speed=speed_for_tier(tier, base_speed, mode=mode, adaptive=adaptive),
                 gap=gap,
                 locked=locked[i],
             )

@@ -769,16 +769,14 @@ def _source(value: str) -> tuple[str, str, str | None]:
 
 
 def _infer_audio_mode(kinds: set[str]) -> AudioMode:
-    if kinds == {"unit"}:
-        return "study"
+    if kinds in ({"unit"}, {"exercise"}):
+        return "preview"
     if kinds <= {"concept", "pattern"}:
         return "revision"
-    if kinds == {"exercise"}:
-        return "walkthrough"
     raise CampusError(
         Code.INVALID_RESPONSE,
-        "Cannot infer one audio mode for mixed sources; specify --mode study|revision|walkthrough "
-        "with compatible sources.",
+        "Cannot infer one audio mode for mixed sources. Plan separate tracks for Study units, "
+        "Exercises and Exam entries.",
     )
 
 
@@ -995,7 +993,7 @@ def audio(
     mode: AudioMode | None = None,
     key: str | None = None,
 ) -> dict[str, JsonValue]:
-    from tum_mcp.course.media.audio_project import CategoryScript, _documents
+    from tum_mcp.course.media.audio_project import CategoryScript, _default_key, _documents
     from tum_mcp.course.media.audio_project import audio as folder
     from tum_mcp.course.media.video_project import _read
 
@@ -1059,13 +1057,7 @@ def audio(
         resolved_mode = mode or _infer_audio_mode(kinds)
         if err := mode_source_error(resolved_mode, kind_list):
             raise CampusError(Code.INVALID_RESPONSE, err)
-        slug = stem.split("_", 1)[-1]
-        if key is not None:
-            resolved_key = key
-        elif resolved_mode == "revision" and kinds == {"unit"} and not slug.endswith("-revision"):
-            resolved_key = f"{slug}-revision"[:100]
-        else:
-            resolved_key = slug
+        resolved_key = _default_key(stem, resolved_mode, kinds, key)
         resolved_title = title or ""
         series_payload = None
 
@@ -1107,10 +1099,10 @@ def audio(
             if target_id in assigned_by_target
             else list(required_parts_for_mode(item, resolved_mode))
         )
-        if isinstance(item, Unit):
+        if resolved_mode != "preview" and isinstance(item, Unit):
             chapters.extend(_unit_audio_chapters(item, ref, wanted_pairs, used_chapter_keys))
             continue
-        if isinstance(item, Exercise):
+        if resolved_mode != "preview" and isinstance(item, Exercise):
             chapters.extend(_exercise_audio_chapters(item, ref, wanted_pairs, used_chapter_keys))
             continue
         covers = [ref | {"locator": _locator(item, k, r)} for k, r in wanted_pairs]
@@ -1128,7 +1120,11 @@ def audio(
                     "title": str(item.title)[:150],
                     "covers": chunk,
                     "sentences": [
-                        f"{PLACEHOLDER} open by naming {item.title}, then say each part."
+                        f"{PLACEHOLDER} prepare the first attempt without giving an answer."
+                        if resolved_mode == "preview" and kind == "exercise"
+                        else f"{PLACEHOLDER} show what changes and what to notice in the reading."
+                        if resolved_mode == "preview"
+                        else f"{PLACEHOLDER} open by naming {item.title}, then say each part."
                     ],
                 }
             )

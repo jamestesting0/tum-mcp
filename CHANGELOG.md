@@ -2,6 +2,12 @@
 
 ## 0.39.0 — Unreleased
 
+- Audio Notes now previews lessons and exercises by default. Hear the main
+  idea and where to start while leaving the exercise answers open. You can
+  still request a full lesson or a worked walkthrough.
+- Quick Revision uses worked examples to refresh exam decisions and common
+  mistakes. Drafts that use linked past questions may need a fresh brief
+  to include the original givens. Existing recordings stay in place.
 - Open related lessons, exercises and exam patterns in place. Move through
   practice with the arrow keys and check an answer with Enter.
 - Dictate an English draft in the local Ask composer after optional setup.
