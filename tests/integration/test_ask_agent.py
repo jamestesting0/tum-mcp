@@ -11,6 +11,7 @@ from threading import Thread
 
 import pytest
 from playwright.sync_api import Browser, expect
+from test_lecture_build import lecture_project as lecture_project
 
 FAKE = Path(__file__).parents[1] / "fixtures/ask_agent"
 ANCHOR = {
@@ -25,6 +26,10 @@ ANCHOR = {
 
 @pytest.fixture
 def preview(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    yield from _serve_preview(project, tmp_path, monkeypatch)
+
+
+def _serve_preview(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     from tum_mcp.course.app.preview import Handler, PreviewServer
 
     (FAKE / "claude").chmod(0o755)
@@ -1297,23 +1302,18 @@ def test_ask_tracks_audio_note_pause_read_along_and_video_note_in_browser(
         page.locator(".audio-dock .audio-main").click()
         expect(page.locator(".ask-context-slot .ask-context.is-audio")).to_be_visible()
 
-        # Pause/seek video at 1.4s -> composer card updates live to Video 0:01 · Weighted edges.
-        page.evaluate(
-            """() => {
-              const video = document.querySelector('.video-note video');
-              video.load();
-              return new Promise(resolve => {
-                const finish = () => {
-                  video.currentTime = 1.4;
-                  video.dispatchEvent(new Event('seeked'));
-                  video.dispatchEvent(new Event('pause'));
-                  resolve();
-                };
-                if (video.readyState >= 1) finish();
-                else video.addEventListener('loadedmetadata', finish, { once: true });
-              });
+        # A late seeked or pause from a different player cannot steal this choice.
+        page.locator(".video-note video").evaluate(
+            """video => {
+                video.dispatchEvent(new Event('seeked'));
+                video.dispatchEvent(new Event('pause'));
             }"""
         )
+        expect(page.locator(".ask-context-slot .ask-context.is-audio")).to_be_visible()
+        # Use the actual seek control to move to the second chapter.
+        page.locator(".video-note video").evaluate("video => video.load()")
+        page.wait_for_function("() => document.querySelector('.video-note video').readyState >= 1")
+        page.locator(".player-seek").press("PageUp")
         vctx = page.locator(".ask-context-slot .ask-context.is-video")
         expect(vctx).to_be_visible()
         expect(vctx).to_contain_text("Paused 0:01")
@@ -1905,3 +1905,320 @@ def test_dictation_and_agent_stop_independently(
         expect(mic).to_be_visible()
         expect(box).to_have_value("Next question")
         expect(page.locator(".ask-user")).to_have_count(1)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_ask_keeps_a_deliberate_choice_until_send(preview, course_browser, tmp_path):
+    with course_browser.new_page(viewport={"width": 1280, "height": 720}) as page:
+        page.goto(preview + "/#graphs/content")
+        first = page.locator(".read-section .reading-material").first
+        second = page.locator(".read-section .reading-material").nth(1)
+        title = "A small language for connections"
+        first.locator("p").first.click()
+        launch = page.locator(".ask-launch")
+        launch.click()
+        slot = page.locator(".ask-context-slot")
+        expect(slot.locator(".ask-context-title")).to_have_text(title)
+        expect(slot.get_by_role("button", name="Follow page")).to_be_visible()
+        second.scroll_into_view_if_needed()
+        second.hover()
+        draft = page.get_by_role("textbox", name="Message")
+        draft.fill("Why?")
+        second.locator("p").first.click()
+        expect(slot.get_by_role("button", name="Use ", exact=False)).to_be_visible()
+        expect(slot.locator(".ask-context-title")).to_have_text(title)
+        page.locator(".ask-head").get_by_role("button", name="Close", exact=True).click()
+        launch.click()
+        expect(draft).to_have_value("Why?")
+        with page.expect_request("**/_study/agent/send") as sent:
+            draft.press("Enter")
+        body = sent.value.post_data_json
+        assert body["anchor"]["block_index"] == 0
+        assert body["quote"] == "" and body["scope"] == "section"
+        expect(page.locator(".ask-answer").last).to_contain_text("g(n)")
+        prompt = (tmp_path / "prompt.txt").read_text(encoding="utf-8")
+        assert "app/study/units/graphs.json · blocks[0]" in prompt
+        page.reload()
+        launch.click()
+        expect(page.locator(".ask-thread .is-sent")).to_contain_text(title)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+@pytest.mark.parametrize("width", [390, 1280])
+def test_audio_dock_can_choose_a_moment_from_a_lesson(preview, project, course_browser, width):
+    stem, _ = _install_sample_media(project)
+    with course_browser.new_page(viewport={"width": width, "height": 780}, has_touch=True) as page:
+        page.goto(f"{preview}/#audio/{stem}")
+        page.locator(".audio-player .audio-main").tap()
+        page.goto(f"{preview}/#graphs/content")
+        dock = page.locator(".audio-dock")
+        title = page.locator(".unit-summary").first
+        title.tap()
+        dock.locator(".audio-main").tap()
+        page.locator(".ask-launch").tap()
+        slot = page.locator(".ask-context-slot")
+        expect(slot).to_contain_text("Paused")
+        close = page.locator(".ask-head").get_by_role("button", name="Close", exact=True)
+        if width > 800:
+            assert dock.evaluate("""el => el.getBoundingClientRect().right <=
+                document.querySelector('.ask-panel').getBoundingClientRect().left""")
+        close.tap()
+        title.tap()
+        page.locator(".ask-launch").tap()
+        expect(slot).to_contain_text("Think in graphs")
+        box = page.get_by_role("textbox", name="Message")
+        box.fill("Explain that again")
+        close.tap()
+        dock.get_by_role("button", name="Ask about this audio").tap()
+        expect(page).to_have_url(f"{preview}/#graphs/content")
+        expect(slot).to_contain_text("Think in graphs")
+        slot.locator(".ask-use").tap()
+        expect(slot).to_contain_text("Selected")
+        with page.expect_request("**/_study/agent/send") as sent:
+            page.locator(".ask-send").tap()
+        payload = sent.value.post_data_json
+        assert payload["media"]["stem"] == stem and payload["anchor"] is None
+        assert payload["view"]["route"] == "graphs/content"
+        expect(page.locator(".ask-answer").last).to_contain_text("g(n)")
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_ask_removal_and_reattachment_survive_browsing(preview, course_browser):
+    with course_browser.new_page(viewport={"width": 1300, "height": 720}) as page:
+        page.goto(preview + "/#graphs/content")
+        expect(page.locator(".ask-launch")).to_be_visible()
+        page.keyboard.press("Control+Alt+k")
+        slot = page.locator(".ask-context-slot")
+        slot.get_by_role("button", name="Remove context").click()
+        page.locator(".reading-material").last.scroll_into_view_if_needed()
+        page.locator(".ask-head").get_by_role("button", name="Close", exact=True).click()
+        page.locator(".ask-launch").click()
+        box = page.get_by_role("textbox", name="Message")
+        box.fill("No attachment")
+        expect(slot.locator(".ask-context")).to_have_count(0)
+        with page.expect_request("**/_study/agent/send") as sent:
+            box.press("Enter")
+        body = sent.value.post_data_json
+        assert not any(
+            body[name] for name in ("anchor", "media", "quote", "section", "place", "view")
+        )
+        expect(page.locator(".ask-answer").last).to_contain_text("g(n)")
+        slot.get_by_role("button", name="Remove context").click()
+        page.locator(".read-section p").first.click()
+        slot.get_by_role("button", name="Add context").click()
+        expect(slot).to_contain_text("A small language for connections")
+        slot.get_by_role("button", name="Follow page").click()
+        expect(slot.get_by_role("button", name="Follow page")).to_have_count(0)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_ask_rejects_a_stale_draft_without_losing_it(preview, project, course_browser, tmp_path):
+    with course_browser.new_page(viewport={"width": 1280, "height": 720}) as page:
+        page.goto(preview + "/#graphs/content")
+        page.locator(".read-section p").first.click()
+        page.locator(".ask-launch").click()
+        box = page.get_by_role("textbox", name="Message")
+        box.fill("Why?")
+        unit = project / "app/study/units/graphs.json"
+        value = json.loads(unit.read_bytes())
+        value["title"] += " updated"
+        unit.write_text(json.dumps(value))
+        box.press("Enter")
+        expect(page.locator(".ask-error").last).to_contain_text("changed")
+        expect(box).to_have_value("Why?")
+        expect(page.locator(".ask-context-slot")).to_contain_text("A small language")
+        assert not (tmp_path / "prompt.txt").exists()
+        page.get_by_role("button", name="Remove context").click()
+        box.press("Enter")
+        expect(page.locator(".ask-answer").last).to_contain_text("g(n)")
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_ask_sends_visible_card_and_choice_without_unrevealed_answers(
+    preview, project, course_browser, tmp_path
+):
+    prompt = tmp_path / "prompt.txt"
+    unit = json.loads((project / "app/study/units/graphs.json").read_bytes())
+    with course_browser.new_page(viewport={"width": 1280, "height": 740}) as page:
+        page.goto(preview + "/#graphs/flashcards")
+        page.locator(".flashcard").click()
+        page.locator(".ask-launch").click()
+        slot = page.locator(".ask-context-slot")
+        box = page.get_by_role("textbox", name="Message")
+        expect(slot).to_contain_text("Card 1 · Answer")
+        box.fill("Explain")
+        page.locator(".flashcard").click()
+        expect(slot.locator(".ask-use")).to_contain_text("Use Card 1")
+        with page.expect_request("**/_study/agent/send") as sent:
+            box.press("Enter")
+        assert sent.value.post_data_json["view"]["face"] == "back"
+        expect(page.locator(".ask-answer").last).to_contain_text("g(n)")
+        assert "flashcard face: back" in prompt.read_text(encoding="utf-8")
+        page.locator("#tab-practice").click()
+        page.locator(".practice-question label.option").first.click()
+        expect(slot).to_contain_text("Question 1")
+        box.fill("Give me a hint")
+        with page.expect_request("**/_study/agent/send") as sent:
+            box.press("Enter")
+        assert sent.value.post_data_json["view"]["chosen"]
+        expect(page.locator(".ask-answer")).to_have_count(2)
+        expect(page.locator(".ask-answer").last).to_contain_text("g(n)")
+        packet = prompt.read_text(encoding="utf-8")
+        assert unit["questions"][0]["key"] in packet
+        assert '"correct":' not in packet and '"feedback":' not in packet
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_ask_scopes_a_paper_and_a_mock_to_the_clicked_task(
+    preview, project, course_browser, tmp_path
+):
+    from material_fixture import exam_document, exam_project
+
+    from tum_mcp.course.app.build import data_module
+    from tum_mcp.course.content.exam import ExamContent
+    from tum_mcp.course.content.exam_data import render_exam
+    from tum_mcp.course.content.store import write_document
+
+    (tmp_path / "exam").mkdir()
+    exam = exam_document(exam_project(tmp_path / "exam"))
+    mock = exam["mocks"][0]
+    question = mock["questions"][0]
+    mock["contexts"] = [{"key": "chat", "blocks": [question["statement"].pop()]}]
+    question["context"] = "chat"
+    question["parts"] = ["(a) Describe the loop.", "(b) Name the recipients."]
+    answers = question["solution"]["answers"]
+    answers[0]["label"] = "a"
+    answers.append({"label": "b", "blocks": answers[0]["blocks"]})
+    write_document(project, "exam", exam)
+    module = project / "app/data.mjs"
+    data = json.loads(
+        module.read_text(encoding="utf-8").removeprefix("export default ").rstrip(";\n")
+    )
+    data["exam"] = render_exam(ExamContent.model_validate(exam))
+    data["workspaces"].append("exam")
+    module.write_bytes(data_module(data))
+    prompt = tmp_path / "prompt.txt"
+    with course_browser.new_page(viewport={"width": 1360, "height": 780}) as page:
+        page.set_default_timeout(5000)
+        page.goto(preview + "/#exam/mock/forecast-1")
+        page.locator(".exam-parts > li").nth(1).click(position={"x": 8, "y": 8})
+        page.locator(".ask-launch").click()
+        slot = page.locator(".ask-context-slot")
+        expect(slot).to_contain_text("Question 1(b)")
+        box = page.get_by_role("textbox", name="Message")
+        box.fill("Hint?")
+        box.press("Enter")
+        expect(page.locator(".ask-answer").last).to_contain_text("g(n)")
+        packet = prompt.read_text(encoding="utf-8")
+        assert "Name the recipients" in packet and "Chat room" in packet
+        assert "Describe the loop" not in packet and "Loop over members" not in packet
+        assert "logging decorator" not in packet
+        page.goto(preview + "/#exam/paper/ws23-a")
+        page.locator(".exam-card").first.click()
+        page.locator('[data-field$="statement:0"]').first.click()
+        expect(slot).to_contain_text("Question 1")
+        box.fill("What about this one?")
+        with page.expect_request("**/_study/agent/send") as sent:
+            box.press("Enter")
+        expect(page.locator(".ask-answer").last).to_contain_text("g(n)")
+        packet = prompt.read_text(encoding="utf-8")
+        assert "weather station" in packet and "The station is the subject" not in packet
+        body = sent.value.post_data_json
+        body["view"]["paper"] = "ws23-b"
+        rejected = send(preview, call(preview, "status")["token"], body)
+        assert rejected[0]["type"] == "error" and "changed" in rejected[0]["text"]
+
+
+@pytest.fixture
+def exercise_preview(exercise_project, tmp_path, monkeypatch):
+    yield from _serve_preview(exercise_project, tmp_path, monkeypatch)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+@pytest.mark.parametrize("exercise_project", ["responses"], indirect=True)
+def test_ask_from_the_editor_attaches_location_without_private_work(
+    exercise_preview, course_browser, tmp_path
+):
+    with course_browser.new_page(viewport={"width": 1440, "height": 780}) as page:
+        page.set_default_timeout(5000)
+        page.goto(exercise_preview + "/#exercises/responses/project-files/write")
+        editor = page.get_by_label("Edit src/Counter.java", exact=True)
+        editor.fill("first line\nprivate work in progress")
+        page.locator(".ide-ask").click()
+        slot = page.locator(".ask-context-slot")
+        expect(slot).to_contain_text("src/Counter.java · 2")
+        box = page.get_by_role("textbox", name="Message")
+        box.fill("Explain the task")
+        with page.expect_request("**/_study/agent/send") as sent:
+            box.press("Enter")
+        expect(page.locator(".ask-answer").last).to_contain_text("g(n)")
+        prompt = (tmp_path / "prompt.txt").read_text(encoding="utf-8")
+        assert "src/Counter.java" in prompt and "lines: 2–2" in prompt
+        assert "private work" not in sent.value.post_data and "private work" not in prompt
+        assert '"solution":' not in prompt
+
+
+@pytest.fixture
+def combined_preview(lecture_project, tmp_path, monkeypatch):
+    from study_explore_fixture import add_explore
+
+    from tum_mcp.course.app.build import build
+
+    add_explore(lecture_project)
+    build(lecture_project, publish=False)
+    yield from _serve_preview(lecture_project, tmp_path, monkeypatch)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+def test_ask_resolves_lecture_notes_explore_and_steps(combined_preview, course_browser, tmp_path):
+    with course_browser.new_page(viewport={"width": 1360, "height": 780}) as page:
+        page.set_default_timeout(5000)
+        box = page.get_by_role("textbox", name="Message")
+        for index, (route, selector, title, source) in enumerate(
+            (
+                (
+                    "lectures/bfs-lecture",
+                    ".lecture-note-text",
+                    "Counting adjacency entries",
+                    "section n-adjacency",
+                ),
+                (
+                    "bfs/explore",
+                    ".explore-item .reading-material p",
+                    "Historical context",
+                    "explore item origin · block history",
+                ),
+                (
+                    "exercises/sheet-1/sample-relaxation/candidate",
+                    "[data-step-prompt]",
+                    "Step 1",
+                    "What is the cost through A?",
+                ),
+            )
+        ):
+            page.goto(f"{combined_preview}/#{route}")
+            page.locator(selector).first.click()
+            if not index:
+                page.locator(".ask-launch").click()
+            expect(page.locator(".ask-context-slot")).to_contain_text(title)
+            box.fill("Explain this")
+            box.press("Enter")
+            expect(page.locator(".ask-answer")).to_have_count(index + 1)
+            expect(page.locator(".ask-answer").last).to_contain_text("g(n)")
+            assert source in (tmp_path / "prompt.txt").read_text(encoding="utf-8")

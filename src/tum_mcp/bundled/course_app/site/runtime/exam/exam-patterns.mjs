@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { setRoute, node, studyText, button, append, sourcesNote, pageCitation, shareCitations, plainText, shuffled, pillPanel, scrollReadingTo } from '../shell/dom.mjs';
+import { setRoute, node, studyText, button, append, sourcesNote, pageCitation, shareCitations, plainText, shuffled, pillPanel, scrollReadingTo, askTarget } from '../shell/dom.mjs';
 import { renderBlockBody, renderAnswers, pitfallItem } from '../reading/reading.mjs';
 import { renderResponse, optionExplanations, expectedAnswer } from '../exercises/exercise-response.mjs';
 import { annotateExam } from '../comments/anchors.mjs';
@@ -97,6 +97,7 @@ function drillGuide(item, pattern) {
     cards.forEach((card, at) => { card.hidden = at !== index; });
     prev.disabled = next.disabled = cards.length < 2;
     count.textContent = `Step ${index + 1} of ${cards.length}`;
+    if (panel.isConnected) askTarget(cards[index]);
   }
   show(0);
   return panel;
@@ -258,6 +259,7 @@ function exampleView(pattern, example, number) {
   const past = example.question && pastQuestions.get(example.question);
   const blocks = past ? past.question.statement : example.blocks, solution = past ? past.question.solution : example.solution;
   const view = node('div', 'pattern-example'), shownFiles = filesIn(blocks), groups = [];
+  view.dataset.askExample = String(number);
   if (past) {
     const label = `From ${plain(past.sitting.label)}, question ${past.question.number}`;
     view.append(append(node('div', 'section-heading'), node('p', 'small', label), questionSources(past.question, label)));
@@ -303,6 +305,7 @@ function workedPractice(pattern, questionKey) {
       ensure(shown);
       views.forEach((view, index) => { if (view) view.hidden = index !== shown; });
       buttons.forEach((control, index) => control.setAttribute('aria-pressed', String(index === shown)));
+      if (root.isConnected) askTarget(views[shown]);
     };
     switcher.append(...buttons); root.append(switcher); show(0);
   } else if (pattern.examples.length === 1) {
@@ -326,6 +329,7 @@ export function renderPattern(key, { embedded = false, questionKey = '' } = {}) 
   const item = `pattern:${pattern.key}`, mark = (element, field) => annotateExam(element, item, pattern.revision, field);
   const stats = exam.statistics.patterns[pattern.key];
   const root = node('div', 'exam-pattern');
+  root.dataset.askPattern = pattern.key;
   const heading = studyText('h1', '', pattern.title);
   const eyebrow = node('p', 'eyebrow', 'Exam pattern');
   const header = append(node('div', 'unit-header'), eyebrow, heading, mark(studyText('p', 'unit-summary', pattern.summary), 'summary'));

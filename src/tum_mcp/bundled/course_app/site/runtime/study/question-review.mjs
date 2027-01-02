@@ -1,5 +1,6 @@
 import data from '../../data.mjs';
-import { node, studyText, button, sourcesNote, append, shuffled } from '../shell/dom.mjs';
+import { annotate } from '../comments/anchors.mjs';
+import { askAvailable, askTarget, node, studyText, button, sourcesNote, append, shuffled } from '../shell/dom.mjs';
 import { iconButton, iconGlyph } from '../shell/navigation.mjs';
 import { renderBlockBody } from '../reading/reading.mjs';
 import { itemKey } from './revision.mjs';
@@ -47,7 +48,8 @@ export function reviewQuestion(context) {
   const header = node('div', 'question-review-header');
   const owner = question.origin?.title || unit.title;
   header.append(node('p', 'small', `${position} · ${owner}`), iconButton('Close review', 'close', () => dialog.close()));
-  const body = node('div', 'question-review-body');
+  if (askAvailable) header.insertBefore(iconButton('Ask agent', 'sparkle', () => askTarget(null, 'open')), header.lastChild);
+  const body = annotate(node('div', 'question-review-body'), unit, question, 'practice', 'prompt');
   const heading = studyText('h2', '', question.prompt); heading.id = 'question-review-title';
   dialog.setAttribute('aria-labelledby', heading.id);
   body.append(heading);
@@ -93,6 +95,7 @@ export function reviewQuestion(context) {
   trigger.closest('.practice-summary').append(dialog);
   function remove() { dialog.close(); }
   dialog.addEventListener('close', () => {
+    askTarget(dialog, 'close');
     removeEventListener('hashchange', remove); dialog.remove();
     if (trigger.isConnected) trigger.focus({ preventScroll: true });
   }, { once: true });
@@ -102,4 +105,5 @@ export function reviewQuestion(context) {
   });
   addEventListener('hashchange', remove, { once: true });
   dialog.showModal();
+  askTarget(body, 'reference');
 }

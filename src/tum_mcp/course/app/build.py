@@ -74,6 +74,7 @@ TEMPLATE_FILES = (
     "assets/marked/marked-license.txt",
     "assets/marked/marked.esm.js",
     "runtime/ask/ask.mjs",
+    "runtime/ask/targets.mjs",
     "runtime/ask/dictation.mjs",
     "runtime/ask/microphone.mjs",
     "runtime/ask/marks.mjs",
@@ -429,7 +430,10 @@ def _app_data(
         for context in _exam_contexts(value):
             resolve_meanings(context)
             marker.mark(context)
-        for concept in value.get("concepts", []):
+        for source_concept, concept in zip(exam.concepts, value.get("concepts", []), strict=True):
+            # Study marks intentionally survive changes to the supporting details.
+            # An Ask draft needs to detect those changes too.
+            concept["content_revision"] = digest(source_concept.model_dump_json().encode())
             marker.mark(concept)
         payload["exam"] = value
         payload["workspaces"].append("exam")

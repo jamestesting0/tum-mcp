@@ -1,4 +1,4 @@
-import { append, button, node, plainText, studyText } from '../shell/dom.mjs';
+import { askTarget, append, button, node, plainText, studyText } from '../shell/dom.mjs';
 import { iconGlyph } from '../shell/navigation.mjs';
 import { concepts, exam, patterns, topics } from './exam-state.mjs';
 import { entry, mapEntry } from './exam-entry.mjs';
@@ -143,6 +143,7 @@ export function semesterMap(openList, initialKey) {
     const back = button('', () => {
       graph.dispose(); graph = null;
       host.replaceChildren(section);
+      askTarget(section.querySelector('.exam-map-card [data-ask-concept]'));
       full.focus({ preventScroll: true });
     }, 'quiet exam-return-layers');
     back.setAttribute('aria-label', 'Browse topics');
@@ -262,7 +263,9 @@ export function semesterMap(openList, initialKey) {
       article.querySelector('.exam-entry-title').setAttribute('aria-current', 'page');
       const card = append(node('div', 'exam-map-card'), article, actions, relations);
       panel.append(card);
+      if (focus) askTarget(article);
     } else {
+      if (focus) askTarget(null);
       const mark = pathTo(departing).find(part => part.parent === item);
       const board = node('div', 'exam-canopy');
       const split = item.children.length >= 4 ? Math.ceil(item.children.length / 2) : 0;

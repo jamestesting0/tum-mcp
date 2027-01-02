@@ -575,6 +575,16 @@ button.audio-speed-item[aria-checked="true"] svg { opacity: 1; }
 /* Floating mini player when listening in other workspaces. */
 .audio-dock { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 30; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: var(--s2); width: min(540px, calc(100vw - 2 * var(--s4))); padding: var(--s3) var(--s4) var(--s1); border: 1px solid var(--line); border-radius: var(--r2); background: var(--canvas); box-shadow: 0 6px 24px rgb(7 33 64 / .16); }
 .audio-dock .audio-timeline { grid-column: 1 / -1; }
+.audio-dock-actions { display: flex; }
+.audio-dock button.audio-ask { color: var(--accent); }
+@media (min-width: 800px) {
+  :root[data-outline="expanded"] { --dock-start: var(--outline); }
+  :root:has(.reference-panel[open]:not(.reference-inline, :modal)) .audio-dock {
+    --dock-end: var(--ask-width, var(--reference-width));
+    right: calc(var(--dock-end) + var(--s4));
+    width: min(540px, calc(100vw - var(--dock-end) - var(--dock-start, 0px) - 2 * var(--s4)));
+  }
+}
 .audio-dock .audio-close { margin-right: calc(-1 * var(--s2)); }
 .audio-dock-title { display: grid; justify-items: start; width: 100%; min-width: 0; min-height: var(--target); padding: var(--s1) var(--s2); margin-inline-start: calc(-1 * var(--s2)); border: 0; border-radius: var(--r1); background: transparent; color: var(--ink); text-align: left; line-height: 1.35; transition: var(--t-control); }
 .audio-dock-title:hover { background: var(--hover-bg); }
@@ -584,13 +594,16 @@ button.audio-speed-item[aria-checked="true"] svg { opacity: 1; }
 .audio-dock-title:hover .audio-dock-name { color: var(--accent); }
 .audio-dock .audio-controls { gap: 0; }
 .audio-dock button.audio-main { width: var(--target); min-height: var(--target); }
-html[data-audio-dock] .page-layout { padding-bottom: 132px; }
-@media (max-width: 519px) {
-  .audio-dock { grid-template-columns: minmax(0, 1fr) auto; padding-block: var(--s2) var(--s3); }
-  .audio-dock .audio-close { grid-area: 1 / 2; }
+.audio-dock { container: audio-dock / inline-size; }
+@container audio-dock (max-width: 485px) {
+  .audio-dock-title { grid-column: 1 / 3; }
+  .audio-dock-actions { grid-area: 1 / 3; }
   .audio-dock .audio-controls { grid-area: 3 / 1 / 4 / -1; width: min(100%, 340px); justify-self: center; justify-content: space-between; }
-  html[data-audio-dock] .page-layout { padding-bottom: calc(186px + env(safe-area-inset-bottom)); }
 }
+@media (max-width: 519px) {
+  .audio-dock { padding-block: var(--s2) var(--s3); }
+}
+html[data-audio-dock] .page-layout { padding-bottom: calc(186px + env(safe-area-inset-bottom)); }
 
 /* Keep the same transport and seek position across playlist and reading views. */
 @media (max-width: 799px) {
@@ -1124,6 +1137,7 @@ code.inline-code { padding: .08em .38em; border: 1px solid var(--line); border-r
 /* Dialogs: question review, comment editor and confirmations */
 .question-review { width: min(720px, calc(100% - var(--s8))); max-height: calc(100dvh - var(--s8)); overflow: auto; padding: 0; border: 1px solid var(--line); border-radius: var(--r2); color: var(--ink); background: var(--canvas); }
 .question-review::backdrop, .comment-dialog::backdrop, .confirm-dialog::backdrop { background: var(--scrim); }
+.question-review-header > p { margin-inline-end: auto; }
 .question-review-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s2) var(--s6); border-bottom: 1px solid var(--line); background: var(--canvas); }
 .question-review-body { padding: var(--s6); }
 .question-review-body h2 { font: 500 var(--text-body)/1.5 var(--font-ui); }
@@ -1200,6 +1214,11 @@ button.ask-launch[hidden] { display: none; }
 :root:has(.ask-panel[open]:not(:modal)) { --ask-width: 400px; }
 .ask-panel[open]:not(:modal) { inset: 0 0 0 auto; width: var(--ask-width); border-inline-start: 1px solid var(--line); }
 .ask-panel:modal { inset: 0; width: 100%; border: 0; }
+@media (min-width: 1000px) {
+  .ask-panel:modal { inset-inline-start: auto; width: 440px; border-inline-start: 1px solid var(--line); }
+  body:has(.exam-map.expanded) .ask-panel:modal { width: calc(min(400px, 38vw) + var(--s4)); }
+  .ask-panel:modal::backdrop { background: var(--scrim); }
+}
 :root:has(.ask-panel[open]:not(:modal)) .main { margin-inline-end: var(--ask-width); }
 :root:has(.ask-panel[open]:not(:modal)) :is(.page-outline, .contents-toggle) { display: none; }
 :root:has(.ask-panel[open]:not(:modal)) .page-layout.has-contents { display: block; }
@@ -1215,6 +1234,13 @@ button.ask-launch[hidden] { display: none; }
 .ask-thread > *, .ask-composer > * { width: 100%; max-width: 44rem; margin-inline: auto; }
 .ask-thread > .ask-mark { flex: 1; display: grid; place-items: center; pointer-events: none; user-select: none; }
 /* The provider's mark as an outlined silhouette in theme colours. */
+@media (max-height: 420px) {
+  .ask-thread > .ask-mark { display: none; }
+  .ask-panel .ask-composer { padding-block: var(--s1) var(--s2); }
+  .ask-panel .ask-thread { padding-block: var(--s1); }
+  .ask-panel .ask-head { padding-block: var(--s1); }
+  .ask-panel .ask-input textarea { max-height: max(32px, 100dvh - 260px); }
+}
 .ask-mark svg { width: 72px; height: 72px; overflow: visible; }
 .ask-mark path { fill: color-mix(in srgb, var(--accent) 7%, transparent); stroke: color-mix(in srgb, var(--accent) 45%, var(--line)); stroke-width: .28; stroke-linejoin: round; }
 .ask-thread > .ask-user { width: auto; max-width: min(85%, 44rem); margin-inline: auto 0; padding: var(--s2) var(--s3); border-radius: var(--r1); background: var(--surface); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1284,6 +1310,11 @@ button.ask-launch[hidden] { display: none; }
 .ask-replay svg { width: 16px; height: 16px; fill: currentColor; }
 .ask-recording [role="status"]:empty { display: none; }
 .ask-composer { display: grid; gap: var(--s2); padding: var(--s2) var(--s6) var(--s5); }
+.exam-map:not(.expanded) .map-ask, body:has(.reference-panel[open]:not(.ask-panel), .exam-map.expanded) .ask-launch { display: none; }
+.exam-map .map-ask { color: var(--accent); }
+.ask-input, .ask-context-slot { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.ask-context-slot .ask-use { display: block; max-width: 100%; padding-inline: var(--s2); color: var(--accent); font-size: var(--text-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ask-context-slot .ask-use:hover { color: var(--ink); background: var(--hover-surface); }
 .ask-context-slot:empty { display: none; }
 /* The context card: what the next message is about. A selection clamps to two lines over its
    section; the section in view takes one line. */
@@ -1300,6 +1331,13 @@ button.ask-launch[hidden] { display: none; }
 .ask-context-line .ask-context-place::before { content: '·'; margin-inline: 6px; }
 .ask-context-line .ask-context-place[hidden] { display: none; }
 .ask-context .icon-button { flex-basis: 32px; width: 32px; min-height: 32px; padding: 6px; color: var(--muted); }
+.ask-context-slot .ask-context { padding: var(--s1); gap: var(--s2); }
+.ask-context-slot .ask-context .icon-button, .ask-context-slot .ask-context-icon { flex-basis: var(--target); width: var(--target); min-height: var(--target); }
+.ask-context-slot .ask-context-icon { background: transparent; }
+.ask-context-slot .ask-context .ask-pin { color: var(--accent); }
+.ask-context-slot .ask-context-line { display: grid; }
+.ask-context-slot .ask-context-line span { overflow: hidden; text-overflow: ellipsis; }
+.ask-context-slot .ask-context-line .ask-context-place::before { content: none; }
 .ask-context .icon-button:hover { color: var(--ink); }
 .ask-context .icon-button svg { width: 16px; height: 16px; }
 .ask-thread > .ask-context.is-sent { width: auto; max-width: min(85%, 44rem); margin: 0 0 calc(var(--s2) - var(--s5)) auto; padding: 0; gap: var(--s2); border: 0; background: none; animation: none; }

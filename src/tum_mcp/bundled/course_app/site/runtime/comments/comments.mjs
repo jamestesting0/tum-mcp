@@ -9,7 +9,6 @@ import { commentPopover } from './comment-popover.mjs';
 const touch = matchMedia('(pointer: coarse)');
 let sharedStore = null, askModule = null;
 const loadAsk = () => (askModule ||= import('../ask/ask.mjs'));
-if (!data.hosted && !touch.matches) loadAsk().catch(() => {});
 
 let active;
 export function stopComments() { active?.abort(); highlightPassages([]); }
@@ -46,63 +45,9 @@ export function renderCommentedView(unit, view, activity, activate) {
   const toolbar = node('div', 'selection-toolbar'); toolbar.append(bubble);
   toolbar.hidden = true; toolbar.dataset.commentUi = '';
   toolbar.addEventListener('pointerdown', event => event.preventDefault());
-  // Ask agent context: the selected passage, or the section in view when nothing is selected.
-  const askContext = (found, material) => ({ anchor: found.anchor, title: found.anchor.block_title || unit.title || '', unit: unit.title || '', focus: () => passageFocus(found.anchor), material });
-  // Ask accepts any selection on the page, even across sections, where Comment needs one passage.
-  // The agent gets the selected text; the anchor is the first passage the selection touches, or
-  // the section in view when it touches none.
-  function askSelection() {
-    const selection = getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount !== 1 || root.closest('[hidden]')) return null;
-    const range = selection.getRangeAt(0), page = root.closest('main') || reading;
-    if (!page.contains(range.commonAncestorContainer)) return null;
-    const exact = selectedPassage(reading, unit);
-    if (exact) return askContext(exact, selection.anchorNode?.parentElement);
-    const quote = selection.toString().replace(/\s+/g, ' ').trim().slice(0, 2000);
-    if (!quote) return null;
-    for (const material of reading.querySelectorAll('[data-comment-target]')) {
-      if (!range.intersectsNode(material)) continue;
-      const part = document.createRange(); part.selectNodeContents(material);
-      if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
-      if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
-      const found = selectedPassage(reading, unit, part);
-      if (found) return { ...askContext(found, material), quote };
-    }
-    const section = sectionInView();
-    return section && { ...section, title: unit.title || section.title, quote };
-  }
-  let lastSectionEl = null, lastSectionContext = null;
-  function sectionInView() {
-    if (!root.isConnected || root.closest('[hidden]')) return null;
-    let chosen = null, first = null, lastAbove = null;
-    for (const material of reading.querySelectorAll('[data-comment-target]')) {
-      const box = material.getBoundingClientRect();
-      if (!box.height) continue;
-      if (!first) first = material;
-      if (box.bottom < 0) { lastAbove = material; continue; }
-      if (box.top > innerHeight) continue;
-      if (chosen && box.top > innerHeight * 0.3) break;
-      chosen = material;
-    }
-    chosen ||= lastAbove || first;
-    if (!chosen) { lastSectionEl = null; lastSectionContext = null; return null; }
-    if (chosen === lastSectionEl && chosen.isConnected) return lastSectionContext;
-    const walker = document.createTreeWalker(chosen, NodeFilter.SHOW_TEXT);
-    for (let text = walker.nextNode(), tries = 0; text && tries < 8; text = walker.nextNode()) {
-      if (!text.data.trim()) continue;
-      tries++;
-      const range = document.createRange(); range.selectNodeContents(text);
-      const found = selectedPassage(reading, unit, range);
-      if (found) {
-        lastSectionEl = chosen;
-        lastSectionContext = askContext(found, chosen);
-        return lastSectionContext;
-      }
-    }
-    lastSectionEl = chosen; lastSectionContext = null;
-    return null;
-  }
-  if (!touch.matches) loadAsk().then(({ trackAsk }) => { if (!signal.aborted) trackAsk({ selection: askSelection, section: sectionInView }, signal); }).catch(() => {});
+  loadAsk().then(({ trackAsk }) => {
+    if (!signal.aborted) trackAsk(signal);
+  }).catch(() => {});
   const composer = commentComposer(root, async (draft, text) => {
     await store.change(draft.text !== undefined ? { op: 'edit', id: draft.id, text } : { op: 'create', id: draft.id, anchor: draft.anchor, text }, draft.baseline);
     getSelection()?.removeAllRanges(); savedId = draft.id; paint(); message.textContent = '';
@@ -130,7 +75,7 @@ export function renderCommentedView(unit, view, activity, activate) {
   document.addEventListener('selectionchange', () => { clearTimeout(selectionTimer); selectionTimer = setTimeout(selection, 100); }, { signal });
   document.addEventListener('scroll', hide, { signal, capture: true, passive: true });
   reading.addEventListener('pointerup', selection, { signal });
-  reading.addEventListener('study-activity-change', () => { lastSectionEl = null; lastSectionContext = null; hide(); popup.hide(); paint(); }, { signal });
+  reading.addEventListener('study-activity-change', () => { hide(); popup.hide(); paint(); }, { signal });
   reading.addEventListener('click', event => {
     if (event.target.closest('[data-comment-ui],a,button:not(.flashcard),input,textarea,select,summary') || !getSelection()?.isCollapsed) return;
     const item = (store.value?.comments || []).find(item => relevant(item) && item.status === 'open' && [...(locate(item)?.range?.getClientRects() || [])].some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));

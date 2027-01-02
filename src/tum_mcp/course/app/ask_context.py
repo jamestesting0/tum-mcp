@@ -25,11 +25,21 @@ from tum_mcp.course.app.comment_models import (
 )
 from tum_mcp.course.app.comments import keyed
 from tum_mcp.course.content.store import read_document
+from tum_mcp.course.project.models import Digest, Key
 from tum_mcp.course.project.paths import APP
-from tum_mcp.course.project.store import confined, load_state, read_bytes
-from tum_mcp.errors import CampusError
+from tum_mcp.course.project.store import confined, digest, load_state, read_bytes
+from tum_mcp.errors import CampusError, Code
 
-AnyAnchor = Anchor | ExploreAnchor | ExerciseAnchor | ExamAnchor | LectureAnchor
+
+class Overview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    view: Literal["overview"]
+    unit_key: Key
+    unit_revision: Digest
+    quote: str = ""
+
+
+AnyAnchor = Overview | Anchor | ExploreAnchor | ExerciseAnchor | ExamAnchor | LectureAnchor
 ANCHOR: TypeAdapter[AnyAnchor] = TypeAdapter(AnyAnchor)
 LIMIT = 8 * 1024
 SOURCE_LIMIT = 3000
@@ -65,6 +75,13 @@ class View(BaseModel):
     chosen: Short = ""
     correct: bool | None = None
     face: Short = ""
+    content_revision: Digest | None = None
+    paper: Short = ""
+    question: Short = ""
+    part: int | None = Field(default=None, ge=0, le=199)
+    file: Short = ""
+    first: int | None = Field(default=None, ge=1, le=50001)
+    last: int | None = Field(default=None, ge=1, le=50001)
     draft: Annotated[str, Field(max_length=1000)] = ""
 
 
@@ -178,12 +195,242 @@ def anchor_file(anchor: AnyAnchor) -> str:
             return f"{APP}/study/units/{anchor.unit_key}.json"
 
 
-def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
+def _require(condition: object) -> None:
+    if not condition:
+        raise CampusError(
+            Code.STALE_RESULT,
+            "This material changed. Select it again or remove the attachment to send without it.",
+        )
+
+
+def _member(items: list, key: str | None) -> dict:
+    match = next((item for item in items if item.get("key") == key), None)
+    _require(match)
+    return match or {}
+
+
+def _attempt(item: dict) -> dict:
+    """Only givens and visible choices. Never include a solution through a nested check."""
+    result = {
+        key: item[key]
+        for key in (
+            "key",
+            "number",
+            "title",
+            "prompt",
+            "front",
+            "printed_options",
+            "parts",
+            "multiple",
+        )
+        if key in item
+    }
+    check = item.get("check") or {}
+    for key in ("graph", "mode", "plot", "x_values", "unit", "columns", "caption"):
+        if key in check:
+            result[key] = check[key]
+    if check.get("kind") == "table":
+        result["rows"] = [
+            {"label": row["label"], "cells": [cell.get("text") for cell in row["cells"]]}
+            for row in check["rows"]
+        ]
+    options = item.get("options") or check.get("options")
+    if options:
+        result["options"] = [option["text"] for option in options]
+    for key in ("statement", "blocks"):
+        if key in item:
+            result[key] = [
+                {
+                    **block,
+                    "files": [
+                        {k: v for k, v in file.items() if k not in {"solution", "changed"}}
+                        for file in block["files"]
+                    ],
+                }
+                if block.get("files")
+                else block
+                for block in item[key]
+            ]
+    return result
+
+
+def _indexed(items: list, index: str):
+    _require(index.isdecimal() and int(index) < len(items))
+    return items[int(index)]
+
+
+def _step_context(step: dict, field: str) -> dict:
+    result = _attempt(step)
+    kind, _, index = field.partition(":")
+    if kind == "hint":
+        result["hint"] = _indexed(step["hints"], index)
+    elif kind == "block":
+        _indexed(step["blocks"], index)
+    elif field == "feedback":
+        result["explanation"] = step["explanation"]
+    else:
+        _require(field in {"prompt", "graph"})
+    return result
+
+
+def _paper_question(paper: dict, key: str, view: View, field: str) -> dict:
+    question = _member(paper["questions"], key)
+    _require(question.get("statement"))
+    result = _attempt(question)
+    if view.part is not None:
+        _require(view.part < len(question.get("parts", [])))
+        result["parts"] = {str(view.part + 1): question["parts"][view.part]}
+        if question.get("part_checks"):
+            result.update(_attempt({"check": question["part_checks"][view.part]}))
+    if context := question.get("context"):
+        shared = _member(paper.get("contexts", []), context)
+        result["shared inputs"] = _attempt(shared)["blocks"]
+    if field.startswith(key + ":"):
+        field = field[len(key) + 1 :]
+    if field.startswith("statement:"):
+        index = field.removeprefix("statement:")
+        _require(
+            index.isdecimal()
+            and int(index) < len(result["statement"]) + len(result.get("shared inputs", []))
+        )
+    elif field == "solution":
+        answers = question["solution"]["answers"]
+        result["solution"] = answers if view.part is None else answers[view.part]
+    else:
+        step, _, name = field.partition(":")
+        selected = _member(question["guidance"]["steps"], step)
+        result["step"] = _step_context(selected, name)
+    return result
+
+
+def _pattern_task(root: Path, pattern: dict, field: str) -> dict:
+    if field.startswith(("drill:", "practice:drill:")):
+        name = field.removeprefix("practice:").removeprefix("drill:")
+        key, _, index = name.partition(":")
+        drill = _member(pattern["drill"], key)
+        result = _attempt(drill)
+        if index:
+            result["step"] = _attempt(_indexed(drill["guide"], index))
+        return result
+    if field.startswith(("example:", "practice:")):
+        _, number, *step = field.split(":")
+        _require(len(step) <= 1)
+        example = _indexed(pattern["examples"], number)
+        if key := example.get("question"):
+            exam = _file(root, f"{APP}/exam/exam.json")
+            papers = [
+                v
+                for s in exam["sittings"]
+                for v in s["variants"]
+                if any(q["key"] == key for q in v["questions"])
+            ]
+            _require(len(papers) == 1)
+            result = _paper_question(papers[0], key, View(), "statement:0")
+        else:
+            result = _attempt(example)
+        if step:
+            result["step"] = _attempt(_indexed(example["steps"], step[0]))
+        return result
+    if field.startswith(("step:", "pitfall:")):
+        kind, index = field.split(":")
+        return _indexed(pattern["workflow" if kind == "step" else "pitfalls"], index)
+    _require(field in {"summary", "marking", "cues", "variations"} and pattern.get(field))
+    return {field: pattern[field]}
+
+
+def _exam_target(root: Path, anchor: ExamAnchor, view: View, source: dict) -> dict:
+    from tum_mcp.course.content.exam import (
+        Concept,
+        Mock,
+        Pattern,
+        Variant,
+        concept_revision,
+        mock_revision,
+        pattern_revision,
+        variant_revision,
+    )
+
+    kind, key = anchor.item_key.split(":")
+    field = anchor.field
+    if kind == "question":
+        matches = [v for s in source["sittings"] for v in s["variants"] if v["key"] == view.paper]
+        _require(len(matches) == 1 and key == view.question)
+        paper = matches[0]
+        _require(variant_revision(Variant.model_validate(paper)) == anchor.item_revision)
+        return _paper_question(paper, key, view, field)
+    _require(source["key"] == key)
+    if kind == "mock":
+        _require(
+            view.paper == key and mock_revision(Mock.model_validate(source)) == anchor.item_revision
+        )
+        return _paper_question(source, view.question, view, field)
+    if kind == "pattern":
+        _require(pattern_revision(Pattern.model_validate(source)) == anchor.item_revision)
+        return _pattern_task(root, source, field)
+    concept = Concept.model_validate(source)
+    _require(concept_revision(concept) == anchor.item_revision)
+    if view.content_revision:
+        _require(digest(concept.model_dump_json().encode()) == view.content_revision)
+    if field.startswith("detail:"):
+        return {
+            "line": source["line"],
+            "detail": _indexed(source["details"], field.removeprefix("detail:")),
+        }
+    _require(field in {"line", "trigger", "pitfall"} and source.get(field))
+    return source
+
+
+def resolve_target(root: Path, anchor: AnyAnchor, view: View) -> tuple[list[str], str]:
+    """Resolve the typed owner before creating a thread, even on a deduplicated turn."""
+    try:
+        return _place(root, anchor, view)
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise CampusError(
+            Code.STALE_RESULT, "This material changed. Select it again or remove the attachment."
+        ) from exc
+
+
+def _place(root: Path, anchor: AnyAnchor, view: View | None = None) -> tuple[list[str], str]:
     name = anchor_file(anchor)
     match anchor:
         case ExerciseAnchor():
             exercise = _file(root, name)
             step = keyed(exercise.get("steps", []), anchor.step_key) if anchor.step_key else None
+            if view:
+                from tum_mcp.course.content.exercises import Exercise, exercise_revision
+
+                _require(
+                    exercise.get("key") == anchor.exercise_key
+                    and exercise_revision(Exercise.model_validate(exercise))
+                    == anchor.exercise_revision
+                )
+                if anchor.step_key:
+                    step = _member(exercise["steps"], anchor.step_key)
+                    step = _step_context(step, anchor.field)
+                elif anchor.field.startswith("solution:"):
+                    step = _indexed(
+                        exercise["solution"]["answers"], anchor.field.removeprefix("solution:")
+                    )
+                elif anchor.field.startswith("solution-note:"):
+                    step = _indexed(
+                        exercise["solution"]["notes"], anchor.field.removeprefix("solution-note:")
+                    )
+                elif anchor.field in {"transfer-prompt", "transfer-answer"}:
+                    step = {"prompt": exercise["transfer"]["prompt"]}
+                    if anchor.field == "transfer-answer":
+                        step["answer"] = exercise["transfer"]["answer"]
+                else:
+                    _require(anchor.field.startswith("statement:"))
+                    _indexed(exercise["statement"], anchor.field.removeprefix("statement:"))
+                exercise = _attempt(exercise)
+                if view.file:
+                    _require(
+                        any(
+                            f["path"] == view.file
+                            for block in exercise["statement"]
+                            for f in block.get("files", [])
+                        )
+                    )
             lines = [
                 f"workspace: Exercises · {exercise.get('label', '')} {exercise.get('title', '')}",
                 f"file: {name} · field: {anchor.field}"
@@ -194,8 +441,10 @@ def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
             return lines, f"exercises/set/{anchor.set_key}/exercise/{anchor.exercise_key}"
         case ExamAnchor():
             kind, _, key = anchor.item_key.partition(":")
-            item = _file(root, name) if kind in {"concept", "pattern", "mock"} else {}
-            if not item:
+            item = _file(root, name) if view or kind in {"concept", "pattern", "mock"} else {}
+            if view:
+                target = _exam_target(root, anchor, view, item)
+            elif not item:
                 document = read_document(root, "exam") or {}
                 item = keyed(document, key) or {}
             lines = [f"workspace: Exam · {kind} {item.get('title', key)}"]
@@ -208,12 +457,28 @@ def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
             lines += [
                 f"file: {name} · field: {anchor.field}",
                 "authored source:",
-                _json(item),
+                _json(target if view else item),
             ]
             return lines, f"exam/{kind}/{key}"
         case LectureAnchor():
             lecture = _file(root, name)
             section = keyed(lecture, anchor.section_key) or {}
+            if view:
+                from tum_mcp.course.lecture.content import Lecture
+
+                _require(
+                    lecture.get("key") == anchor.lecture_key
+                    and Lecture.model_validate(lecture).semantic_revision
+                    == anchor.semantic_revision
+                )
+                section = _member(
+                    [
+                        entry
+                        for group in ("chapters", "notes", "highlights")
+                        for entry in lecture.get(group, [])
+                    ],
+                    anchor.section_key,
+                )
             lines = [
                 f"workspace: Lectures · {lecture.get('title', anchor.lecture_key)}",
                 f"file: {name} · section {anchor.section_key}",
@@ -225,6 +490,17 @@ def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
             unit = _file(root, name)
             item = keyed(unit.get("explore", []), anchor.item_key) or {}
             block = keyed(item.get("blocks", []), anchor.block_key) or {}
+            if view:
+                from tum_mcp.course.app.build import explore_revision
+                from tum_mcp.course.content.study import ExploreMaterial
+
+                item = _member(unit["explore"], anchor.item_key)
+                _require(
+                    unit["key"] == anchor.unit_key
+                    and explore_revision(ExploreMaterial.model_validate(item))
+                    == anchor.semantic_revision
+                )
+                block = _member(item["blocks"], anchor.block_key)
             lines = [
                 f"workspace: Lessons (Explore) · {unit.get('title', '')} · {item.get('title', '')}",
                 f"file: {name} · explore item {anchor.item_key} · block {anchor.block_key}",
@@ -232,9 +508,25 @@ def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
                 _json(block),
             ]
             return lines, f"study/unit/{anchor.unit_key}/explore/{anchor.item_key}"
-        case Anchor():
+        case Anchor() | Overview():
             unit = _file(root, name)
             blocks = unit.get("blocks", [])
+            if view or isinstance(anchor, Overview):
+                from tum_mcp.course.app.build import unit_revision
+                from tum_mcp.course.content.study import Unit
+
+                _require(
+                    unit.get("key") == anchor.unit_key
+                    and unit_revision(Unit.model_validate(unit)) == anchor.unit_revision
+                )
+                if anchor.view == "content":
+                    _require(anchor.block_index < len(blocks))
+            if isinstance(anchor, Overview):
+                return [
+                    f"workspace: Lessons · {unit['title']}",
+                    f"file: {name} · overview",
+                    _json({key: unit[key] for key in ("summary", "objectives")}),
+                ], f"study/unit/{anchor.unit_key}"
             if anchor.view == "content":
                 block = blocks[anchor.block_index] if anchor.block_index < len(blocks) else {}
                 titles = [
@@ -258,6 +550,16 @@ def _place(root: Path, anchor: AnyAnchor) -> tuple[list[str], str]:
                 return lines, ref
             field = "flashcards" if anchor.view == "flashcards" else "questions"
             item = keyed(unit.get(field, []), anchor.item_key or "") or {}
+            if view:
+                item = _member(unit[field], anchor.item_key)
+                if anchor.view == "flashcards":
+                    _require(view.face == anchor.field)
+                elif anchor.field and ":" in anchor.field:
+                    _member(item["options"], anchor.field.split(":")[1])
+                if anchor.field not in {"back", "explanation", "correct"} and not (
+                    anchor.field or ""
+                ).startswith("feedback:"):
+                    item = _attempt(item)
             lines = [
                 f"workspace: Lessons {anchor.view} · {unit.get('title', '')}",
                 f"file: {name} · {field} item {anchor.item_key} · field {anchor.field}",
@@ -881,6 +1183,7 @@ def packet(
     view: View,
     comments: list[str],
     *,
+    resolved: tuple[list[str], str] | None = None,
     media: MediaContext | None = None,
     resolved_media: ResolvedMedia | None = None,
     section: bool = False,
@@ -922,7 +1225,7 @@ def packet(
         if not brief and resolved_media.ref and (related := _related(root, resolved_media.ref)):
             lines.append("related: " + "; ".join(related))
     elif anchor is not None:
-        place, ref = _place(root, anchor)
+        place, ref = resolved or _place(root, anchor)
         lines.append(
             "context: the section in view"
             if section
@@ -934,6 +1237,11 @@ def packet(
     state = [
         f"{label}: {value}"
         for label, value in (
+            ("paper", view.paper),
+            ("question", view.question),
+            ("part", str(view.part + 1) if view.part is not None else ""),
+            ("file", view.file),
+            ("lines", f"{view.first}–{view.last}" if view.first else ""),
             ("guide step", view.step),
             ("chosen option", view.chosen),
             ("flashcard face", view.face),

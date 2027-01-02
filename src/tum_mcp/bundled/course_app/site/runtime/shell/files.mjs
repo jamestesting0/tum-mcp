@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, svgNode, button, append, studyText } from './dom.mjs';
+import { askTarget, node, svgNode, button, append, studyText } from './dom.mjs';
 import { renderCode, codeEditor, codeFile, languageName, lineSet } from '../reading/code.mjs';
 import { iconButton } from './navigation.mjs';
 
@@ -304,6 +304,7 @@ export function renderFiles(block, ide = null) {
     }
   }
   function paintPane(file) {
+    root.dataset.askFile = file.path;
     pane.replaceChildren(); chooseNote = null;
     if (solved.has(file.path)) {
       const listing = codeFile(file.solution, file.language || file.path.split('.').pop(), { marked, changed: spanSet(file.changed) });
@@ -341,6 +342,7 @@ export function renderFiles(block, ide = null) {
     paint();
     if (noted >= 0) chooseNote(noted);
     const first = pane.querySelector('.code-line.marked');
+    if (root.isConnected) askTarget(first || root);
     pane.scrollTop = first ? Math.max(0, first.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 3) : 0;
   }
   root.workspace = {

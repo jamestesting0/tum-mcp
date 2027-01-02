@@ -101,6 +101,7 @@ export function renderPaper(paper, state, store) {
   if (paper.instructions) header.append(studyText('p', '', paper.instructions));
   for (const question of paper.questions) {
     const section = node('section', 'exam-section exam-question'); section.dataset.question = question.key;
+    Object.assign(section.dataset, { askPaper: paper.key, askTitle: paper.title, askNumber: question.number });
     const title = `Question ${question.number}${question.points ? ` · ${question.points} points` : ''}`;
     // Solution citations only appear after a deliberate reveal.
     const cited = [...new Set(question.statement.flatMap(block => block.sources))];
@@ -137,7 +138,8 @@ export function renderPaper(paper, state, store) {
       const exercise = { ...question, ...question.guidance, key: `guidance-${paper.kind}-${paper.key}-${question.key}`, revision: paper.revision, title, label: title, parts: [],
         sources: cited.map(key => ({ key })) };
       const page = exercisePage(exercise, { state, embedded: true, guideOnly: true, untitledStatement: true, eyebrow: title,
-        annotate: element => element, comment: root => root });
+        annotate: (element, field, step) => annotateExam(element, questionItem(paper, question), paper.revision,
+          step ? step + ':' + field : field), comment: root => root });
       disposers.push(page.dispose);
       return page.root;
     } });

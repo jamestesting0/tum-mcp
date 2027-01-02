@@ -45,6 +45,7 @@ const paths = {
   send: 'M12 19V5m-6 6 6-6 6 6',
   stop: 'M7 7h10v10H7z',
   selection: 'M4 8V5h3m10 0h3v3m0 8v3h-3M7 19H4v-3M8 10h8m-8 4h5',
+  pin: 'M8 3h8l-1 7 3 3v2H6v-2l3-3zM12 15v6',
   section: 'M5 6h14M5 10h14M5 14h14M5 18h8',
   down: 'm7 10 5 5 5-5',
   sparkle: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM18.5 15l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z',

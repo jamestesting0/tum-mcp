@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { node, button, append } from './dom.mjs';
+import { askAvailable, node, button, append } from './dom.mjs';
 import { renderFiles, fileIcon } from './files.mjs';
 
 // A coding exercise as an editor: files, the code and the task side by side, as in the
@@ -62,7 +62,7 @@ export function editorWorkspace({ block, task, exerciseKey, stepLabel, notes, op
   }));
   bar.append(node('span', 'ide-spacer'), views, taskToggle);
   // The corner Ask agent button would cover this bar, so the bar carries its own.
-  if (!data.hosted && !matchMedia('(pointer: coarse)').matches) {
+  if (askAvailable) {
     import('../ask/ask.mjs').then(({ askButton }) => {
       const ask = askButton('ide-toggle ide-ask');
       if (ask) bar.append(ask);

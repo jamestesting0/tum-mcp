@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { setRoute, node, studyText, button, append, announce, sourcesNote, shareCitations, pageCitation, focusHeading, scrollReadingTo, preparationDisclosure, topicRow, shuffled, pillPanel } from '../shell/dom.mjs';
+import { askTarget, setRoute, node, studyText, button, append, announce, sourcesNote, shareCitations, pageCitation, focusHeading, scrollReadingTo, preparationDisclosure, topicRow, shuffled, pillPanel } from '../shell/dom.mjs';
 import { renderReading, renderBlockBody, renderAnswers } from '../reading/reading.mjs';
 import { arrowPaging, usePager, iconButton, iconGlyph, nextStep, cycleIndex } from '../shell/navigation.mjs';
 import { renderResponse, optionExplanations, expectedAnswer } from './exercise-response.mjs';
@@ -204,7 +204,7 @@ export function exerciseReference(group, exercise, state) {
   const title = exercise.title, eyebrow = exerciseLabel(exercise);
   const more = { label: 'Open in Exercises', href: exerciseLink(group, exercise) };
   const page = exercisePage(exercise, {
-    state, embedded: true, set: group.key, eyebrow, annotate: element => element, comment: root => root,
+    state, embedded: true, set: group.key, eyebrow, annotate: (element, field, step) => annotateExercise(element, group, exercise, field, step), comment: root => root,
   });
   const header = page.root.querySelector('.unit-header');
   const sources = header.querySelector('.source-note');
@@ -381,6 +381,7 @@ export function exercisePage(exercise, options) {
       value.lastStep = step.key; body.replaceChildren();
       counter.textContent = `Step ${index + 1} of ${steps.length}`;
       prev.disabled = next.disabled = steps.length < 2;
+      body.dataset.askStep = String(index + 1);
       const title = target(studyText(`h${Math.min(6, guideLevel)}`, '', step.prompt), 'prompt', step.key);
       title.dataset.stepPrompt = '';
       lastTitle = title;
@@ -599,6 +600,7 @@ export function exercisePage(exercise, options) {
     const openStep = key => { if (location.hash === options.link(key)) page.navigateStep(key); else location.hash = options.link(key); };
     const stepFile = active?.steps[active.index]?.check?.kind === 'self_check' ? active.steps[active.index].check.file : null;
     workspace = editorWorkspace({ block: projectBlock, task, exerciseKey: exercise.key, stepLabel, notes, openStep, initialFile: stepFile });
+    target(workspace.querySelector('.project'), 'statement:' + exercise.statement.indexOf(projectBlock));
   }
   const page = { root: workspace || task, workspace: Boolean(workspace),
     heading: stepKey ? active.panel.querySelector('[data-step-prompt]') : heading,
@@ -639,6 +641,7 @@ export function exercisePage(exercise, options) {
         }
       } else scrollReadingTo(navigation);
       announce(`Step ${nextIndex + 1} of ${guide.steps.length}. ${guide.steps[nextIndex].prompt}`);
+      askTarget(prompt);
       activityChanged(); return true;
     } };
   return page;

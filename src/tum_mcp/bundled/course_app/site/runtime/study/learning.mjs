@@ -137,6 +137,7 @@ export function renderPractice(unit, ui, progress, persist) {
   const ending = node('div');
   function mark() {
     form.dataset.checked = 'true';
+    form.dataset.correct = String(right());
     for (const [optionKey, label] of labels) {
       markOption(label, optionKey === question.correct, optionKey === state.selected);
     }

@@ -68,6 +68,7 @@ export function entryBody(concept, { mark = element => element, base = 3, help =
   }
   for (const [index, block] of (concept.details || []).entries()) {
     const section = node('div', 'exam-detail');
+    section.dataset.askDetail = String(index);
     if (block.title) {
       const level = Math.min(6, base + (block.level || 1) - 1);
       const title = studyText(`h${level}`, '', block.title); title.dataset.level = String(block.level || 1);
@@ -168,6 +169,7 @@ export function entryLinks(concept, help = false) {
 // Related links and citations belong inside the expansion, including for one-line facts.
 export function entry(concept, { cite = false, mark = element => element, base = 3, id = true } = {}) {
   const article = node('article', `exam-entry ${concept.tier}`);
+  article.dataset.askConcept = concept.key;
   if (id) { article.id = `concept-${concept.key}`; article.dataset.concept = concept.key; }
   const line = mark(studyText('span', 'exam-entry-line', concept.line), 'line');
   const body = entryBody(concept, { mark, base });
@@ -274,6 +276,7 @@ export function mapEntry(concept, leaves, follow) {
 // A cheatsheet entry beside the page, as a Study passage opens, so the question stays in place.
 export function openConcept(concept, trigger, help = false) {
   const body = node('div', 'exam-entry exam-entry-panel');
+  body.dataset.askConcept = concept.key;
   const head = append(node('p', 'exam-entry-head'), studyText('span', 'exam-entry-line', concept.line));
   const math = formula(concept.formula); if (math) head.prepend(math, ' ');
   body.append(head, entryBody(concept, { help }));

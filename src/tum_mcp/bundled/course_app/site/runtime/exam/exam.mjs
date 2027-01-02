@@ -151,6 +151,8 @@ function guidedQuestion(variantKey, questionKey, stepKey) {
     onward, response: paperResponse(question, paper, store),
     questionSources: questionSources(question, exercise.title), solutionFooter: () => solutionFooter(question),
   });
+  Object.assign(page.root.dataset, { askPaper: paper.key, askTitle: paper.title, askNumber: question.number });
+  page.root.dataset.question = question.key;
   for (const fact of [paper.aids, paper.instructions]) {
     if (fact) page.root.querySelector('.unit-header')?.append(studyText('p', 'small', fact));
   }

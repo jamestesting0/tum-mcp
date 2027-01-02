@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { pinMedia, setRoute, node, studyText, append, button } from '../shell/dom.mjs';
+import { askAvailable, pinMedia, setRoute, node, studyText, append, button } from '../shell/dom.mjs';
 import { iconGlyph } from '../shell/navigation.mjs';
 
 // The local preview builds the index on request; a published site carries it as a file.
@@ -134,17 +134,16 @@ function readSavedRate() {
 const player = new Audio(); player.preload = 'metadata';
 let current = null, frame = 0, savedAt = 0, dock = null, view = null, pageTrack = null;
 let workspaceBarVisible = false;
-let lastInteractedAt = 0, pageMountedAt = 0, restoring = false, lastNotifiedSecond = -1;
+let lastInteractedAt = 0, pageMountedAt = 0, lastNotifiedSecond = -1;
 const expandedShelves = new Map();
-const askableAudio = !data.hosted && !matchMedia('(pointer: coarse)').matches;
 let askModule = null, askMediaRegistered = false;
 const loadAsk = () => (askModule ||= import('../ask/ask.mjs'));
 function notifyAskMedia(interacted = false) {
   if (interacted) lastInteractedAt = performance.now();
-  if (!askableAudio) return;
+  if (!askAvailable) return;
   loadAsk().then(({ trackMedia, notifyMedia }) => {
     if (!askMediaRegistered) { askMediaRegistered = true; trackMedia(audioAskSnapshot, null, player); }
-    notifyMedia(interacted);
+    notifyMedia(interacted, audioAskSnapshot);
   }).catch(() => {});
 }
 function sentenceIndexAt(track, time) {
@@ -192,7 +191,7 @@ function audioAskSnapshot() {
     interactedAt: lastInteractedAt,
   };
 }
-if (askableAudio) {
+if (askAvailable) {
   loadAsk().then(({ trackMedia }) => {
     if (!askMediaRegistered) { askMediaRegistered = true; trackMedia(audioAskSnapshot, null, player); }
   }).catch(() => {});
@@ -225,13 +224,12 @@ function cancelPendingSeek() {
   pendingSeek?.abort();
   pendingSeek = null;
 }
-function seekOnMetadata(target, isRestore = false) {
+function seekOnMetadata(target) {
   cancelPendingSeek();
   pendingSeek = new AbortController();
   player.addEventListener('loadedmetadata', () => {
     pendingSeek = null;
     const clamped = Number.isFinite(player.duration) ? Math.max(0, Math.min(player.duration, target)) : target;
-    if (isRestore && restoring) restoring = Math.abs(player.currentTime - clamped) >= 0.01;
     player.currentTime = clamped;
     paint();
   }, { once: true, signal: pendingSeek.signal });
@@ -249,38 +247,38 @@ function load(track, at, { restore = false } = {}) {
     if (at !== undefined) {
       cancelPendingSeek();
       if (player.readyState) { player.currentTime = at; paint(); }
-      else seekOnMetadata(at, restore);
+      else seekOnMetadata(at);
     }
     return;
   }
   cancelPendingSeek();
   cancelArrow();
   if (current) remember();
-  restoring = restore;
   current = track; state.last = track.stem; state.closed = false; saveState();
   player.src = track.track;
   player.defaultPlaybackRate = player.playbackRate = savedRate;
   // Resume a few seconds back, so the sentence the student stopped in starts again.
   const entry = heard(track);
   const target = at !== undefined ? at : (entry && !entry.done && entry.time > 5 ? entry.time - 3 : undefined);
-  if (target !== undefined) seekOnMetadata(target, restore);
-  else if (restore) restoring = false;
+  if (target !== undefined) seekOnMetadata(target);
   session(); paint(); syncDock();
-  if (!restore) notifyAskMedia(true);
+  notifyAskMedia(false);
 }
-function play(track, at) {
+function play(track, at, deliberate = true) {
   if (!track) return;
-  restoring = false;
   load(track, at);
-  notifyAskMedia(true);
   const pending = player.play();
+  notifyAskMedia(deliberate);
   paint();
   pending?.catch(() => { paint(); });
 }
+function pauseTrack() {
+  player.pause();
+  notifyAskMedia(true);
+}
 const toggle = track => {
   if (!track) return;
-  restoring = false;
-  if (track === current && !player.paused) player.pause();
+  if (track === current && !player.paused) pauseTrack();
   else play(track);
 };
 const skipSeconds = 15;
@@ -292,7 +290,6 @@ function skip(track, seconds) {
 }
 function seek(seconds) {
   if (!current) return;
-  restoring = false;
   cancelPendingSeek();
   const target = Math.max(0, Math.min(current.duration, seconds));
   if (player.readyState) { player.currentTime = target; paint(); }
@@ -304,7 +301,10 @@ function switchTrack(delta, { followRoute = false, base = current || pageTrack }
   if (!target) return;
   const wasPlaying = Boolean(current && !player.paused);
   if (wasPlaying) play(target, heard(target) && !heard(target).done ? undefined : 0);
-  else load(target, heard(target) && !heard(target).done ? undefined : 0);
+  else {
+    load(target, heard(target) && !heard(target).done ? undefined : 0);
+    notifyAskMedia(true);
+  }
   if (followRoute && pageTrack && pageTrack.stem !== target.stem) {
     location.hash = trackLink(target);
   }
@@ -384,7 +384,7 @@ function session() {
   const chapter = current.chapters[chapterIndex(current, player.currentTime)];
   navigator.mediaSession.metadata = new MediaMetadata({ title: chapter?.title || current.title, artist: data.course.title, album: `${playlistOf(current).label} · ${current.title}` });
   const actions = {
-    play: () => player.play().catch(() => {}), pause: () => player.pause(),
+    play: () => play(current), pause: pauseTrack,
     seekbackward: () => skip(current, -skipSeconds), seekforward: () => skip(current, skipSeconds),
     previoustrack: () => { if (player.currentTime > 4) seek(0); else switchTrack(-1, { followRoute: Boolean(pageTrack) }); },
     nexttrack: () => switchTrack(1, { followRoute: Boolean(pageTrack) }),
@@ -410,16 +410,12 @@ function paint() {
   else { view = null; workspaceBarVisible = false; }
 }
 function loop() { paint(); frame = player.paused ? 0 : requestAnimationFrame(loop); }
-player.addEventListener('play', () => { restoring = false; if (!frame) frame = requestAnimationFrame(loop); paint(); notifyAskMedia(true); });
-player.addEventListener('pause', () => { remember(); paint(); if (!restoring && !player.ended) notifyAskMedia(true); });
+// Playback callbacks also fire for restores, auto-advance and dictation. Only
+// transport actions above may take ownership from a reading choice.
+player.addEventListener('play', () => { if (!frame) frame = requestAnimationFrame(loop); paint(); notifyAskMedia(); });
+player.addEventListener('pause', () => { remember(); paint(); notifyAskMedia(); });
 for (const name of ['seeked', 'durationchange', 'loadedmetadata', 'ratechange']) {
-  player.addEventListener(name, () => {
-    paint();
-    if (name === 'seeked') {
-      if (restoring) { restoring = false; notifyAskMedia(false); return; }
-      notifyAskMedia(true);
-    }
-  });
+  player.addEventListener(name, () => { paint(); if (name === 'seeked') notifyAskMedia(); });
 }
 player.addEventListener('ended', () => {
   cancelArrow();
@@ -427,7 +423,7 @@ player.addEventListener('ended', () => {
   const next = nextTrack(finished);
   // Let the student attempt the sheet before a solution starts playing.
   if (next && (finished?.mode !== 'preview' || next.mode === 'preview')) {
-    play(next, heard(next) && !heard(next).done ? undefined : 0);
+    play(next, heard(next) && !heard(next).done ? undefined : 0, false);
     if (pageTrack && pageTrack.stem === finished?.stem) location.hash = trackLink(next);
   } else paint();
 });
@@ -704,7 +700,7 @@ function buildPlayerBar({ getTrack, playlist, isDetail, signal }) {
   const otherRibbon = node('div', 'audio-other-playing');
   otherRibbon.hidden = true;
   const otherLink = button('', () => { if (current) location.hash = trackLink(current); }, 'audio-other-link small');
-  const otherPause = control('Pause current track', 'pause', () => player.pause(), 'audio-other-pause');
+  const otherPause = control('Pause current track', 'pause', pauseTrack, 'audio-other-pause');
   otherRibbon.append(otherLink, otherPause);
 
   bar.append(otherRibbon, seekEl, append(node('div', 'audio-transport-row'), infoLink, transport, right));
@@ -1066,7 +1062,7 @@ function trackPage(track, requestedType) {
       const entry = sentenceButtons[Number(line.dataset.sentenceIndex)];
       if (entry) play(track, entry[0].start);
     });
-    if (askableAudio) {
+    if (askAvailable) {
       const readAlongSelection = () => {
         const sel = getSelection();
         if (!sel || sel.isCollapsed || sel.rangeCount !== 1 || !root.isConnected) return null;
@@ -1097,7 +1093,7 @@ function trackPage(track, requestedType) {
         };
       };
       loadAsk().then(({ trackAsk }) => {
-        if (!controller.signal.aborted) trackAsk({ selection: readAlongSelection, section: () => null }, controller.signal);
+        if (!controller.signal.aborted) trackAsk(controller.signal, readAlongSelection);
       }).catch(() => {});
     }
   }
@@ -1336,7 +1332,16 @@ export function mountAudioDock() {
     player.pause(); state.closed = true; saveState(); syncDock(); notifyAskMedia(false);
   }, 'audio-close');
   close.setAttribute('aria-description', 'Close player and restore page shortcuts');
-  dock.append(title, transport, close, progress);
+  const actions = node('div', 'audio-dock-actions');
+  if (askAvailable) actions.append(control('Ask about this audio', 'sparkle', () => {
+    notifyAskMedia(true);
+    loadAsk().then(({ openAsk }) => openAsk());
+  }, 'audio-ask'));
+  actions.append(close);
+  dock.append(title, transport, actions, progress);
+  dock.addEventListener('click', event => {
+    if (event.target === dock || event.target === transport) notifyAskMedia(true);
+  });
   // Pointer clicks can leave Space bound to a previous skip or sentence.
   // Keep normal Space activation for controls reached by keyboard.
   document.addEventListener('click', event => {

@@ -16,8 +16,9 @@ function fit(elements) {
     if (!element.isConnected) { fitter.unobserve(element); observed.delete(element); continue; }
     const expression = element.localName === 'study-inline-math' ? element.firstElementChild : element;
     if (!expression) continue;
-    if (expression.style.fontSize) expression.style.fontSize = '';
-    rows.push({ element, expression });
+    const previous = expression.style.fontSize;
+    if (previous) expression.style.fontSize = '';
+    rows.push({ element, expression, previous });
   }
   if (!rows.length) return;
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -38,8 +39,15 @@ function fit(elements) {
     const target = Math.max(minimum, fitted);
     return target === size ? '' : `${target}px`;
   });
-  rows.forEach(({ expression }, index) => {
+  // Fit before paint. Only rows whose size actually changed need to skip
+  // observing their own height change in this delivery cycle.
+  const changed = [];
+  rows.forEach(({ element, expression, previous }, index) => {
+    if (previous !== sizes[index]) { fitter.unobserve(element); changed.push(element); }
     if (expression.style.fontSize !== sizes[index]) expression.style.fontSize = sizes[index];
+  });
+  if (changed.length) requestAnimationFrame(() => {
+    for (const element of changed) if (element.isConnected) fitter.observe(element);
   });
 }
 

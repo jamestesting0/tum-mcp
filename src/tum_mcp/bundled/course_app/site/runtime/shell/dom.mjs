@@ -1,6 +1,13 @@
 import data from '../../data.mjs';
 import { inlineExpression } from '../reading/mathml.mjs';
 
+export const askAvailable = !data.hosted;
+
+// Renderers announce completed navigation, including touch gestures that suppress click.
+export function askTarget(element, action = 'choose') {
+  if (askAvailable) dispatchEvent(new CustomEvent('ask-target', { detail: { element, action } }));
+}
+
 // Only local previews issue a receipt. Keep all range requests and side files together.
 export function pinMedia(item) {
   if (!data.hosted && item.mediaRevision) {

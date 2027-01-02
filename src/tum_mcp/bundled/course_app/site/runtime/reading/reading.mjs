@@ -130,6 +130,7 @@ const continues = block => block.kind === 'definition' || !block.title;
 // nothing more adds no row of its own.
 export function renderReading(unit, { depth = 1, withVideo = true, inherited = [], videoSignal, skipFiles = false } = {}) {
   const root = node('div');
+  if (unit.key) root.dataset.askUnit = unit.key;
   const video = withVideo ? videoPanel(unit, videoSignal) : null;
   if (video) root.append(video);
   let material = null;

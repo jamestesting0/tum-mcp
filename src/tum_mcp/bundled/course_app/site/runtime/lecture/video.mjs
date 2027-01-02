@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { pinMedia, setRoute, node, studyText, append, button } from '../shell/dom.mjs';
+import { askAvailable, pinMedia, setRoute, node, studyText, append, button } from '../shell/dom.mjs';
 import { cycleIndex, iconGlyph } from '../shell/navigation.mjs';
 
 // The local preview builds the index on request; a published site carries it as a file. It loads
@@ -8,7 +8,6 @@ let videos = null;
 let index = null;
 // Ask edits and Undo replace data without reloading the document.
 addEventListener('course-data', () => { videos = null; index = null; }, { capture: true });
-const askableVideo = !data.hosted && !matchMedia('(pointer: coarse)').matches;
 let askModule = null;
 const loadAsk = () => (askModule ||= import('../ask/ask.mjs'));
 function loadIndex() {
@@ -188,7 +187,7 @@ export function exerciseVideo(exercise, identity, solution = null, signal = unde
         made = player(entry, { ...exercise, revision: exercise.videoRevision }, solution ? 'Video solution' : null, { signal }).section;
         if (solution) slot.append(made); else details.append(append(node('div', 'disclosure-panel'), made));
       } else if (!details.open && made) made.querySelector('video')?.pause();
-      if (askableVideo) loadAsk().then(({ notifyMedia }) => { if (!signal?.aborted) notifyMedia(false); }).catch(() => {});
+      if (askAvailable) loadAsk().then(({ notifyMedia }) => { if (!signal?.aborted) notifyMedia(false); }).catch(() => {});
     }
     details.addEventListener('toggle', toggle, { signal });
     toggle();
@@ -331,6 +330,7 @@ function controlled(video, source, track, entry, signal, partLabel = '') {
     error.hidden = false;
   }
   function toggle() {
+    notifyAsk(true);
     if (!error.hidden) { error.hidden = true; video.load(); }
     else if (!video.paused) { video.pause(); return; }
     video.play().catch(reason => {
@@ -375,12 +375,13 @@ function controlled(video, source, track, entry, signal, partLabel = '') {
   let scrubbing = false, scrubTime = 0, shown = '', chapter = -1, frame = 0, pendingSeek = 0, idle = 0, captions = false, hovered = -1;
   let interactedAt = 0, lastNotifiedSecond = -1;
   const notifyAsk = (interacted = false) => {
-    if (signal?.aborted || !entry.stem || !askableVideo) return;
+    if (signal?.aborted || !entry.stem || !askAvailable) return;
     if (interacted) interactedAt = performance.now();
-    loadAsk().then(({ notifyMedia }) => { if (!signal?.aborted) notifyMedia(interacted); }).catch(() => {});
+    loadAsk().then(({ notifyMedia }) => { if (!signal?.aborted) notifyMedia(interacted, snapshot); }).catch(() => {});
   };
-  if (askableVideo && entry.stem) {
-    const snapshot = () => {
+  let snapshot;
+  if (askAvailable && entry.stem) {
+    snapshot = () => {
       if (!root.isConnected || root.closest('[hidden]') || root.closest('details:not([open])')) return null;
       const rect = root.getBoundingClientRect();
       const visible = rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight;
@@ -462,16 +463,16 @@ function controlled(video, source, track, entry, signal, partLabel = '') {
   video.addEventListener('play', () => {
     root.dataset.started = ''; root.dataset.playing = ''; setControl(play, 'Pause', 'pause');
     wake();
-    notifyAsk(true);
+    notifyAsk(false);
     if (!frame) frame = requestAnimationFrame(loop);
   }, events);
   video.addEventListener('pause', () => {
     delete root.dataset.playing; delete root.dataset.waiting; setControl(play, 'Play', 'play'); wake(); paint();
-    if (!signal?.aborted && !video.ended && !root.closest('[hidden], details:not([open])') && ('started' in root.dataset || video.currentTime > 0)) notifyAsk(true);
+    if (!signal?.aborted && !video.ended && !root.closest('[hidden], details:not([open])') && ('started' in root.dataset || video.currentTime > 0)) notifyAsk(false);
   }, events);
   for (const name of ['timeupdate', 'seeked', 'durationchange']) video.addEventListener(name, () => {
     if (video.paused || 'idle' in root.dataset) paint();
-    if (name === 'seeked' && !signal?.aborted && (video.currentTime > 0 || 'started' in root.dataset)) notifyAsk(true);
+    if (name === 'seeked' && !signal?.aborted && (video.currentTime > 0 || 'started' in root.dataset)) notifyAsk(false);
   }, events);
   video.addEventListener('waiting', () => { root.dataset.waiting = ''; }, events);
   for (const name of ['playing', 'canplay', 'seeked']) video.addEventListener(name, () => { delete root.dataset.waiting; }, events);

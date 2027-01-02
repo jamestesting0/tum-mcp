@@ -30,6 +30,7 @@ from tum_mcp.course.app.ask_context import (
     packet,
     previous_media_state,
     resolve_media,
+    resolve_target,
 )
 from tum_mcp.course.app.ask_dictation import MAX_BYTES, Dictation
 from tum_mcp.course.app.comment_api import reply, same_origin
@@ -456,7 +457,24 @@ class Service:
         provider, self.active = state["provider"], state["profile"]
         if provider is None:
             raise CampusError(Code.AUTH_REQUIRED, "Connect an account first.")
-        anchor = ANCHOR.validate_python(request.anchor) if request.anchor else None
+        # Legacy passage anchors carry their own quote. New clients send an owner
+        # and a separate optional quote. The comment model still requires a label.
+        resolved = None
+        anchor = None
+        if request.anchor:
+            try:
+                legacy = "quote" in request.anchor
+                anchor = ANCHOR.validate_python(
+                    request.anchor
+                    if legacy
+                    else {**request.anchor, "quote": request.quote or request.section}
+                )
+            except ValidationError as exc:
+                raise CampusError(
+                    Code.STALE_RESULT, "Select the material again or remove the attachment."
+                ) from exc
+            if not legacy:
+                resolved = resolve_target(self.root, anchor, request.view)
         if request.chat:
             chat = ask_threads.read(self.root, request.chat)
             first = not chat.messages or self._moved(chat, provider)
@@ -538,9 +556,21 @@ class Service:
             chat = chat.model_copy(update={"context": where})
         else:
             where = location(anchor) if anchor else ""
+            if anchor and (
+                state_fields := request.view.model_dump(
+                    exclude_defaults=True, exclude={"route", "draft"}
+                )
+            ):
+                where = json.dumps([where, state_fields], sort_keys=True)
             if first:
                 context = packet(
-                    self.root, anchor, request.view, [], section=section, quote=request.quote
+                    self.root,
+                    anchor,
+                    request.view,
+                    [],
+                    resolved=resolved,
+                    section=section,
+                    quote=request.quote,
                 )
             elif anchor and not (section and where == chat.context):
                 context = packet(
@@ -548,6 +578,7 @@ class Service:
                     anchor,
                     request.view,
                     [],
+                    resolved=resolved,
                     section=section,
                     quote=request.quote,
                     brief=True,

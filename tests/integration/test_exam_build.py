@@ -71,6 +71,31 @@ def test_exam_prep_builds_as_its_own_workspace_with_derived_statistics(course: P
     assert not exam["sittings"][0]["variants"][0]["replayable"]
 
 
+def test_ask_detects_new_details_even_when_cheatsheet_marks_are_current(course: Path) -> None:
+    from tum_mcp.course.app.ask_context import View, resolve_target
+    from tum_mcp.course.app.comment_models import ExamAnchor
+
+    build(course, publish=False)
+    concept = payload(course)["exam"]["concepts"][0]
+    anchor = ExamAnchor(
+        item_key="concept:" + concept["key"],
+        item_revision=concept["revision"],
+        field="line",
+        quote=concept["line"],
+        block_title="Cheatsheet",
+    )
+    view = View(content_revision=concept["content_revision"])
+    resolve_target(course, anchor, view)
+    path = course / "app/exam/concepts" / (concept["key"] + ".json")
+    raw = json.loads(path.read_bytes())
+    raw["pitfall"] = "One more thing to check before answering."
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    resolve_target(course, anchor, View())
+    with pytest.raises(CampusError) as error:
+        resolve_target(course, anchor, view)
+    assert error.value.code == Code.STALE_RESULT
+
+
 def test_changed_sources_block_the_build_and_name_only_stale_items(course: Path) -> None:
     build(course, publish=False)
     (course / "materials/content/material-slides.pdf").write_bytes(pdf_bytes(["New slides"]))

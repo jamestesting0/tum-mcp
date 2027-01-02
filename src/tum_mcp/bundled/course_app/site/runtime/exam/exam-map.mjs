@@ -1,5 +1,5 @@
 import { clusterDiagram } from './exam-clusters.mjs';
-import { node, svgNode, studyText, button, append, plainText } from '../shell/dom.mjs';
+import { askAvailable, askTarget, node, svgNode, studyText, button, append, plainText } from '../shell/dom.mjs';
 import { exam, concepts, topics, conceptBadge, relationLabel } from './exam-state.mjs';
 import { mapEntry } from './exam-entry.mjs';
 import { iconButton, iconGlyph } from '../shell/navigation.mjs';
@@ -132,6 +132,7 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   function select(key, { initial = false, anchor = center, camera } = {}) {
     const closed = closeReference();
     if (camera === undefined && selected === key && center === anchor) {
+      askTarget(card.querySelector('[data-ask-concept]'));
       if (closed) return;
       const disclosure = card.querySelector('.exam-entry-details');
       if (disclosure) disclosure.open = !disclosure.open;
@@ -152,6 +153,7 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
     card.replaceChildren(iconButton('Close', 'close', deselect), made.article, made.actions, made.relations);
     card.scrollTop = 0;
     card.hidden = false;
+    if (!initial) askTarget(made.article);
     status.textContent = `Selected: ${plainTitle(key)}`;
     if (inlinePhone() && !initial && view.scale < .89) fit(false);
     if (clustered) {
@@ -189,6 +191,7 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
     closeReference();
     const key = trail[0]?.center || center || selected;
     trail.length = 0;
+    askTarget(null);
     selected = center = null; card.hidden = true; card.replaceChildren(); status.textContent = '';
     if (clustered) {
       redraw();
@@ -646,6 +649,11 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
     if (!dialog.open && root.classList.contains('expanded') && !document.fullscreenElement) { setExpanded(false); full.focus({ preventScroll: true }); }
   });
   const tools = append(node('div', 'exam-map-tools'), tool('Zoom out', ICONS.out, () => zoomAt(0.8)), tool('Zoom in', ICONS.in, () => zoomAt(1.25)), tool('Fit', ICONS.fit, () => fit()), full);
+  if (askAvailable) {
+    const ask = iconButton('Ask agent', 'sparkle', () => askTarget(null, 'open'));
+    ask.classList.add('map-ask');
+    tools.prepend(ask);
+  }
   tools.setAttribute('role', 'group'); tools.setAttribute('aria-label', 'Map controls');
   const frame = node('div', 'exam-map-frame');
   // At reading size a phone can usually show just one of the two topic columns.
@@ -687,9 +695,11 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
     frame.append(jump);
   }
   const legend = append(node('div', 'exam-map-legend'), legendItem(false, 'builds on'), legendItem(true, 'easy to confuse'));
-  let measured = 0;
-  const observer = new ResizeObserver((entries, observer) => {
-    if (!scroller.isConnected) { observer.disconnect(); return; }
+  let measured = 0, resizeFrame = 0;
+  // A narrower reading pane can change the map's own aspect ratio.
+  function resizeMap() {
+    resizeFrame = 0;
+    if (disposed || !scroller.isConnected) return;
     if (clustered) {
       if (scroller.clientWidth && scroller.clientHeight) fit(true, framing);
       return;
@@ -697,11 +707,19 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
     // The inline phone map follows the screen's width; its own height change is not a resize.
     if (phone.matches && !root.classList.contains('expanded') && scroller.clientWidth !== measured) { measured = scroller.clientWidth; fit(); return; }
     if (fitted) apply(); else fit();
+  }
+  const observer = new ResizeObserver(() => {
+    if (!scroller.isConnected) { observer.disconnect(); return; }
+    if (!fitted) resizeMap();
+    else resizeFrame ||= requestAnimationFrame(resizeMap);
   });
   observer.observe(scroller);
+  // Restore the camera before the first paint, including browser Back.
+  resizeFrame = requestAnimationFrame(resizeMap);
   // Crossing the breakpoint switches between the fitted phone frame and the desktop frame.
   phone.addEventListener('change', () => { measured = 0; if (!root.classList.contains('expanded')) fit(); }, { signal });
   root.dispose = () => {
+    cancelAnimationFrame(resizeFrame);
     closeReference(); closeFallback(); disposed = true; lifetime.abort(); observer.disconnect(); cancelPointers();
     document.removeEventListener('fullscreenchange', onFullscreen);
     if (document.fullscreenElement === root) document.exitFullscreen();

@@ -235,6 +235,7 @@ export function lectureTarget(lecture) {
 }
 
 function appendLecture(root, lecture, active = '') {
+  root.dataset.askLecture = lecture.key;
   const chapters = lecture.chapters || [];
   if (active && ![...lecture.notes, ...lecture.highlights, ...chapters].some(item => item.key === active)) root.append(node('p', 'notice', 'That lecture passage is no longer here.'));
   if (chapters.length) {

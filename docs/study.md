@@ -468,8 +468,9 @@ rebuilds the teaching content.
 ## Ask agent
 
 Click the sparkle button in the top corner, beside the contents button, or press
-Ctrl/Command+Alt+K. A panel opens beside the page; the text you select, or else the
-section in view, is what you ask about. It runs on your own account, in a desktop browser:
+Ctrl/Command+Alt+K. Ask opens beside the page or fills a narrow screen. It works
+in the local preview on the computer running Study, including on touchscreens.
+Published courses omit Ask. Choose an account to use.
 
 - **Claude:** sign in with your Claude subscription, or paste an Anthropic API key.
   Needs Claude Code (`npm install -g @anthropic-ai/claude-code`).
@@ -514,12 +515,21 @@ personal Claude Code and Codex settings are untouched. A pasted Anthropic key is
 stored encrypted with your other tum-mcp credentials; a pasted OpenAI key is stored
 by Codex.
 
-A card above the message box shows what the agent will see. While the panel is open,
-it follows the page: the text you select, or the section in view when nothing is
-selected. Its x sends the next message without it.
+The card above the message box follows the section in view. Click or tap an entry,
+question or graph node to keep it attached while you scroll. Select words to quote
+them exactly. You can do either before opening Ask. Choose the pin (**Follow page**)
+to go back to the current page.
 
-While an Audio Note or Video Note is playing, or paused after you used its player, the
-card shows that moment instead, such as "Paused 4:12 · Bayes' rule". The agent gets the
+Typing or dictating holds the context for that draft, even if you close Ask. If you
+choose something else, **Use** switches the draft to it. The × removes the attachment
+for this message. **Add context** brings it back. If the material changed while you
+were writing, select it again or remove the attachment and send your draft.
+
+For audio playing over a lesson, use **Ask about this audio** on the floating player
+to ask about the current moment without leaving the lesson. Play, pause, skip and
+seek also select the recording. Click a passage to return to reading while playback
+continues. For an Audio Note or Video Note, the card shows the time and chapter,
+such as "Paused 4:12 · Bayes' rule". The agent gets the
 track, the timestamp and chapter, what was said just before that point, what the video
 shows up to that point, and the Study passage, exercise answer or Exam item behind it.
 It can then answer about the exact moment and cite times as `[mm:ss]`. Selecting a

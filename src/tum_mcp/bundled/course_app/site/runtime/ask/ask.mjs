@@ -2,11 +2,12 @@
 // local preview. It shares the Recall panel's slot, keeps past chats, and reloads the page in
 // place after the agent edits it. Absent on hosted sites, like comments.
 import data from '../../data.mjs';
-import { node, button, append, confirmAction, studyText } from '../shell/dom.mjs';
+import { askAvailable, node, button, append, confirmAction, studyText } from '../shell/dom.mjs';
 import { iconButton, iconGlyph } from '../shell/navigation.mjs';
 import { texElement } from '../reading/mathml.mjs';
 import { renderCode, codeHead, languageName } from '../reading/code.mjs';
 import { dictation, updateDraft } from './dictation.mjs';
+import { followReading, listenForChoices, passage, reference, route, targetAt } from './targets.mjs';
 import { MARKS } from './marks.mjs';
 
 const API = '/_study/agent/';
@@ -28,15 +29,15 @@ const narrow = matchMedia('(max-width: 799px)');
 const dockMin = 760;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const EFFORTS = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
-let token = null, panel = null, view = null, status = null, chat = null, pending = null, running = null, watch = null, lexer = null;
-// The context sent with the next message: pinned selection, else active/recent Audio or Video
-// moment, else the text section in view. `dropped` hides it until the next user action.
+let token = null, panel = null, view = null, status = null, chat = null, running = null, watch = null, lexer = null;
+// Reading intent belongs to the page. A frozen draft (even one with no attachment)
+// and an explicit removal belong to one chat, including before its first assigned ID.
 const live = {
   source: null,
   selection: null,
   section: null,
   mediaSources: new Set(),
-  dropped: false,
+  mediaChoice: null,
   dictation: null,
   pageInteractedAt: 0,
   navigatedAt: 0,
@@ -202,12 +203,24 @@ function activeMedia() {
   return best;
 }
 
-const pinned = new Map();
+const pinned = new Map(), removed = new Set();
+const chatId = () => chat?.id || '';
+const snapshot = item => item ? { ...item, pinned: true, view: item.view || { route: route() } } : null;
 function current() {
+  if (removed.has(chatId())) return null;
   if (live.dictation) return live.dictation.item;
-  if (live.dropped) return null;
-  if (pinned.has(chat?.id || '')) return pinned.get(chat?.id || '');
-  if (live.selection) return { kind: live.selection.kind || 'selection', ...live.selection };
+  if (pinned.has(chatId())) return pinned.get(chatId());
+  return browsing();
+}
+
+function deliberate() {
+  return live.mediaChoice?.() || live.selection;
+}
+
+function browsing() {
+  const selected = deliberate();
+  if (selected) return selected;
+  if (reference() || document.querySelector('.exam-map.expanded')) return live.section;
   const media = activeMedia();
   if (media?.dedicated) return media;
   const section = live.section && { kind: 'section', ...live.section };
@@ -251,7 +264,10 @@ function mediaSentLabel(item) {
 // a section or live Audio/Video moment shows one line. Sent messages keep a smaller copy.
 function contextCard(item, removable) {
   const card = node('div', `ask-context is-${item.kind}${removable ? '' : ' is-sent'}`);
-  const icon = node('span', 'ask-context-icon'); icon.append(iconGlyph(contextIcon(item.kind)));
+  const pin = removable && !live.dictation && item.explicit;
+  const icon = pin ? iconButton('Follow page', 'pin', followPage) : node('span', 'ask-context-icon');
+  if (pin) icon.classList.add('ask-pin');
+  else icon.append(iconGlyph(contextIcon(item.kind)));
   const body = node('div', 'ask-context-body');
   if (item.quote) {
     const quote = item.quote.replace(/\s+/g, ' ').trim();
@@ -271,11 +287,11 @@ function contextCard(item, removable) {
   }
   append(card, icon, body);
   if (removable) card.append(iconButton('Remove context', 'close', () => {
-    pinned.delete(chat?.id || '');
+    pinned.delete(chatId());
     if (live.dictation) live.dictation.item = null;
-    live.dropped = true;
+    removed.add(chatId());
     paintContext();
-    panel?.querySelector('.ask-input textarea')?.focus({ preventScroll: true });
+    focusMessage();
   }));
   return card;
 }
@@ -285,52 +301,69 @@ function contextKey(item) {
   if (isMediaKind(item.kind)) {
     return `${item.kind}:${item.stem}:${item.pinned || ''}:${item.quote || ''}:${Math.floor(item.time || 0)}:${item.paused ? 'p' : 'r'}:${item.chapter || ''}`;
   }
-  return `${item.kind}:${item.quote || ''}:${JSON.stringify(item.anchor)}`;
+  return JSON.stringify([item.anchor, item.quote, item.view]);
 }
 
-function structKeyOf(item) {
-  if (!item) return '';
-  if (isMediaKind(item.kind)) return `${item.kind}:${item.stem}:${item.quote ? 'q' : 'm'}`;
-  return contextKey(item);
+function focusMessage() {
+  panel?.querySelector('.ask-input textarea')?.focus({ preventScroll: true });
+}
+
+function attach(item) {
+  removed.delete(chatId());
+  if (drafts.get(chatId())?.text.trim()) pinned.set(chatId(), snapshot(item));
+  paintContext();
+  focusMessage();
+}
+
+function followPage() {
+  live.selection = live.mediaChoice = null;
+  live.pageInteractedAt = performance.now();
+  sectionChanged();
+  attach(browsing());
 }
 
 function paintContext() {
-  const slot = panel?.querySelector('.ask-context-slot'); if (!slot) return;
-  const item = current(), key = contextKey(item);
-  if (slot.dataset.key === key) return;
-  slot.dataset.key = key;
-  const structKey = structKeyOf(item);
-  if (!item) {
-    slot.dataset.structKey = '';
-    slot.replaceChildren();
+  const slot = panel?.querySelector('.ask-context-slot');
+  if (!slot) return;
+  const item = current(), choice = deliberate();
+  const dropped = removed.has(chatId());
+  // A tick from the player that was frozen for this draft isn't a new choice.
+  const fresh = choice && (!isMediaKind(choice.kind) || choice.interactedAt !== item?.interactedAt);
+  const offer = !live.dictation && !dropped && pinned.has(chatId()) && fresh &&
+    contextKey(snapshot(choice)) !== contextKey(item) ? choice : null;
+  const explicit = Boolean(!live.dictation && choice);
+  const add = dropped && !live.dictation && Boolean(browsing());
+  const key = JSON.stringify([contextKey(item), contextKey(offer), explicit, add]);
+  if (slot.contextKey === key) return;
+  slot.contextKey = key;
+
+  let action = slot.querySelector('.ask-use');
+  if (!add && !offer) action?.remove();
+  else {
+    if (!action) {
+      action = button('', () => attach(deliberate() || browsing()), 'quiet ask-use');
+      slot.prepend(action);
+    }
+    const label = offer && (isMediaKind(offer.kind) ? formatClock(offer.time) + ' · ' + (offer.chapter || offer.title) : offer.quote || offer.title);
+    action.textContent = add ? 'Add context' : 'Use ' + label;
+  }
+
+  const card = slot.querySelector('.ask-context');
+  if (!item) { card?.remove(); return; }
+  const media = isMediaKind(item.kind);
+  const labels = media ? mediaLiveLabels(item) : item;
+  // Do not replace a focused button or animate again on every playback tick.
+  if (media && !item.quote && card?.classList.contains('is-' + item.kind) &&
+      card.querySelector('.ask-context-title') && Boolean(card.querySelector('.ask-pin')) === explicit) {
+    card.querySelector('.ask-context-title').textContent = labels.title;
+    const place = card.querySelector('.ask-context-place');
+    place.textContent = labels.place;
+    place.hidden = !labels.place;
     return;
   }
-  // Update live Audio/Video timestamp & chapter in place so ticking never replays card animation.
-  if (isMediaKind(item.kind) && !item.quote && slot.dataset.structKey === structKey) {
-    const existing = slot.firstElementChild;
-    const titleEl = existing?.querySelector('.ask-context-title');
-    const placeEl = existing?.querySelector('.ask-context-place');
-    if (existing && titleEl && placeEl) {
-      const labels = mediaLiveLabels(item);
-      titleEl.textContent = labels.title;
-      placeEl.textContent = labels.place;
-      placeEl.hidden = !labels.place;
-      return;
-    }
-  }
-  slot.dataset.structKey = structKey;
-  if (isMediaKind(item.kind)) {
-    const labels = mediaLiveLabels(item);
-    slot.replaceChildren(contextCard({
-      kind: item.kind,
-      quote: labels.quote || '',
-      place: labels.place || '',
-      displayTitle: labels.title,
-      displayPlace: labels.place,
-    }, true));
-  } else {
-    slot.replaceChildren(contextCard({ ...item, quote: item.quote || item.anchor?.quote || '', place: placeOf(item) }, true));
-  }
+  card?.remove();
+  slot.append(contextCard({ ...item, explicit, displayTitle: labels.title,
+    displayPlace: media ? labels.place : undefined, place: media ? labels.place : placeOf(item) }, true));
 }
 
 function sentContext(message) {
@@ -343,58 +376,83 @@ function sentContext(message) {
   return message.section ? contextCard({ kind: 'section', title: message.section, unit: '' }, false) : null;
 }
 
-// While the panel is open, the context follows the page: a new selection pins itself, a click
-// elsewhere on the page clears it, scrolling updates the section in view, and media events
-// keep Audio/Video timestamps fresh.
+let inView = null;
+function sectionChanged() {
+  live.section = inView?.() || null;
+  paintContext();
+}
+
 function watchPage() {
   if (watch) return;
   watch = new AbortController();
   const { signal } = watch;
-  let timer, frame;
-  document.addEventListener('selectionchange', () => { clearTimeout(timer); timer = setTimeout(selectionChanged, 120); }, { signal });
+  let timer;
+  function settle() {
+    clearTimeout(timer);
+    timer = setTimeout(sectionChanged, 90);
+  }
+  inView = followReading(initial => initial ? sectionChanged() : settle(), signal);
+  signal.addEventListener('abort', () => { clearTimeout(timer); inView = null; live.section = null; });
+  addEventListener('resize', settle, { signal });
   document.addEventListener('scroll', event => {
-    if (frame || panel?.contains(event.target)) return;
-    frame = requestAnimationFrame(() => {
-      frame = null;
-      const before = live.section ? contextKey({ kind: 'section', ...live.section }) : '';
-      sectionChanged(false);
-      const after = live.section ? contextKey({ kind: 'section', ...live.section }) : '';
-      if (after && after !== before) {
-        live.pageInteractedAt = performance.now();
-        live.dropped = false;
-      }
-      paintContext();
-    });
+    if (panel?.contains(event.target)) return;
+    if (!deliberate()) live.pageInteractedAt = performance.now();
+    settle();
   }, { signal, capture: true, passive: true });
 }
 
-function selectionChanged() {
-  if (!panel || !live.source) return;
-  const selection = getSelection();
-  if (selection?.anchorNode && panel.contains(selection.anchorNode)) return;
-  const found = live.source.selection();
-  if (found) { Object.assign(live, { selection: found, dropped: false }); paintContext(); return; }
-  if (live.selection && selection?.isCollapsed && !panel.contains(document.activeElement)) { live.selection = null; sectionChanged(); }
+function chooseTarget(item) {
+  live.mediaChoice = null;
+  live.selection = item;
+  live.pageInteractedAt = performance.now();
+  sectionChanged();
 }
 
-function sectionChanged(paint = true) {
-  if (!panel || live.selection) return;
-  live.section = live.source?.section() || null;
-  if (paint) paintContext();
+function selectedText() {
+  return live.source?.selection?.() || passage();
 }
 
-// The reading view in front registers how to find its selection and its section in view.
-export function trackAsk(source, signal) {
-  Object.assign(live, { source, selection: null, navigatedAt: performance.now() });
-  signal?.addEventListener('abort', () => {
-    if (live.source === source) {
-      live.source = null;
-      live.section = null;
-      live.selection = null;
-      if (panel) paintContext();
+const parents = [];
+if (askAvailable) {
+  listenForChoices(chooseTarget);
+  document.addEventListener('selectionchange', () => {
+    if (getSelection()?.isCollapsed) return;
+    const item = selectedText();
+    if (item) chooseTarget(item);
+  });
+  addEventListener('ask-target', ({ detail: { element, action } }) => {
+    if (action === 'open') { openAsk(selectedText()); return; }
+    if (action === 'close' || action === 'back') {
+      const previous = action === 'close' ? parents.splice(0)[0] : parents.pop();
+      if (previous) { Object.assign(live, previous); sectionChanged(); }
+      return;
     }
+    if (action === 'choose' && !reference() && parents.length) parents.length = 0;
+    if (action === 'reference' && parents.length) Object.assign(live, parents.splice(0)[0]);
+    if (action === 'reference' || action === 'push') parents.push({ selection: live.selection, mediaChoice: live.mediaChoice });
+    // A renderer's direct choice is exact. A Recall destination can instead
+    // be a section wrapper or a cue immediately before the cited passage.
+    const item = action === 'choose' ? targetAt(element)
+      : targetAt(element?.querySelector('[data-ask-concept], [data-comment-target], [data-ask-example]'))
+        || targetAt(element) || targetAt(element?.nextElementSibling);
+    if (item || !element || action !== 'choose') chooseTarget(item);
+  });
+}
+
+function resetPage() {
+  parents.length = 0;
+  live.selection = live.mediaChoice = live.section = null;
+  live.navigatedAt = performance.now();
+  if (panel) requestAnimationFrame(sectionChanged);
+}
+
+export function trackAsk(signal, selection = null) {
+  const source = { selection };
+  live.source = source;
+  signal.addEventListener('abort', () => {
+    if (live.source === source) { live.source = null; resetPage(); }
   }, { once: true });
-  if (panel) requestAnimationFrame(() => sectionChanged());
+  if (panel) requestAnimationFrame(sectionChanged);
 }
 
 // Audio and Video players register a snapshot getter and notify on playback/seek/pause changes.
@@ -404,6 +462,7 @@ export function trackMedia(getter, signal, player) {
   live.mediaSources.add(getter);
   signal?.addEventListener('abort', () => {
     live.mediaSources.delete(getter);
+    if (live.mediaChoice === getter) live.mediaChoice = null;
     players.delete(player);
     if (panel) paintContext();
   }, { once: true });
@@ -412,8 +471,9 @@ export function trackMedia(getter, signal, player) {
 
 // `interacted` is true for explicit user actions (play/pause/seek/track switch) and false for
 // passive playback ticks, so ticking time never re-opens a context card the user dismissed.
-export function notifyMedia(interacted = false) {
-  if (interacted && !live.dictation) live.dropped = false;
+export function notifyMedia(interacted = false, getter = null) {
+  if (interacted && getter) live.mediaChoice = getter;
+  if (live.mediaChoice && !live.mediaChoice()) live.mediaChoice = null;
   if (!panel) return;
   if (interacted) {
     clearTimeout(mediaPaintTimer);
@@ -648,7 +708,7 @@ function composer() {
     selection = null;
     const item = current();
     if (!input.value.trim()) pinned.delete(draftKey);
-    else if (!live.dictation && item?.revision && isMediaKind(item.kind)) pinned.set(draftKey, { ...item, pinned: true });
+    else if (!live.dictation && !pinned.has(draftKey)) pinned.set(draftKey, snapshot(item));
     paintContext();
     input.style.height = 'auto';
     input.style.height = `${Math.min(input.scrollHeight, 200)}px`;
@@ -665,7 +725,7 @@ function composer() {
   const capture = signal => {
     const key = chat?.id || '', item = current();
     const target = {
-      item: item ? { ...item, pinned: true } : null,
+      item: snapshot(item),
       // A new chat receives its ID while the first answer is streaming.
       valid: () => input.isConnected && (!key || key === chat?.id),
       insert(from, to, write) {
@@ -691,9 +751,9 @@ function composer() {
     if (running) return;
     const text = input.value.trim(); if (!text) return;
     const key = chat?.id || '';
-    const dictated = Boolean(drafts.get(key)?.speech);
+    const draft = drafts.get(key);
     drafts.delete(key);
-    input.value = ''; input.style.height = 'auto'; ask(text, dictated);
+    input.value = ''; input.style.height = 'auto'; ask(text, draft);
   });
   form.append(box);
   box.addEventListener('click', event => { if (event.target === box) input.focus(); });
@@ -966,13 +1026,6 @@ function waitForSignIn(provider, trigger) {
   state.timer = setTimeout(poll, 2000);
 }
 
-function viewState(item) {
-  const state = { route: location.hash.slice(1) };
-  const chosen = item?.material?.closest('fieldset')?.querySelector('input:checked');
-  if (chosen) state.chosen = chosen.closest('label')?.textContent.trim().slice(0, 200) || '';
-  return state;
-}
-
 // The agent's work during a turn, kept apart from the answer: its thinking, the notes it writes
 // before tool calls and its steps. While it works the log is open, bounded and follows its end;
 // then it folds to "Worked for 12 s · 4 steps" above the answer. Streamed text goes into one
@@ -1074,11 +1127,13 @@ function setRunning(on) {
   tools.querySelector('.ask-interrupt').hidden = !on;
 }
 
-async function ask(text, dictated) {
+async function ask(text, draft) {
   const thread = panel.querySelector('.ask-thread');
   thread.querySelector('.ask-mark')?.remove();
   const item = current();
-  pinned.delete(chat?.id || '');
+  const original = chatId(), dropped = removed.delete(original);
+  let owner = original;
+  pinned.delete(original);
   const isMedia = Boolean(item && isMediaKind(item.kind));
   const mediaPayload = isMedia
     ? {
@@ -1093,8 +1148,8 @@ async function ask(text, dictated) {
     role: 'student',
     text,
     context_kind: item ? item.kind : '',
-    quote: isMedia ? (item.quote || '') : (item?.kind === 'selection' ? item.quote || item.anchor.quote : ''),
-    section: isMedia ? mediaSentLabel(item) : (item ? (item.kind === 'section' ? item.title : placeOf(item)) : ''),
+    quote: item?.quote || '',
+    section: isMedia ? mediaSentLabel(item) : placeOf(item).slice(0, 200),
   };
   const card = sentContext(message); if (card) thread.append(card);
   thread.append(node('div', 'ask-user', text));
@@ -1111,17 +1166,26 @@ async function ask(text, dictated) {
   const body = {
     chat: chat?.id || null,
     text,
-    ...(dictated ? { dictated: true } : {}),
+    ...(draft?.speech ? { dictated: true } : {}),
     anchor: isMedia ? null : (item?.anchor || null),
     media: mediaPayload,
     scope: item?.kind || 'selection',
     quote: message.quote,
     section: message.section,
-    view: viewState(item),
-    place: item ? placeOf(item) : '',
+    view: item?.view || (dropped ? {} : { route: route() }),
+    place: placeOf(item).slice(0, 200),
   };
-  if (item) pending = item;
-  Object.assign(live, { selection: null, dropped: false }); sectionChanged();
+  if (live.selection?.quote) live.selection = null;
+  sectionChanged();
+  function retry() {
+    const key = owner, input = key === chatId() && panel?.querySelector('.ask-input textarea');
+    if (!draft || drafts.has(key) || (input && live.dictation)) return;
+    drafts.set(key, draft);
+    pinned.set(key, snapshot(item));
+    if (dropped) removed.add(key);
+    if (input) input.value = draft.text;
+    paintContext();
+  }
   setRunning(true);
   let streamed = '', edited = false, edit = '', frame = 0;
   try {
@@ -1136,7 +1200,19 @@ async function ask(text, dictated) {
       for (const line of lines) {
         if (!line) continue;
         const event = JSON.parse(line);
-        if (event.type === 'chat') { chat = { id: event.id, messages: [] }; tabSave(chatKey, event.id); }
+        if (event.type === 'chat') {
+          if (!original) {
+            for (const map of [drafts, pinned]) {
+              if (map.has('')) { map.set(event.id, map.get('')); map.delete(''); }
+            }
+            if (removed.delete('')) removed.add(event.id);
+          }
+          owner = event.id;
+          if (chatId() === original) {
+            chat = { id: owner, messages: [] };
+            tabSave(chatKey, owner);
+          }
+        }
         else if (event.type === 'status') work.step(event.text);
         else if (event.type === 'thinking') work.thinking(event.text);
         // Until the turn ends, text belongs to the log: before a tool call it is narration, and
@@ -1147,20 +1223,24 @@ async function ask(text, dictated) {
           frame ||= requestAnimationFrame(() => { frame = 0; follow(() => answer.replaceChildren(...markdown(streamed).childNodes)); });
         }
         else if (event.type === 'message') { if (frame) { cancelAnimationFrame(frame); frame = 0; } work.finish(); edit = event.message.change?.sections?.[0] || ''; follow(() => reply.replaceWith(messageNode(event.message))); }
-        else if (event.type === 'error') { if (frame) { cancelAnimationFrame(frame); frame = 0; } work.finish(); answer.replaceChildren(node('p', 'ask-error', event.text)); }
+        else if (event.type === 'error') { retry(); if (frame) { cancelAnimationFrame(frame); frame = 0; } work.finish(); answer.replaceChildren(node('p', 'ask-error', event.text)); }
         else if (event.type === 'done') edited = event.edited;
       }
     }
   } catch (error) {
     if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    retry();
     work.finish(); answer.replaceChildren(node('p', 'ask-error', error.message || 'The preview stopped.'));
   } finally {
     setRunning(false);
   }
   // The page takes the edit while the panel fetches the saved chat.
   const applying = edited ? applyEdit(edit) : null;
-  if (chat) {
-    try { chat = await call(`chats/${chat.id}`); } catch { /* preview stopped */ }
+  if (owner && owner === chatId()) {
+    try {
+      const updated = await call(`chats/${owner}`);
+      if (owner === chatId()) chat = updated;
+    } catch { /* preview stopped */ }
   }
   await applying;
 }
@@ -1289,15 +1369,24 @@ function close() {
   if (launcher) launcher.hidden = false;
   watch?.abort(); watch = null;
   clearTimeout(mediaPaintTimer); mediaPaintTimer = 0;
-  live.selection = null;
+  if (live.selection?.quote && !pinned.has(chatId())) live.selection = null;
   dialog.close(); dialog.remove();
-  pending?.focus?.()?.focus({ preventScroll: true });
 }
 
 function ensurePanel() {
-  if (panel) return;
-  document.querySelector('dialog.reference-panel[open]')?.close();
+  const origin = reference() || document.querySelector('.exam-map.expanded');
+  // A graph or a review can enter the top layer over an already docked chat.
+  // Promote the same dialog so its draft, microphone and live reply survive.
+  if (panel) {
+    if (origin && !panel.matches(':modal')) {
+      panel.returnFocus = document.activeElement;
+      panel.close();
+      panel.showModal();
+    }
+    return;
+  }
   const dialog = node('dialog', 'reference-panel ask-panel');
+  if (origin) dialog.returnFocus = document.activeElement;
   panel = dialog;
   dialog.setAttribute('aria-label', 'Ask agent');
   dialog.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); close(); } });
@@ -1310,7 +1399,7 @@ function ensurePanel() {
     if (panel !== dialog) return;
     const isDocked = dialog.open && !dialog.matches(':modal');
     const available = document.querySelector('main').offsetWidth + (isDocked ? dialog.offsetWidth : 0);
-    const docked = !narrow.matches && available >= dockMin;
+    const docked = !dialog.returnFocus && !narrow.matches && available >= dockMin;
     if (dialog.open && isDocked === docked) return;
     const previous = focused;
     dialog.close();
@@ -1331,6 +1420,7 @@ function ensurePanel() {
     observer.disconnect();
     lifecycle.abort();
     if (panel === dialog) close();
+    if (dialog.returnFocus?.isConnected && !panel) dialog.returnFocus.focus({ preventScroll: true });
   });
   layout();
   observePage();
@@ -1339,19 +1429,17 @@ function ensurePanel() {
 // Opens the panel; a passage from the selection toolbar becomes the pinned context.
 export async function openAsk(item = null) {
   const opened = Boolean(panel);
-  if (!opened) { live.dropped = false; if (!item) live.selection = null; }
-  if (item) {
-    endDictation();
-    pinned.delete(chat?.id || '');
-    Object.assign(live, { selection: item, dropped: false }); pending = item;
-  }
-  ensurePanel(); watchPage();
+  if (item) chooseTarget(item);
+  watchPage();
+  ensurePanel();
   if (launcher) launcher.hidden = true;
-  live.section = live.source?.section() || null;
+  sectionChanged();
   if (opened && panel.querySelector('.ask-composer')) { paintContext(); panel.querySelector('.ask-input textarea')?.focus({ preventScroll: true }); return; }
   try {
     const ready = Boolean(status);
+    const opening = panel;
     await warm();
+    if (opening !== panel) return;
     if (status.provider) showChat(); else showConnect();
     if (ready) recheck();
   } catch (error) { mount(header('Ask agent'), node('p', 'ask-note ask-error', error.message || 'Ask agent needs the local preview.')); }
@@ -1370,34 +1458,24 @@ async function restore() {
   if (id) { chat = await call(`chats/${id}`).catch(() => null); openAsk(); }
 }
 
-// Ask agent buttons exist only in the local desktop preview. They keep the page's text
-// selection, which becomes the chat's context.
-const askable = !data.hosted && !matchMedia('(pointer: coarse)').matches;
-// Track route navigation independently of whether the Ask panel is open, so paused background
-// media from an earlier route cannot hijack a newly opened route (e.g. #home) on panel open.
-if (askable) addEventListener('hashchange', () => {
-  live.selection = null;
-  live.dropped = false;
-  live.navigatedAt = performance.now();
-  if (panel) requestAnimationFrame(() => { sectionChanged(); });
-});
+if (askAvailable) addEventListener('hashchange', resetPage, true);
 
 // Ctrl/Command+Alt+K opens the panel on every page, as the button does.
-if (askable) addEventListener('keydown', event => {
+if (askAvailable) addEventListener('keydown', event => {
   if (event.key.toLowerCase() !== 'k' || !event.altKey || !(event.ctrlKey || event.metaKey) || event.defaultPrevented) return;
   event.preventDefault();
-  openAsk(live.source?.selection() || null);
+  openAsk(selectedText());
 });
 
 function asking(button) {
-  button.addEventListener('pointerdown', event => event.preventDefault());
-  button.addEventListener('click', () => openAsk(live.source?.selection() || null));
+  button.addEventListener('mousedown', event => event.preventDefault());
+  button.addEventListener('click', () => openAsk(selectedText()));
   return button;
 }
 
 // A labelled Ask agent button for a workspace's own toolbar, such as the coding workspace.
 export function askButton(className) {
-  if (!askable) return null;
+  if (!askAvailable) return null;
   const control = node('button', className); control.type = 'button';
   append(control, iconGlyph('sparkle'), node('span', '', 'Ask agent'));
   return asking(control);
@@ -1405,7 +1483,7 @@ export function askButton(className) {
 
 // The corner button sits beside the contents button and hides while the panel is open.
 let launcher = null;
-if (askable) {
+if (askAvailable) {
   (window.requestIdleCallback || setTimeout)(() => warm().catch(() => {}));
   launcher = asking(iconButton('Ask agent', 'sparkle', () => {})); launcher.classList.add('ask-launch');
   document.body.append(launcher);

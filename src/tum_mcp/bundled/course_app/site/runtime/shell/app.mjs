@@ -1,5 +1,5 @@
 import data from '../../data.mjs';
-import { installRoutes, setRoute, node, studyText, button, append, focusHeading, scrollReadingTo, confirmAction, shareCitations, SECTION_HEADING, preparationDisclosure, topicRow } from './dom.mjs';
+import { askAvailable, installRoutes, setRoute, node, studyText, button, append, focusHeading, scrollReadingTo, confirmAction, shareCitations, SECTION_HEADING, preparationDisclosure, topicRow } from './dom.mjs';
 import { renderCommentedView, stopComments } from '../comments/comments.mjs';
 import { renderReading } from '../reading/reading.mjs';
 import { renderExplore } from '../study/explore.mjs';
@@ -443,6 +443,7 @@ function render() {
       const summary = studyText('p', 'unit-summary', unit.summary), objectives = node('div', 'objectives');
       objectives.append(node('p', 'small objectives-label', 'Objectives'), append(node('ul'), ...unit.objectives.map(item => studyText('li', '', item.text))));
       unitEyebrow = node('p', 'eyebrow', [...trail, `${unit.minutes} min`].join(' · '));
+      heading.dataset.askOverview = unit.key;
       heading.append(unitEyebrow, unitHeading, summary, objectives);
       headerDetails = [summary, objectives];
       const related = relatedWork(unit);
@@ -533,6 +534,9 @@ function route(initial = false) {
     if (target) { scrollReadingTo(target); focusHeading(target.querySelector(SECTION_HEADING) || target.querySelector('h2') || target); }
   }
 }
+// The first rendered paragraph can be tapped immediately. Register Ask before
+// mounting a local view, even on a cold load. Reading also works without Ask.
+if (askAvailable) await import('../ask/ask.mjs').catch(() => {});
 installRoutes();
 document.querySelector('.skip').addEventListener('click', event => { event.preventDefault(); main.focus(); });
 addEventListener('hashchange', () => route());

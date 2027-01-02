@@ -1,7 +1,7 @@
 import { exerciseTargets, patternTarget } from '../exam/exam-entry.mjs';
 import { lectureTarget, linkedLectures } from '../lecture/lectures.mjs';
 import data from '../../data.mjs';
-import { setRoute, node, studyText, append, sourcesNote, button } from './dom.mjs';
+import { askAvailable, askTarget, setRoute, node, studyText, append, sourcesNote, button } from './dom.mjs';
 import { renderReading } from '../reading/reading.mjs';
 import { iconButton, iconGlyph } from './navigation.mjs';
 
@@ -44,7 +44,10 @@ function panelView({ eyebrow, title, sources, body, more, guide, dispose, target
   const label = append(node('div', 'page-eyebrow'), node('p', 'small', eyebrow));
   if (sources) label.append(sources);
   const header = append(node('div', 'reference-panel-header'), append(node('div', ''), label, heading));
-  if (!inline) header.append(close);
+  if (!inline) {
+    if (askAvailable) header.append(iconButton('Ask agent', 'sparkle', () => askTarget(null, 'open')));
+    header.append(close);
+  }
   if (!eyebrow && !sources && !back) {
     label.remove();
     header.classList.add('reference-index');
@@ -73,6 +76,7 @@ function panelView({ eyebrow, title, sources, body, more, guide, dispose, target
         setRoute(link, next.more.href);
         if (menu) { menu.open = false; menu.firstChild.focus({ preventScroll: true }); }
         positionPanel(panel, next.target);
+        askTarget(next.target || body, 'replace');
       }, 'recall-chip');
       item.append(studyText('span', '', text));
       item.setAttribute('aria-pressed', String(index === 0 && !guide.browse));
@@ -133,6 +137,7 @@ export function openPanel(content, trigger) {
     panel.replaceChildren(divider, current.view);
     current.focus.focus({ preventScroll: true });
     panel.scrollTop = current.top;
+    askTarget(panel, 'back');
   }
   function push(next, focus) {
     if (next.more && [current, ...stack].some(item => item.href === next.more.href)) {
@@ -147,6 +152,7 @@ export function openPanel(content, trigger) {
     stack.push(current);
     current = fresh;
     panel.append(current.view);
+    askTarget(current.target || panel, 'push');
     current.close.focus({ preventScroll: true });
     positionPanel(panel, current.target);
   }
@@ -158,7 +164,7 @@ export function openPanel(content, trigger) {
     }
   });
   function dispose() {
-    if (active?.panel === panel) active = null;
+    if (active?.panel === panel) { active = null; askTarget(panel, 'close'); }
     for (const item of [current, ...stack]) item.dispose?.();
     panel.remove();
   }
@@ -192,6 +198,7 @@ export function openPanel(content, trigger) {
     }, { once: true });
     slot.append(panel);
     panel.show();
+    askTarget(current.target || panel, 'reference');
     current.close.focus({ preventScroll: true });
     positionPanel(panel, current.target);
     return;
@@ -277,6 +284,7 @@ export function openPanel(content, trigger) {
     document.addEventListener('fullscreenchange', () => panel.close(), { signal: lifecycle.signal });
   }
   show();
+  askTarget(current.target || panel, 'reference');
   positionPanel(panel, current.target);
   if (wide.matches && owner && host === document.body) {
     scroller.scrollBy({ top: trigger.getBoundingClientRect().top - anchor, behavior: 'instant' });
