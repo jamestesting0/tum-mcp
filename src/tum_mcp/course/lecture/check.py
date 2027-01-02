@@ -103,16 +103,36 @@ def check_highlights(
                 for span in spans
             ):
                 issues.append("uncertain_speech")
+            at = note.at if note.at is not None else min(s.start_s for s in spans)
             # The context is checked against the speech as carefully as the message.
             note_items.append(
                 {
                     "key": note.key,
                     "context": note.context,
+                    "watch_s": at,
+                    "watch_speech": _speech(passages, at, at + WINDOW_S)[:TEXT_LIMIT],
                     "text": note.text,
                     "speech": speech[:TEXT_LIMIT],
                     "issues": issues,
                 }
             )
+        moment_items = []
+        for chapter in lecture.chapters:
+            for moment in chapter.moments:
+                speech = _speech(
+                    passages, moment.at, min(chapter.interval.end_s, moment.at + WINDOW_S)
+                )
+                issues = [] if speech else ["speech_unavailable"]
+                errors += len(issues)
+                moment_items.append(
+                    {
+                        "chapter": chapter.key,
+                        "passage": moment.passage.model_dump(mode="json"),
+                        "watch_s": moment.at,
+                        "watch_speech": speech,
+                        "issues": issues,
+                    }
+                )
         total = sum(item.interval.end_s - item.interval.start_s for item in lecture.highlights)
         processed = sum(span.end_s - span.start_s for span in merge_intervals(receipt.processed))
         reports.append(
@@ -124,6 +144,7 @@ def check_highlights(
                 "highlights": len(lecture.highlights),
                 "notes": len(lecture.notes),
                 "note_items": note_items,
+                **({"moment_items": moment_items} if moment_items else {}),
                 "highlight_s": round(total, 1),
                 "processed_s": round(processed, 1),
                 "share": round(total / processed, 2) if processed else 0,

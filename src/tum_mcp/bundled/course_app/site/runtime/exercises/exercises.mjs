@@ -203,11 +203,8 @@ export const exerciseLabel = exercise => /^\d/.test(exercise.label) ? `Exercise 
 export function exerciseReference(group, exercise, state) {
   const title = exercise.title, eyebrow = exerciseLabel(exercise);
   const more = { label: 'Open in Exercises', href: exerciseLink(group, exercise) };
-  if (exercise.statement.some(block => block.kind === 'files')) {
-    return { title, eyebrow, more, body: renderReading({ blocks: exercise.statement }, { skipFiles: true, withVideo: false }) };
-  }
   const page = exercisePage(exercise, {
-    state, embedded: true, eyebrow, annotate: element => element, comment: root => root,
+    state, embedded: true, set: group.key, eyebrow, annotate: element => element, comment: root => root,
   });
   const header = page.root.querySelector('.unit-header');
   const sources = header.querySelector('.source-note');
@@ -237,6 +234,7 @@ export function exercisePage(exercise, options) {
   const activityChanged = () => root.dispatchEvent(new Event('study-activity-change', { bubbles: true }));
   const eyebrow = studyText('p', 'eyebrow', options.eyebrow);
   header.append(eyebrow);
+  if (options.questionSources) pageCitation(options.questionSources, eyebrow);
   // The deadline has its own line under the label, so a narrow task panel never splits it.
   if (options.due) header.append(node('p', 'eyebrow due', options.due));
   header.append(heading);
@@ -251,11 +249,13 @@ export function exercisePage(exercise, options) {
     header.append(practice);
   }
   root.append(header, notice);
-  const projectBlock = exercise.statement.find(block => block.kind === 'files');
+  const projectBlock = !options.embedded && exercise.statement.find(block => block.kind === 'files');
   // Under a "Question N" heading the statement's own block titles would only repeat it.
-  const statement = options.untitledStatement
+  const statement = options.guideOnly ? node('div') : options.untitledStatement
     ? append(node('div', 'exam-stem'), ...exercise.statement.map(block => renderBlockBody(block, { skipFiles: projectBlock })))
-    : renderReading({ blocks: exercise.statement }, { skipFiles: projectBlock });
+    : renderReading({ blocks: options.embedded ? exercise.statement.map(block => block.kind === 'files'
+      ? { ...block, files: block.files.map(file => ({ ...file, editable: false })) } : block) : exercise.statement },
+      { skipFiles: projectBlock, withVideo: !options.embedded });
   if (!options.embedded) statement.id = 'exercise-question';
   [...statement.querySelectorAll(options.untitledStatement ? '.block-body' : '.reading-material')].forEach((element, index) => target(element, `statement:${index}`));
   const partSections = new Map(), cited = new Set(), parentLabels = [];
@@ -322,6 +322,7 @@ export function exercisePage(exercise, options) {
     const file = step.check?.kind === 'self_check' && step.check.file;
     if (workspace && file) workspace.ide.open(file);
   };
+  if (options.response) statement.append(options.response);
   root.append(statement);
   // The lesson first, then the cheatsheet entry, then the exam patterns that use it.
   const examLinks = options.set ? exerciseExamLinks(options.set, exercise.key) : { patterns: [], ideas: [] };
@@ -335,7 +336,7 @@ export function exercisePage(exercise, options) {
     return { label: named ? named.title || named.term : unit.title, line: prerequisite.explanation, unit: prerequisite.unit, block: prerequisite.block };
   }), ...examLinks.ideas, ...examLinks.patterns].filter((item, at, all) => all.findIndex(other => other.label === item.label) === at));
   if (options.questionRecall) statement.after(options.questionRecall);
-  else if (recall && !options.embedded) root.insertBefore(recall, statement);
+  else if (recall) root.insertBefore(recall, statement);
   // One guide per original part, as each part is its own problem; a single-part exercise has one.
   const groups = [];
   for (const step of exercise.steps) {
@@ -505,7 +506,13 @@ export function exercisePage(exercise, options) {
     return pill.element;
   }
   const placed = new Set();
-  if (partSections.size) {
+  if (options.guideOnly) {
+    header.remove(); statement.remove(); recall?.remove();
+    if (guides.length === 1) {
+      active.ensurePainted();
+      help.append(active.panel);
+    } else help.append(helpPill(guides, null));
+  } else if (partSections.size) {
     exercise.parts.forEach((part, index) => {
       const saved = value.partSolutions[part], own = guides.filter(guide => guide.part === part);
       own.forEach(guide => placed.add(guide));
@@ -524,6 +531,7 @@ export function exercisePage(exercise, options) {
       if (solutionBuilt) return solution;
       solutionBuilt = true;
       const built = renderAnswers(exercise.solution, (element, field) => target(element, field), null, workspaceFiles);
+      if (options.solutionFooter) built.append(options.solutionFooter());
       const videoSlot = solution.querySelector(':scope > .video-slot');
       const nodes = [...built.childNodes];
       if (videoSlot) videoSlot.before(...nodes);

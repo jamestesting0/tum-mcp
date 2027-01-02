@@ -1,10 +1,9 @@
 import { clusterDiagram } from './exam-clusters.mjs';
 import { node, svgNode, studyText, button, append, plainText } from '../shell/dom.mjs';
-import { exam, concepts, topics, conceptBadge, quietLink } from './exam-state.mjs';
-import { entry } from './exam-entry.mjs';
+import { exam, concepts, topics, conceptBadge, relationLabel } from './exam-state.mjs';
+import { mapEntry } from './exam-entry.mjs';
 import { iconButton, iconGlyph } from '../shell/navigation.mjs';
 
-const kinds = { requires: 'needed for', derives: 'leads to', contrasts: 'contrasts with' };
 function lines(text, width = 20) {
   const words = text.split(/\s+/), result = [];
   for (const word of words) {
@@ -45,8 +44,11 @@ const READABLE = 0.75;
 export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   const phone = matchMedia('(max-width: 719px)');
   const map = exam.map;
-  const root = node('section', 'exam-map'); root.setAttribute('aria-labelledby', 'exam-map-title');
-  const title = node('h2', '', 'Semester map'); title.id = 'exam-map-title';
+  const root = node('section', 'exam-map');
+  const title = node('h2', '', 'Semester map');
+  // The map stays one destination in Contents as its visible topic changes.
+  title.dataset.contentsLabel = title.textContent;
+  root.setAttribute('aria-label', title.textContent);
   const heading = append(node('div', 'section-heading exam-map-heading'), title);
   root.append(heading);
   if (!map?.nodes?.length) { root.hidden = true; return root; }
@@ -62,19 +64,34 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   let expanded = false;
   const ordered = [...map.nodes].sort((a, b) => a.column - b.column || a.y - b.y || a.x - b.x);
   const elements = new Map();
-  let selected = null, scope = tree;
+  // Only following a link in the entry adds a step to Back. Picking a node keeps the centre.
+  let selected = null, center = null, scope = tree;
   const trail = [];
+  const details = () => card.querySelectorAll(':scope > .exam-entry details, :scope > .exam-relations details');
+  const restoreDetails = flags => details().forEach((item, index) => { item.open = !!flags[index]; });
+  const selection = () => ({ key: selected, center, framing, flags: [...details()].map(item => item.open) });
   root.snapshot = () => ({
-    key: selected, trail: [...trail], flags: [...card.querySelectorAll('details')].map(item => item.open),
+    ...selection(), trail: [...trail],
     view: { ...view }, width: scroller.clientWidth, height: scroller.clientHeight,
   });
+  function parentOf(key) {
+    const parent = leaves.get(key).parent;
+    return parent.count === 1 && parent.parent ? parent.parent : parent;
+  }
   function zoomBranch(index) {
+    if (selected) deselect(false);
     scope = scope.children[index];
     redraw();
     reset.focus({ preventScroll: true });
   }
+  function closeReference() {
+    const panel = card.querySelector(':scope > .reference-inline[open]');
+    panel?.close();
+    return !!panel;
+  }
   function up() {
-    if (trail.length) select(trail.at(-1));
+    if (closeReference()) return;
+    if (trail.length) restore(trail.pop());
     else if (selected) deselect();
     else if (scope.parent) {
       const previous = scope;
@@ -85,42 +102,72 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   }
   function describe(key) {
     const concept = concepts.get(key);
-    return [plainTitle(key), conceptBadge(concept), ...links.get(key).map(link => `${link.out ? kinds[link.kind] : link.kind === 'contrasts' ? 'contrasts with' : 'builds on'} ${plainTitle(link.other)}`)].join('. ');
+    return [plainTitle(key), conceptBadge(concept), ...links.get(key).map(link => `${relationLabel(link.kind, link.out)} ${plainTitle(link.other)}`)].join('. ');
   }
-  function select(key, initial = false) {
-    if (clustered && selected === key) {
-      const details = card.querySelector('details');
-      if (details) details.open = !details.open;
-      return;
-    }
-    if (clustered && selected) {
-      const index = trail.indexOf(key);
-      if (index < 0) trail.push(selected);
-      else trail.splice(index);
-    }
-    selected = key;
-    const related = new Set([key, ...links.get(key).map(link => link.other)]);
+  function highlightCards(key) {
+    const related = new Set(links.get(key).map(link => link.other));
     for (const [other, element] of elements) {
       element.classList.toggle('selected', other === key);
       element.classList.toggle('related', related.has(other) && other !== key);
       element.setAttribute('aria-pressed', String(other === key));
     }
     for (const edge of svg.querySelectorAll('[data-edge]')) edge.classList.toggle('related', edge.dataset.start === key || edge.dataset.end === key);
+  }
+  // A relation can lead beyond the visible nodes. Move the centre only
+  // when necessary, and let Back return to the entry and its reading position.
+  function follow(item) {
+    if (!clustered) { select(item.key); return; }
+    const index = trail.findIndex(step => step.key === item.key);
+    if (index >= 0) { restore(trail.splice(index)[0]); return; }
+    trail.push({ ...selection(), top: card.scrollTop, related: item.key });
+    const visible = item.key === center || links.get(center)?.some(link => link.other === item.key);
+    select(item.key, { anchor: visible ? center : selected });
+  }
+  function restore(step) {
+    select(step.key, { anchor: step.center, camera: step.framing });
+    restoreDetails(step.flags);
+    card.scrollTop = step.top;
+    card.querySelector(`[data-related="${CSS.escape(step.related)}"]`)?.focus({ preventScroll: true });
+  }
+  function select(key, { initial = false, anchor = center, camera } = {}) {
+    const closed = closeReference();
+    if (camera === undefined && selected === key && center === anchor) {
+      if (closed) return;
+      const disclosure = card.querySelector('.exam-entry-details');
+      if (disclosure) disclosure.open = !disclosure.open;
+      return;
+    }
+    const nextCenter = clustered && links.get(key).length ? anchor || key : null;
+    const changeGraph = nextCenter !== center || !selected;
+    center = nextCenter;
+    selected = key;
+    if (!clustered) highlightCards(key);
     const concept = concepts.get(key);
     // The open state carries over from the entry shown now, read when the selection changes.
     const current = card.querySelector('.exam-entry-details');
     if (current) expanded = current.open;
-    const made = entry(concept, { id: false });
+    const made = mapEntry(concept, leaves, follow);
     if (made.details) made.details.open = expanded;
     card.setAttribute('aria-label', plainTitle(key));
-    card.replaceChildren(iconButton('Close', 'close', deselect), made.article);
-    card.append(append(node('p', 'small exam-map-more'), quietLink('View in full sheet', `#exam/sheet/${concept.key}`)));
+    card.replaceChildren(iconButton('Close', 'close', deselect), made.article, made.actions, made.relations);
+    card.scrollTop = 0;
     card.hidden = false;
     status.textContent = `Selected: ${plainTitle(key)}`;
-    if (!clustered && inlinePhone() && !initial && view.scale < .89) fit(false);
+    if (inlinePhone() && !initial && view.scale < .89) fit(false);
     if (clustered) {
-      redraw();
-      if (!initial) svg.querySelector('.selected')?.focus({ preventScroll: true });
+      if (changeGraph) redraw(initial ? saved?.framing : camera);
+      else {
+        highlight();
+        if (camera !== undefined) fit(true, camera);
+      }
+      if (!initial) {
+        svg.querySelector('.selected')?.focus({ preventScroll: true });
+        if (!root.classList.contains('expanded')) {
+          const beside = getComputedStyle(root).display === 'grid';
+          const preview = expanded ? made.article.querySelector('.exam-entry-row') : card;
+          (beside ? frame : preview).scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        }
+      }
       return;
     }
     // In full screen the details sit beside the map, which narrows: keep the node in view.
@@ -139,12 +186,16 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
     });
   }
   function deselect(restoreFocus = true) {
-    const key = selected;
+    closeReference();
+    const key = trail[0]?.center || center || selected;
     trail.length = 0;
-    selected = null; card.hidden = true; card.replaceChildren(); status.textContent = '';
+    selected = center = null; card.hidden = true; card.replaceChildren(); status.textContent = '';
     if (clustered) {
       redraw();
-      if (restoreFocus) scroller.focus({ preventScroll: true });
+      if (restoreFocus) {
+        const origin = svg.querySelector(`[data-concept="${CSS.escape(key)}"]`);
+        (origin || scroller).focus();
+      }
       return;
     }
     for (const element of elements.values()) { element.classList.remove('selected', 'related'); element.setAttribute('aria-pressed', 'false'); }
@@ -330,8 +381,7 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
       group.addEventListener('keydown', event => {
         const index = ordered.findIndex(entry => entry.key === item.key);
         const next = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); const details = card.querySelector('.exam-entry-details');
-          if (selected === item.key && details) { details.open = !details.open; } else select(item.key); }
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(item.key); }
         else if (next) { event.preventDefault(); elements.get(ordered[(index + next + ordered.length) % ordered.length].key).focus(); }
       });
       elements.set(item.key, group); svg.append(group);
@@ -343,22 +393,31 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   const view = { x: 0, y: 0, scale: 1 };
   const clamp = value => Math.min(3, Math.max(0.2, value));
   const inlinePhone = () => !clustered && phone.matches && !root.classList.contains('expanded');
-  let fitted = false, bounds, narrow, short, overviewScale;
-  function redraw() {
+  let fitted = false, bounds, narrow, short, overviewScale, framing;
+  function highlight() {
+    picker.value = selected || '';
+    for (const item of svg.querySelectorAll('[data-concept]')) {
+      const active = item.dataset.concept === selected;
+      item.classList.toggle('selected', active);
+      item.setAttribute('aria-pressed', String(active));
+    }
+  }
+  function redraw(camera = null) {
     narrow = scroller.clientWidth < 560;
     short = innerHeight < 740;
-    bounds = draw(scope, selected, narrow, short);
+    bounds = draw(scope, center, narrow, short);
     const deeper = scope !== tree || !!selected;
-    title.textContent = deeper && !root.classList.contains('expanded') ? plainText((leaves.get(selected)?.parent || scope).title) : 'Semester map';
+    title.textContent = deeper ? plainText((leaves.get(center)?.parent || scope).title) : title.dataset.contentsLabel;
     root.classList.toggle('has-scope', deeper);
     root.classList.toggle('has-selection', !!selected);
-    picker.value = selected || '';
+    highlight();
     reset.hidden = !deeper;
     reset.replaceChildren(iconGlyph('left'), selected || scope.parent !== tree ? 'Back' : 'All topics');
     scroller.style.aspectRatio = bounds.width + ' / ' + bounds.height;
-    fit();
+    framing = camera;
+    fit(true, camera);
   }
-  function apply() {
+  function apply(manual = false) {
     if (disposed) return;
     // Keep vertical swipes native on a phone. Scroll just the tall drawing,
     // leaving the controls and the selected entry within reach.
@@ -372,6 +431,13 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
       scroller.scrollTop = (view.y - y) * view.scale;
       view.y = y + scroller.scrollTop / view.scale;
     }
+    // A wide Recall panel can switch the diagram to its narrower layout. Keep
+    // manual zoom and the visible centre relative to the fitted drawing.
+    if (clustered && manual) framing = {
+      x: (view.x + width / (2 * view.scale)) / bounds.width,
+      y: (view.y + height / (2 * view.scale)) / bounds.height,
+      zoom: view.scale / overviewScale,
+    };
     if (clustered) scroller.classList.toggle('zoomed', view.scale > overviewScale + .001);
     scroller.dataset.scale = String(view.scale);
   }
@@ -379,14 +445,16 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
     if (inlinePhone()) view.y = (scroller.scrollTop - 16) / view.scale;
   }, { signal });
   // Start with the entire course, then let a selection zoom into its topic.
-  function fit(whole = true) {
+  function fit(whole = true, camera = null) {
     const width = scroller.clientWidth, height = scroller.clientHeight;
     if (!width || !height) return;
     if (clustered) {
-      if (!bounds || narrow !== (width < 560) || short !== (innerHeight < 740)) { redraw(); return; }
-      overviewScale = view.scale = Math.min(width / bounds.width, height / bounds.height);
-      view.x = (bounds.width - width / view.scale) / 2;
-      view.y = (bounds.height - height / view.scale) / 2;
+      if (!bounds || narrow !== (width < 560) || short !== (innerHeight < 740)) { redraw(camera); return; }
+      framing = camera;
+      overviewScale = Math.min(width / bounds.width, height / bounds.height);
+      view.scale = camera ? clamp(overviewScale * camera.zoom) : overviewScale;
+      view.x = bounds.width * (camera?.x ?? .5) - width / (2 * view.scale);
+      view.y = bounds.height * (camera?.y ?? .5) - height / (2 * view.scale);
       fitted = true; apply();
       return;
     }
@@ -416,9 +484,12 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   }
   function zoomAt(factor, cx = scroller.clientWidth / 2, cy = scroller.clientHeight / 2) {
     const wx = view.x + cx / view.scale, wy = view.y + cy / view.scale;
-    view.scale = clamp(view.scale * factor); view.x = wx - cx / view.scale; view.y = wy - cy / view.scale; apply();
+    view.scale = clamp(view.scale * factor); view.x = wx - cx / view.scale; view.y = wy - cy / view.scale; apply(true);
   }
-  function pan(dx, dy) { view.x -= dx / view.scale; view.y -= dy / view.scale; apply(); }
+  function pan(dx, dy) {
+    if (!dx && !dy) return;
+    view.x -= dx / view.scale; view.y -= dy / view.scale; apply(true);
+  }
   function reveal(item) {
     const width = scroller.clientWidth / view.scale, height = scroller.clientHeight / view.scale;
     const inside = item.x >= view.x && item.y >= view.y && item.x + map.node_width <= view.x + width && item.y + map.node_height <= view.y + height;
@@ -451,7 +522,7 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
       if (pinch && pinch.distance) {
         const wx = view.x + pinch.x / view.scale, wy = view.y + pinch.y / view.scale;
         view.scale = clamp(view.scale * current.distance / pinch.distance);
-        view.x = wx - current.x / view.scale; view.y = wy - current.y / view.scale; apply();
+        view.x = wx - current.x / view.scale; view.y = wy - current.y / view.scale; apply(true);
       }
       pinch = current; return;
     }
@@ -509,7 +580,7 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   });
   const full = tool('Full screen', ICONS.enter, () => toggleFull(), 'exam-map-full');
   const dialog = node('dialog', 'exam-map-modal');
-  dialog.setAttribute('aria-labelledby', 'exam-map-title');
+  dialog.setAttribute('aria-label', title.dataset.contentsLabel);
   const placeholder = node('div');
   let reading = null, locks = [];
   function openFallback() {
@@ -534,6 +605,7 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   }
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
+    if (closeReference()) return;
     if (clustered && (selected || scope.parent)) up(); else if (!card.hidden) deselect(); else closeFallback();
   }, { signal });
   function cancelPointers() {
@@ -550,7 +622,10 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
     else root.requestFullscreen().catch(() => { if (!disposed) openFallback(); });
   }
   function setExpanded(on) {
+    if (!on) closeReference();
+    card.toggleAttribute('data-reference-host', on);
     cancelPointers(); root.classList.toggle('expanded', on);
+    if (!clustered) (on ? frame : heading).append(legend);
     scroller.style.height = '';
     const name = on ? 'Exit full screen' : 'Full screen';
     full.setAttribute('aria-label', name); full.querySelector('path').setAttribute('d', on ? ICONS.exit : ICONS.enter);
@@ -563,14 +638,15 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   document.addEventListener('fullscreenchange', onFullscreen);
   root.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
+    if (closeReference()) { event.preventDefault(); return; }
     // Escape closes the details first, then leaves full screen.
     if (clustered && (selected || scope.parent)) { event.preventDefault(); up(); return; }
     if (!card.hidden) { event.preventDefault(); deselect(); return; }
     // A modal handles Escape through its cancel event and restores the original position.
     if (!dialog.open && root.classList.contains('expanded') && !document.fullscreenElement) { setExpanded(false); full.focus({ preventScroll: true }); }
   });
-  heading.append(full);
-  const tools = append(node('div', 'exam-map-tools'), tool('Zoom out', ICONS.out, () => zoomAt(0.8)), tool('Zoom in', ICONS.in, () => zoomAt(1.25)), tool('Fit', ICONS.fit, () => fit()));
+  const tools = append(node('div', 'exam-map-tools'), tool('Zoom out', ICONS.out, () => zoomAt(0.8)), tool('Zoom in', ICONS.in, () => zoomAt(1.25)), tool('Fit', ICONS.fit, () => fit()), full);
+  tools.setAttribute('role', 'group'); tools.setAttribute('aria-label', 'Map controls');
   const frame = node('div', 'exam-map-frame');
   // At reading size a phone can usually show just one of the two topic columns.
   const picker = node('select', 'exam-concept-picker');
@@ -587,9 +663,9 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
       picker.append(group);
     }
     picker.addEventListener('change', () => {
-      scope = leaves.get(picker.value)?.parent || tree;
+      scope = picker.value ? parentOf(picker.value) : tree;
       trail.length = 0;
-      selected = null;
+      selected = center = null;
       if (picker.value) select(picker.value); else deselect(false);
     });
     reset.hidden = true;
@@ -615,7 +691,7 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   const observer = new ResizeObserver((entries, observer) => {
     if (!scroller.isConnected) { observer.disconnect(); return; }
     if (clustered) {
-      if (scroller.clientWidth && scroller.clientHeight) fit();
+      if (scroller.clientWidth && scroller.clientHeight) fit(true, framing);
       return;
     }
     // The inline phone map follows the screen's width; its own height change is not a resize.
@@ -626,7 +702,7 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   // Crossing the breakpoint switches between the fitted phone frame and the desktop frame.
   phone.addEventListener('change', () => { measured = 0; if (!root.classList.contains('expanded')) fit(); }, { signal });
   root.dispose = () => {
-    closeFallback(); disposed = true; lifetime.abort(); observer.disconnect(); cancelPointers();
+    closeReference(); closeFallback(); disposed = true; lifetime.abort(); observer.disconnect(); cancelPointers();
     document.removeEventListener('fullscreenchange', onFullscreen);
     if (document.fullscreenElement === root) document.exitFullscreen();
     dialog.remove();
@@ -655,19 +731,21 @@ export function renderMap(topicKey, conceptKey, tree, leaves, saved) {
   root.append(append(frame, scroller, tools), card, ...(clustered ? [] : [overview]), status);
   if (saved && leaves.has(saved.key)) {
     if (clustered) {
-      trail.push(...saved.trail.filter(key => leaves.has(key)));
-      scope = leaves.get(trail[0] || saved.key).parent;
+      trail.push(...saved.trail.filter(step => leaves.has(step.key) && leaves.has(step.center)));
+      scope = parentOf(trail[0]?.center || saved.center || saved.key);
     }
-    select(saved.key, true);
-    card.querySelectorAll('details').forEach((item, index) => { item.open = !!saved.flags[index]; });
-    requestAnimationFrame(() => {
+    select(saved.key, { initial: true, anchor: saved.center });
+    restoreDetails(saved.flags);
+    if (!clustered) requestAnimationFrame(() => {
       if (disposed || selected !== saved.key) return;
       if (scroller.clientWidth === saved.width && scroller.clientHeight === saved.height) {
         Object.assign(view, saved.view);
         apply();
       }
     });
-  } else if (!clustered && conceptKey && position.has(conceptKey)) select(conceptKey, true);
-  else if (clustered) redraw();
+  } else if (conceptKey && position.has(conceptKey)) {
+    if (clustered) scope = parentOf(conceptKey);
+    select(conceptKey, { initial: true });
+  } else if (clustered) redraw();
   return root;
 }

@@ -30,7 +30,8 @@ function readDrafts(key) {
 // Ask the project on this page that holds `path` to open it, optionally at `lines` and in its
 // solved version. A project in the editor workspace moves its own panel, never the page.
 export function openInWorkspace(path, lines, { solution = false } = {}) {
-  const target = [...document.querySelectorAll('.project')].find(item => item.workspace?.has(path));
+  const scope = document.activeElement?.closest('.reference-panel') || document;
+  const target = [...scope.querySelectorAll('.project')].find(item => item.workspace?.has(path));
   if (!target) return false;
   target.workspace.open(path, lines, { solution });
   const workspace = target.closest('.ide');

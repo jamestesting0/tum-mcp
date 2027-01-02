@@ -276,8 +276,14 @@ def test_an_exercise_recalls_its_lesson_cheatsheet_entry_and_pattern(
         labels = chips.all_inner_texts()
         assert labels[0] == "Invariant"
         assert names["concept"] in labels and f"Pattern: {names['pattern']}" in labels
-        chips.filter(has_text=f"Pattern: {names['pattern']}").click()
-        expect(page).to_have_url(re.compile(r"#exam/patterns/"))
+        trigger = chips.filter(has_text=f"Pattern: {names['pattern']}")
+        trigger.click()
+        panel = page.locator("dialog.reference-panel")
+        expect(panel.locator(".pattern-example").first).to_be_visible()
+        expect(panel.locator(".exam-drill-item").first).to_be_visible()
+        expect(page).to_have_url(example_url + "#exercises/preview/controls")
+        page.keyboard.press("Escape")
+        expect(trigger).to_be_focused()
     finally:
         page.close()
 

@@ -65,6 +65,21 @@ NoteBlock = Annotated[
 RETIRED_KINDS = frozenset({"clarification", "example", "intuition"})
 
 
+class NotePassage(Frozen):
+    """The Study block that teaches the note's subject; Recall opens it beside the page."""
+
+    unit: Key
+    block: Key
+
+
+class ChapterMoment(Frozen):
+    """A specific explanation worth revisiting even when the slides already teach it."""
+
+    passage: NotePassage
+    at: Seconds
+    evidence: tuple[Key, ...] = Field(min_length=1, max_length=10)
+
+
 class Chapter(Frozen):
     """One topic of the lecture, in recording order: its title in the course's terms, the time
     it was taught and the pages it was taught from. Each highlight lies inside one chapter;
@@ -76,6 +91,9 @@ class Chapter(Frozen):
     interval: Interval
     sources: tuple[Key, ...] = Field(default=(), max_length=5)
     pages: PageRange | None = None
+    moments: tuple[ChapterMoment, ...] = Field(
+        default=(), max_length=20, exclude_if=lambda value: not value
+    )
     preview_page: int | None = Field(
         default=None,
         ge=1,
@@ -87,18 +105,17 @@ class Chapter(Frozen):
     def located(self) -> "Chapter":
         if self.pages is not None and not self.sources:
             raise ValueError("Chapter pages need the source they belong to.")
+        if len({(m.passage.unit, m.passage.block, m.at) for m in self.moments}) != len(
+            self.moments
+        ):
+            raise ValueError("Deduplicate chapter moments for the same passage and time.")
+        if any(not self.interval.start_s <= m.at < self.interval.end_s for m in self.moments):
+            raise ValueError("Place each moment inside its chapter.")
         if self.preview_page is not None:
             bounds = [int(value) for value in self.pages.split("-")] if self.pages else []
             if not bounds or not bounds[0] <= self.preview_page <= bounds[-1]:
                 raise ValueError("Choose a preview page within the chapter's cited pages.")
         return self
-
-
-class NotePassage(Frozen):
-    """The Study block that teaches the note's subject; Recall opens it beside the page."""
-
-    unit: Key
-    block: Key
 
 
 def _plain(text: str) -> str:
@@ -228,6 +245,14 @@ class Lecture(Frozen):
         return self.notes + self.highlights
 
     @property
+    def moments(self) -> tuple[ChapterMoment, ...]:
+        return tuple(moment for chapter in self.chapters for moment in chapter.moments)
+
+    @property
+    def passages(self) -> tuple[NotePassage, ...]:
+        return tuple(item.passage for item in (*self.entries, *self.moments) if item.passage)
+
+    @property
     def images(self) -> tuple[Thumbnail, ...]:
         return tuple(note.image for note in self.notes if note.image is not None) + tuple(
             highlight.thumbnail for highlight in self.highlights
@@ -275,7 +300,7 @@ class Lecture(Frozen):
                 {
                     "chapters": [
                         chapter.model_dump(
-                            mode="json", exclude={"sources", "pages", "preview_page"}
+                            mode="json", exclude={"sources", "pages", "preview_page", "moments"}
                         )
                         for chapter in self.chapters
                     ]
@@ -343,7 +368,7 @@ class LectureContent(Frozen):
         for lecture in self.lectures:
             sources = {item.key: item.sha256 for item in lecture.sources}
             processed = merge_intervals(lecture.coverage.processed)
-            for entry in lecture.entries:
+            for entry in (*lecture.entries, *lecture.moments):
                 selected = set(entry.evidence)
                 if not selected <= evidence.keys():
                     raise ValueError("Lecture entry references unknown evidence.")
@@ -351,6 +376,17 @@ class LectureContent(Frozen):
                 if not speech:
                     raise ValueError("Each lecture entry needs transcript evidence.")
                 match entry:
+                    case ChapterMoment():
+                        image = None
+                        spans = tuple(item.interval for item in speech)
+                        if (
+                            len(speech) != len(selected)
+                            or not any(span.start_s <= entry.at < span.end_s for span in spans)
+                            or any(not item.reviewed or item.uncertainty for item in speech)
+                        ):
+                            raise ValueError(
+                                "A chapter moment needs reviewed speech covering its Watch time."
+                            )
                     case Highlight():
                         if any(not _within(item.interval, entry.interval) for item in speech):
                             raise ValueError(

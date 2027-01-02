@@ -12,6 +12,7 @@ import { renderCode } from '../reading/code.mjs';
 import { withMeanings } from '../reading/symbols.mjs';
 import { iconButton, arrowPaging, cycleIndex } from '../shell/navigation.mjs';
 import { openPanel } from '../shell/reference-panel.mjs';
+import { paperResponse, questionSources, solutionFooter } from './exam-mock.mjs';
 import { patternVideo } from '../lecture/video.mjs';
 
 const plain = text => plainText(text || '');
@@ -206,8 +207,8 @@ export function workflowSteps(pattern, mark = element => element, linked = false
   return steps;
 }
 
-function workflowSection(pattern, mark) {
-  return section('Workflow', workflowSteps(pattern, mark, true));
+function workflowSection(pattern, mark, linked) {
+  return section('Workflow', workflowSteps(pattern, mark, linked));
 }
 
 // Each pitfall opens with the task moment it happens in, then the wrong working, its
@@ -257,8 +258,15 @@ function exampleView(pattern, example, number) {
   const past = example.question && pastQuestions.get(example.question);
   const blocks = past ? past.question.statement : example.blocks, solution = past ? past.question.solution : example.solution;
   const view = node('div', 'pattern-example'), shownFiles = filesIn(blocks), groups = [];
-  if (past) view.append(node('p', 'small', `From ${plain(past.sitting.label)}, question ${past.question.number}`));
+  if (past) {
+    const label = `From ${plain(past.sitting.label)}, question ${past.question.number}`;
+    view.append(append(node('div', 'section-heading'), node('p', 'small', label), questionSources(past.question, label)));
+  }
   view.append(blocksWithoutTitles(blocks));
+  if (past) {
+    const response = paperResponse(past.question, { key: `worked-${pattern.key}-${number}`, revision: pattern.revision });
+    if (response) view.append(response);
+  }
   example.steps.forEach((step, index) => {
     if (!groups.length || groups.at(-1).part !== step.part) groups.push({ part: step.part, steps: [] });
     groups.at(-1).steps.push({ step, index });
@@ -268,18 +276,22 @@ function exampleView(pattern, example, number) {
     view.append(append(node('ol', 'exam-guided'), ...group.steps.map(({ step, index }, position) =>
       guidedCard(pattern, step, `${number}:${index}`, position, group.steps.length, shownFiles))));
   }
-  view.append(solutionPanel(() => append(node('div'), renderAnswers(solution))));
+  view.append(solutionPanel(() => append(node('div'), renderAnswers(solution, undefined, null, shownFiles),
+    ...(past ? [solutionFooter(past.question)] : []))));
   return view;
 }
 
 // Several examples sit behind neutral labels, one at a time, so a label never names the case.
-function workedPractice(pattern) {
+function workedPractice(pattern, questionKey) {
   const views = pattern.examples.map(() => null);
   const root = section('Worked practice');
   root.dataset.patternTarget = 'worked';
   const ensure = index => {
     if (!views[index]) {
       views[index] = exampleView(pattern, pattern.examples[index], index);
+      if (questionKey && pattern.examples[index].question && (questionKey === '*' || pattern.examples[index].question === questionKey)) {
+        views[index] = append(node('details', 'disclosure'), node('summary', '', 'Show worked steps for this question'), views[index]);
+      }
       root.append(views[index]);
     }
     return views[index];
@@ -299,19 +311,15 @@ function workedPractice(pattern) {
   return root;
 }
 
-export function patternReference(pattern, mode) {
-  const body = node('div', 'exam-pattern');
-  if (mode === 'practise') body.append(...pattern.drill.map(item => drillItem(item, pattern)));
-  else {
-    body.append(section('Recognise it', list('exam-cues', pattern.cues)), section('Workflow', workflowSteps(pattern)));
-    if (mode === 'worked') body.append(workedPractice(pattern));
-  }
+export function patternReference(pattern, mode = '', questionKey = '') {
+  const page = renderPattern(pattern.key, { embedded: true, questionKey });
   const suffix = mode ? `/${mode}` : '';
-  return { body, title: pattern.title, eyebrow: mode === 'practise' ? 'Practise' : 'Exam pattern',
+  return { body: page.root, title: pattern.title, eyebrow: 'Exam pattern', sources: page.sources,
+    target: mode && page.root.querySelector(`[data-pattern-target="${mode}"]`), dispose: page.dispose,
     more: { label: 'Open in Exam patterns', href: `#exam/patterns/${pattern.key}${suffix}` } };
 }
 
-export function renderPattern(key) {
+export function renderPattern(key, { embedded = false, questionKey = '' } = {}) {
   const pattern = patterns.get(key);
   if (!pattern) return null;
   const videoController = new AbortController();
@@ -329,12 +337,14 @@ export function renderPattern(key) {
   if (recall) header.append(recall);
   root.append(header, patternVideo(pattern, videoController.signal));
   const cited = sourcesNote(pattern.sources.map(source => source.key), data.sources, data.course.synthetic, pattern.title);
-  pageCitation(cited, eyebrow); root.dataset.citations = cited.dataset.sources;
+  if (embedded) { eyebrow.remove(); heading.remove(); }
+  else pageCitation(cited, eyebrow);
+  root.dataset.citations = cited.dataset.sources;
   root.append(section('Recognise it', mark(list('exam-cues', pattern.cues), 'cues')));
-  root.append(workflowSection(pattern, mark));
+  root.append(workflowSection(pattern, mark, !embedded));
   if (pattern.marking?.length) root.append(section('Where the marks are', mark(list('', pattern.marking), 'marking')));
   if (pattern.pitfalls?.length) root.append(pitfallsSection(pattern, mark));
-  root.append(workedPractice(pattern));
+  root.append(workedPractice(pattern, questionKey));
   if (pattern.variations?.length) root.append(section('How it varied', mark(list('', pattern.variations), 'variations')));
   if (pattern.drill?.length) {
     const practice = section('Practise', ...pattern.drill.map(drill => drillItem(drill, pattern)));
@@ -360,5 +370,5 @@ export function renderPattern(key) {
     root.append(section('In past exams', region));
   }
   shareCitations(root, eyebrow);
-  return { root, heading, title: plain(pattern.title), items: [item], dispose: () => videoController.abort() };
+  return { root, heading, sources: cited, title: plain(pattern.title), items: [item], dispose: () => videoController.abort() };
 }

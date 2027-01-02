@@ -40,6 +40,13 @@
               ]
             },
             {
+              "kind": "formula",
+              "sources": ["components"],
+              "latex": "s = 2 + 2",
+              "plain": "s is the sum of two and two",
+              "symbols": [{"symbol": "s", "meaning": "the requested sum"}]
+            },
+            {
               "kind": "text",
               "key": "code-and-diagrams",
               "title": "Code and diagrams",
@@ -49,6 +56,13 @@
               "paragraphs": [
                 "Implement addition, construct the directed path from A to C and plot \\(y=x+1\\) at the supplied positions."
               ]
+            },
+            {
+              "kind": "code",
+              "sources": ["components"],
+              "language": "python",
+              "code": "def add(a, b):\n    ...",
+              "explanation": "Keep the function name and both parameters."
             }
           ],
           "parts": [

@@ -14,6 +14,11 @@ export const pastQuestions = new Map(variants.flatMap(({ sitting, variant }) => 
 export function seen(statistics) {
   return `In ${statistics.sittings_seen} of ${statistics.sittings_considered} past exams`;
 }
+export function relationLabel(kind, outgoing) {
+  if (kind === 'contrasts') return 'Compare with';
+  if (kind === 'derives') return outgoing ? 'Leads to' : 'Derived from';
+  return outgoing ? 'Needed for' : 'Builds on';
+}
 export function conceptBadge(concept) {
   const stats = exam.statistics.concepts[concept.key], total = exam.statistics.sittings_considered;
   if (concept.basis === 'untested_core') return 'Untested';

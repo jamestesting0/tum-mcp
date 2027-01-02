@@ -1,7 +1,8 @@
 import data from '../../data.mjs';
-import { node, svgNode, studyText, append, button, sourcesNote } from '../shell/dom.mjs';
+import { node, svgNode, studyText, plainText, append, button, sourcesNote } from '../shell/dom.mjs';
+import { iconGlyph } from '../shell/navigation.mjs';
 import { renderBlockBody } from '../reading/reading.mjs';
-import { exam, formula, statusMarker, concepts, patterns } from './exam-state.mjs';
+import { exam, formula, quietLink, relationLabel, statusMarker, concepts, patterns } from './exam-state.mjs';
 import { destinations, openPanel, openReference } from '../shell/reference-panel.mjs';
 import { workflowSteps, patternReference } from './exam-patterns.mjs';
 import { exerciseLabel, exerciseReference } from '../exercises/exercises.mjs';
@@ -78,8 +79,16 @@ export function entryBody(concept, { mark = element => element, base = 3, help =
   return body;
 }
 
-export function patternTarget(pattern, mode = '') {
-  return { title: pattern.title, open: trigger => openPanel(patternReference(pattern, mode), trigger) };
+// Nested Recall can reach the same example through a concept or a lesson.
+function activePaperQuestion() {
+  const match = /^#exam\/paper\/[^/]+\/([^/]+)/.exec(location.hash);
+  return match ? match[1] === 'exam' ? '*' : match[1] : '';
+}
+export function patternTarget(pattern, mode = '', questionKey = '') {
+  return { title: pattern.title, open(trigger) {
+    const current = questionKey || trigger.closest('[data-question]')?.dataset.question || activePaperQuestion();
+    openPanel(patternReference(pattern, mode, current), trigger);
+  } };
 }
 
 function lessonTargets(ideas, prerequisites = []) {
@@ -111,9 +120,9 @@ export function questionRecall(question) {
   // Keep the method hidden until requested. A single target opens in one tap.
   if (ideas.length) row.append(destinations('Cheatsheet', ideas.map(idea => ({
     title: idea.title, open: trigger => openConcept(idea, trigger, true),
-  }))));
-  if (methods.length) row.append(destinations('Exam pattern', methods.map(pattern => patternTarget(pattern)), 'Exam patterns'));
-  if (lessons.length) row.append(destinations('Lesson', lessons, 'Lessons'));
+  })), 'Cheatsheet', true));
+  if (methods.length) row.append(destinations('Exam pattern', methods.map(pattern => patternTarget(pattern, '', question.key)), 'Exam patterns', true));
+  if (lessons.length) row.append(destinations('Lesson', lessons, 'Lessons', true));
   if (prerequisites.length) {
     const hint = button('Prerequisites', () => {
       const body = node('div');
@@ -144,7 +153,7 @@ export function entryLinks(concept, help = false) {
   const links = node('div', 'recall-row exam-entry-links');
   const lessons = lessonTargets([concept]);
   if (lessons.length) links.append(destinations('Lesson', lessons, 'Lessons'));
-  if (!help) {
+  {
     const items = exerciseTargets(concept.exercises || []);
     if (items.length) links.append(destinations(items[0].label, items, 'Exercises'));
   }
@@ -190,6 +199,76 @@ export function entry(concept, { cite = false, mark = element => element, base =
   details.append(summary, body);
   article.append(details);
   return { article, details };
+}
+
+function neighbours(key, leaves, follow) {
+  const links = node('div', 'exam-relations');
+  const groups = new Map();
+  for (const edge of exam.links) {
+    if (key !== edge.start && key !== edge.end) continue;
+    const outgoing = key === edge.start;
+    const other = leaves.get(outgoing ? edge.end : edge.start);
+    if (!other) continue;
+    const compare = edge.kind === 'contrasts';
+    const label = relationLabel(edge.kind, outgoing);
+    if (!groups.has(label)) {
+      const group = node('div', 'exam-related-items');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', label);
+      groups.set(label, group);
+      const branch = append(node('div'), node('strong', 'small', label), group);
+      branch.dataset.tone = compare ? 2 : outgoing ? 1 : 0;
+      links.append(branch);
+    }
+    const jump = button('', () => follow(other), 'quiet exam-relation-link');
+    jump.append(studyText('span', '', compare ? 'Open entry' : other.title), iconGlyph('right'));
+    jump.dataset.related = other.key;
+    const row = node('div');
+    if (compare) {
+      // Reading the other rule leaves the current example and return path intact.
+      const peer = concepts.get(other.key);
+      const preview = node('details', 'exam-compare');
+      preview.append(append(node('summary', 'exam-relation-link'), studyText('span', '', peer.title), iconGlyph('right')));
+      const math = formula(peer.formula);
+      if (math) preview.append(math);
+      jump.setAttribute('aria-label', 'Open entry for ' + plainText(peer.title));
+      preview.append(studyText('div', 'exam-entry-line', peer.line), jump);
+      row.append(preview);
+    } else row.append(jump);
+    if (edge.note) row.append(studyText('span', 'small', edge.note));
+    groups.get(label).append(row);
+  }
+  return links;
+}
+
+function mapAction(control, glyph, caption, label = caption) {
+  control.setAttribute('aria-label', label);
+  control.append(iconGlyph(glyph), node('span', '', caption));
+  return control;
+}
+
+// Topic browsing and the graph offer the same summary and practice shortcut.
+export function mapEntry(concept, leaves, follow) {
+  const made = entry(concept, { id: false });
+  if (made.details) {
+    const toggle = node('span', 'exam-detail-label');
+    toggle.append(iconGlyph('right'), node('span', '', 'Show details'), node('span', '', 'Hide details'));
+    made.details.querySelector('summary').append(toggle);
+  }
+  const actions = node('div', 'exam-map-actions small');
+  // Some rules have a linked practice but no workflow embedded in the entry.
+  // Keep ambiguous choices in the named list inside the entry.
+  const methods = exam.patterns.filter(method => method.drill?.length && method.concepts.includes(concept.key));
+  const practice = methods.find(method => method.key === concept.workflow_from)
+    || (methods.length === 1 ? methods[0] : null);
+  if (practice) {
+    const quick = button('', () => patternTarget(practice, 'practise').open(quick), 'exam-quick-practice');
+    quick.setAttribute('aria-haspopup', 'dialog');
+    actions.append(mapAction(quick, 'pencil', 'Try a question'));
+  }
+  actions.append(mapAction(quietLink('', '#exam/sheet/' + concept.key), 'lecture', 'Full sheet', 'View in full sheet'));
+  const relations = neighbours(concept.key, leaves, follow);
+  return { ...made, actions, relations };
 }
 
 // A cheatsheet entry beside the page, as a Study passage opens, so the question stays in place.

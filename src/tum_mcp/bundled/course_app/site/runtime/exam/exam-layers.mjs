@@ -1,7 +1,7 @@
 import { append, button, node, plainText, studyText } from '../shell/dom.mjs';
 import { iconGlyph } from '../shell/navigation.mjs';
-import { concepts, exam, formula, patterns, quietLink, topics } from './exam-state.mjs';
-import { entry, patternTarget } from './exam-entry.mjs';
+import { concepts, exam, patterns, topics } from './exam-state.mjs';
+import { entry, mapEntry } from './exam-entry.mjs';
 import { previewCluster } from './exam-clusters.mjs';
 import { renderMap } from './exam-map.mjs';
 
@@ -64,46 +64,6 @@ function control(item, action, style) {
   return result;
 }
 
-function neighbours(key, leaves, follow) {
-  const links = node('div', 'exam-relations');
-  const groups = new Map();
-  for (const edge of exam.links) {
-    if (key !== edge.start && key !== edge.end) continue;
-    const outgoing = key === edge.start;
-    const other = leaves.get(outgoing ? edge.end : edge.start);
-    if (!other) continue;
-    const label = edge.kind === 'contrasts' ? 'Compare with'
-      : edge.kind === 'derives' ? (outgoing ? 'Leads to' : 'Derived from')
-      : (outgoing ? 'Needed for' : 'Builds on');
-    if (!groups.has(label)) {
-      const group = node('div', 'exam-related-items');
-      group.setAttribute('role', 'group');
-      group.setAttribute('aria-label', label);
-      groups.set(label, group);
-      links.append(append(node('div'), node('strong', 'small', label), group));
-    }
-    const compare = edge.kind === 'contrasts';
-    const jump = compare ? button('Open entry', () => follow(other), 'quiet')
-      : control(other, () => follow(other), 'quiet');
-    jump.dataset.related = other.key;
-    const row = node('div');
-    if (compare) {
-      // Reading the other rule leaves the current example and return path intact.
-      const peer = concepts.get(other.key);
-      const preview = node('details', 'exam-compare');
-      preview.append(studyText('summary', '', peer.title));
-      const math = formula(peer.formula);
-      if (math) preview.append(math);
-      jump.setAttribute('aria-label', 'Open entry for ' + plainText(peer.title));
-      preview.append(studyText('div', 'exam-entry-line', peer.line), jump);
-      row.append(preview);
-    } else row.append(jump);
-    if (edge.note) row.append(studyText('span', 'small', edge.note));
-    groups.get(label).append(row);
-  }
-  return links;
-}
-
 // A final branch doubles as a reading view. Keep the nodes for exploring links.
 function levelEntries(children) {
   const section = node('section', 'exam-level');
@@ -155,7 +115,11 @@ export function semesterMap(openList, initialKey) {
     const details = panel.querySelectorAll('details');
     if (details.length) opened.set(locationKey(current), [...details].map(detail => detail.open));
   }
+  const returnTargets = fromPanel => (graph || panel).querySelectorAll(fromPanel ? '[aria-haspopup="dialog"]' : 'a');
   function saveLocation(event) {
+    // In native fullscreen the panel lives inside the graph. The trigger already
+    // saved the return position when the panel dispatched reference-leave.
+    if (event.target.closest('.reference-panel')) return;
     const fromPanel = event.type === 'reference-leave';
     const link = fromPanel ? event.target : event.target.closest('a[data-route]');
     if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -164,7 +128,7 @@ export function semesterMap(openList, initialKey) {
       path: pathTo(current).slice(1).map(item => item.key || item.topic || item.title),
       trail: previous.map(item => item.key),
       opened: [...opened], fromPanel,
-      index: [...(graph || panel).querySelectorAll(fromPanel ? '.recall-chip' : 'a')].indexOf(link),
+      index: [...returnTargets(fromPanel)].indexOf(link),
       href: link.dataset.route, top: link.getBoundingClientRect().top };
     history.replaceState({ ...history.state, examMap }, '');
   }
@@ -271,6 +235,7 @@ export function semesterMap(openList, initialKey) {
   }
 
   function show(item, focus = false, detour = false) {
+    if (item !== root && item.count === 1) item = item.children[0];
     remember();
     const departing = current;
     current = item;
@@ -280,6 +245,7 @@ export function semesterMap(openList, initialKey) {
     const trail = node('nav', 'exam-layer-path');
     trail.setAttribute('aria-label', 'Map location');
     for (const part of path.slice(0, -1)) {
+      if (part !== root && part.count === 1) continue;
       const label = control(part, () => show(part, true), 'quiet');
       label.setAttribute('aria-label', plainText(part.title));
       trail.append(label);
@@ -292,27 +258,9 @@ export function semesterMap(openList, initialKey) {
     }
     if (item.key) {
       const concept = concepts.get(item.key);
-      const made = entry(concept, { id: false });
-      made.article.querySelector('.exam-entry-title').setAttribute('aria-current', 'page');
-      if (made.details) {
-        const toggle = node('span', 'exam-detail-label');
-        toggle.append(node('span', '', 'Show details'), node('span', '', 'Hide details'));
-        made.details.querySelector('summary').append(toggle);
-      }
-      const more = node('div', 'exam-layer-actions small');
-      // Some rules have a linked practice but no workflow embedded in the entry.
-      // Keep ambiguous choices in the named list inside the entry.
-      const methods = exam.patterns.filter(method => method.drill?.length && method.concepts.includes(item.key));
-      const practice = methods.find(method => method.key === concept.workflow_from)
-        || (methods.length === 1 ? methods[0] : null);
-      if (practice) {
-        const quick = button('Try a question', () => patternTarget(practice, 'practise').open(quick), 'exam-quick-practice recall-chip');
-        quick.setAttribute('aria-haspopup', 'dialog');
-        more.append(quick);
-      }
-      more.append(quietLink('View in full sheet', '#exam/sheet/' + item.key));
-      const card = append(node('div', 'exam-map-card'), made.article, more,
-        neighbours(item.key, leaves, follow));
+      const { article, actions, relations } = mapEntry(concept, leaves, follow);
+      article.querySelector('.exam-entry-title').setAttribute('aria-current', 'page');
+      const card = append(node('div', 'exam-map-card'), article, actions, relations);
       panel.append(card);
     } else {
       const mark = pathTo(departing).find(part => part.parent === item);
@@ -342,8 +290,7 @@ export function semesterMap(openList, initialKey) {
         if (!children.length) continue;
         const arm = node('div', 'exam-arm ' + side);
         for (const child of children) {
-          const destination = child.count === 1 ? child.children[0] : child;
-          const choice = control(child, () => show(destination, true), 'exam-branch');
+          const choice = control(child, () => show(child, true), 'exam-branch');
           if (child === mark) { marker = choice; choice.classList.add('returning'); }
           if (tiles) {
             choice.dataset.tone = item.children.indexOf(child) % 8;
@@ -380,7 +327,7 @@ export function semesterMap(openList, initialKey) {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (panel.hidden) section.querySelector('.exam-layer-search button').click();
     else if (previous.length) follow(previous.at(-1));
-    else if (current.parent) show(current.parent, true);
+    else if (current.parent) show(current.parent.count === 1 ? root : current.parent, true);
     else return;
     event.preventDefault();
   });
@@ -399,7 +346,7 @@ export function semesterMap(openList, initialKey) {
     if (saved.graph && leaves.has(saved.graph.key)) showFull(saved.graph);
     history.replaceState({ ...history.state, examMap: null }, '');
     requestAnimationFrame(() => {
-      const link = (graph || panel).querySelectorAll(saved.fromPanel ? '.recall-chip' : 'a')[saved.index];
+      const link = returnTargets(saved.fromPanel)[saved.index];
       if (!link?.isConnected || link.dataset.route !== saved.href) return;
       link.focus({ preventScroll: true });
       const scroller = matchMedia('(max-width: 799px)').matches ? window : link.closest('main');

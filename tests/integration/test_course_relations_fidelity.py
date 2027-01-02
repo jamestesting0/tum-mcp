@@ -76,6 +76,10 @@ FIELDS = {
     "MockQuestion.patterns": "question.patterns",
     "MockQuestion.varies_from": "mock.varies_from",
     "PastGuidance.prerequisites": "past.guidance.prerequisites",
+    "PastQuestion.context": INTERNAL,
+    "MockQuestion.context": INTERNAL,
+    "ChapterMoment.evidence": INTERNAL,
+    "ChapterMoment.passage": "lecture.passage",
     "Note.passage": "lecture.passage",
     "Highlight.passage": "lecture.passage",
     # The semester map: a tag on concepts, patterns and units, not an edge.

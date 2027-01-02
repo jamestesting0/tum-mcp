@@ -4,10 +4,10 @@ import { renderCommentedView } from '../comments/comments.mjs';
 import { annotateExam } from '../comments/anchors.mjs';
 import { exerciseState } from '../exercises/exercise-state.mjs';
 import { exercisePage, exerciseStarted } from '../exercises/exercises.mjs';
-import { exam, examPrefix, variants, quietLink } from './exam-state.mjs';
+import { exam, examPrefix, patterns, quietLink } from './exam-state.mjs';
 import { renderSheet } from './exam-sheet.mjs';
 import { renderPattern } from './exam-patterns.mjs';
-import { renderPaper, paperFor } from './exam-mock.mjs';
+import { renderPaper, paperFor, pastPapers, paperResponse, questionSources, solutionFooter } from './exam-mock.mjs';
 import { nextStep, iconGlyph } from '../shell/navigation.mjs';
 import { isCompleted } from '../shell/completion.mjs';
 import { questionRecall } from './exam-entry.mjs';
@@ -30,20 +30,18 @@ function card(href, title, detail) {
   link.append(node('span', 'exam-card-title', title), node('span', 'small', detail));
   return append(node('li'), link);
 }
-const replayable = () => variants.filter(({ variant }) => variant.replayable);
-const orderedPatterns = () => (exam.statistics.pattern_order || []).map(key => exam.patterns.find(item => item.key === key)).filter(Boolean);
+const papers = [...pastPapers.values()];
+const orderedPatterns = (exam.statistics.pattern_order || []).map(key => patterns.get(key)).filter(Boolean);
 const authoredGroups = [
   { title: 'Mock exams', sets: exam.mocks.filter(mock => mock.kind !== 'practice') },
   { title: 'Practice', sets: exam.mocks.filter(mock => mock.kind === 'practice') },
 ];
-// The first practice paper: past papers before forecasts.
-const firstPaper = () => { const past = replayable()[0]; return past ? `#exam/paper/${past.variant.key}` : exam.mocks[0] ? `#exam/mock/${exam.mocks[0].key}` : ''; };
 // Exam pages in reading order, as the outline lists them: cheatsheet, patterns, then papers.
 function sequence() {
   return [
     ...(exam.concepts.length ? [{ href: '#exam/sheet', title: 'Cheatsheet', detail: `${exam.concepts.length} entries` }] : []),
-    ...orderedPatterns().map(pattern => ({ href: `#exam/patterns/${pattern.key}`, title: pattern.title, detail: 'Exam pattern' })),
-    ...replayable().map(({ variant }) => ({ href: `#exam/paper/${variant.key}`, title: paperFor('paper', variant.key).title, detail: 'Past paper' })),
+    ...orderedPatterns.map(pattern => ({ href: `#exam/patterns/${pattern.key}`, title: pattern.title, detail: 'Exam pattern' })),
+    ...papers.map(paper => ({ href: `#exam/paper/${paper.key}`, title: paper.title, detail: paper.label })),
     ...authoredGroups.flatMap(group => group.sets.map(mock => ({ href: `#exam/mock/${mock.key}`, title: paperFor('mock', mock.key).title, detail: paperFor('mock', mock.key).label }))),
   ];
 }
@@ -71,14 +69,11 @@ function home() {
   const seen = visited(), status = (href, started) => isCompleted(href) ? 'Done' : started || seen[href] ? 'In progress' : 'Not started';
   const groups = [];
   if (exam.concepts.length) groups.push({ title: '', rows: [{ href: '#exam/sheet', title: 'Cheatsheet', details: [`${exam.concepts.length} entries${exam.map?.edges?.length ? ' and a semester map' : ''}`] }] });
-  if (exam.patterns.length) groups.push({ title: 'Exam patterns', rows: orderedPatterns().map(pattern => ({ href: `#exam/patterns/${pattern.key}`, title: pattern.title, details: [] })) });
-  const practice = [
-    ...replayable().map(({ variant }) => {
-      const paper = paperFor('paper', variant.key);
-      const started = paper.questions.some(question => question.guidance && exerciseStarted(guided.get(guidedExercise(paper, question))));
-      return { href: `#exam/paper/${variant.key}`, title: paper.title, details: ['Past paper'], started };
-    }),
-  ];
+  if (exam.patterns.length) groups.push({ title: 'Exam patterns', rows: orderedPatterns.map(pattern => ({ href: `#exam/patterns/${pattern.key}`, title: pattern.title, details: [] })) });
+  const practice = papers.map(paper => {
+    const started = paper.questions.some(question => question.guidance && exerciseStarted(guided.get(guidedExercise(paper, question))));
+    return { href: `#exam/paper/${paper.key}`, title: paper.title, details: [paper.label], started };
+  });
   if (practice.length) groups.push({ title: 'Past papers', rows: practice });
   for (const group of authoredGroups) if (group.sets.length) {
     groups.push({ title: group.title, rows: group.sets.map(mock => ({ href: `#exam/mock/${mock.key}`, title: paperFor('mock', mock.key).title, details: [] })) });
@@ -105,11 +100,12 @@ function home() {
 function paperOverview(variantKey) {
   const paper = paperFor('paper', variantKey);
   if (!paper) return null;
-  const { box, heading } = header(paper.title, 'Past paper');
+  const { box, heading } = header(paper.title, paper.label);
   const root = node('div', 'exam-paper'); root.append(box);
   const modes = node('ul', 'exam-cards');
   modes.append(card(`#exam/paper/${variantKey}/${paper.questions[0].key}`, paper.questions.every(question => question.guidance) ? 'Guide' : 'Questions', 'One question at a time'));
-  modes.append(card(`#exam/paper/${variantKey}/exam`, 'Whole paper', 'All questions on one page'));
+  if (paper.complete) modes.append(card(`#exam/paper/${variantKey}/exam`, 'Whole paper', 'All questions on one page'));
+  if (!paper.complete) box.append(node('p', 'small', `${paper.questions.length} of ${paper.count} questions available · Omitted: ${paper.omitted.join(', ')}`));
   root.append(modes);
   const list = node('ol', 'exam-paper-questions');
   for (const question of paper.questions) {
@@ -126,7 +122,7 @@ function guidedExercise(paper, question) {
     key: question.key, label: `Question ${question.number}`, title: `Question ${question.number}`,
     revision: paper.revision, statement: question.statement, parts: [], objectives: question.guidance?.objectives || [],
     prerequisites: [], steps, solution: question.solution, transfer: question.guidance?.transfer,
-    sources: paper.sitting.variants.find(variant => variant.key === paper.key).sources.map(source => ({ key: source.key })),
+    sources: paper.sources.map(source => ({ key: source.key })),
   };
 }
 
@@ -135,11 +131,13 @@ function guidedQuestion(variantKey, questionKey, stepKey) {
   const index = paper?.questions.findIndex(question => question.key === questionKey) ?? -1;
   if (index < 0) return null;
   const question = paper.questions[index], following = paper.questions[index + 1];
+  const onward = following ? { href: `#exam/paper/${variantKey}/${following.key}`, title: `Question ${following.number}`, detail: paper.title }
+    : paper.complete ? { href: `#exam/paper/${variantKey}/exam`, title: 'See the whole paper', detail: paper.title }
+    : { href: `#exam/paper/${variantKey}`, title: 'Selected questions', detail: paper.title };
   if (!question.guidance) {
-    const page = renderPaper({ ...paper, title: `${paper.title} · Question ${question.number}`, questions: [question] });
+    const page = renderPaper({ ...paper, title: `${paper.title} · Question ${question.number}`, questions: [question] }, guided, store);
     page.root.querySelector('.unit-header').append(node('p', 'small', 'Guidance has not been prepared for this question.'));
-    page.root.append(nextStep(following ? { href: `#exam/paper/${variantKey}/${following.key}`, title: `Question ${following.number}`, detail: paper.title }
-      : { href: `#exam/paper/${variantKey}/exam`, title: 'See the whole paper', detail: paper.title }));
+    page.root.append(nextStep(onward));
     return page;
   }
   const exercise = guidedExercise(paper, question);
@@ -150,9 +148,12 @@ function guidedQuestion(variantKey, questionKey, stepKey) {
     annotate: (element, field, step) => annotateExam(element, `question:${question.key}`, paper.revision, step ? `${step}:${field}` : field),
     comment: root => renderCommentedView({ key: question.key, revision: paper.revision, title: exercise.title, items: [`question:${question.key}`] }, 'exam', root).root,
     questionRecall: questionRecall(question),
-    onward: following ? { href: `#exam/paper/${variantKey}/${following.key}`, title: `Question ${following.number}`, detail: paper.title }
-      : { href: `#exam/paper/${variantKey}/exam`, title: 'See the whole paper', detail: paper.title },
+    onward, response: paperResponse(question, paper, store),
+    questionSources: questionSources(question, exercise.title), solutionFooter: () => solutionFooter(question),
   });
+  for (const fact of [paper.aids, paper.instructions]) {
+    if (fact) page.root.querySelector('.unit-header')?.append(studyText('p', 'small', fact));
+  }
   return { ...page, items: [`question:${question.key}`] };
 }
 
@@ -163,18 +164,18 @@ export function renderExam(hash, read, write) {
   let page = null;
   if (!section) page = home();
   else if (section === 'sheet') page = renderSheet(key);
-  else if (section === 'patterns') page = renderPattern(key || orderedPatterns()[0]?.key);
-  else if (section === 'mock') { const paper = paperFor('mock', key); page = paper && renderPaper(paper); }
+  else if (section === 'patterns') page = renderPattern(key || orderedPatterns[0]?.key);
+  else if (section === 'mock') { const paper = paperFor('mock', key); page = paper && renderPaper(paper, guided, store); }
   else if (section === 'paper') {
     if (!part) page = paperOverview(key);
-    else if (part === 'exam') { const paper = paperFor('paper', key); page = paper && renderPaper(paper); }
+    else if (part === 'exam') { const paper = paperFor('paper', key); page = paper?.complete && renderPaper(paper, guided, store); }
     else page = guidedQuestion(key, part, step);
   }
   if (!page) {
     page = home();
     page.root.prepend(node('p', 'notice', 'That page is no longer here.'));
   }
-  const here = { sheet: '#exam/sheet', patterns: `#exam/patterns/${key || orderedPatterns()[0]?.key}`, mock: `#exam/mock/${key}`, paper: `#exam/paper/${key}` }[section];
+  const here = { sheet: '#exam/sheet', patterns: `#exam/patterns/${key || orderedPatterns[0]?.key}`, mock: `#exam/mock/${key}`, paper: `#exam/paper/${key}` }[section];
   if (here && section !== 'sheet') visit(here);
   const following = !page.navigateStep && here && onward(here);
   if (following) page.root.append(following);
@@ -200,13 +201,12 @@ export function examOutline(current = '', currentKey = '') {
   if (exam.concepts.length) nav.append(link('Cheatsheet', '#exam/sheet', current === 'sheet'));
   if (exam.patterns.length) {
     nav.append(group('Exam patterns', current === 'patterns', [
-      ...orderedPatterns().map(pattern => link(pattern.title, `#exam/patterns/${pattern.key}`, current === 'patterns' && (currentKey || orderedPatterns()[0].key) === pattern.key)),
+      ...orderedPatterns.map(pattern => link(pattern.title, `#exam/patterns/${pattern.key}`, current === 'patterns' && (currentKey || orderedPatterns[0].key) === pattern.key)),
     ]));
   }
-  const papers = replayable();
   if (papers.length) {
     nav.append(group('Past papers', current === 'paper', [
-      ...papers.map(({ variant }) => link(paperFor('paper', variant.key).title, `#exam/paper/${variant.key}`, current === 'paper' && currentKey === variant.key, 'Past paper')),
+      ...papers.map(paper => link(paper.title, `#exam/paper/${paper.key}`, current === 'paper' && currentKey === paper.key, paper.label)),
     ]));
   }
   for (const authored of authoredGroups) if (authored.sets.length) {

@@ -115,8 +115,9 @@ span per expression (JSON doubles each backslash). `study lint` reports `plain_m
    unpractised, and the lecture methods of a pattern's question family that no past paper
    asked yet (a second algorithm for the same task, the reverse computation). Other
    uncovered cheatsheet ideas are fine; they do not block readiness.
-   Every question you write shows a figure, code, diagram, formula, table or plot beside
-   its text, written as in [writing](../prepare-study/references/writing.md).
+   Read the complete original and design the [first attempt](references/patterns.md#design-the-first-attempt)
+   for each question. Preserve the object the student must interpret and the blank working
+   template. Check every answer independently with Guide closed.
 7. **Build and verify** ([verification](references/verification.md)). Edit each item's
    own file and preserve unrelated items; plan patterns (their cases) before writing and
    pass their plan gate unasked (`tum-mcp review run-checker PROJECT --plans`: drafting,

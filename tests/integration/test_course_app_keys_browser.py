@@ -107,9 +107,11 @@ def test_recall_opens_the_whole_section_with_one_citation(
             (b, i) => b.title && blocks[i + 1] && !blocks[i + 1].title);
           openReference(unit, blocks[start], document.body);
           const panel = document.querySelector('dialog.reference-panel');
-          const opening = panel.querySelector('.read-section');
+          const opening = panel.querySelector(`.read-section[data-block-index="${start}"]`);
           return {
             bodies: panel.querySelectorAll('.block-body').length,
+            source: panel.querySelectorAll('.reference-panel-header .source-note').length,
+            all: blocks.every((block,i) => panel.querySelector(`[data-block-index="${i}"]`)),
             repeated: opening.querySelectorAll('.source-note').length,
           };
         }"""
@@ -117,6 +119,7 @@ def test_recall_opens_the_whole_section_with_one_citation(
     page.close()
     assert result["bodies"] > 1
     # The panel's title cites the section, so its opening repeats no citation.
+    assert result["source"] == 1 and result["all"]
     assert result["repeated"] == 0
 
 
@@ -133,7 +136,7 @@ def test_practice_recall_keeps_the_draft_and_route(
         recall.click()
         panel = page.locator("dialog.reference-panel[open]")
         expect(panel).to_be_visible()
-        expect(panel.locator("h2")).not_to_be_empty()
+        expect(panel.locator("#reference-panel-title")).not_to_be_empty()
         expect(panel.get_by_role("link", name="Open in Lessons")).to_have_attribute(
             "data-route", re.compile("#.+/content")
         )

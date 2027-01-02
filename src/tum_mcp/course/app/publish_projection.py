@@ -30,6 +30,9 @@ def project(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
         for highlight in lecture["highlights"]:
             highlight["url"] = watch_link(recording, highlight["interval"]["start_s"])
         for chapter in lecture.get("chapters", []):
+            for moment in chapter.get("moments", []):
+                moment["url"] = watch_link(recording, moment["at"])
+                moment.pop("evidence", None)
             chapter.pop("slide_preview", None)
             chapter.pop("preview_page", None)
             chapter["url"] = watch_link(recording, chapter["interval"]["start_s"])

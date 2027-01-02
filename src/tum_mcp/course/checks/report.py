@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, cast
 from pydantic import BaseModel, JsonValue
 
 from tum_mcp.course.checks.plans import example_state_flags, read_plan
-from tum_mcp.course.content.exercises import Exercise, ExerciseContent, GuidanceStep
+from tum_mcp.course.content.exercises import Exercise, ExerciseContent
 from tum_mcp.course.content.latex import (
     INLINE_SPANS,
     decorated_variants,
@@ -739,8 +739,8 @@ def _normalized(text: str) -> str:
 # Item-writing checks (Haladyna, Downing & Rodriguez 2002): a table whose headers say nothing,
 # options that point at each other, a key that stands out by length or by echoing the stem.
 GENERIC_HEADERS = frozenset(
-    "feature features information info detail details value values item items description "
-    "property properties aspect aspects attribute field content case example examples "
+    "given givens feature features information info detail details value values item items "
+    "description property properties aspect aspects attribute field content case example examples "
     "explanation meaning significance illustration notes remarks comments".split()
 ) | {"what it illustrates", "what it shows", "what it means"}
 GENERIC_CAPTIONS = frozenset({"case", "table", "example", "information", "details"})
@@ -769,7 +769,16 @@ def graph_as_table(block: object) -> bool:
     if not isinstance(block, TableBlock):
         return False
     headers = {_normalized(column) for column in block.columns}
-    return bool(headers & EDGE_HEADERS) or bool(headers & FROM_HEADERS and headers & TO_HEADERS)
+    if headers & EDGE_HEADERS or (headers & FROM_HEADERS and headers & TO_HEADERS):
+        return True
+    # A two-column inventory can hide an entire network in free text.
+    if not headers <= GENERIC_HEADERS:
+        return False
+    return any(
+        re.search(r"\b(?:roads?|edges?|arcs?|successors?|neighbou?rs?)\b", row[0], re.I)
+        and re.search(r"\b(?:to|costs?|from|directed|undirected)\b|→|↔", " ".join(row), re.I)
+        for row in block.rows
+    )
 
 
 def generic_table(block: object) -> bool:
@@ -1668,7 +1677,26 @@ def exam_block_flags(
             for pattern in (exam.patterns if exam else ())
         ),
         *(
-            (f"exam/mock/{mock.key}/{question.key}", question, None)
+            (
+                f"exam/paper/{variant.key}/{question.key}",
+                question.model_copy(
+                    update={"statement": (*variant.shared(question.context), *question.statement)}
+                ),
+                None,
+            )
+            for sitting in (exam.sittings if exam else ())
+            for variant in sitting.variants
+            for question in variant.questions
+            if question.statement
+        ),
+        *(
+            (
+                f"exam/mock/{mock.key}/{question.key}",
+                question.model_copy(
+                    update={"statement": (*mock.shared(question.context), *question.statement)}
+                ),
+                None,
+            )
             for mock in (exam.mocks if exam else ())
             for question in mock.questions
         ),
@@ -1920,42 +1948,19 @@ def term_flags(terms: TermList, *workspaces: BaseModel | None) -> list[dict[str,
 
 
 def _part_context(exercise: Exercise) -> Iterator[tuple[str | None, bool]]:
-    """Whether a student sees a picture for each anchored part: in shared context, its
-    statement, its guide's blocks or what its checks show (a graph, plot, table or code).
-
-    An exercise without part anchors is one question with its whole statement and guide.
-    """
+    """Check only the shared stem and this part's visible inputs before opening help."""
     statement = exercise.statement
     index = {block.key: position for position, block in enumerate(statement) if block.key}
     anchors = [
         index[exercise.part_blocks[part]] for part in exercise.parts if part in exercise.part_blocks
     ]
     if not anchors or len(anchors) != len(exercise.parts):
-        guide = (block for step in exercise.steps for block in step.blocks)
-        yield None, has_visual((*statement, *guide))
+        yield None, has_visual(statement)
         return
     shared = statement[: min(anchors)]
     for part, start in zip(exercise.parts, anchors, strict=True):
         end = min((other for other in anchors if other > start), default=len(statement))
-        steps = [step for step in exercise.steps if step.part == part]
-        blocks = (
-            *shared,
-            *statement[start:end],
-            *(block for step in steps for block in step.blocks),
-        )
-        yield part, has_visual(blocks) or any(map(_check_shows_picture, steps))
-
-
-def _check_shows_picture(step: GuidanceStep) -> bool:
-    check = step.check
-    return check is not None and (
-        check.kind in {"graph", "plot", "table"}
-        or (
-            check.kind == "self_check"
-            and check.format == "code"
-            and bool(check.starter_code or check.file)
-        )
-    )
+        yield part, has_visual((*shared, *statement[start:end]))
 
 
 # A run of this many required pages that no lesson cites asks for a ruling.
@@ -2071,14 +2076,24 @@ def _practice_context(question: Question) -> str | None:
         return "Repeat the needed givens here. Revision can present this question first."
     # A diagram, caption or passage may carry the comparison. A grid's accessibility
     # description is not printed, so only its visible labels and cells count here.
-    if any(not isinstance(block, GridBlock) for block in question.blocks):
-        return None
+
     grids = [
         grid for block in question.blocks if isinstance(block, GridBlock) for grid in block.grids
     ]
     visible = " ".join(
         [
             question.prompt,
+            *(
+                text
+                for block in question.blocks
+                if not isinstance(block, GridBlock)
+                for text in (
+                    block.title,
+                    getattr(block, "caption", None),
+                    *getattr(block, "paragraphs", ()),
+                )
+                if text
+            ),
             *(grid.label or "" for grid in grids),
             *(cell for grid in grids for row in grid.cells for cell in row),
             *(label for grid in grids for label in (*grid.row_labels, *grid.col_labels)),
@@ -2546,9 +2561,10 @@ def quality_flags(
                     flag(
                         f"{exercise.key}/{part}" if part else exercise.key,
                         "text_only_question",
-                        f"{f'Part {part}: n' if part else 'N'}either the statement nor a guide "
-                        "step shows a code snippet, diagram, formula, table or plot; add one to a "
-                        "guide step where it carries information.",
+                        f"{f'Part {part}: ' if part else ''}Check the visible statement "
+                        "against the original. "
+                        "Restore any supplied diagram, code or blank template before Guide. "
+                        "Keep a purely verbal question in prose and leave inferred results hidden.",
                     )
             if len(exercise.parts) > 1 and not any(step.part for step in exercise.steps):
                 flag(

@@ -44,6 +44,57 @@ def map_site(tmp_path_factory):
             thread.join(timeout=3)
 
 
+def assert_map_actions(card, count):
+    controls = card.locator(".exam-map-actions > :visible")
+    expect(controls).to_have_count(count)
+    assert controls.evaluate_all("""items => {
+        const boxes = items.map(el => el.getBoundingClientRect());
+        const mid = el => { const r = el.getBoundingClientRect(); return r.y + r.height / 2; };
+        return items.every((el, i) => {
+            const icon = el.querySelector('svg'), caption = el.querySelector('span');
+            return icon && caption?.offsetWidth && icon.getBoundingClientRect().width >= 16
+                && Math.abs(mid(icon) - mid(items[0].querySelector('svg'))) <= 1
+                && Math.abs(mid(caption) - mid(items[0].querySelector('span'))) <= 1
+                && el.scrollWidth <= el.clientWidth && boxes[i].width >= 44 && boxes[i].height >= 44
+                && (!i || boxes[i].left >= boxes[i-1].right)
+                && !el.hasAttribute('title') && !el.hasAttribute('href');
+        });
+    }""")
+
+
+def assert_relation_branches(card):
+    relations = card.locator(".exam-relations")
+    expect(relations).to_be_visible()
+    assert relations.evaluate("""tree => {
+        const rows = [...tree.querySelectorAll('[data-related], .exam-compare > summary')]
+            .filter(el => el.offsetHeight);
+        return rows.length && tree.scrollWidth <= tree.clientWidth && rows.every(row => {
+            const label = row.querySelector(':scope > span')?.getBoundingClientRect();
+            const icon = row.querySelector(':scope > svg')?.getBoundingClientRect();
+            const box = row.getBoundingClientRect();
+            return label && icon && icon.width >= 16 && box.height >= 44
+                && row.scrollWidth <= row.clientWidth && label.right < icon.left
+                && Math.abs(label.top + label.height/2 - icon.top - icon.height/2) <= 1
+                && icon.right <= tree.getBoundingClientRect().right;
+        });
+    }""")
+
+
+def assert_disclosure_aligned(card, text):
+    label = card.locator(".exam-detail-label")
+    expect(label.locator("span:visible")).to_have_text(text)
+    assert label.evaluate("""label => {
+        const mid = el => {
+            const box = el.getBoundingClientRect();
+            return box.top + box.height / 2;
+        };
+        const arrow = label.querySelector('svg');
+        const text = [...label.querySelectorAll('span')].find(el => el.offsetHeight);
+        return getComputedStyle(label.closest('summary'), '::before').content === 'none'
+            && arrow.getBoundingClientRect().width > 0 && Math.abs(mid(arrow) - mid(text)) <= 1;
+    }""")
+
+
 @pytest.mark.parametrize("width", [320, 728, 1440])
 def test_layered_semester_map(course_browser, map_site, width):
     with course_browser.new_context(viewport={"width": width, "height": 844}) as context:
@@ -74,8 +125,10 @@ def test_layered_semester_map(course_browser, map_site, width):
         page.keyboard.press("Enter")
         expect(layers.locator(".exam-entry")).to_contain_text("A subject notifies")
         expect(layers.locator(".exam-relations")).to_contain_text("Loose coupling")
+        assert_relation_branches(layers)
         quick = layers.get_by_role("button", name="Try a question", exact=True)
         expect(quick).to_have_attribute("aria-haspopup", "dialog")
+        assert_map_actions(layers, 2)
         quick.click()
         expect(layers).to_be_visible()
         expect(page.locator("dialog.reference-panel .exam-drill-prompt").first).to_be_visible()
@@ -83,7 +136,9 @@ def test_layered_semester_map(course_browser, map_site, width):
             "button", name="Close", exact=True
         ).click()
         expect(quick).to_be_focused()
+        assert_disclosure_aligned(layers, "Show details")
         layers.locator(".exam-entry-row").click()
+        assert_disclosure_aligned(layers, "Hide details")
         expect(quick).to_be_hidden()
         steps = layers.locator("details.workflow-apply")
         steps.first.locator("summary").click()
@@ -129,6 +184,7 @@ def test_layered_semester_map(course_browser, map_site, width):
         contrast = layers.locator(".exam-compare")
         contrast.locator("summary").click()
         expect(contrast.locator(".exam-entry-line")).to_be_visible()
+        assert_relation_branches(layers)
         expect(layers.locator("[aria-current]")).to_contain_text("Decorator")
         if width < 720:
             layers.get_by_role("button", name="All entries").click()
@@ -363,13 +419,86 @@ def test_whole_course_clusters_zoom_and_return(course_browser, map_site, width, 
         graph.locator('[data-concept="observer"]').click()
         expect(page.locator(".exam-map-card")).to_contain_text("A subject notifies")
         expect(graph.locator(".selected")).to_have_count(1)
-        graph.locator('[data-concept="loose-coupling"]').click()
-        graph.locator('[data-concept="decorator"]').click()
-        expect(page.locator(".exam-map-heading h2")).to_have_text("Structural patterns")
+        # Reading a neighbour must leave the other nodes, zoom and topic in place.
+        card = page.locator(".exam-map-card")
+        observer = graph.locator('[data-concept="observer"]').element_handle()
+        page.get_by_role("button", name="Zoom in").click()
+        camera_before = camera(page)
+        neighbour = graph.locator('[data-concept="loose-coupling"]')
+        neighbour.click()
+        expect(card).to_contain_text("Depend on interfaces")
+        assert observer.evaluate("el => el.isConnected")
+        assert camera(page) == pytest.approx(camera_before)
+        expect(neighbour).to_have_attribute("aria-pressed", "true")
+        expect(graph.locator('[data-concept="decorator"]')).to_have_count(0)
+        quick = card.get_by_role("button", name="Try a question")
+        quick.click()
+        panel = page.locator("dialog.reference-panel")
+        expect(panel.locator(".exam-drill-prompt").first).to_be_visible()
+        panel.get_by_role("link", name="Open in Exam patterns").click()
+        page.wait_for_url("**/#exam/patterns/observer-design/practise")
+        expect(page.locator(".main .exam-drill-prompt").first).to_be_visible()
+        page.go_back()
+        expect(quick).to_be_focused()
+        expect(neighbour).to_have_attribute("aria-pressed", "true")
+        expect(graph.locator('[data-concept="observer"]')).to_be_visible()
+        assert camera(page) == pytest.approx(camera_before)
+        expect(page.locator(".exam-map-heading h2")).to_have_text("Notifications")
+        assert_map_actions(card, 2)
+        expect(card.get_by_role("button", name="Show connections")).to_have_count(0)
+        related = card.locator('[data-related="decorator"]')
+        expect(related).to_be_visible()
+        if width == 1280:
+            expect(page.locator(".page-outline a").first).to_have_text("Semester map")
+        page.get_by_role("button", name="Full screen", exact=True).click()
+        expect(page.locator(".exam-map.expanded")).to_be_visible()
+        if width == 1280:
+            expect(page.locator(".exam-map:fullscreen")).to_be_visible()
+        page.get_by_role("button", name="Zoom in").click()
+        before = camera(page)
+        frame = page.locator(".exam-map-frame")
+        original = frame.bounding_box()
+        quick.click()
+        embedded = card.locator("dialog.reference-panel[open]")
+        expect(embedded).to_have_count(1)
+        expect(quick).to_be_hidden()
+        expect(embedded.locator(".exam-drill-prompt").first).to_be_in_viewport()
+        assert frame.bounding_box() == original
+        assert camera(page) == pytest.approx(before)
+        back_to_entry = embedded.get_by_role("button", name="Back to Loose coupling")
+        chip = embedded.locator(".unit-header button.recall-chip").first
+        chip.click()
+        expect(embedded.locator(".term-bubble")).to_be_visible()
+        assert embedded.evaluate("el => el.scrollWidth <= el.clientWidth")
+        embedded.get_by_role("button", name="Open cheatsheet").click()
+        expect(embedded.locator(".exam-entry-panel")).to_be_visible()
+        expect(page.locator("dialog.reference-panel[open]")).to_have_count(1)
+        embedded.get_by_role("button", name="Back", exact=True).click()
+        expect(chip).to_be_focused()
+        back_to_entry.click()
+        expect(quick).to_be_focused()
+        assert_relation_branches(card)
+        related.click()
+        expect(graph.locator(".selected")).to_have_attribute("data-concept", "decorator")
+        expect(card.locator(".exam-entry-title")).to_contain_text("Decorator")
+        page.get_by_role("button", name="Back", exact=True).click()
+        expect(related).to_be_focused()
+        expect(neighbour).to_have_attribute("aria-pressed", "true")
+        assert camera(page) == pytest.approx(before)
+        quick.click()
+        embedded.get_by_role("link", name="Open in Exam patterns").click()
+        page.wait_for_url("**/#exam/patterns/observer-design/practise")
+        expect(page.locator(".main .exam-drill-prompt").first).to_be_visible()
+        page.go_back()
+        expect(quick).to_be_focused()
+        expect(neighbour).to_have_attribute("aria-pressed", "true")
+        related.press("Enter")
+        expect(card).to_contain_text("Decorator with a long")
+        expect(graph.locator('[data-concept="observer"]')).to_be_visible()
         back = page.get_by_role("button", name="Back", exact=True)
         back.click()
-        expect(graph.locator(".selected")).to_have_attribute("data-concept", "loose-coupling")
-        back.click()
+        expect(neighbour).to_have_attribute("aria-pressed", "true")
+        graph.locator('[data-concept="observer"]').press("Enter")
         expect(graph.locator(".selected")).to_have_attribute("data-concept", "observer")
         link = page.locator(".exam-map-card").get_by_role("link", name="View in full sheet")
         link.click()
@@ -378,8 +507,10 @@ def test_whole_course_clusters_zoom_and_return(course_browser, map_site, width, 
         page.go_back()
         expect(graph.locator(".selected")).to_have_attribute("data-concept", "observer")
         expect(link).to_be_focused()
-        page.locator(".exam-map-card .exam-entry-row").click()
-        steps = page.locator(".exam-map-card details.workflow-apply")
+        assert_disclosure_aligned(card, "Show details")
+        card.locator(".exam-entry-row").click()
+        assert_disclosure_aligned(card, "Hide details")
+        steps = card.locator("details.workflow-apply")
         steps.first.locator("summary").click()
         practice = page.locator(".exam-map-card").get_by_role(
             "button", name="Practise", exact=False
@@ -399,6 +530,11 @@ def test_whole_course_clusters_zoom_and_return(course_browser, map_site, width, 
         expect(graph.get_by_role("button", name="Notifications")).to_be_focused()
         page.get_by_role("button", name="All topics").click()
         expect(graph.locator(".exam-cluster")).to_have_count(8)
+        # One-entry topics and disconnected entries have no further graph to open.
+        graph.get_by_role("button", name="Additional topic 0").click()
+        expect(card).to_contain_text("Additional topic 0")
+        expect(graph.locator(".exam-cluster")).to_have_count(8)
+        expect(card.locator("[data-related]")).to_have_count(0)
         page.get_by_role("button", name="Browse topics").click()
         expect(layers.locator(".exam-hub")).to_contain_text("Behavioral patterns")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -424,6 +560,8 @@ def test_desktop_map_preserves_compact_controls_and_free_pan_zoom(course_browser
         expect(page.locator(".exam-map-move")).to_have_count(0)
         expect(page.locator(".exam-map-overview")).to_be_hidden()
         tools = page.locator(".exam-map-frame .exam-map-tools")
+        expect(tools.get_by_role("button")).to_have_count(4)
+        expect(tools.get_by_role("button").last).to_have_accessible_name("Full screen")
         assert tools.evaluate("el => getComputedStyle(el).position") == "absolute"
         canvas = page.locator(".exam-map-scroll")
         canvas.focus()
@@ -538,6 +676,14 @@ def test_semester_graph_is_visible_readable_and_keeps_one_surface(
         trigger.click()
         dialog = page.get_by_role("dialog", name="Semester map", exact=True)
         expect(dialog).to_be_visible()
+        expect(dialog.locator(".exam-map-heading")).to_be_hidden()
+        expect(dialog.locator(".exam-map-legend")).to_be_visible()
+        assert dialog.evaluate("""dialog =>
+          dialog.querySelector('.exam-map-tools').getBoundingClientRect().bottom <=
+          dialog.querySelector('.exam-map-legend').getBoundingClientRect().top""")
+        expect(dialog.locator(".exam-map-tools button").last).to_have_accessible_name(
+            "Exit full screen"
+        )
         assert handle.evaluate("svg => svg === document.querySelector('.exam-map-svg')")
         assert page.locator(".exam-map-svg").count() == 1
         if width < 720:
@@ -563,7 +709,14 @@ def test_semester_graph_is_visible_readable_and_keeps_one_surface(
         expect(dialog).to_have_count(0)
         expect(trigger).to_be_focused()
         assert handle.evaluate("svg => svg === document.querySelector('.exam-map-svg')")
-        assert page.evaluate("[scrollY, document.querySelector('main').scrollTop]") == reading
+        # Escape also dismissed the selected card. The shorter page can end above the old position.
+        # Wait for the map's scheduled refit before sampling the final scroll range.
+        limit, y, top = page.evaluate("""async () => {
+          await new Promise(requestAnimationFrame);
+          return [document.documentElement.scrollHeight - innerHeight,
+                  scrollY, document.querySelector('main').scrollTop];
+        }""")
+        assert [y, top] == [min(reading[0], max(0, limit)), reading[1]]
         trigger.click()
         page.evaluate("location.hash = '#exam'")
         expect(page.locator("dialog.exam-map-modal")).to_have_count(0)
@@ -695,10 +848,34 @@ def test_webkit_map_tap_controls_dialog_and_resize(map_site, course_playwright) 
             page.goto(map_site + "#exam/sheet")
             page.get_by_role("button", name="Full graph", exact=True).click()
             expect(page.locator(".exam-map-svg")).to_be_visible()
-            page.get_by_role("button", name="Full screen", exact=True).click()
+            page.locator('.exam-node[data-concept="loose-coupling"]').tap()
+            page.get_by_role("button", name="Full screen", exact=True).tap()
             expect(page.get_by_role("dialog", name="Semester map")).to_be_visible()
-            page.get_by_role("button", name="Zoom in", exact=True).click()
+            page.get_by_role("button", name="Zoom in", exact=True).tap()
+            card = page.locator(".exam-map-card")
+            assert_map_actions(card, 2)
+            quick = card.get_by_role("button", name="Try a question")
+            quick.tap()
+            panel = card.locator("dialog.reference-panel[open]")
+            expect(panel.locator(".exam-drill-prompt").first).to_be_in_viewport()
+            for width, height in [(844, 390), (390, 844)]:
+                page.set_viewport_size({"width": width, "height": height})
+                assert panel.evaluate("""async el => {
+                    await new Promise(requestAnimationFrame);
+                    await new Promise(requestAnimationFrame);
+                    const back = el.querySelector('.reference-return').getBoundingClientRect();
+                    const question = el.querySelector('.exam-drill-prompt').getBoundingClientRect();
+                    return question.top >= back.bottom
+                        && question.top < el.getBoundingClientRect().bottom
+                        && el.scrollWidth <= el.clientWidth;
+                }""")
+            panel.get_by_role("button", name="Back to Loose coupling").tap()
+            expect(quick).to_be_visible()
+            assert_relation_branches(card)
             page.set_viewport_size({"width": 844, "height": 390})
+            assert_relation_branches(card)
+            card.locator('[data-related="decorator"]').tap()
+            expect(card.locator(".exam-entry-title")).to_contain_text("Decorator")
             page.get_by_role("button", name="Fit", exact=True).click()
             page.get_by_role("button", name="Exit full screen", exact=True).click()
             expect(page.get_by_role("button", name="Full screen", exact=True)).to_be_focused()

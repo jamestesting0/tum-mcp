@@ -1,5 +1,5 @@
 import { plainText, svgNode } from '../shell/dom.mjs';
-import { concepts } from './exam-state.mjs';
+import { concepts, relationLabel } from './exam-state.mjs';
 
 // Keep dots stable when revisiting a group. Start the most connected concept at
 // its centre, then gently draw neighbours together without overlapping dots.
@@ -73,7 +73,7 @@ export function clusterDiagram(svg, map, links, select, describe, zoomBranch) {
       const members = (branch.key ? [branch.key] : branch.members).map(key => ({ key }));
       const keys = new Set(members.map(n => n.key));
       const edges = map.edges.filter(e => keys.has(e.start) && keys.has(e.end));
-      return { title: plainText(branch.title), key: branch.key, tone: scope.parent ? index % 8 : tone(members[0].key), dots: pack(members, edges, degree) };
+      return { title: plainText(branch.title), key: branch.key || (members.length === 1 ? members[0].key : null), tone: scope.parent ? index % 8 : tone(members[0].key), dots: pack(members, edges, degree) };
     }));
     return layouts.get(scope);
   }
@@ -141,7 +141,7 @@ export function clusterDiagram(svg, map, links, select, describe, zoomBranch) {
     return { width: w * cols, height: height + 7 };
   }
   // Each relationship is relative to the centre.
-  function focus(key, narrow) {
+  function focus(key, narrow, short) {
     const list = links.get(key);
     const width = narrow ? 344 : 522;
     const cx = width / 2;
@@ -155,7 +155,7 @@ export function clusterDiagram(svg, map, links, select, describe, zoomBranch) {
     const center = measure(key, true);
     // Expand above and below the centre in pairs, keeping entire labels
     // inside the canvas even if the course uses long names.
-    const gap = narrow ? 28 : 40;
+    const gap = short ? 14 : narrow ? 28 : 40;
     const half = Math.ceil(list.length / 2);
     function branch(items, direction) {
       let distance = center.h / 2;
@@ -169,13 +169,13 @@ export function clusterDiagram(svg, map, links, select, describe, zoomBranch) {
         });
         distance += h / 2;
       }
-      return distance + 16;
+      return distance + (short ? 8 : 16);
     }
     const cy = branch(list.slice(0, half), -1);
     const height = cy + branch(list.slice(half), 1);
     function box(id, x, y, relation) {
       const current = !relation, { w, title, rows, h } = measure(id, current);
-      const g = target(id, x, y, describe(id), tone(id), current ? 'cluster-focus selected' : 'cluster-focus');
+      const g = target(id, x, y, describe(id), tone(id), current ? 'cluster-focus cluster-center' : 'cluster-focus');
       g.append(svgNode('rect', { x: -w / 2, y: -h / 2, width: w, height: h, rx: 12 }));
       if (relation) {
         const note = svgNode('text', { class: 'cluster-kind', y: -h / 2 + 19, 'text-anchor': 'middle' });
@@ -185,8 +185,7 @@ export function clusterDiagram(svg, map, links, select, describe, zoomBranch) {
     }
     neighbors.forEach(({ item: link, dx, dy }) => {
       const x = cx + dx, y = cy + dy;
-      const label = link.kind === 'contrasts' ? 'Compare with' : link.kind === 'derives'
-        ? (link.out ? 'Leads to' : 'Derived from') : (link.out ? 'Needed for' : 'Builds on');
+      const label = relationLabel(link.kind, link.out);
       paths.append(svgNode('path', { d: `M${cx} ${cy}L${x} ${y}`, 'data-tone': tone(key), class: link.kind }));
       box(link.other, x, y, label);
     });
@@ -195,7 +194,7 @@ export function clusterDiagram(svg, map, links, select, describe, zoomBranch) {
   }
   return (scope, key, narrow, short) => {
     nodes.replaceChildren(); paths.replaceChildren();
-    return key ? focus(key, narrow) : overview(scope, narrow, short);
+    return key ? focus(key, narrow, short) : overview(scope, narrow, short);
   };
 }
 

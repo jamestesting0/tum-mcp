@@ -77,7 +77,7 @@ export function renderPractice(unit, ui, progress, persist) {
   const right = () => value ? valueRight(value, state.selected) : state.selected === question.correct;
   // Check stays available for any typed text, so text it cannot read is explained, not ignored.
   const unread = node('p', 'small', 'Enter a number such as -1 or 2.5, with a point for decimals.');
-  unread.id = `unread-${key}`; unread.hidden = true;
+  unread.id = `${ui.embedded ? 'reference-' : ''}unread-${key}`; unread.hidden = true;
   let input;
   const readable = ok => {
     unread.hidden = ok;

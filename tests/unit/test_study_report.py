@@ -1368,6 +1368,24 @@ def test_a_lesson_stated_above_ninety_minutes_is_flagged() -> None:
     assert not long(90)
 
 
+def test_generic_road_inventory_does_not_pass_for_a_search_graph() -> None:
+    from tum_mcp.course.checks.report import generic_table, graph_as_table
+    from tum_mcp.course.content.study import TableBlock
+
+    table = TableBlock(
+        kind="table",
+        sources=["roads"],
+        caption="Search inputs",
+        columns=["Given", "Value"],
+        rows=[["Roads from P", "Q costs 3, R costs 2"], ["Other directed roads", "R to T costs 1"]],
+    )
+    assert generic_table(table) and graph_as_table(table)
+    timings = table.model_copy(
+        update={"columns": ("Process", "Time (ms)"), "rows": (("P", "3"), ("Q", "7"))}
+    )
+    assert not generic_table(timings) and not graph_as_table(timings)
+
+
 def test_a_graph_listed_as_edge_rows_is_flagged() -> None:
     content = study()
     unit = content["units"][0]
@@ -1852,9 +1870,9 @@ def test_each_anchored_part_needs_its_own_visual() -> None:
                 }
             ]
     flags = quality_flags(None, ExerciseContent.model_validate(payload))
-    # Then part (b) is text-only even though the exercise has a visual elsewhere.
+    # Neither part shows its input with Guide closed.
     text_only = {f["item"] for f in flags if f["flag"] == "text_only_question"}
-    assert text_only == {f"{exercise['key']}/(b)"}
+    assert text_only == {f"{exercise['key']}/(a)", f"{exercise['key']}/(b)"}
 
 
 def test_solution_answers_follow_the_parts_in_order() -> None:

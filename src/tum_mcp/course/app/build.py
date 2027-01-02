@@ -581,10 +581,10 @@ def _build_locked(
             for block in unit.blocks
         }
         if unknown := sorted(
-            f"{note.passage.unit}/{note.passage.block}"
+            f"{passage.unit}/{passage.block}"
             for lecture in lectures.lectures
-            for note in lecture.entries
-            if note.passage and (note.passage.unit, note.passage.block) not in blocks
+            for passage in lecture.passages
+            if (passage.unit, passage.block) not in blocks
         ):
             raise CampusError(
                 Code.INVALID_RESPONSE,

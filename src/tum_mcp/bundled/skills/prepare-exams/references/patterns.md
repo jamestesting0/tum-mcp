@@ -2,6 +2,52 @@
 
 ## Extract every question
 
+Read the rendered parent problem from its introduction through its last continuation.
+Include the cover rules, figures, legends, subparts, available choices and separate
+answer sheets. Record the source revision and PDF page spans on the blocks. Solve
+once with the key closed. Separate what the examiner supplies, what stays blank,
+what the student must decide and what appears only in feedback. Keep that distinction
+for every reuse of a part. Check against the original again after rendering.
+
+### Design the first attempt
+
+For each worked example and drill, record in the plan's case what students read,
+which decision they make, what they hand in and where the original asks it.
+Use the same reasoning load, scale and answer shape as the complete source task.
+A short illustration can introduce an idea. Also give a full exam-sized attempt.
+Record each required input, template and completed drawing in plan `surfaces`.
+Use `task` of `example` (one-based number as a string), `drill`, `past` (question
+key), or `item` for one mock question. Set `stage` to `attempt` or `solution`.
+For instance, a practice search with two one-way roads can declare
+
+```json
+{"task":"drill","key":"roads","source":"Problem 1, pp. 1–2","decision":"Choose the next frontier node","required":"diagram","graph":{"kind":"graph","edges":2,"directed":true,"links":[{"start":"s","end":"a","label":"2","directed":true},{"start":"a","end":"g","label":"3","directed":true}]}}
+```
+
+Include every edge in `links` for a structured graph. Keep labels short enough
+to read together on a phone. Try a top-to-bottom layout with a key for estimates.
+Check the rendered input before opening help, including the narrow Recall panel.
+
+- Traversal or search starts with a labelled drawing, arrows only where directed,
+  costs on links, estimates beside nodes, the start and goal, priority, tie and
+  stopping rules. Specify whether cost means summed weights or edge count. Keep the drawing visible as choices change. Show the frontier
+  and a changed parent in the working. A comparison table belongs after the traces.
+- For colouring, keep the map or constraint graph, fixed colours, palette, symbols
+  and remaining domains. Show the same layout through a failed branch and recovery.
+  If students must construct the graph, give the constraints and a blank scaffold.
+  Keep the edges they must infer for Solution.
+- Supply actual code with positions, circuit wires, gate labels and cuts, timing
+  axes or precedence links. Leave output positions blank. Keep genuine tables for
+  looking up data, pairing jobs and durations or filling cache or scheduling rows.
+  A two-column inventory of named givens destroys structure in spatial tasks.
+- Repeat every needed input in standalone practice. Name the methods when the
+  examiner does. If selecting the method is tested, leave that inference open.
+  Give the student an optional trace sheet in Guide only if the exam omits it.
+  Recompute each changed instance, every distractor, hint, rubric and answer.
+  Show why the first tempting wrong move fails. A new task should change a decision.
+
+### Register the parts
+
 For each variant, list every subquestion with its number, points as printed (never
 inferred), format and locator. TUM papers often print a subquestion's points only as the
 margin boxes beside it (0, 1, 2: the highest box is its points) or in brackets after a
@@ -77,7 +123,7 @@ concept. The page shows a Recall row for its `concepts`, which opens the Study p
   cases on that step (`hidden_cases`). An expansion adds a missing formula, code, condition or
   useful working detail; never copy or merely paraphrase `do` or `then` into `apply.text`.
   The answer's shape (a proof frame, a table to fill, a code skeleton) is
-  split over the steps that write it; there is no separate template. An applied formula
+  visible blank when supplied. Fill that same shape step by step. An applied formula
   gives its variables' meanings in this pattern (`symbols`, required; a meaning written once
   serves every formula of the pattern), following
   [variable meanings](../../prepare-study/references/variables.md).
@@ -124,7 +170,7 @@ concept. The page shows a Recall row for its `concepts`, which opens the Study p
     stated result), practise it too.
   - The question states its task in the first sentence, adds no filler such as "work
     through the steps", and shows everything the answers use: the current classes as UML
-    or code, the data as a table, a programming task's files as a `files` block that
+    or code, a network as a drawing, comparable records as a table, a programming task's files as a `files` block that
     steps point into with `code` references. A step that expects a new name gives it
     ("call it `Unit`"). Solve it yourself; record an official solution only when it is one.
 - **Drill** (required): items attempted without help, each self-contained like the worked
@@ -151,10 +197,9 @@ concept. The page shows a Recall row for its `concepts`, which opens the Study p
   code pattern asks for code from a starter file or signature, never a prose
   explanation of the code.
 
-Every question you write here, worked practice and drills included, shows its
-situation with code, a diagram, a UML diagram, a formula, a table or a plot beside the text; the
-build rejects text-only ones. A worked practice on a text-only past question adds the
-picture in a worked step. Choose the representation as in prepare-exercises'
+Show the assessed object before any help, including on past questions reused by key.
+Use `prose_reason` only for an intrinsically verbal task with no missing visual input.
+Check that a learner can attempt it with every answer and guide closed. Follow prepare-exercises'
 [content](../../prepare-exercises/references/content.md#show-the-question-not-only-tell-it).
 
 The order of patterns comes from `exam-report --section stats`: sitting occurrence,

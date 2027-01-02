@@ -3,6 +3,30 @@
 ## Replay a past paper
 
 A variant is replayable when every question has a stored statement and solution.
+A limited request can expose selected prepared questions. Account for every omission.
+Preserve each sitting's own `instructions`, `duration_minutes` and `allowed_aids` where known.
+Read the [first-attempt rules](patterns.md#design-the-first-attempt) before writing any paper.
+
+For repeated setups put `{"key":"network","blocks":[...]}` in the variant's or mock's
+`contexts` and set `context: "network"` on each dependent question. Keep headings,
+units, earlier definitions and supplied fallback values available on a direct load.
+A hidden solution is never a source of inputs. Use only blank source crops. Keep a
+combined paper's answers, comments, markings and completed lines out of the prompt.
+
+Use `check` for a supported response such as a table with given and blank cells.
+For a printed selection keep the exact order, lettering and count in `printed_options`
+and set `multiple` for multiple selection. Record the solution separately. For
+several sets of choices, supply each group with its own question. In authored sets,
+`part_checks` gives one response per text part in order, null for a paper-only part.
+Keep distinct answer labels and the corresponding requested outputs. For required diagrams and templates,
+record the same `surfaces` as a pattern under
+`.tum-mcp/plans/exam/mock/<mock>/<question>.json` with `item` set to the
+corresponding batch item. The batch checks this map directly. Offer optional
+`guidance` for a mock or untimed question. Match the paper's actual workload by
+counting decisions and state updates. Independently solve the allowed selections
+under the stated conditions. Recheck all parts together, including alternative credit,
+totals, units and rounding. Report missing information instead of inventing marks.
+
 Prepare task-specific `guidance` for every current classified past question assigned
 to a pattern: objectives, steps, useful hints, checks and explanations. The student
 may leave that guidance closed. A whole
@@ -56,18 +80,18 @@ parts, size, timing and points. Design to that evidence, then check:
    option, and each option is true or false from what the question shows alone.
    State every convention the answer depends on, such as how ties break or what an
    observed symbol means, and recheck each computed step against it.
-6. **Shown, not only told**: every question pairs its text with the code, diagram, UML
-   diagram, formula, table or plot it is about, chosen as in prepare-exercises'
-   [content](../../prepare-exercises/references/content.md#show-the-question-not-only-tell-it).
-   A coding question shows the code or signatures it builds on.
+6. **Working material**. Follow the [first-attempt rules](patterns.md#design-the-first-attempt).
+   Give the code, diagram, formula, table or plot a student must read. When the task
+   asks for a drawing, supply only its givens and any printed blank scaffold.
+   Keep genuinely verbal tasks in prose.
 
 Say in your report how confident you are about each topic and why; never in the app.
 A student may ask for a "prediction exam": write a mock exam, and never title or
 describe it as a prediction, a leak or official.
 
 `exam-report --section targets` flags similar statements, blueprint drift, topics out
-of lecture order, recurring patterns the mock does not practise and guided past questions that stay text only. The build rejects text-only practice
-questions and copies of past statements, even with text or code added around them.
+of lecture order, recurring patterns the mock does not practise and guided past questions that stay text only. Reserve `prose_reason` for genuine verbal tasks. The build rejects
+copies of past statements, even with text or code added around them.
 A question's first pattern is its main one: it sets the question's topic (its first
 concept's topic when it has no pattern) and is the only pattern that counts as practised.
 Topic order compares the order in which the mock's topics first appear with lecture

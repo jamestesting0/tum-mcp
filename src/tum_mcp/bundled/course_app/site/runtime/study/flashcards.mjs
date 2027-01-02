@@ -7,7 +7,8 @@ import { annotate } from '../comments/anchors.mjs';
 export function flashcardShortcut(event) {
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (!(event.target instanceof Element)) return;
-  const root = document.querySelector('[data-flashcards]');
+  const root = event.target.closest('.reference-panel')
+    ? event.target.closest('[data-flashcards]') : document.querySelector('main [data-flashcards]');
   if (!root || event.target.closest('[data-comment-ui],input,textarea,select,[contenteditable],a,summary')) return;
   // The left and right arrows turn cards even while a view tab has focus.
   const control = event.target.closest('button'), arrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
@@ -59,10 +60,10 @@ export function renderFlashcards(unit, ui, progress, persist) {
   arrows.append(note, prev, next); meta.append(arrows);
   const surface = button('', flip, 'flashcard'); surface.dataset.cardAction = 'flip';
   const turn = node('span', 'card-turn');
-  const front = node('span', 'card-face card-front'); front.id = 'card-front';
+  const front = node('span', 'card-face card-front'); front.id = ui.embedded ? 'reference-card-front' : 'card-front';
   const cue = node('span', 'small card-cue'); cue.setAttribute('aria-hidden', 'true');
   front.append(node('span', 'small', 'Question'), annotate(studyText('span', 'recall-prompt', card.front), unit, card, 'flashcards', 'front'), cue);
-  const back = node('span', 'card-face card-back'); back.id = 'card-back';
+  const back = node('span', 'card-face card-back'); back.id = ui.embedded ? 'reference-card-back' : 'card-back';
   back.append(node('span', 'small', 'Answer'), annotate(studyText('span', 'recall-prompt', card.back), unit, card, 'flashcards', 'back'));
   turn.append(front, back); surface.append(turn);
   const status = node('p', 'card-status small'); status.setAttribute('aria-live', 'polite');

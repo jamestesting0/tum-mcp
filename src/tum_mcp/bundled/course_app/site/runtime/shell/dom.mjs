@@ -346,7 +346,7 @@ export function announce(message) {
 // `pages` (such as "11" or "16-27") narrows the first source to the slides this passage uses.
 // In the local preview, a stored copy of the source opens at that page; published sites never
 // carry the local file.
-export function sourcesNote(ids, sources, synthetic, title = '', locators = {}, pages = '') {
+export function sourcesNote(ids, sources, synthetic, title = '', locators = {}, pages = '', recordings = []) {
   const note = node('details', 'source-note citation');
   const trigger = node('summary'); trigger.setAttribute('aria-label', title ? `Sources for ${plainText(title)}` : 'Sources');
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -372,9 +372,10 @@ export function sourcesNote(ids, sources, synthetic, title = '', locators = {}, 
     else if (source.locator) item.append(node('span', 'citation-locator', source.locator));
     list.append(item);
   }
+  list.append(...recordings);
   panel.append(list); note.append(trigger, panel); note.hidden = !list.children.length;
   // Notes with time locators are specific to their place and never merge into a page citation.
-  note.dataset.sources = Object.keys(locators).length || pages ? '' : ids.filter(id => sources[id]).sort().join(' ');
+  note.dataset.sources = recordings.length || Object.keys(locators).length || pages ? '' : ids.filter(id => sources[id]).sort().join(' ');
   note.addEventListener('keydown', event => {
     if (event.key === 'Escape' && note.open) { event.preventDefault(); event.stopPropagation(); note.open = false; trigger.focus(); }
   });

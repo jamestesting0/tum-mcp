@@ -58,8 +58,10 @@ def outlines(
         found["cheatsheet"] = [concept.key for concept in exam.concepts]
     if exercises and any(group.exercises for group in exercises.sets):
         found["exercises"] = [[g.key, [e.key for e in g.exercises]] for g in exercises.sets]
-    if lectures and any(lecture.notes for lecture in lectures.lectures):
-        found["lectures"] = [lecture.key for lecture in lectures.lectures if lecture.notes]
+    if lectures and any(lecture.entries or lecture.moments for lecture in lectures.lectures):
+        found["lectures"] = [
+            lecture.key for lecture in lectures.lectures if lecture.entries or lecture.moments
+        ]
     return {target: digest(value) for target, value in found.items()}
 
 
@@ -97,13 +99,25 @@ def linkables(
         if "exercises" in present:
             pairs.append(Linkable(item, concept.title, "exercises", bool(concept.exercises)))
     for lecture in lectures.lectures if lectures else ():
-        for note in lecture.notes:
+        for note in lecture.entries:
             if "study" in present:
                 item = f"lecture/{lecture.key}/{note.key}"
                 pairs.append(Linkable(item, note.title, "study", note.passage is not None))
+    linked_units = {
+        passage.unit
+        for lecture in (lectures.lectures if lectures else ())
+        for passage in lecture.passages
+    }
     for unit in study.units if study else ():
         if "lectures" in present:
-            pairs.append(Linkable(f"study/{unit.key}", unit.title, "lectures", bool(unit.lectures)))
+            pairs.append(
+                Linkable(
+                    f"study/{unit.key}",
+                    unit.title,
+                    "lectures",
+                    bool(unit.lectures) or unit.key in linked_units,
+                )
+            )
     return pairs
 
 
@@ -132,14 +146,18 @@ def _titles(study, exercises, exam, lectures, target: Target) -> list[tuple[str,
         return [
             (f"{unit.key}#{block.key}" if block.key else unit.key, block.title or unit.title)
             for unit in study.units
-            for block in (*unit.blocks[:1], *(b for b in unit.blocks if b.title and b.key))
+            for block in (*unit.blocks[:1], *(b for b in unit.blocks[1:] if b.key))
         ]
     if target == "cheatsheet" and exam:
         return [(concept.key, concept.title) for concept in exam.concepts]
     if target == "exercises" and exercises:
         return [(f"{g.key}/{e.key}", e.title) for g in exercises.sets for e in g.exercises]
     if target == "lectures" and lectures:
-        return [(lecture.key, lecture.title) for lecture in lectures.lectures if lecture.notes]
+        return [
+            (lecture.key, lecture.title)
+            for lecture in lectures.lectures
+            if lecture.entries or lecture.moments
+        ]
     return []
 
 
@@ -183,9 +201,59 @@ def open_needs(root: Path, study) -> list[dict[str, JsonValue]]:
     ]
 
 
+def _page_candidates(study, lectures) -> dict[str, list[dict]]:
+    """Suggest overlaps only within the same source revision. Never infer a link."""
+    if not study or not lectures:
+        return {}
+
+    def bounds(pages: str) -> tuple[int, int]:
+        first, _, last = pages.partition("-")
+        return int(first), int(last or first)
+
+    by_source = {}
+    for unit in study.units:
+        versions = {source.key: source.sha256 for source in unit.sources}
+        heading = unit.title
+        for block in unit.blocks:
+            heading = block.title or heading
+            if block.key and block.pages:
+                key = block.sources[0]
+                by_source.setdefault((key, versions[key]), []).append((unit.key, heading, block))
+    result = {}
+    for lecture in lectures.lectures:
+        versions = {source.key: source.sha256 for source in lecture.sources}
+        for entry in lecture.entries:
+            if not entry.pages:
+                continue
+            key = entry.sources[0]
+            first, last = bounds(entry.pages)
+            ranked = []
+            for unit_key, heading, block in by_source.get((key, versions.get(key)), []):
+                start, end = bounds(block.pages)
+                overlap = min(last, end) - max(first, start) + 1
+                if overlap > 0:
+                    score = overlap / (max(last, end) - min(first, start) + 1)
+                    ranked.append(
+                        (
+                            score,
+                            {
+                                "target": f"{unit_key}#{block.key}",
+                                "source": key,
+                                "pages": block.pages,
+                                "section": getattr(block, "term", None) or heading,
+                            },
+                        )
+                    )
+            if ranked:
+                ranked.sort(key=lambda hit: -hit[0])
+                result[f"lecture/{lecture.key}/{entry.key}"] = [hit for _, hit in ranked[:3]]
+    return result
+
+
 def report(root: Path, study, exercises, exam, lectures) -> dict[str, JsonValue]:
     open_pairs = undecided(root, study, exercises, exam, lectures)
     needs = open_needs(root, study)
+    matches = _page_candidates(study, lectures)
     candidates_by_target: dict[Target, list[tuple[str, frozenset[str]]]] = {}
 
     def target_candidates(target: Target) -> list[tuple[str, frozenset[str]]]:
@@ -201,13 +269,21 @@ def report(root: Path, study, exercises, exam, lectures) -> dict[str, JsonValue]
             {
                 "item": pair.item,
                 "target": pair.target,
-                "hints": _hints_from(pair.title, target_candidates(pair.target)),
+                "hints": list(
+                    dict.fromkeys(
+                        [
+                            *(hit["target"] for hit in matches.get(pair.item, [])),
+                            *_hints_from(pair.title, target_candidates(pair.target)),
+                        ]
+                    )
+                )[:3],
+                **({"page_matches": matches[pair.item]} if pair.item in matches else {}),
             }
             for pair in open_pairs
         ],
         "next": (
             "Link each one in its content (exercise prerequisites, concept units or passages, "
-            "concept exercises, note passage, unit lectures), or record that none fits: "
+            "concept exercises, note or highlight passage, unit lectures), or record no match: "
             "tum-mcp study links PROJECT --none ITEM --target TARGET --reason TEXT."
             if open_pairs
             else "Every item is linked or has a current reason."

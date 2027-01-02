@@ -74,7 +74,12 @@ def test_demo_collection_matches_independently_read_full_report(
 
     measured = collect_run("r1", "candidate-1", visuals=False)
 
-    assert measured["quality_flags"] == len(expected["quality"]) == 20
+    assert measured["quality_flags"] == len(expected["quality"]) == 21
+    assert any(
+        item["item"].startswith("exam/paper/demo-final-a/demo-q2")
+        and item["flag"] == "exemplar_copy"
+        for item in expected["quality"]
+    )
     assert measured["review_passed"] is expected["review"]["gate"]
     assert measured["render_passed"] is expected["render"]["passed"]
     assert measured["delivery"]["study"]["readable_items"] == ["study/components"]

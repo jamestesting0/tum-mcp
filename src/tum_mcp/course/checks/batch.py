@@ -221,8 +221,12 @@ def assess_batch(root: Path, identifier: str, context: "Context | None" = None) 
             for owner, sources in stale_records.items()
             if owner in owners
         )
+    linked_questions: set[str] = set()
     for key in items:
         if key.startswith("exam/pattern/"):
+            linked_questions.update(
+                q["key"] for q in context.items[key].value.get("past_questions", [])
+            )
             plan = context.plan(key)
             if plan is None or gate_status(plan) != "approved":
                 problems.append(f"{key}: approve the current pattern plan.")
@@ -234,6 +238,10 @@ def assess_batch(root: Path, identifier: str, context: "Context | None" = None) 
         if key == SHEET:
             routes.append("#exam/sheet")
         if key.startswith("exam/mock/"):
+            if (plan := context.plan(key)) is not None:
+                problems.extend(
+                    f"{key}: {p}" for p in plan_problems(plan, context.items[key].value, outcomes)
+                )
             mock = key.split("/")[2]
             routes.append(f"#exam/mock/{mock}")
         problems.extend(
@@ -241,6 +249,17 @@ def assess_batch(root: Path, identifier: str, context: "Context | None" = None) 
             for flag in context.flags_by_item.get(key, [])
             if flag["flag"] in INVARIANT_FLAGS
         )
+    if linked_questions and exam:
+        for sitting in exam.sittings:
+            for variant in sitting.variants:
+                linked = [
+                    q
+                    for q in variant.questions
+                    if q.key in linked_questions and q.statement and q.solution
+                ]
+                if linked and variant.replayable:
+                    routes.append(f"#exam/paper/{variant.key}/exam")
+                routes.extend(f"#exam/paper/{variant.key}/{q.key}" for q in linked)
     if exam and any(key.startswith("exam/") for key in items) and _exam_visuals(exam):
         visuals.add("exam")
     lectures = context.get_lectures()

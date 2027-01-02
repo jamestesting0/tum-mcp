@@ -10,9 +10,8 @@ import { revisionDeck, topicPicker, itemKey } from '../study/revision.mjs';
 import { clearExerciseCompletions } from './completion.mjs';
 import { initExercises, exercisePrefix } from '../exercises/exercise-state.mjs';
 import { renderExercises, exerciseOutline } from '../exercises/exercises.mjs';
-import { destinations } from './reference-panel.mjs';
-import { exerciseTargets, patternTarget } from '../exam/exam-entry.mjs';
-import { renderLectures, lectureOutline, lectureTarget } from '../lecture/lectures.mjs';
+import { relatedWork } from './reference-panel.mjs';
+import { renderLectures, lectureOutline } from '../lecture/lectures.mjs';
 import { renderExam, examOutline } from '../exam/exam.mjs';
 import { examPrefix } from '../exam/exam-state.mjs';
 import { loadAudio, hasAudio, renderAudio, audioOutline, mountAudioDock, syncDock, audioShortcut } from '../audio/audio.mjs';
@@ -277,21 +276,6 @@ function renderPanel() {
   const replacement = target ? nextStep(target) : node('div');
   step.replaceWith(replacement); step = replacement;
   syncMode();
-}
-// Where else this topic is worked on, derived from links authors already made: the lecture's
-// notes, exercises that build on the topic and exam patterns whose cheatsheet entries cite it.
-function relatedWork(unit) {
-  const row = node('div', 'recall-row related-work');
-  const notes = (unit.lectures || []).map(key => data.lectures?.lectures.find(item => item.key === key)).filter(Boolean);
-  if (notes.length) row.append(destinations('Lecture', notes.map(lectureTarget), 'Lectures'));
-  const work = exerciseTargets((data.exercises?.sets || []).flatMap(group => group.exercises
-    .filter(exercise => exercise.prerequisites.some(item => item.unit === unit.key))
-    .map(exercise => ({ set: group.key, exercise: exercise.key }))));
-  if (work.length) row.append(destinations('Exercise', work, 'Exercises'));
-  const tested = new Set((data.exam?.concepts || []).filter(concept => (concept.units || []).includes(unit.key)).map(concept => concept.key));
-  const patterns = (data.exam?.patterns || []).filter(pattern => pattern.concepts.some(key => tested.has(key)));
-  if (patterns.length) row.append(destinations('Exam pattern', patterns.map(pattern => patternTarget(pattern)), 'Exam patterns'));
-  return row.childNodes.length ? row : null;
 }
 function confirmReset(trigger) {
   const isExercise = workspace === 'exercises', isExam = workspace === 'exam';
@@ -567,7 +551,7 @@ addEventListener('audio-refresh', () => { if (workspace === 'audio') route(true)
 addEventListener('course-data', () => { unitByKey = new Map(data.units.map(unit => [unit.key, unit])); route(true); });
 addEventListener('keydown', event => {
   audioShortcut(event);
-  if (workspace === 'study' && currentView === 'flashcards') flashcardShortcut(event);
+  if ((workspace === 'study' && currentView === 'flashcards') || event.target.closest?.('[data-flashcards]')) flashcardShortcut(event);
 });
 addEventListener('pagehide', rememberPosition);
 route(true);

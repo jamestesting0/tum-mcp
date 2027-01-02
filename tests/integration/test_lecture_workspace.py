@@ -382,3 +382,45 @@ def test_a_wrapped_step_title_keeps_the_body_line_height(
             }"""
         )
         assert pitch <= line + 1, (pitch, line)
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_lesson_sources_open_exact_moment_and_recall_full_lesson(
+    course_browser: Browser, lecture_url: str, width: int, tmp_path: Path
+) -> None:
+    with course_browser.new_page(viewport={"width": width, "height": 844}) as page:
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.goto(lecture_url + "#lectures")
+        count = page.evaluate("""async () => {
+          const {default: data} = await import('./data.mjs');
+          const unit = data.units[0], lecture = data.lectures.lectures[0];
+          const block = unit.blocks[0]; block.key ||= 'link-test';
+          lecture.highlights[0].passage = {unit: unit.key, block: block.key};
+          location.hash = '#' + unit.key + '/content';
+          return unit.blocks.length;
+        }""")
+        source = page.locator(".citation:has(.recording-source)").first
+        source.locator("summary").click(timeout=4000)
+        watch = source.locator(".recording-source a.lecture-time")
+        expect(watch).to_have_text("Watch 0:20")
+        expect(watch).to_have_attribute("href", "https://example.invalid/lectures/synthetic?t=20")
+        page.screenshot(path=tmp_path / f"sources-{width}.png")
+        source.get_by_text("Open in Lectures").click()
+        entry = page.locator('[data-lecture-section="h-first"]')
+        expect(entry.locator("h3")).to_be_focused()
+        recall = entry.locator(".lecture-recall")
+        recall.click()
+        panel = page.locator("dialog.reference-panel")
+        expect(panel).to_be_visible()
+        expect(panel.locator(".reference-lesson [data-block-index]")).to_have_count(count)
+        expect(panel.get_by_text("Open in Lessons")).to_be_visible()
+        assert page.url.endswith("#lectures/bfs-lecture/h-first")
+        page.screenshot(path=tmp_path / f"recall-{width}.png")
+        panel.locator(".reference-lesson summary", has_text="Flashcards").click(timeout=3000)
+        panel.locator('[data-card-action="flip"]').focus(timeout=3000)
+        page.keyboard.press("ArrowRight")
+        expect(panel.get_by_text("Card 2 of 3", exact=True)).to_be_visible(timeout=1000)
+        page.keyboard.press("Escape")
+        expect(recall).to_be_focused()
+        assert not errors

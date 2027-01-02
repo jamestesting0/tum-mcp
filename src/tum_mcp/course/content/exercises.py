@@ -80,9 +80,9 @@ class SolutionAnswer(Frozen):
     blocks: tuple[Block, ...] = Field(
         default=(),
         max_length=10,
-        description="Only the answer, in the form the part asks for: a value, a table, a proof "
-        "or code. The guide's Compare already shows how it is reached; do not repeat that "
-        "working here.",
+        description="Give the complete answer in the requested form. Include required reasoning, "
+        "proofs, drawings, labelled intermediate states and code here even if Compare "
+        "also shows them. Students can open Solution without Guide.",
     )
     # A coding part's answer as lines of the solved project files, never copied code.
     code: tuple[CodeRef, ...] = Field(default=(), max_length=3, exclude_if=lambda value: not value)

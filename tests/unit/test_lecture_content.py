@@ -462,3 +462,44 @@ def test_highlight_steps_change_the_teaching_revision() -> None:
     before = LectureContent.model_validate(value).lectures[0].semantic_revision
     value["lectures"][0]["highlights"][0]["steps"] = highlight_steps(21, 22)
     assert LectureContent.model_validate(value).lectures[0].semantic_revision != before
+
+
+def test_chapter_only_bookmark_needs_reviewed_speech_and_exports_no_evidence(
+    tmp_path: Path,
+) -> None:
+    from tum_mcp.course.app.publish_projection import project
+    from tum_mcp.course.lecture.data import render_lectures
+
+    value = fixture()
+    lecture = value["lectures"][0]
+    lecture.update(notes=[], highlights=[])
+    value["evidence"] = [e for e in value["evidence"] if e["key"] == "speech"]
+    moment = {"passage": {"unit": "search", "block": "queue"}, "at": 32, "evidence": ["speech"]}
+    lecture["chapters"][0]["moments"] = [moment]
+    content = LectureContent.model_validate(value)
+    assert [p.block for p in content.lectures[0].passages] == ["queue"]
+    rendered = render_lectures(tmp_path, content)
+    public = project({"lectures": rendered})["lectures"]["lectures"][0]["chapters"][0]["moments"][0]
+    assert public["url"].endswith("?t=32") and "evidence" not in public
+    for changes in ({"at": 60}, {"at": 600}, {"evidence": ["board"]}, {"evidence": ["missing"]}):
+        lecture["chapters"][0]["moments"] = [dict(moment, **changes)]
+        with pytest.raises(ValidationError):
+            LectureContent.model_validate(value)
+    lecture["chapters"][0]["moments"] = [moment, moment]
+    with pytest.raises(ValidationError, match="Deduplicate"):
+        LectureContent.model_validate(value)
+
+
+def test_highlights_only_still_need_lesson_decisions() -> None:
+    from tum_mcp.course.checks.links import linkables
+
+    value = fixture()
+    value["lectures"][0]["notes"] = []
+    used = {key for h in value["lectures"][0]["highlights"] for key in h["evidence"]}
+    value["evidence"] = [e for e in value["evidence"] if e["key"] in used]
+    content = LectureContent.model_validate(value)
+    pairs = linkables(None, None, None, content, present={"study": "present"})
+    assert [pair.item for pair in pairs] == [
+        "lecture/bfs-lecture/h-first",
+        "lecture/bfs-lecture/h-second",
+    ]

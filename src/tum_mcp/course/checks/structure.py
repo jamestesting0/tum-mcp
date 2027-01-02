@@ -59,6 +59,14 @@ def workspaces(
     return [name for name, value in present.items() if value is not None]
 
 
+def _lecture_keys(unit, lectures: LectureContent | None) -> list[str]:
+    linked = dict.fromkeys(unit.lectures)
+    for lecture in lectures.lectures if lectures else ():
+        if any(p.unit == unit.key for p in lecture.passages):
+            linked[lecture.key] = None
+    return list(linked)
+
+
 def structure_revision(
     content: StudyContent | None,
     exercises: ExerciseContent | None,
@@ -79,7 +87,7 @@ def structure_revision(
                     "title": unit.title,
                     "headings": _headings(unit.blocks),
                     "defines": sorted(_defined(unit.blocks)),
-                    "lectures": unit.lectures,
+                    "lectures": _lecture_keys(unit, lectures),
                     **(
                         {
                             "explore": [
@@ -122,10 +130,28 @@ def structure_revision(
             "concepts": [(c.key, c.topic, c.title, c.units) for c in exam.concepts],
             "patterns": [(p.key, p.topic, p.title, p.concepts) for p in exam.patterns],
             "links": [(link.start, link.end, link.kind) for link in exam.links],
+            "papers": [
+                (
+                    v.key,
+                    v.instructions,
+                    v.duration_minutes,
+                    v.allowed_aids,
+                    v.total_points,
+                    [
+                        (q.key, q.number, q.context, q.points, bool(q.statement and q.solution))
+                        for q in v.questions
+                    ],
+                )
+                for s in exam.sittings
+                for v in s.variants
+            ],
         }
         if exam
         else None,
-        "lectures": [(lecture.key, lecture.title) for lecture in lectures.lectures]
+        "lectures": [
+            (lecture.key, lecture.title, [(p.unit, p.block) for p in lecture.passages])
+            for lecture in lectures.lectures
+        ]
         if lectures
         else None,
     }
@@ -169,7 +195,7 @@ def course_map(
         "workspaces": workspaces(content, exercises, exam, lectures),
     }
     if content:
-        result["study"] = _study_map(content, exercises, exam)
+        result["study"] = _study_map(content, exercises, exam, lectures)
     if exercises:
         result["exercises"] = [
             {
@@ -191,9 +217,25 @@ def course_map(
             ],
             "concepts": len(exam.concepts),
             "patterns": len(exam.patterns),
+            "papers": [
+                {
+                    "variant": variant.key,
+                    "complete": variant.replayable,
+                    "available": [q.key for q in variant.questions if q.statement and q.solution],
+                    "missing": [
+                        q.key for q in variant.questions if not (q.statement and q.solution)
+                    ],
+                }
+                for sitting in exam.sittings
+                for variant in sitting.variants
+            ],
         }
     if lectures:
-        linked = {key for unit in content.units for key in unit.lectures} if content else set()
+        linked = (
+            {key for unit in content.units for key in _lecture_keys(unit, lectures)}
+            if content
+            else set()
+        )
         result["lectures"] = [
             {"key": lecture.key, "title": lecture.title, "linked": lecture.key in linked}
             for lecture in lectures.lectures
@@ -226,7 +268,10 @@ def course_map(
 
 
 def _study_map(
-    content: StudyContent, exercises: ExerciseContent | None, exam: ExamContent | None
+    content: StudyContent,
+    exercises: ExerciseContent | None,
+    exam: ExamContent | None,
+    lectures: LectureContent | None,
 ) -> dict[str, JsonValue]:
     required: dict[str, list[str]] = defaultdict(list)
     for group in exercises.sets if exercises else ():
@@ -269,7 +314,7 @@ def _study_map(
                     else {}
                 ),
                 **({"builds_on": builds_on} if builds_on else {}),
-                **({"lectures": list(unit.lectures)} if unit.lectures else {}),
+                **({"lectures": keys} if (keys := _lecture_keys(unit, lectures)) else {}),
                 **({"exercises": required[unit.key]} if required[unit.key] else {}),
                 **({"exam_concepts": cited[unit.key]} if cited[unit.key] else {}),
             }
@@ -761,11 +806,11 @@ def _links(
             "link the unit that teaches each.",
         )
     if lectures:
-        linked = {key for unit in content.units for key in unit.lectures}
+        linked = {key for unit in content.units for key in _lecture_keys(unit, lectures)}
         if bare := [lecture.title for lecture in lectures.lectures if lecture.key not in linked]:
             flag(
                 "lectures",
                 "unlinked_lecture",
-                f"{len(bare)} lecture(s) no unit links, such as '{bare[0]}'; name each in the "
-                "`lectures` of the units it teaches.",
+                f"{len(bare)} lecture(s) have no lesson link, including '{bare[0]}'. "
+                "Check for a specific teaching passage or a broad unit link.",
             )

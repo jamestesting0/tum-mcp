@@ -76,7 +76,20 @@ checker or a separate planning document.
 Routine application may use new values without becoming a deeper transfer task.
 Judge the required calculation or decision, not shared vocabulary or numbers alone.
 
+Before writing a practice question that uses a drawing, code or a supplied grid,
+add a plan `surfaces` entry. Name `task` as `question`, the question `key`,
+`source` with pages, `decision`, and the `required` block kind. Check that the
+input is in the question itself when Explore and the lesson are closed.
+
 ## Choose the lecture's examples
+
+For each practice case, try the prompt first in shuffled Revision with Explore and
+Recall closed. Preserve every supplied figure, label, initial condition, unit and
+response scaffold. When a lesson teaches choosing by inspecting neighbouring regions,
+ask the learner to deduce the consequences on a changed map. Providing the counts
+tests sorting instead. When it teaches drawing or tracing, ask for the drawing or
+trace and provide a complete solution for comparison. Leave inferred answers hidden.
+
 
 A lecture teaches ideas through worked examples and figures. Choose the ones a student
 needs and teach each of them completely; leave the rest out. Read the source's `examples`
@@ -134,7 +147,9 @@ read it part by part with regions, with no script. More steps are fine.
 Some walkthroughs draw a structure derived from a source object, such as a search tree
 over a road map or a reduced circuit from the original network. Record that source
 object as `input`: `{"kind": "graph", "edges": 5, "directed": false}` or
-`{"kind": "grid", "grids": 2}`. Code checks that the unit draws it. A caption or a
+`{"kind": "grid", "grids": 2}`. For a known graph include `links` inside `input`, one object per edge with
+`start`, `end`, `directed` and the printed `label`, using the actual diagram node keys.
+Code checks the endpoints, direction and labels when given. Code checks that the unit draws it. A caption or a
 table does not show it. A structure the walkthrough draws in place, such as a tree
 searched node by node, is already drawn: record no `input` and never draw it twice.
 When the source shows outcome states in the run, list them in `marks`: `cutoff` for an

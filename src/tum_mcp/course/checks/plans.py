@@ -18,6 +18,7 @@ from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError,
 
 from tum_mcp.course.content.study import (
     MAX_WALK_STEPS,
+    Edge,
     Label,
     Text,
 )
@@ -58,6 +59,15 @@ class GraphInput(ExampleInput):
     kind: Literal["graph"]
     edges: Annotated[int, Field(strict=True, ge=1)]
     directed: bool
+    links: tuple[Edge, ...] = Field(default=(), exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def consistent(self) -> "GraphInput":
+        if self.links and (
+            len(self.links) != self.edges or any(e.directed != self.directed for e in self.links)
+        ):
+            raise ValueError("List every planned edge with the declared direction.")
+        return self
 
 
 class GridInput(ExampleInput):
@@ -263,6 +273,41 @@ class WorkedDecision(Frozen):
     value_path: Text | None = None
 
 
+class TaskSurface(Frozen):
+    """What the student must see on a particular attempt or in its direct solution."""
+
+    task: Literal["item", "example", "drill", "question", "past"]
+    key: str | None = None
+    stage: Literal["attempt", "solution"] = "attempt"
+    source: Text
+    decision: Text
+    required: Literal[
+        "diagram",
+        "figure",
+        "grid",
+        "table",
+        "code",
+        "files",
+        "tree",
+        "uml",
+        "plot",
+        "formula",
+        "derivation",
+        "walkthrough",
+        "choice",
+        "text",
+    ]
+    graph: GraphInput | None = None
+
+    @model_validator(mode="after")
+    def addressed(self) -> "TaskSurface":
+        if (self.task == "item") != (self.key is None):
+            raise ValueError("Give each subtask a key. The item itself has none.")
+        if self.graph and self.required != "diagram":
+            raise ValueError("Graph endpoints describe a diagram.")
+        return self
+
+
 class Plan(Frozen):
     item: Annotated[str, Field(min_length=1, max_length=200)]
     preparation: Key | None = Field(
@@ -275,6 +320,9 @@ class Plan(Frozen):
     parts: tuple[Part, ...] = Field(default=(), max_length=50)
     # The cases of an exam pattern, or the notes and highlights of a lecture.
     cases: tuple[Text, ...] = Field(default=(), max_length=20)
+    surfaces: tuple[TaskSurface, ...] = Field(
+        default=(), max_length=200, exclude_if=lambda v: not v
+    )
     practice: tuple[PracticeCase, ...] = Field(
         default=(), max_length=100, exclude_if=lambda value: not value
     )
@@ -294,7 +342,7 @@ def gated(item: str) -> bool:
     An exercise's statement and solution are given, so its plan is a part map that code
     checks; review covers the rest.
     """
-    return not item.startswith("exercises/")
+    return not item.startswith(("exercises/", "exam/mock/"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -431,6 +479,9 @@ def plan_problems(plan: Plan, value: dict | None, outcomes: set[str] | None) -> 
     if value is None:
         return problems
     problems.extend(str(flag["detail"]) for flag in example_state_flags(plan, value))
+    for surface in plan.surfaces:
+        if issue := _surface_problem(surface, value):
+            problems.append(issue)
     questions = {question["key"]: question for question in value.get("questions", [])}
     for case in plan.practice:
         if case.question not in questions:
@@ -486,6 +537,63 @@ def plan_problems(plan: Plan, value: dict | None, outcomes: set[str] | None) -> 
     return problems
 
 
+def _surface_problem(surface: TaskSurface, value: dict) -> str | None:
+    """A picture in Guide, another part or the answer cannot stand in for the given."""
+    past = {q["key"]: q for q in value.get("past_questions", [])}
+    target = value
+    name = f"{surface.task} {surface.key or ''}".strip()
+    if surface.task == "example":
+        target = next(
+            (ex for i, ex in enumerate(value.get("examples", []), 1) if str(i) == surface.key), None
+        )
+        if target and target.get("question"):
+            target = past.get(target["question"])
+    elif surface.task == "past":
+        target = past.get(surface.key)
+    elif surface.task != "item":
+        field = "questions" if surface.task == "question" else "drill"
+        target = next((q for q in value.get(field, []) if q["key"] == surface.key), None)
+    if not target:
+        return f"{name} from {surface.source} is missing."
+    check = target.get("check") or {}
+    if surface.stage == "attempt":
+        blocks = [*target.get("shared", []), *target.get("statement", target.get("blocks", []))]
+        if surface.required == "choice" and (
+            target.get("printed_options") or target.get("options")
+        ):
+            return None
+        for response in (check, *target.get("part_checks", [])):
+            if not response:
+                continue
+            kind = response.get("kind")
+            if kind == surface.required and kind in {"choice", "table"}:
+                return None
+            if kind in {"graph", "plot"} and response.get(kind):
+                blocks.append(response[kind])
+            if surface.required == "code" and response.get("starter_code"):
+                return None
+    else:
+        solution = target.get("solution") or []
+        if isinstance(solution, dict):
+            blocks = [b for a in solution.get("answers", []) for b in a.get("blocks", [])]
+            blocks.extend(solution.get("notes", []))
+        else:
+            blocks = list(solution)
+        if isinstance(answer := check.get("model_answer"), list):
+            blocks.extend(answer)
+    if surface.graph:
+        found = _input_drawn(surface.graph, {"blocks": blocks})
+    else:
+        found = any(block.get("kind") == surface.required for block in blocks)
+    if not found:
+        where = "before help" if surface.stage == "attempt" else "in Solution"
+        return (
+            f"{name}: restore the {surface.required} from {surface.source} {where} "
+            f"for this decision: {surface.decision}. Check the labels and connections."
+        )
+    return None
+
+
 def _drawn_objects(value: JsonValue) -> list[dict[str, JsonValue]]:
     """Every graph or grid object drawn anywhere in an item, nested blocks and stages included."""
     found: list[dict[str, JsonValue]] = []
@@ -515,7 +623,23 @@ def _input_drawn(planned: GraphInput | GridInput, value: dict) -> bool:
                     if isinstance(edge, dict)
                     and bool(edge.get("directed", False)) == planned.directed
                 ]
-                if len(matching) >= planned.edges:
+                if planned.links:
+
+                    def signature(start, end, label):
+                        return (
+                            (start, end, label)
+                            if planned.directed
+                            else (*sorted((start, end)), label)
+                        )
+
+                    expected = sorted(signature(e.start, e.end, e.label) for e in planned.links)
+                    actual = sorted(
+                        signature(str(e.get("start")), str(e.get("end")), e.get("label") or "")
+                        for e in matching
+                    )
+                    if len(edges) == len(expected) and actual == expected:
+                        return True
+                elif len(matching) >= planned.edges:
                     return True
             case GridInput():
                 grids = drawn.get("grids")

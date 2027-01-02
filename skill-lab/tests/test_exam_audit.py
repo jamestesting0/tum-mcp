@@ -14,6 +14,16 @@ def test_audit_counts_the_synthetic_exam(tmp_path: Path) -> None:
     facts = exam_audit.audit_content(ExamContent.model_validate(document))
 
     questions = [q for s in document["sittings"] for v in s["variants"] for q in v["questions"]]
+    first = facts["first_attempts"]
+    papers = [row for key, row in first.items() if key.startswith("paper/")]
+    assert len(papers) == len(questions)
+    assert sum(bool(row["available"]) for row in papers) == sum(
+        bool(q.get("statement") and q.get("solution")) for q in questions
+    )
+    assert any(not row["available"] for row in papers)
+    assert len(first) == len(papers) + sum(
+        len(p["examples"]) + len(p.get("drill", [])) for p in document["patterns"]
+    ) + sum(len(m["questions"]) for m in document["mocks"])
     assert sum(facts["question_status"].values()) == len(questions)
     assert set(facts["patterns"]) == {pattern["key"] for pattern in document["patterns"]}
     assert len(facts["sittings"]) == len(document["sittings"])

@@ -121,7 +121,57 @@ def _check_marking(marking: tuple[Criterion, ...], points: float | None) -> None
         raise ValueError("Marking criteria must add up to the question's points.")
 
 
-class PastQuestion(Frozen):
+class PaperQuestion(Frozen):
+    """Inputs that must accompany this task even when it opens on its own."""
+
+    context: Key | None = Field(default=None, exclude_if=lambda value: value is None)
+    printed_options: tuple[Text, ...] = Field(
+        default=(), max_length=100, exclude_if=lambda value: not value
+    )
+    multiple: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    def check_options(self, check: Check | None) -> None:
+        if self.printed_options and (len(self.printed_options) < 2 or check):
+            raise ValueError("Supply at least two printed options and omit the separate check.")
+        if self.multiple and not self.printed_options:
+            raise ValueError("Multiple selection needs the printed options.")
+
+
+class PaperContext(Frozen):
+    """One parent problem shared by independently addressed subquestions."""
+
+    key: Key
+    blocks: tuple[Block, ...] = Field(min_length=1, max_length=40)
+
+
+class Paper(Frozen):
+    contexts: tuple[PaperContext, ...] = Field(
+        default=(), max_length=100, exclude_if=lambda value: not value
+    )
+
+    def shared(self, key: str | None) -> tuple[Block, ...]:
+        if not key:
+            return ()
+        for context in self.contexts:
+            if key == context.key:
+                return context.blocks
+        raise ValueError(
+            f"Unknown parent context {key}. Include its shared givens and blank template."
+        )
+
+    def check_contexts(self, keys: set[str], used: set[str | None]) -> None:
+        names = {context.key for context in self.contexts}
+        if len(names) != len(self.contexts) or names != used - {None}:
+            raise ValueError(
+                "Each parent context needs a distinct key and its dependent questions."
+            )
+        if any(
+            not set(block.sources) <= keys for context in self.contexts for block in context.blocks
+        ):
+            raise ValueError("Shared material must cite the paper's sources.")
+
+
+class PastQuestion(PaperQuestion):
     """One subquestion of a past paper, with its printed points and the patterns that solve
     it; nothing is dropped."""
 
@@ -146,6 +196,7 @@ class PastQuestion(Frozen):
 
     @model_validator(mode="after")
     def consistent(self) -> "PastQuestion":
+        self.check_options(self.check)
         if (self.status == "classified") == (self.reason is not None):
             raise ValueError("Only out-of-scope or unreadable questions carry a reason.")
         if re.search(r"\w\s*\u2013\s*\w|\w\s+-\s+\w", self.number):
@@ -166,13 +217,16 @@ class PastQuestion(Frozen):
         return self
 
 
-class Variant(Frozen):
+class Variant(Paper):
     """One copy of a sitting's paper; every copy of the same exam is a role of one variant."""
 
     key: Key
     label: Text
     sources: tuple[SourceRole, ...] = Field(min_length=1, max_length=10)
     total_points: Points | None = None
+    instructions: Text | None = Field(default=None, exclude_if=lambda value: value is None)
+    duration_minutes: Minutes | None = Field(default=None, exclude_if=lambda value: value is None)
+    allowed_aids: Text | None = Field(default=None, exclude_if=lambda value: value is None)
     questions: tuple[PastQuestion, ...] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
@@ -183,6 +237,7 @@ class Variant(Frozen):
         if not any(item.role == "paper" for item in self.sources):
             raise ValueError("A variant needs its question paper among its sources.")
         roles = {item.key: item.role for item in self.sources}
+        self.check_contexts(keys, {q.context for q in self.questions})
         numbers = [question.number for question in self.questions]
         if len(set(numbers)) != len(numbers):
             raise ValueError("Question numbers repeat within a variant.")
@@ -451,6 +506,7 @@ class DrillItem(Frozen):
     key: Key
     prompt: Text
     blocks: tuple[Block, ...] = Field(default=(), max_length=20)
+    prose_reason: Text | None = Field(default=None, exclude_if=lambda value: value is None)
     check: Check | None = None
     explanation: Text
     # A full problem shows its worked solution; the cases it practises are never shown.
@@ -463,7 +519,7 @@ class DrillItem(Frozen):
 
     @model_validator(mode="after")
     def shown(self) -> "DrillItem":
-        if not has_visual(self.blocks):
+        if not self.prose_reason and not has_visual(self.blocks):
             raise ValueError(f"Drill {self.key} needs {VISUAL_RULE}.")
         return self
 
@@ -517,6 +573,7 @@ class PatternExample(Frozen):
     """Worked practice: a question solved through every workflow step in order, each step
     with its worked answer."""
 
+    prose_reason: Text | None = Field(default=None, exclude_if=lambda value: value is None)
     question: Key | None = None
     blocks: tuple[Block, ...] = Field(default=(), max_length=20)
     solution: WorkedSolution | None = None
@@ -531,7 +588,7 @@ class PatternExample(Frozen):
             raise ValueError(
                 "An example is a past question key or authored blocks with a solution."
             )
-        if self.blocks and not has_visual(self.blocks):
+        if self.blocks and not self.prose_reason and not has_visual(self.blocks):
             raise ValueError(f"A worked practice question needs {VISUAL_RULE}.")
         return self
 
@@ -709,7 +766,7 @@ class Pattern(Frozen):
                 raise ValueError(f"Step {step} case {case} is missing from the {label}.")
 
 
-class MockQuestion(Frozen):
+class MockQuestion(PaperQuestion):
     """A forecast question: a named variant of past questions or an untested core idea, with
     its marking criteria."""
 
@@ -731,12 +788,19 @@ class MockQuestion(Frozen):
     statement: tuple[Block, ...] = Field(min_length=1, max_length=40)
     parts: tuple[Text, ...] = Field(default=(), max_length=30)
     marking: tuple[Criterion, ...] = Field(min_length=1, max_length=20)
+    check: Check | None = Field(default=None, exclude_if=lambda value: value is None)
+    guidance: PastGuidance | None = Field(default=None, exclude_if=lambda value: value is None)
+    prose_reason: Text | None = Field(default=None, exclude_if=lambda value: value is None)
+    part_checks: tuple[Check | None, ...] = Field(
+        default=(), max_length=30, exclude_if=lambda value: not value
+    )
     minutes: Minutes
     difficulty: int = Field(ge=1, le=3)
     solution: WorkedSolution
 
     @model_validator(mode="after")
     def novel(self) -> "MockQuestion":
+        self.check_options(self.check)
         variant = self.novelty == "variant"
         if variant != bool(self.varies_from) or variant != (
             self.change is not None and self.change_note is not None
@@ -746,7 +810,25 @@ class MockQuestion(Frozen):
             )
         if variant and not self.patterns:
             raise ValueError("A variant shares a pattern with the past questions it varies.")
-        if not has_visual(self.statement):
+        if self.part_checks and (
+            len(self.part_checks) != len(self.parts) or self.check or self.printed_options
+        ):
+            raise ValueError(
+                "Give each part a check or null, without a second question-level response."
+            )
+        if self.parts:
+            labels = [
+                re.sub(r"[().\s]", "", a.label or "").casefold() for a in self.solution.answers
+            ]
+            if len(set(labels)) != len(labels):
+                raise ValueError("Give every part a distinct answer label.")
+            for part, label in zip(self.parts, labels, strict=False):
+                prefix = re.match(r"^\(?([a-zA-Z]|\d+)[.)]\s+", part)
+                if prefix and prefix[1].casefold() != label:
+                    raise ValueError(
+                        f"Answer labels must follow the printed parts in order ({prefix[1]})."
+                    )
+        if not self.context and not self.prose_reason and not has_visual(self.statement):
             raise ValueError(f"Practice question {self.key} needs {VISUAL_RULE}.")
         if self.parts and len(self.solution.answers) != len(self.parts):
             raise ValueError(f"Practice question {self.key}: give one answer per part, in order.")
@@ -754,7 +836,7 @@ class MockQuestion(Frozen):
         return self
 
 
-class Mock(Frozen):
+class Mock(Paper):
     """An authored set: kind selects a timed mock exam or untimed additional practice."""
 
     key: Key
@@ -782,8 +864,17 @@ class Mock(Frozen):
                 "the student how to work teaches nothing. Remove `instructions`."
             )
         keys = {item.key for item in self.sources}
+        self.check_contexts(keys, {q.context for q in self.questions})
         for question in self.questions:
-            blocks = (*question.statement, *question.solution.blocks)
+            shown = (*self.shared(question.context), *question.statement)
+            if not has_visual(shown) and not question.prose_reason:
+                raise ValueError(f"Practice question {question.key} needs {VISUAL_RULE}.")
+            blocks = (*shown, *question.solution.blocks)
+            if question.guidance:
+                check_steps_against_files(shown, question.guidance.steps)
+                blocks += tuple(block for step in question.guidance.steps for block in step.blocks)
+                if any(not set(step.sources) <= keys for step in question.guidance.steps):
+                    raise ValueError("Practice guidance must cite the exam's sources.")
             if any(not set(block.sources) <= keys for block in blocks):
                 raise ValueError("Practice exam content cites only the exam's sources.")
             if question.solution.official_source:
@@ -933,9 +1024,12 @@ class ExamContent(Frozen):
                 raise ValueError(
                     f"Past question {question.key} references an unknown pattern or concept."
                 )
-        for _, _, question in past.values():
+        for _, variant, question in past.values():
             if question.guidance:
-                check_steps_against_files(question.statement, question.guidance.steps)
+                check_steps_against_files(
+                    (*variant.shared(question.context), *question.statement),
+                    question.guidance.steps,
+                )
         listed = {pattern.key: pattern.concepts for pattern in self.patterns}
         for concept in self.concepts:
             if concept.workflow_from and concept.key not in listed.get(concept.workflow_from, ()):
@@ -964,7 +1058,10 @@ class ExamContent(Frozen):
 
     @staticmethod
     def _check_example(pattern: str, example: PatternExample, past: dict) -> None:
-        shown = past[example.question][2].statement if example.question in past else example.blocks
+        shown = example.blocks
+        if example.question in past:
+            _, variant, question = past[example.question]
+            shown = (*variant.shared(question.context), *question.statement)
         files = project_files(shown)
         for step in example.steps:
             check_code_refs(files, step.code)
@@ -981,7 +1078,7 @@ class ExamContent(Frozen):
                 raise ValueError(f"Pattern {pattern} shows a question of another pattern.")
             # A printed question stays as printed; the worked steps add the picture.
             answers = tuple(block for step in example.steps for block in step.answer)
-            if not has_visual(found[2].statement) and not has_visual(answers):
+            if not example.prose_reason and not has_visual(shown) and not has_visual(answers):
                 raise ValueError(
                     f"Pattern {pattern}: a worked step needs {VISUAL_RULE}, because "
                     "the past question is text only."

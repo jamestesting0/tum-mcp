@@ -297,7 +297,8 @@ def test_complete_public_app_keeps_learning_panels_and_lecture_timestamp_links(
             page.goto(base + route)
             expect(page.locator("main h1")).to_contain_text(heading)
             page.evaluate("document.fonts.ready")
-            expect(page.locator(".source-note:visible")).to_have_count(
+            # Material PDFs are private. A lesson can still cite the public recording.
+            expect(page.locator(".source-note:visible:not(:has(.recording-source))")).to_have_count(
                 len(lecture["notes"]) if name == "lectures" else 0
             )
             assert not page.evaluate("document.documentElement.scrollWidth > innerWidth + 1")
@@ -305,6 +306,18 @@ def test_complete_public_app_keeps_learning_panels_and_lecture_timestamp_links(
                 path=str(evidence / f"{width}-{theme}-{name}.png"), animations="disabled"
             )
             if name == "study":
+                citations = page.locator(".source-note:visible:has(.recording-source)")
+                expect(citations).to_have_count(2)
+                citations.first.locator("summary").click()
+                expected_times = {
+                    entry["url"] for entry in lecture["notes"] + lecture["highlights"]
+                }
+                assert (
+                    citations.first.locator(".lecture-time").first.get_attribute("href")
+                    in expected_times
+                )
+                expect(citations.first.locator("li:not(.recording-source)")).to_have_count(0)
+                page.keyboard.press("Escape")
                 page.locator(".insight-trigger").first.click()
                 expect(page.locator(".insight-tip .term-bubble")).to_be_visible()
                 page.keyboard.press("Escape")
@@ -312,7 +325,11 @@ def test_complete_public_app_keeps_learning_panels_and_lecture_timestamp_links(
                 page.locator(".recall-chip").first.click()
                 page.get_by_role("button", name="Open lesson", exact=True).click()
                 expect(page.locator("dialog.reference-panel")).to_be_visible()
-                expect(page.locator("dialog.reference-panel .source-note:visible")).to_have_count(0)
+                expect(
+                    page.locator(
+                        "dialog.reference-panel .source-note:visible:not(:has(.recording-source))"
+                    )
+                ).to_have_count(0)
                 page.screenshot(
                     path=str(evidence / f"{width}-{theme}-recall.png"), animations="disabled"
                 )
@@ -324,7 +341,11 @@ def test_complete_public_app_keeps_learning_panels_and_lecture_timestamp_links(
                 page.locator(".recall-chip").first.click()
                 page.get_by_role("button", name="Open cheatsheet", exact=True).click()
                 expect(page.locator("dialog.reference-panel")).to_be_visible()
-                expect(page.locator("dialog.reference-panel .source-note:visible")).to_have_count(0)
+                expect(
+                    page.locator(
+                        "dialog.reference-panel .source-note:visible:not(:has(.recording-source))"
+                    )
+                ).to_have_count(0)
                 page.screenshot(
                     path=str(evidence / f"{width}-{theme}-exam-recall.png"), animations="disabled"
                 )

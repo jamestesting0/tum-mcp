@@ -10,7 +10,7 @@ export function recallGroup() {
 
 // The ideas a task builds on, one chip each. The chip's name is the cue: the student can try
 // to recall the idea, then open it to see it in one line and, beside the page, the Study
-// passage that teaches it. Items with an href (an exam pattern) are plain links; an item with
+// passage that teaches it. Exam links open the full pattern beside the task. An item with
 // nothing to open is its own text.
 export function recallRow(items) {
   if (!items.length) return null;
@@ -18,6 +18,12 @@ export function recallRow(items) {
   for (const item of items) {
     if (item.href) {
       const link = studyText('a', 'recall-chip', item.label); setRoute(link, item.href);
+      if (item.pattern) link.addEventListener('click', async event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
+        event.preventDefault();
+        const { patternTarget } = await import('../exam/exam-entry.mjs');
+        patternTarget(item.pattern).open(link);
+      });
       row.append(link); continue;
     }
     if (!item.line) { row.append(studyText('span', 'small', item.label)); continue; }
@@ -43,7 +49,7 @@ export function examRecall(conceptKeys, patternKeys = []) {
 export function examRecallItems(conceptKeys, patternKeys = []) {
   const exam = data.exam || { concepts: [], patterns: [] };
   const patterns = patternKeys.map(key => exam.patterns.find(item => item.key === key)).filter(Boolean)
-    .map(pattern => ({ label: `Pattern: ${pattern.title}`, href: `#exam/patterns/${pattern.key}` }));
+    .map(pattern => ({ pattern, label: `Pattern: ${pattern.title}`, href: `#exam/patterns/${pattern.key}` }));
   const ideas = conceptKeys.map(key => exam.concepts.find(item => item.key === key)).filter(Boolean).map(concept => {
     const passage = concept.passages?.[0];
     return { label: concept.title, line: concept.line, unit: passage?.unit || concept.units?.[0], block: passage?.block, concept };
@@ -51,12 +57,12 @@ export function examRecallItems(conceptKeys, patternKeys = []) {
   return { patterns, ideas };
 }
 // The cheatsheet entries that list an exercise, and the patterns built on them (the entry a
-// pattern names first ranks first; two at most), so an exercise recalls its exam material too.
+// pattern names first ranks first), so an exercise recalls its exam material too.
 export function exerciseExamLinks(setKey, exerciseKey) {
   const exam = data.exam || { concepts: [], patterns: [] };
   const concepts = exam.concepts.filter(concept => (concept.exercises || []).some(link => link.set === setKey && link.exercise === exerciseKey)).map(concept => concept.key);
   const rank = pattern => Math.min(...concepts.map(key => pattern.concepts.indexOf(key)).filter(index => index >= 0));
   const patterns = exam.patterns.filter(pattern => pattern.concepts.some(key => concepts.includes(key)))
-    .sort((a, b) => rank(a) - rank(b)).slice(0, 2).map(pattern => pattern.key);
+    .sort((a, b) => rank(a) - rank(b)).map(pattern => pattern.key);
   return examRecallItems(concepts, patterns);
 }

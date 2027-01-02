@@ -184,6 +184,7 @@ def test_cheatsheet_scans_filters_flags_and_maps(
     expect(panel.locator(".exam-drill-item").first).to_be_visible()
     expect(page).to_have_url(re.compile("#exam/sheet"))
     panel.get_by_role("link", name="Open in Exam patterns").click()
+    expect(panel).to_have_count(0)
     target = page.locator('[data-pattern-target="practise"]')
     expect(target.get_by_role("heading", name="Practise", exact=True)).to_be_visible()
     assert target.bounding_box()["y"] < 300
@@ -487,7 +488,7 @@ def test_practice_exam_shows_each_solution_on_demand(
             (toggle.left >= bounds.right + 20 || toggle.top >= bounds.bottom);
     }""")
     expect(solution.locator(".recall-row, .recall-chip")).to_have_count(0)
-    sheet = recall.get_by_role("button", name="Cheatsheet · Observer")
+    sheet = recall.get_by_role("button", name="Cheatsheet", exact=True)
     sheet.click()
     panel = page.locator("dialog.reference-panel")
     expect(panel.locator(".exam-entry-panel")).to_be_visible()
@@ -498,9 +499,11 @@ def test_practice_exam_shows_each_solution_on_demand(
     expect(panel.locator(".pattern-example, .exam-marking")).to_have_count(0)
     page.keyboard.press("Escape")
     expect(sheet).to_be_focused()
-    recall.get_by_role("button", name="Exam pattern · Design an Observer").click()
+    recall.get_by_role("button", name="Exam pattern", exact=True).click()
     expect(panel.locator(".exam-workflow")).to_be_visible()
-    expect(panel.locator(".pattern-example, .exam-marking")).to_have_count(0)
+    expect(panel.locator(".pattern-example").first).to_be_visible()
+    expect(panel.get_by_role("heading", name="Practise", exact=True)).to_be_visible()
+    expect(panel.get_by_role("heading", name="Worked practice", exact=True)).to_be_visible()
     page.keyboard.press("Escape")
     expect(solution.locator(".pill-content")).to_be_hidden()
     solution.get_by_role("button", name="Solution", exact=True).click()
@@ -581,3 +584,62 @@ def test_three_inputs_reach_distinct_ports(course_browser, exam_url, width):
             for u, v in ends[:i]
         )
         assert page.evaluate(CROSSINGS) == []
+
+
+def test_selected_paper_keeps_blank_choices_and_draft_across_recall_and_reload(
+    course_browser: Browser, exam_url: str
+) -> None:
+    with course_browser.new_page(viewport={"width": 390, "height": 844}) as page:
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+
+        def partial_paper(route):
+            response = route.fetch()
+            data = json.loads(response.text().removeprefix("export default ").rstrip(";\n"))
+            paper = data["exam"]["sittings"][0]["variants"][0]
+            paper["instructions"] = "Select all matching roles."
+            paper["questions"][1].pop("solution")
+            first = paper["questions"][0]
+            first.update(
+                printed_options=["A. Publisher", "B. Reader", "C. Subscriber"], multiple=True
+            )
+            route.fulfill(response=response, body=f"export default {json.dumps(data)};\n")
+
+        page.route("**/data.mjs", partial_paper)
+        base = exam_url + "#exam/paper/ws23-a"
+        page.goto(base)
+        expect(page.locator("main")).to_contain_text("1 of 2 questions available")
+        expect(page.locator(".exam-card")).to_have_count(1)
+        page.locator(".exam-card").click()
+        expect(page.locator("main")).to_contain_text("Select all matching roles.")
+        group = page.locator("#exercise-question .exercise-choices")
+        expect(group.locator("label")).to_have_text(["A. Publisher", "B. Reader", "C. Subscriber"])
+        expect(group.locator(":checked")).to_have_count(0)
+        group.locator("input").last.check()
+        page.get_by_role("button", name="Exam pattern", exact=True).first.click()
+        panel = page.locator("dialog.reference-panel")
+        expect(panel.get_by_text("Show worked steps for this question")).to_be_visible()
+        expect(panel.locator(".pattern-example:visible")).to_have_count(0)
+        page.keyboard.press("Escape")
+        expect(group.locator("input").last).to_be_checked()
+        page.reload()
+        expect(group.locator("input").last).to_be_checked()
+        page.goto(base + "/exam")
+        expect(page.locator("main")).to_contain_text("That page is no longer here.")
+        assert errors == []
+
+
+def test_whole_paper_guide_does_not_reveal_answers(course_browser: Browser, exam_url: str) -> None:
+    with course_browser.new_page() as page:
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(exam_url + "#exam/paper/ws23-a/exam")
+        first = page.locator(".exam-question").first
+        first.get_by_role("button", name="Guide", exact=True).click()
+        first.get_by_role("button", name="Compare", exact=True).click(timeout=4000)
+        expect(first.locator(".exercise-feedback .expected-value")).to_have_text("station")
+        expect(page.locator(".solution-answer")).to_have_count(0)
+        first.get_by_role("button", name="Solution", exact=True).click()
+        expect(first.locator(".exam-marking")).to_contain_text("Notify loop")
+        expect(page.locator(".exam-question").last.locator(".solution-answer")).to_have_count(0)
+        assert not errors

@@ -7,6 +7,11 @@ The v1 document binds course_key to one course and contains stable sets with
 exercises. Preserve set/exercise/step keys across edits. Sources use inventory keys
 and reviewed SHA256 values. Statements and solutions reuse the safe Study block
 types (text, code, table, formula, diagram, UML diagram and line graph); no embedded HTML or executed code.
+For a required picture, listing or answer template, include a plan `surfaces`
+entry with `task` set to `item`, the `source` and pages, the student's `decision`,
+the `required` block kind and `stage` of `attempt` or `solution`. Check a requested
+proof or drawing in Solution even when Guide already contains it.
+
 Declare every used source. Use optional parts for original subparts and objectives
 for observable reasoning goals; the app lists objectives as goals when a student
 opens its Guide, so phrase them without giving away the method. A step's purpose is
@@ -98,10 +103,12 @@ build rejects text-only ones. Give it a case Study does not work: the lesson's e
 renamed variables tests recall, not the method. A released statement keeps the wording of its givens and tasks, but not
 the sheet's framing ("This exercise should refresh your knowledge…", flagged as
 `statement_framing`) or its wall of text: give each part its own block titled with its number, enumerations as points,
-givens (numbers, costs, scoring rules) as a table and the setting as a figure or diagram
-beside it. The table replaces the sentence that listed the givens; keep the sentence's
-other words, not the numbers twice. A statement without such givens gets no table: the
-cases its parts name (games, agents, activities) are not repeated as rows. Title a part
+and the object the learner interprets in its original form. Inspect the entire parent
+problem and continuations. Show the weighted graph, circuit, map, code, or blank
+template before any Guide. Keep tables for real records and comparisons. A drawing
+the student must produce stays in Solution. Open each part alone, then open Solution
+directly and check that the requested proof, drawing, labels or code are complete.
+Title a part
 with its number only ("(a)", "2."); its words follow once (`repeated_title`). A frame, table or figure that belongs to a part follows it untitled, so it
 sits under the part's heading ([headings](../../prepare-study/references/content.md#blocks)).
 State each assumption the answer depends on inside the part it constrains, as a point

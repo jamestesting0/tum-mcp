@@ -1066,6 +1066,13 @@ def check_interactions(
             for variant in sitting.variants
             if variant.replayable
         ]
+        routes += [
+            f"#exam/paper/{variant.key}/{question.key}"
+            for sitting in exam_content.sittings
+            for variant in sitting.variants
+            for question in variant.questions
+            if question.statement and question.solution
+        ]
     selected_lectures = _selected_lectures(root, lectures, everything)
     if selected_lectures:
         routes.append("#lectures")

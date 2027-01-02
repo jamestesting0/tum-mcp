@@ -305,7 +305,12 @@ def _links(graph: Graph) -> None:
                             note=passage.cue,
                         )
                     )
-            for lecture in unit.lectures:
+            linked = [
+                item.key
+                for item in (graph.inputs.lectures.lectures if graph.inputs.lectures else ())
+                if any(p.unit == unit.key for p in item.passages)
+            ]
+            for lecture in dict.fromkeys((*unit.lectures, *linked)):
                 graph.connect(Edge(owner, f"lectures/lecture/{lecture}", "linked_lecture"))
         for unit in study.units:
             owner = f"study/unit/{unit.key}"
@@ -386,6 +391,15 @@ def _links(graph: Graph) -> None:
                         )
         for mock in exam.mocks:
             for question in mock.questions:
+                for need in question.guidance.prerequisites if question.guidance else ():
+                    graph.connect(
+                        Edge(
+                            _passage(need.unit, need.block),
+                            f"exam/mock/{mock.key}/question/{question.key}",
+                            "prerequisite_of",
+                            note=need.explanation,
+                        )
+                    )
                 for key in question.varies_from:
                     graph.connect(
                         Edge(
@@ -407,6 +421,16 @@ def _links(graph: Graph) -> None:
                             )
                         )
     for lecture in graph.inputs.lectures.lectures if graph.inputs.lectures else ():
+        for chapter in lecture.chapters:
+            for moment in chapter.moments:
+                graph.connect(
+                    Edge(
+                        f"lectures/lecture/{lecture.key}",
+                        _passage(moment.passage.unit, moment.passage.block),
+                        "clarifies",
+                        note=f"{chapter.title} · {moment.at:g} s",
+                    )
+                )
         for entry in lecture.entries:
             if entry.passage:
                 graph.connect(

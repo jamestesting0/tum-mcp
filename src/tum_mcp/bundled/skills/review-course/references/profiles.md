@@ -99,8 +99,14 @@ checks paper organization and links, without inventing separate past-question it
 
 Read as a revising student who has studied the material. Exam stays concise and never
 re-teaches: depth is one tap away through Recall, which must open the passage that
-teaches each concept. Past papers and practice exams show no Recall before the attempt,
-because recognising the pattern is the skill they practise.
+teaches each concept. Keep help optional and neutral before an attempt. Review each complete problem
+against rendered source pages including the parent, continuations and answer spaces.
+Solve the initial view cold. Reject missing figures, flattened networks, supplied
+inferences, answer leaks and detached parts. Open Solution without Guide and compare
+every requested output, intermediate state and marking point. Repeat from Recall.
+For mocks and untimed sets check for repeated questions across sets and verify that
+the changed condition changes the work. Check paper-level instructions, order,
+optional selections and attainable marks. Treat prose exceptions individually.
 
 - Cheatsheet: start from its packet (profile `exam-sheet`) and the coverage report's
   `cheatsheet` section. Open the cited source pages and look for

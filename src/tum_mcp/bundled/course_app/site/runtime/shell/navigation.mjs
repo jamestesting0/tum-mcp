@@ -119,7 +119,7 @@ export function contentsOutline(reading, enabled = true) {
     // expression twice; the entry reads as plainText does.
     const text = heading.cloneNode(true);
     for (const hidden of text.querySelectorAll('.katex-mathml')) hidden.remove();
-    const link = node('a', '', text.textContent.trim()); setRoute(link, location.hash || '#');
+    const link = node('a', '', heading.dataset.contentsLabel || text.textContent.trim()); setRoute(link, location.hash || '#');
     link.addEventListener('click', event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); scrollReadingTo(heading);

@@ -815,7 +815,27 @@ def test_a_pattern_batch_also_checks_its_visible_cheatsheet(tmp_path: Path) -> N
         )
     )
 
+    question = exam["mocks"][0]["questions"][0]
+    key = f"exam/mock/{exam['mocks'][0]['key']}/{question['key']}"
+    plan = root / ".tum-mcp/plans" / f"{key}.json"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(
+        json.dumps(
+            {
+                "item": key,
+                "surfaces": [
+                    {
+                        "task": "item",
+                        "required": "diagram",
+                        "source": "Mock specification",
+                        "decision": "Read the dependency edges",
+                    }
+                ],
+            }
+        )
+    )
     report = assess_batch(root, "pattern")
 
+    assert any("Read the dependency edges" in problem for problem in report.problems)
     assert "exam/sheet" in report.items
     assert any(key.startswith("exam/mock/") for key in report.items)

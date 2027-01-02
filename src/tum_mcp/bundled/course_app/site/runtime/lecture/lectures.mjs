@@ -54,6 +54,40 @@ export function lectureOutline(current = '') {
 }
 function decode(value) { try { return decodeURIComponent(value || ''); } catch { return ''; } }
 // The Study passage that teaches an entry's subject, opened beside the page.
+function timedEntries(lecture) {
+  return [
+    ...lecture.notes.map(note => ({ ...note, start: note.at_s })),
+    ...lecture.highlights.map(item => ({ ...item, start: item.interval.start_s })),
+    ...(lecture.chapters || []).flatMap(chapter => (chapter.moments || []).map(moment =>
+      ({ ...moment, key: chapter.key, title: chapter.title, start: moment.at }))),
+  ].filter(item => item.passage);
+}
+
+export function linkedLectures(unit) {
+  return lectures.filter(lecture => unit.lectures?.includes(lecture.key)
+    || timedEntries(lecture).some(entry => entry.passage.unit === unit.key));
+}
+
+export function recordingRows(unit, members) {
+  if (!unit.key) return [];
+  const keys = new Set(members.map(item => item.key).filter(Boolean));
+  const rows = [];
+  for (const lecture of lectures) {
+    const seen = new Set();
+    for (const item of timedEntries(lecture).sort((a, b) => a.start - b.start)) {
+      if (item.passage.unit !== unit.key || !keys.has(item.passage.block) || seen.has(item.url)) continue;
+      seen.add(item.url);
+      const watch = timeLink(item.url, item.start);
+      watch.textContent = 'Watch ' + watch.textContent;
+      const link = node('a', '', 'Open in Lectures');
+      setRoute(link, lectureLink(lecture, item));
+      rows.push(append(node('li', 'recording-source'), studyText('span', '', item.title),
+        node('span', 'citation-locator', when(lecture)), append(node('span', 'cluster'), watch, link)));
+    }
+  }
+  return rows;
+}
+
 function recallButton(passage) {
   const unit = passage && data.units.find(item => item.key === passage.unit);
   const block = unit?.blocks.find(item => item.key === passage.block);
@@ -171,6 +205,10 @@ function lectureChapters(lecture, chapters, active) {
     header.append(append(node('div', 'lecture-chapter-copy'), heading,
       append(node('p', 'lecture-chapter-time small'), time)));
     section.append(header);
+    for (const moment of chapter.moments || []) {
+      const recall = recallButton(moment.passage);
+      if (recall) section.append(append(node('div', 'lecture-note-foot small'), timeLink(moment.url, moment.at), recall));
+    }
     let notes = null;
     while (next < entries.length && inside(chapter, entries[next].start)) {
       const entry = entries[next++];
@@ -229,6 +267,8 @@ export function renderLectures(hash) {
       const parts = [];
       if (item.notes.length) parts.push(`${item.notes.length} note${item.notes.length === 1 ? '' : 's'}`);
       if (item.highlights.length) parts.push(`${item.highlights.length} highlight${item.highlights.length === 1 ? '' : 's'}`, `${duration(watchTime(item))} of ${duration(item.recording.duration_s)}`);
+      const moments = (item.chapters || []).reduce((n, chapter) => n + (chapter.moments?.length || 0), 0);
+      if (moments) parts.push(`${moments} lesson link${moments === 1 ? '' : 's'}`);
       const count = parts.join(' · ') || 'No lecture additions';
       const row = topicRow(lectureLink(item), item.title, [when(item), item.summary, node('span', 'small lecture-count', count)]);
       const cover = item.highlights[0]?.thumbnail.asset || item.chapters?.find(chapter => chapter.slide_preview)?.slide_preview;
@@ -241,7 +281,7 @@ export function renderLectures(hash) {
   const heading = studyText('h1', '', lecture.title), header = node('div', 'unit-header');
   header.append(node('p', 'eyebrow', when(lecture)), heading, studyText('p', 'unit-summary', lecture.summary));
   // The Study topics that teach this lecture, so highlights and lessons lead to each other.
-  const taught = data.units.filter(unit => (unit.lectures || []).includes(lecture.key));
+  const taught = data.units.filter(unit => linkedLectures(unit).includes(lecture));
   if (taught.length) {
     const items = taught.map(unit => ({ title: unit.title, open: trigger => openReference(unit, null, trigger) }));
     header.append(append(node('div', 'recall-row related-work'), destinations('Lesson', items, 'Lessons')));

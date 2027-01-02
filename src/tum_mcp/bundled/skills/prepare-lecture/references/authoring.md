@@ -117,8 +117,17 @@ retained context can support a note and a highlight with distinct purposes.
   left." Take the context from the speech and materials; when the situation cannot be
   verified, keep the context to what is verified and record the gap privately. Never
   invent a scenario, restate the message, or narrate the recording.
-- Add `passage` when one Study passage really teaches the note's subject; the note then
-  offers it as Recall beside the page.
+- For each note and highlight compare the exact lesson section, assumptions and
+  worked step. Use source edition and page overlap to find candidates. Set
+  `passage: {"unit":"search","block":"frontier"}` only for a verified match.
+  Check Sources in the lesson and Recall beside the recording. Keep broad links
+  for browsing. Record why none fits when appropriate. Revisit links if lessons arrive later.
+- If the lecture teaches an existing point without adding a note, a chapter can
+  carry `moments` such as `[{"passage":{"unit":"search","block":"frontier"},"at":85,"evidence":["speech-03"]}]`.
+  Use reviewed speech inside this chapter at the original timestamp. Skip repetition
+  of an existing destination, logistics, breaks and uncertain intervals. Keep the
+  selection decision to omit duplicate prose. Confirm the audible claim and any
+  later qualification against the slides before describing a correction.
 - A highlight title names the particular question, example or explanation
   ("Tracing duplicate enqueues through a shared neighbour"), not a generic topic.
 - *Teaches* is one sentence that states what the student learns, with its condition.
@@ -165,11 +174,10 @@ Use the note's `context` for the earlier setup. In a proof, calculation or
 demonstration, give each decisive step its own `at` time from the speech or frame
 where that step is shown. Keep the setup in the highlight's overall interval.
 
-Keep a compact private review map, for example
-`.tum-mcp/lecture-review/LECTURE_KEY.md`: the topic/time map, the compared material
-locators and hashes, each Note/Highlight/Omit decision, the added value of every
-highlight, rejected candidates, unresolved speech and each frame choice. It is not
-browser content.
+Resume the structured work map in `.tum-mcp/work/lecture-selection/RECORDING_KEY.json`.
+Record the source revisions, comparison and reason at each decision. Use
+`lecture selection-progress` to find gaps and finalize the same record.
+Recheck changed evidence and keep surviving decisions.
 
 ## Basis
 

@@ -76,7 +76,11 @@ def stale_lectures(
                 read_observer(path, body)
             if digest(body) != source.sha256:
                 stale.add(lecture.key)
-        primary = {evidence[key].source_key for entry in lecture.entries for key in entry.evidence}
+        primary = {
+            evidence[key].source_key
+            for entry in (*lecture.entries, *lecture.moments)
+            for key in entry.evidence
+        }
         for key in primary:
             stored = resources.get(key)
             if stored is None:
@@ -139,6 +143,8 @@ def render_lectures(
         rendered["source_link"] = watch_link(lecture.recording, 0).removesuffix("?t=0")
         for chapter, body in zip(lecture.chapters, rendered["chapters"], strict=True):
             body["url"] = watch_link(lecture.recording, chapter.interval.start_s)
+            for moment in body.get("moments", []):
+                moment["url"] = watch_link(lecture.recording, moment["at"])
         for highlight, body in zip(lecture.highlights, rendered["highlights"], strict=True):
             body["url"] = watch_link(lecture.recording, highlight.interval.start_s)
             for step, rendered_step in zip(highlight.steps, body["steps"], strict=True):

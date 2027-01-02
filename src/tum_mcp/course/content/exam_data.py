@@ -223,15 +223,20 @@ def check_unit_links(content: ExamContent, study: StudyContent | None) -> None:
     if study is None:
         return
     units = {unit.key for unit in study.units}
+    prerequisites = [
+        need
+        for question in [
+            *(q for _, _, q in content.past_questions().values()),
+            *(q for mock in content.mocks for q in mock.questions),
+        ]
+        if question.guidance
+        for need in question.guidance.prerequisites
+    ]
     linked = {
         *(key for topic in content.topics for key in topic.units),
         *(key for concept in content.concepts for key in concept.units),
-        *(
-            prerequisite.unit
-            for _, _, question in content.past_questions().values()
-            if question.guidance
-            for prerequisite in question.guidance.prerequisites
-        ),
+        *(need.unit for need in prerequisites),
+        *(passage.unit for concept in content.concepts for passage in concept.passages),
     }
     missing = sorted(linked - units)
     if missing:
@@ -240,11 +245,7 @@ def check_unit_links(content: ExamContent, study: StudyContent | None) -> None:
         )
     blocks = {unit.key: {block.key for block in unit.blocks if block.key} for unit in study.units}
     links = [
-        *(
-            prerequisite
-            for _, _, question in content.past_questions().values()
-            for prerequisite in (question.guidance.prerequisites if question.guidance else ())
-        ),
+        *prerequisites,
         *(passage for concept in content.concepts for passage in concept.passages),
     ]
     for link in links:
@@ -302,7 +303,7 @@ def exam_statistics(content: ExamContent) -> dict[str, JsonValue]:
                     "number": question.number,
                     "points": question.points,
                     "considered": considered,
-                    "stored": bool(question.statement),
+                    "stored": bool(question.statement and question.solution),
                 }
                 for pat in question.patterns:
                     instances_by_pattern[pat].append(dict(entry))
@@ -362,10 +363,15 @@ def exam_statistics(content: ExamContent) -> dict[str, JsonValue]:
 
 
 def topic_shares(content: ExamContent, sittings=None) -> dict[str, JsonValue]:
-    """Mean share of each topic per considered variant, by points when every mark is known."""
+    """Weight sittings equally and average their classified variants within each sitting."""
     sittings = _considered(content) if sittings is None else sittings
     topic_of = {pattern.key: pattern.topic for pattern in content.patterns}
-    variants = [variant for sitting in sittings for variant in sitting.variants]
+    groups = [
+        [v for v in sitting.variants if any(q.status == "classified" for q in v.questions)]
+        for sitting in sittings
+    ]
+    groups = [group for group in groups if group]
+    variants = [v for group in groups for v in group]
     by_points = bool(variants) and all(
         question.points is not None
         for variant in variants
@@ -373,13 +379,16 @@ def topic_shares(content: ExamContent, sittings=None) -> dict[str, JsonValue]:
         if question.status == "classified"
     )
     shares: dict[str, float] = defaultdict(float)
-    for variant in variants:
-        counted = [question for question in variant.questions if question.status == "classified"]
-        weights = [question.points if by_points else 1 for question in counted]
-        total = sum(weights)
-        for question, weight in zip(counted, weights, strict=True):
-            if total:
-                shares[topic_of[question.patterns[0]]] += weight / total / len(variants)
+    for group in groups:
+        for variant in group:
+            counted = [q for q in variant.questions if q.status == "classified"]
+            weights = [q.points if by_points else 1 for q in counted]
+            total = sum(weights)
+            for question, weight in zip(counted, weights, strict=True):
+                if total:
+                    shares[topic_of[question.patterns[0]]] += (
+                        weight / total / len(group) / len(groups)
+                    )
     return {
         "basis": "points" if by_points else "questions",
         "shares": {key: round(value, 4) for key, value in sorted(shares.items())},
@@ -398,10 +407,10 @@ def topic_timeline(content: ExamContent) -> list[dict[str, JsonValue]]:
     for sitting in sorted(_considered(content), key=lambda item: (item.held, item.key)):
         shares: dict[str, list[float]] = defaultdict(list)
         points: dict[str, list[float]] = defaultdict(list)
-        marked = True
-        for variant in sitting.variants:
-            counted = [q for q in variant.questions if q.status == "classified"]
-            marked = marked and all(q.points is not None for q in counted)
+        variants = [[q for q in v.questions if q.status == "classified"] for v in sitting.variants]
+        variants = [questions for questions in variants if questions]
+        marked = all(q.points is not None for questions in variants for q in questions)
+        for counted in variants:
             weight = {q.key: (q.points or 0.0) if marked else 1.0 for q in counted}
             total = sum(weight.values())
             mine: dict[str, list[PastQuestion]] = defaultdict(list)
@@ -419,8 +428,10 @@ def topic_timeline(content: ExamContent) -> list[dict[str, JsonValue]]:
                     "label": sitting.label,
                     "held": sitting.held,
                     "kind": sitting.kind,
-                    "points": round(sum(points[topic]) / len(values), 2) if marked else None,
-                    "share": round(sum(values) / len(values), 4),
+                    "points": round(sum(points[topic]) / len(variants), 2) if marked else None,
+                    "share": round(sum(values) / len(variants), 4),
+                    "variants_seen": len(values),
+                    "variants_counted": len(variants),
                 }
             )
     timeline: list[dict[str, JsonValue]] = []
@@ -779,11 +790,25 @@ def practice_flags(content: ExamContent | None) -> list[dict[str, JsonValue]]:
     flags: list[dict[str, JsonValue]] = []
     for mock in content.mocks:
         for question in mock.questions:
-            flags.extend(
-                visual_state_flags(
-                    f"exam/mock/{mock.key}/{question.key}", question.model_dump(mode="json")
+            key = f"exam/mock/{mock.key}/{question.key}"
+            # Older sets may print options inside a statement. Keep them readable
+            # while requiring a usable selection on the next preparation or review.
+            if question.format == "choice" and not (
+                question.printed_options
+                or (question.check and question.check.kind == "choice")
+                or (
+                    question.part_checks
+                    and all(c and c.kind == "choice" for c in question.part_checks)
                 )
-            )
+            ):
+                flags.append(
+                    {
+                        "item": key,
+                        "flag": "missing_choices",
+                        "detail": "Give printed_options in order or a choice check per group.",
+                    }
+                )
+            flags.extend(visual_state_flags(key, question.model_dump(mode="json")))
     for pattern in content.patterns:
         for number, step in enumerate(pattern.workflow, 1):
             applications = [
@@ -955,13 +980,69 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
     def flag(item: str, measure: str, value: JsonValue, target: JsonValue) -> None:
         targets.append({"item": item, "measure": measure, "value": value, "target": target})
 
+    for sitting in content.sittings:
+        for variant in sitting.variants:
+            if variant.total_points and all(q.points is not None for q in variant.questions):
+                listed = sum(q.points or 0 for q in variant.questions)
+                if abs(listed - variant.total_points) > 1e-6:
+                    flag(
+                        f"paper:{variant.key}",
+                        "check choices and bonus marks against printed total",
+                        listed,
+                        variant.total_points,
+                    )
+
+    # Compare complete inputs including the picture, parts and options. Common parent
+    # material alone cannot make two different tasks duplicates.
+    seen_tasks = {}
+
+    def check_repeat(item, blocks, prompt="", parts=(), options=(), check=None):
+        choices = (
+            tuple(option.text for option in check.options)
+            if check and check.kind == "choice"
+            else ()
+        )
+        signature = (
+            prompt.strip().casefold(),
+            tuple(
+                block.model_dump_json(exclude={"sources", "key", "pages", "title"})
+                for block in blocks
+            ),
+            tuple(parts),
+            tuple(options) or choices,
+        )
+        other = seen_tasks.setdefault(signature, item)
+        if other != item:
+            flag(item, "same task and inputs", other, "change the decision or input")
+
+    for pattern in content.patterns:
+        for index, example in enumerate(pattern.examples, 1):
+            if example.blocks:
+                check_repeat(f"pattern:{pattern.key}/worked/{index}", example.blocks)
+        for drill in pattern.drill:
+            check_repeat(
+                f"pattern:{pattern.key}/drill/{drill.key}",
+                drill.blocks,
+                drill.prompt,
+                check=drill.check,
+            )
+    for mock in content.mocks:
+        for question in mock.questions:
+            check_repeat(
+                f"mock:{mock.key}/{question.key}",
+                (*mock.shared(question.context), *question.statement),
+                parts=question.parts,
+                options=question.printed_options,
+                check=question.check,
+            )
+
     linked = {concept.key for concept in content.concepts if concept.units or concept.passages}
     questions = [
         (f"question:{key}", q.concepts, bool(q.guidance and q.guidance.prerequisites))
         for key, (_, _, q) in content.past_questions().items()
         if q.status == "classified"
     ] + [
-        (f"mock:{mock.key}/{q.key}", q.concepts, False)
+        (f"mock:{mock.key}/{q.key}", q.concepts, bool(q.guidance and q.guidance.prerequisites))
         for mock in content.mocks
         for q in mock.questions
     ]
@@ -1182,12 +1263,16 @@ def exam_report(content: ExamContent) -> dict[str, JsonValue]:
                 "similar_statements": similar,
             }
         )
-    # Printed past questions stay as printed; guided ones should add a picture in a step.
-    for key, (_, _, question) in content.past_questions().items():
-        guidance = question.guidance.steps if question.guidance else ()
-        shown = (*question.statement, *(block for step in guidance for block in step.blocks))
-        if question.guidance and not has_visual(shown):
-            flag(f"question:{key}", "visual blocks in statement and guidance", 0, 1)
+    # Only the parent and statement are visible before opening help.
+    for key, (_, variant, question) in content.past_questions().items():
+        shown = (*variant.shared(question.context), *question.statement)
+        if (
+            question.guidance
+            and not has_visual(shown)
+            and not question.check
+            and not question.printed_options
+        ):
+            flag(f"question:{key}", "check for missing inputs before Guide", 0, 1)
     review = [
         {
             "question": key,
@@ -1246,10 +1331,25 @@ def render_exam(content: ExamContent) -> dict[str, JsonValue]:
     from tum_mcp.course.content.exam_layout import layout
 
     value = compile_formulas(content.model_dump(mode="json", exclude_none=True))
+    for pattern in value.get("patterns", []):
+        for task in [*pattern["drill"], *pattern["examples"]]:
+            task.pop("prose_reason", None)
     for concept, rendered in zip(content.concepts, value.get("concepts", []), strict=True):
         rendered["revision"] = concept_revision(concept)
     for pattern, rendered in zip(content.patterns, value.get("patterns", []), strict=True):
         rendered["revision"] = pattern_revision(pattern)
+    # Resolve before any consumer (paper, deep link or worked example) can drop the parent.
+    for paper in [
+        *value.get("mocks", []),
+        *(v for s in value.get("sittings", []) for v in s["variants"]),
+    ]:
+        shared = {context["key"]: context["blocks"] for context in paper.pop("contexts", [])}
+        for question in paper["questions"]:
+            if question.get("context") and question.get("statement"):
+                blocks = shared[question["context"]]
+                question["context_count"] = len(blocks)
+                question["statement"] = [*blocks, *question["statement"]]
+            question.pop("prose_reason", None)
     for mock, rendered in zip(content.mocks, value.get("mocks", []), strict=True):
         rendered["revision"] = mock_revision(mock)
         rendered["points"] = mock.points

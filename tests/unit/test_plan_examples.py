@@ -759,3 +759,38 @@ def test_plan_reports_walkthrough_capacity_before_review():
     for field in ({"states": 201}, {"script": ["p.3 state"] * 201}):
         with pytest.raises(ValidationError, match="200"):
             plan(example=UCS | field)
+
+
+def test_required_picture_must_be_present_at_the_right_stage_with_exact_edges() -> None:
+    road = {"start": "a", "end": "b", "directed": True, "label": "7"}
+    drawing = {"kind": "diagram", "edges": [road]}
+    surface = {
+        "task": "drill",
+        "key": "city",
+        "required": "diagram",
+        "source": "Q2 p. 3",
+        "decision": "Choose a route",
+        "graph": {"kind": "graph", "directed": True, "edges": 1, "links": [road]},
+    }
+    plan = Plan.model_validate({"item": "exam/pattern/maps", "surfaces": [surface]})
+    drill = {"key": "city", "blocks": [], "guide": [drawing], "solution": [drawing]}
+    value = {"drill": [drill]}
+    assert "before help" in plan_problems(plan, value, None)[0]
+    for wrong in ({"start": "b", "end": "a"}, {"label": "9"}, {"directed": False}):
+        drill["blocks"] = [{"kind": "diagram", "edges": [road | wrong]}]
+        assert "Q2 p. 3" in plan_problems(plan, value, None)[0]
+    drill["check"] = {"kind": "graph", "graph": drawing}
+    assert not plan_problems(plan, value, None)
+    drill.pop("check")
+    drill["blocks"] = [drawing]
+    assert not plan_problems(plan, value, None)
+    proof = Plan.model_validate(
+        {
+            "item": "exercises/set/part",
+            "surfaces": [{**surface, "task": "item", "key": None, "stage": "solution"}],
+        }
+    )
+    task = {"statement": [drawing], "steps": [drawing], "solution": {"answers": [{"blocks": []}]}}
+    assert "in Solution" in plan_problems(proof, task, None)[0]
+    task["solution"]["answers"][0]["blocks"].append(drawing)
+    assert not plan_problems(proof, task, None)

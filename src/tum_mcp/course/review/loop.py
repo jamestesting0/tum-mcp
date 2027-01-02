@@ -663,8 +663,12 @@ def load(
                 {
                     "item": "course",
                     "flag": "unreplayable_paper",
-                    "detail": f"Past paper {variant.key} of {sitting.key} has no stored "
-                    "statement and solution, so students cannot practise it.",
+                    "detail": f"Past paper {variant.key} of {sitting.key} is incomplete. "
+                    "Missing a statement or solution for "
+                    + ", ".join(
+                        q.number for q in variant.questions if not (q.statement and q.solution)
+                    )
+                    + ". Only prepared questions can open individually.",
                 }
                 for sitting in (loaded_exam.sittings if loaded_exam else ())
                 for variant in sitting.variants
@@ -740,10 +744,17 @@ def load(
                     context.pending_packets.setdefault(entry["item"], []).append(packet_id)
         # A flag on a nested location (a step, a drill item) belongs to the item its key prefixes.
         nested: list[str] | None = None
+        # One paper question can feed several patterns, including worked examples.
+        paper_owners: dict[str, list[str]] = {}
+        for key, item in loaded_items.items():
+            for question in item.value.get("past_questions", []):
+                paper_owners.setdefault(question["key"], []).append(key)
         for flag in flags:
             source = str(flag["item"])
             if source == "course" or source in loaded_items:
                 targets = [source]
+            elif match := re.match(r"exam/paper/[^/]+/([^/#]+)", source):
+                targets = paper_owners.get(match[1], ["course"])
             else:
                 if nested is None:
                     nested = sorted(loaded_items, key=len, reverse=True)

@@ -84,7 +84,7 @@ export function optionExplanations(options, correct, chosen, mark = element => e
 // Only a choice is answered on screen. Code opens its skeleton in an editor and diagrams
 // and plots stay interactive; every other answer is worked on paper, then compared.
 // `shown` lists the files whose lines the step already shows; those open from the excerpt.
-export function renderResponse(check, draft, edit, identity, shown = []) {
+export function renderResponse(check, draft, edit, identity, shown = [], printed = false) {
   const root = node('div', 'exercise-response');
   // A second copy can be open in Recall. Keep the same shuffle seed but separate controls.
   const instance = document.getElementsByName(identity).length || document.getElementById(`code-${identity}`)
@@ -94,7 +94,7 @@ export function renderResponse(check, draft, edit, identity, shown = []) {
   if (check.kind === 'choice') {
     let value = draft;
     const choices = node('fieldset', 'exercise-choices'); choices.append(node('legend', 'visually-hidden', 'Your answer'));
-    for (const option of shuffled(check.options, identity)) {
+    for (const option of printed ? check.options : shuffled(check.options, identity)) {
       const label = node('label', 'option'), input = answerRadio(instance, option);
       input.checked = value === option.key;
       input.addEventListener('change', () => { value = option.key; edit(option.key); }); label.append(input, studyText('span', 'option-body', option.text)); choices.append(label);

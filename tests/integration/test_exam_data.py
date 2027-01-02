@@ -200,7 +200,7 @@ def test_frequencies_count_each_exam_once_and_skip_outdated_sittings(content: Ex
     assert stats["sittings_outdated"] == 1 and stats["years"] == ["2023", "2024"]
     assert stats["topic_shares"] == {
         "basis": "questions",
-        "shares": {"behavioral": 0.8333, "structural": 0.1667},
+        "shares": {"behavioral": 0.75, "structural": 0.25},
     }
     assert stats["concepts"]["observer"]["sittings_seen"] == 2
     instances = {item["question"] for item in observer["instances"]}
@@ -321,7 +321,11 @@ def test_practice_sets_do_not_enter_the_exam_blueprint(project: Path) -> None:
     report = exam_report(content)
 
     assert report["blueprint"] == before["blueprint"]
-    assert report["targets"] == before["targets"]
+    repeats = [t for t in report["targets"] if t["measure"] == "same task and inputs"]
+    assert [(t["item"], t["value"]) for t in repeats] == [
+        ("mock:core-practice/core-1", "mock:forecast-1/f1-2")
+    ]
+    assert [t for t in report["targets"] if t not in repeats] == before["targets"]
     assert report["uncovered_core"] == []
     assert report["practice"] == [{"key": "core-practice", "questions": 1, "points": 8.0}]
     rendered = render_exam(content)
@@ -521,3 +525,79 @@ def test_a_step_hiding_cases_in_its_apply_is_flagged(content: ExamContent, rules
     changed = pattern.model_copy(update={"workflow": workflow})
     flagged = content.model_copy(update={"patterns": (changed, *content.patterns[1:])})
     assert [f["item"] for f in hidden(flagged)] == [f"exam/pattern/{pattern.key}"]
+
+
+def test_partial_variant_and_mock_preserve_shared_inputs_and_flag_repeats(project: Path) -> None:
+    from material_fixture import with_guided_paper
+
+    document = with_guided_paper(exam_document(project))
+    variant = document["sittings"][0]["variants"][0]
+    variant["total_points"] = 99
+    shared = variant["questions"][0]["statement"][0]
+    variant["contexts"] = [{"key": "parent", "blocks": [shared]}]
+    variant["questions"][1]["context"] = "parent"
+    mock = document["mocks"][0]
+    mock["questions"].append(dict(mock["questions"][0], key="another", number="3"))
+    content = ExamContent.model_validate(document)
+    rendered = render_exam(content)["sittings"][0]["variants"][0]
+    assert "contexts" not in rendered
+    assert rendered["questions"][1]["context_count"] == 1
+    assert rendered["questions"][1]["statement"][0] == rendered["questions"][0]["statement"][0]
+    measures = [item["measure"] for item in exam_report(content)["targets"]]
+    assert "same task and inputs" in measures
+    assert "check choices and bonus marks against printed total" in measures
+
+
+def test_timeline_counts_variants_without_the_topic_as_zero(project: Path) -> None:
+    document = exam_document(project)
+    sitting = document["sittings"][0]
+    first = sitting["variants"][1]["questions"][0]
+    first.update(patterns=["composite-tree"], points=8)
+    report = exam_report(ExamContent.model_validate(document))
+    topic = next(t for t in report["blueprint"]["topics"] if t["topic"] == "structural")
+    row = next(r for r in topic["sittings"] if r["sitting"] == sitting["key"])
+    assert row["variants_seen"] == 1 and row["variants_counted"] == 2
+    assert row["share"] == round(first["points"] / 18 / 2, 4)
+
+
+def test_reused_questions_keep_paper_findings(project: Path) -> None:
+    from material_fixture import with_guided_paper
+
+    from tum_mcp.course.review.loop import load
+
+    document = with_guided_paper(exam_document(project))
+    variant = document["sittings"][0]["variants"][0]
+    question = variant["questions"][0]
+    issue = {
+        "item": f"exam/paper/{variant['key']}/{question['key']}#statement",
+        "flag": "graph_as_table",
+        "detail": "Restore the drawing.",
+    }
+    context = load(
+        project,
+        exam=ExamContent.model_validate(document),
+        precomputed_flags={"exam_block": [issue]},
+        run_answers=False,
+    )
+    for pattern in question["patterns"]:
+        assert issue in context.flags_by_item.get(f"exam/pattern/{pattern}", [])
+
+
+def test_legacy_mock_choices_open_but_missing_options_hold_review(project: Path) -> None:
+    from tum_mcp.course.content.exam_data import practice_flags
+    from tum_mcp.course.review.models import INVARIANT_FLAGS
+
+    document = exam_document(project)
+    question = document["mocks"][0]["questions"][0]
+    question["format"] = "choice"
+
+    def missing():
+        return any(
+            f["flag"] == "missing_choices"
+            for f in practice_flags(ExamContent.model_validate(document))
+        )
+
+    assert missing()
+    assert "missing_choices" in INVARIANT_FLAGS
+    question["printed_options"] = ["A. Publisher", "B. Reader"]
+    assert not missing()

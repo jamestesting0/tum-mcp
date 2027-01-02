@@ -10,6 +10,7 @@ import { typesetLabels } from './mathml.mjs';
 import { renderDerivation } from './derivation.mjs';
 import { renderUml } from '../visuals/uml.mjs';
 import { drawGraph } from '../visuals/graph.mjs';
+import { recordingRows } from '../lecture/lectures.mjs';
 import { videoPanel } from '../lecture/video.mjs';
 import { renderWalkthrough } from './walkthrough.mjs';
 
@@ -44,7 +45,11 @@ function table(block) {
 export function diagram(block) {
   const box = node('div', 'surface diagram');
   const nodes = new Map(block.nodes.map(item => [item.key, item]));
-  const { graph, groups } = drawGraph(block, plainText(block.description));
+  const labels = block.edges.map(edge => {
+    const from = nodes.get(edge.start).label, to = nodes.get(edge.end).label;
+    return `${from} ${edge.directed ? 'to' : 'and'} ${to}${edge.label ? ', ' + edge.label : ''}`;
+  });
+  const { graph, groups } = drawGraph(block, plainText([block.description, ...labels].join('. ')));
   const description = studyText('p', 'small', block.description);
   const state = node('div', 'diagram-state'); state.setAttribute('aria-live', 'polite');
   const caption = node('p'), frontier = node('p', 'small'), rows = node('dl', 'frame-state');
@@ -151,11 +156,12 @@ export function renderReading(unit, { depth = 1, withVideo = true, inherited = [
     const members = [block];
     for (const next of unit.blocks.slice(index + 1)) { if (!continues(next)) break; members.push(next); }
     const cited = [...new Set(members.flatMap(item => item.kind === 'definition' && item !== block ? [] : item.sources))];
-    if (block.kind !== 'definition' && (block.title || block.insight || cited.some(id => !inherited.includes(id)))) {
+    const recordings = recordingRows(unit, members);
+    if (recordings.length || (block.kind !== 'definition' && (block.title || block.insight || cited.some(id => !inherited.includes(id))))) {
       const heading = append(node('div', `section-heading${block.title ? '' : ' untitled'}`));
       if (block.title) heading.append(studyText(headingTag(block, depth), '', block.title));
       if (block.insight) heading.append(insightTip(block));
-      heading.append(sourcesNote(cited, data.sources, data.course.synthetic, block.title || unit.title || '', {}, block.pages));
+      heading.append(sourcesNote(cited, data.sources, data.course.synthetic, block.title || unit.title || '', {}, block.pages, recordings));
       material.append(heading);
     }
     material.append(block.kind === 'definition' ? append(node('dl', 'definitions'), definitionItem(block)) : renderBlockBody(block, { skipFiles }));

@@ -141,6 +141,24 @@ def _selection_problems(
         if kept.start_s < gap.end_s and gap.start_s < kept.end_s
     )
     speech = {item.key: item.interval for item in evidence if item.kind != "frame"}
+    for chapter in lecture.chapters:
+        for moment in chapter.moments:
+            for key in moment.evidence:
+                span = speech.get(key)
+                if (
+                    not span
+                    or not chapter.interval.start_s
+                    <= span.start_s
+                    < span.end_s
+                    <= chapter.interval.end_s
+                    or any(
+                        span.start_s < gap.end_s and gap.start_s < span.end_s
+                        for gap in (*receipt.missing, *receipt.uncertain)
+                    )
+                ):
+                    problems.append(
+                        f"{chapter.key}: cite clear speech inside this chapter for the lesson link."
+                    )
     for entry in lecture.entries:
         spans = tuple(speech[key] for key in entry.evidence if key in speech)
         if isinstance(entry, Highlight):

@@ -198,7 +198,21 @@ def collect(
                                 s.model_dump(mode="json") for s in variant.sources
                             ]
                         dumped_q = question.model_dump(mode="json") | {
-                            "source_versions": variant_sources[variant_id]
+                            "source_versions": variant_sources[variant_id],
+                            "order": [q.key for q in variant.questions],
+                            "paper": variant.model_dump(
+                                mode="json",
+                                include={
+                                    "instructions",
+                                    "duration_minutes",
+                                    "allowed_aids",
+                                    "total_points",
+                                },
+                            ),
+                            "shared": [
+                                block.model_dump(mode="json")
+                                for block in variant.shared(question.context)
+                            ],
                         }
                         past_dumped[question.key] = dumped_q
                     past_questions.append(dumped_q)
@@ -219,7 +233,14 @@ def collect(
                     f"exam/mock/{mock.key}/{question.key}",
                     "exam-mock-question",
                     f"{mock.title} · Question {question.number}",
-                    question.model_dump(mode="json"),
+                    question.model_dump(mode="json")
+                    | {
+                        "paper": mock.model_dump(mode="json", exclude={"questions", "contexts"}),
+                        "order": [q.key for q in mock.questions],
+                        "shared": [
+                            block.model_dump(mode="json") for block in mock.shared(question.context)
+                        ],
+                    },
                 )
     for lecture in lectures.lectures if lectures else ():
         from tum_mcp.course.lecture.selection import selection_item
