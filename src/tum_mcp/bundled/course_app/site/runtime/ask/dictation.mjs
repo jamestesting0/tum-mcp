@@ -118,6 +118,7 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
   const finish = iconButton('Finish dictation', 'stop', stop);
   finish.classList.add('dictation-finish');
   const timer = node('span', 'dictation-time');
+  timer.tabIndex = -1;
   const meter = node('span', 'dictation-meter');
   meter.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < 15; i++) meter.append(node('span'));
@@ -151,7 +152,7 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
   function stop() {
     if (!stopCapture) return;
     finish.disabled = true;
-    cancel.focus({ preventScroll: true });
+    timer.focus({ preventScroll: true });
     stopCapture(); stopCapture = null;
   }
 
@@ -208,8 +209,9 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
     blocked = send.disabled = true;
     controls.hidden = false;
     timer.textContent = 'Starting…';
-    cancel.focus({ preventScroll: true });
     meter.hidden = finish.hidden = true;
+    cancel.hidden = false;
+    cancel.focus({ preventScroll: true });
     tools.classList.add('dictating');
     info.hidden = true;
     const ctx = new AudioContext({ sampleRate: rate });
@@ -250,6 +252,7 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
     source.connect(recorder);
     await ctx.resume();
     if (signal.aborted) return;
+    cancel.hidden = true;
     meter.hidden = finish.hidden = finish.disabled = false;
     for (const bar of meter.children) bar.style.height = '3px';
     timer.textContent = clock(0);

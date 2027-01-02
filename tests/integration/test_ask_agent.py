@@ -1663,7 +1663,9 @@ def test_dictation_setup_edit_cancel_and_permission_recovery(
         expect(page.locator(".dictation-info")).to_contain_text("62%")
         finish = control("Finish dictation")
         expect(finish).to_be_visible()
-        assert button_size("Cancel dictation") == button_size("Finish dictation") == [44, 44, 32, 6]
+        expect(control("Cancel dictation")).to_have_count(0)
+        expect(finish).to_be_focused()
+        assert button_size("Finish dictation") == [44, 44, 32, 6]
         box.press("Enter")
         expect(page.locator(".dictation-time")).to_have_text("0:01")
         finish.click()
@@ -1748,7 +1750,7 @@ def test_dictation_holds_playback_context_and_obeys_manual_seek(
         expect(finish).to_be_visible()
         seek = page.locator(".audio-player .audio-seek")
         seek.click()
-        page.get_by_role("button", name="Cancel dictation").click()
+        finish.press("Escape")
         expect(play).to_have_attribute("aria-label", "Play")
         expect(box).to_have_value("Why?")
         page.get_by_role("button", name="Remove context").click()
