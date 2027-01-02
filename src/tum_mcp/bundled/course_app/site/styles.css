@@ -1322,12 +1322,15 @@ button.ask-launch[hidden] { display: none; }
   border-radius: calc(var(--r1) + (var(--target) - 32px) / 2);
   background-clip: padding-box;
 }
-.ask-input :is(.ask-send, .dictation-finish) { display: grid; place-items: center; color: var(--canvas); background-color: var(--accent); }
-.ask-input :is(.ask-send, .dictation-finish):hover:not(:disabled) { opacity: .88; }
+.ask-input :is(.ask-send, .ask-interrupt) { display: grid; place-items: center; color: var(--canvas); background-color: var(--accent); }
+.ask-input :is(.ask-send, .ask-interrupt):hover:not(:disabled) { opacity: .88; }
 .ask-input :is(.ask-tools, .dictation-info) button svg { width: 18px; height: 18px; }
-.ask-send svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+:is(.ask-send, .ask-interrupt) svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ask-mic { margin-inline-start: auto; color: var(--muted); }
-.ask-tools.dictating :is(.ask-menus, .ask-send) { display: none; }
+.ask-tools:is(.dictating, .dictation-setup) .ask-menus { display: none; }
+.ask-tools.dictation-setup { justify-content: flex-end; }
+.ask-input .ask-tools .dictation-finish { border-radius: calc(var(--target) / 2); color: var(--error); background-color: var(--danger-wash); }
+.ask-input .dictation-finish:hover:not(:disabled) { color: var(--canvas); background-color: var(--error); }
 .dictation-info { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); padding: var(--s2); border-top: 1px solid var(--line); cursor: default; }
 .dictation-info .small { flex: 1 1 190px; line-height: 1.45; }
 .dictation-consent, .dictation-controls { display: flex; align-items: center; gap: var(--s2); }

@@ -125,7 +125,7 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
   const controls = append(node('div', 'dictation-controls'), timer, meter, cancel, finish);
   tools.before(info); send.before(mic, controls);
   info.hidden = controls.hidden = true;
-  let active, stopCapture, running = false, blocked = false;
+  let active, stopCapture, blocked = false;
   function dismiss() {
     reset();
     input.focus({ preventScroll: true });
@@ -134,11 +134,10 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
     active?.abort();
     active = stopCapture = null;
     info.hidden = controls.hidden = true;
-    tools.hidden = false;
     info.replaceChildren();
     blocked = send.disabled = false;
-    mic.hidden = running;
-    tools.classList.remove('dictating');
+    mic.hidden = false;
+    tools.classList.remove('dictating', 'dictation-setup');
   }
   function notice(text, action, handler) {
     label.textContent = text;
@@ -157,7 +156,7 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
   }
 
   async function begin() {
-    if (running || active) return;
+    if (active) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
       error('Open the local preview in a browser with microphone support.'); return;
     }
@@ -180,10 +179,10 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
         if (signal.aborted) return;
         if (state.state !== 'ready') {
           const retry = state.state === 'error';
-          tools.hidden = true;
+          tools.classList.add('dictation-setup');
           notice(retry ? state.message : 'Dictate in English on this computer. Your mic starts after a one-time download of about 540 MB.');
           const accept = button(retry ? 'Retry setup' : 'Set up dictation', () => {
-            tools.hidden = false;
+            tools.classList.remove('dictation-setup');
             notice('Preparing dictation…'); info.append(close); close.focus({ preventScroll: true });
             prepare(true);
           }, 'primary');
@@ -198,7 +197,7 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
           : 'Couldn’t reach dictation. Check the preview and try again.');
       }
     };
-    for (const event of ['pagehide', 'hashchange', 'course-data']) {
+    for (const event of ['pagehide', 'hashchange']) {
       window.addEventListener(event, reset, { signal });
     }
     document.addEventListener('visibilitychange', () => { if (document.hidden) reset(); }, { signal });
@@ -297,9 +296,9 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
     };
   }
 
-  input.addEventListener('input', () => { if (tools.hidden) reset(); });
+  input.addEventListener('input', () => { if (tools.classList.contains('dictation-setup')) reset(); });
   form.addEventListener('submit', event => {
-    if (blocked) { event.preventDefault(); event.stopImmediatePropagation(); }
+    if (blocked || send.hidden) { event.preventDefault(); event.stopImmediatePropagation(); }
     else if (active || !info.hidden) reset();
   }, true);
   form.addEventListener('keydown', event => {
@@ -308,5 +307,4 @@ export function dictation({ form, input, send, call, players, capture, clock }) 
     }
   });
   form.addEventListener('dictation-end', reset);
-  return on => { running = on; mic.hidden = on || Boolean(active); };
 }

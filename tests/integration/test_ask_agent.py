@@ -1665,7 +1665,7 @@ def test_dictation_setup_edit_cancel_and_permission_recovery(
         expect(finish).to_be_visible()
         expect(control("Cancel dictation")).to_have_count(0)
         expect(finish).to_be_focused()
-        assert button_size("Finish dictation") == [44, 44, 32, 6]
+        assert button_size("Finish dictation") == [44, 44, 32, 16]
         box.press("Enter")
         expect(page.locator(".dictation-time")).to_have_text("0:01")
         finish.click()
@@ -1820,7 +1820,7 @@ def test_dictation_hint_only_follows_retained_speech_to_the_provider(
         assert not log.exists()
         box.press("Enter")
         expect(page.locator(".ask-answer")).to_have_count(1)
-        expect(mic).to_be_visible()
+        expect(page.get_by_role("button", name="Send", exact=True)).to_be_enabled()
         prompt = log.read_text(encoding="utf-8")
         assert "This message includes dictation" in prompt
         assert "ask one focused question" in prompt
@@ -1838,7 +1838,70 @@ def test_dictation_hint_only_follows_retained_speech_to_the_provider(
         page.keyboard.insert_text("A fair die has seven faces in this example.")
         box.press("Enter")
         expect(page.locator(".ask-answer")).to_have_count(2)
-        expect(mic).to_be_visible()
+        expect(page.get_by_role("button", name="Send", exact=True)).to_be_enabled()
         prompt = log.read_text(encoding="utf-8")
         assert "seven faces" in prompt
         assert "This message includes dictation" not in prompt
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUM_MCP_BROWSER_INTEGRATION") != "1", reason="Explicit owned browser QA."
+)
+@pytest.mark.parametrize("width,stop_agent_first", [(320, True), (1060, False)])
+def test_dictation_and_agent_stop_independently(
+    preview, course_browser, monkeypatch, width, stop_agent_first
+):
+    from threading import Event
+
+    from tum_mcp.course.app.ask_api import Service
+    from tum_mcp.course.app.ask_dictation import Dictation
+
+    interrupted = Event()
+    started = Event()
+
+    def reply(self, *args):
+        yield {"type": "status", "text": "Reading"}
+        started.set()
+        interrupted.wait(15)
+        yield {"type": "done", "edited": False}
+
+    monkeypatch.setattr(Service, "_run", reply)
+    monkeypatch.setattr(Service, "interrupt", lambda self, chat: interrupted.set())
+    monkeypatch.setattr(Dictation, "status", lambda self: {"state": "ready"})
+    monkeypatch.setattr(Dictation, "recognize", lambda self, audio: {"text": "Next question"})
+    with course_browser.new_page(viewport={"width": width, "height": 704}) as page:
+        page.add_init_script(_MICROPHONE)
+        page.goto(preview + "/#graphs/content")
+
+        def control(name):
+            return page.get_by_role("button", name=name, exact=True)
+
+        control("Ask agent").click()
+        box = page.get_by_role("textbox", name="Message")
+        mic, send = control("Dictate"), control("Send")
+        positions = [item.bounding_box()["x"] for item in (mic, send)]
+        box.fill("First question")
+        send.click()
+        assert started.wait(5)
+        stop = control("Stop agent")
+        expect(stop).to_be_visible()
+        mic.click()
+        finish = control("Finish dictation")
+        expect(page.locator(".dictation-time")).to_have_text("0:01")
+        assert [item.bounding_box()["x"] for item in (finish, stop)] == positions
+        box.press("Enter")
+        assert not interrupted.is_set()
+        if stop_agent_first:
+            stop.click()
+            expect(send).to_be_disabled()
+            assert page.evaluate("track.readyState") == "live"
+        finish.click()
+        expect(box).to_have_value("Next question")
+        if not stop_agent_first:
+            assert not interrupted.is_set()
+            stop.click()
+        expect(send).to_be_enabled()
+        assert interrupted.is_set()
+        expect(mic).to_be_visible()
+        expect(box).to_have_value("Next question")
+        expect(page.locator(".ask-user")).to_have_count(1)

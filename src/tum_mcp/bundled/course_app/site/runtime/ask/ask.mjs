@@ -655,15 +655,22 @@ function composer() {
   });
   input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!event.repeat) form.requestSubmit(); } });
   const send = node('button', 'ask-send'); send.type = 'submit';
-  append(box, slot, input, append(node('div', 'ask-tools'), menus(), send));
+  send.setAttribute('aria-label', 'Send');
+  send.append(iconGlyph('send'));
+  const interrupt = iconButton('Stop agent', 'stop', () => {
+    if (running && chat) call(`chats/${chat.id}/interrupt`, {});
+  });
+  interrupt.classList.add('ask-interrupt');
+  append(box, slot, input, append(node('div', 'ask-tools'), menus(), send, interrupt));
   const capture = signal => {
     const key = chat?.id || '', item = current();
     const target = {
       item: item ? { ...item, pinned: true } : null,
-      valid: () => input.isConnected && key === (chat?.id || ''),
+      // A new chat receives its ID while the first answer is streaming.
+      valid: () => input.isConnected && (!key || key === chat?.id),
       insert(from, to, write) {
         selection = [from, to];
-        pinned.set(key, target.item);
+        pinned.set(chat?.id || '', target.item);
         insertingSpeech = true;
         try { write(); } finally { insertingSpeech = false; }
       },
@@ -676,17 +683,17 @@ function composer() {
     }, { once: true });
     return target;
   };
-  const setDictationBusy = dictation({ form, input, send, call, players, capture, clock: formatClock });
-  const setRunning = on => { setDictationBusy(on); send.replaceChildren(iconGlyph(on ? 'stop' : 'send')); send.setAttribute('aria-label', on ? 'Stop' : 'Send'); };
-  setRunning(Boolean(running));
+  dictation({ form, input, send, call, players, capture, clock: formatClock });
+  send.hidden = Boolean(running);
+  interrupt.hidden = !running;
   form.addEventListener('submit', event => {
     event.preventDefault();
-    if (running) { if (chat) call(`chats/${chat.id}/interrupt`, {}); return; }
+    if (running) return;
     const text = input.value.trim(); if (!text) return;
     const key = chat?.id || '';
     const dictated = Boolean(drafts.get(key)?.speech);
     drafts.delete(key);
-    input.value = ''; input.style.height = 'auto'; ask(text, setRunning, dictated);
+    input.value = ''; input.style.height = 'auto'; ask(text, dictated);
   });
   form.append(box);
   box.addEventListener('click', event => { if (event.target === box) input.focus(); });
@@ -1058,7 +1065,16 @@ function savedTrail(message) {
   return append(element, summary, list);
 }
 
-async function ask(text, setRunning, dictated) {
+function setRunning(on) {
+  running = on;
+  // A reply can outlive the composer that sent it.
+  const tools = panel?.querySelector('.ask-tools');
+  if (!tools) return;
+  tools.querySelector('.ask-send').hidden = on;
+  tools.querySelector('.ask-interrupt').hidden = !on;
+}
+
+async function ask(text, dictated) {
   const thread = panel.querySelector('.ask-thread');
   thread.querySelector('.ask-mark')?.remove();
   const item = current();
@@ -1106,7 +1122,7 @@ async function ask(text, setRunning, dictated) {
   };
   if (item) pending = item;
   Object.assign(live, { selection: null, dropped: false }); sectionChanged();
-  running = true; setRunning(true);
+  setRunning(true);
   let streamed = '', edited = false, edit = '', frame = 0;
   try {
     const response = await call('send', body);
@@ -1139,7 +1155,7 @@ async function ask(text, setRunning, dictated) {
     if (frame) { cancelAnimationFrame(frame); frame = 0; }
     work.finish(); answer.replaceChildren(node('p', 'ask-error', error.message || 'The preview stopped.'));
   } finally {
-    running = null; if (panel?.isConnected) setRunning(false);
+    setRunning(false);
   }
   // The page takes the edit while the panel fetches the saved chat.
   const applying = edited ? applyEdit(edit) : null;

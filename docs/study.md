@@ -489,9 +489,11 @@ section in view, is what you ask about. It runs on your own account, in a deskto
 To dictate a question in English, click the microphone beside Send. The first time,
 choose **Set up dictation** for a one-time download of about 540 MB and allow microphone
 access when your browser asks. The same setup works across your local courses.
-Recording starts when the timer appears. Click the square to put the words in your
-draft, or press Escape to discard them. Recording stops after five minutes. Review
-the text before you send it, especially names and numbers.
+Recording starts when the timer appears. The microphone turns into a red stop
+button. Click it to put the words in your draft, or press Escape to discard them.
+You can dictate while the agent replies. The separate **Stop agent** button ends
+the reply and leaves the microphone running. Recording stops after five minutes.
+Review the text before you send it, especially names and numbers.
 
 Speech recognition runs on your computer. Study keeps the audio in memory and sends
 only the message you choose to send, with the context shown in Ask. Dictation pauses
