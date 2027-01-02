@@ -1,6 +1,23 @@
 # Changes
 
-## 0.39.0 — Unreleased
+## 0.40.0 — Unreleased
+
+- In the local course app, click or tap an item to keep it attached to Ask
+  while you scroll. Select a passage to quote it. Once you start typing or
+  dictating, your draft keeps its context until you choose to change it.
+- Ask about the current moment from the floating audio player without leaving
+  your workspace. You can also dictate your next question while the agent
+  replies. The microphone and the agent have separate stop controls.
+- Follow a lesson's Sources to a linked moment in a lecture. From the
+  recording, open the relevant lesson passage in Recall.
+- Work through an exam pattern's examples and practice questions directly in
+  Recall. In the cheatsheet graph, choose an entry to read it, follow its
+  connections or try a question without losing your place.
+- Exam preparation now checks the full source question, including shared
+  inputs, diagrams and answer templates. New practice can show a weighted
+  graph for a search problem and leave the trace for you to fill in.
+
+## 0.39.0 — 2026-12-30
 
 - Audio Notes now previews lessons and exercises by default. Hear the main
   idea and where to start while leaving the exercise answers open. You can

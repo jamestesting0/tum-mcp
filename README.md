@@ -63,9 +63,12 @@ Zulip channel.
 - Each project holds one course. Run `tum-mcp study` in its folder to open the app.
   The launcher remembers a local port for each course and reopens its running preview.
   Press Ctrl+C in the terminal that started the preview to stop it.
-- In the local preview, select a passage and use [Ask agent](docs/study.md#ask-agent)
-  to ask a question or request an edit with Claude Code, Codex, Cursor or Antigravity.
-  While an Audio or Video Note plays or is paused, Ask knows the moment you are at.
+- In the local preview, [Ask agent](docs/study.md#ask-agent) follows the page.
+  Click or tap an item to keep it in context, or select a passage to quote it.
+  Your draft keeps that context while you browse. You can ask questions or
+  request edits with Claude Code, Codex, Cursor or Antigravity.
+  For Audio and Video Notes, Ask can use the current playback time. Choose
+  **Ask about this audio** on the floating player from any workspace.
 - After an upgrade, opening or building a course automatically updates its
   unmodified interface. Reload any tab you already had open.
 - Ask the agent to refresh the app when sources change, or to address comments you
@@ -82,9 +85,13 @@ Zulip channel.
 - Lessons go from the source's reasoning to worked steps, then to practice.
   Use **Recall** beside Check to review the relevant lesson passages without
   losing your draft. Questions that combine methods can link several passages.
+  When a recording is linked, open the lecture at the relevant time from
+  **Sources** in the lesson. Use **Recall** in the lecture to read the passage.
 - In the Exam cheatsheet, open a topic to explore its concepts or choose
   **Full graph** to see the whole course. Select a group to zoom in.
-  At the last level, scan all the summaries or choose **Expand all** for details.
+  Choose an entry to read it, follow a connection or try a question in place.
+  When you open an exam pattern in **Recall**, its worked examples and practice
+  questions are available in the same panel.
 - Video Notes series use one player. Choose a part above the video and scan its
   Key Ideas glossary and transcript directly below it. Ask for a worked
   example with a pause to try the next step. For English videos with local
